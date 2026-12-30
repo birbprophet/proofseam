@@ -66,7 +66,14 @@ export type DuelRole = typeof DuelRoleSchema.Type;
 export const ExpectedOutcomeSchema = S.Literals(["killed", "survived"]);
 export type ExpectedOutcome = typeof ExpectedOutcomeSchema.Type;
 
+export const EquivalenceFields = {
+  label: S.optionalKey(S.Literal("equivalent-mutant")),
+  reason: S.optionalKey(S.NonEmptyString),
+  review: S.optionalKey(S.NonEmptyString),
+};
+
 export const MutationEntrySchema = S.Struct({
+  ...EquivalenceFields,
   id: S.NonEmptyString.check(S.isPattern(MUTATION_ID_RE)),
   file: S.NonEmptyString,
   find: S.NonEmptyString,
@@ -76,6 +83,64 @@ export const MutationEntrySchema = S.Struct({
   oracle: S.NonEmptyString.check(S.isPattern(/\S/u)),
 });
 export type MutationEntry = typeof MutationEntrySchema.Type;
+
+export const reviewedEquivalentId = "pr590-fit-bvar-ignore-none";
+
+export const validEquivalence = (entry: MutationEntry): boolean => {
+  if (entry.label === undefined)
+    return (
+      entry.reason === undefined &&
+      entry.review === undefined &&
+      entry.id !== reviewedEquivalentId
+    );
+  const reason = Str.trim(entry.reason ?? "");
+  return (
+    entry.id === reviewedEquivalentId &&
+    entry.file === "rust/proofseam-kcheck-core/src/nbe/constant/fit.rs" &&
+    entry.find === "if known != arg || known == Val::NONE {" &&
+    entry.replace === "if known != arg {" &&
+    entry.ladder === "WontHold" &&
+    entry.oracle === "cargo test -p proofseam-kcheck-core apply_test" &&
+    entry.expectedOutcome === "killed" &&
+    reason.length >= 120 &&
+    Arr.every(
+      [
+        "Val::NONE",
+        "value.rs",
+        "can_push_slot",
+        "fits_ready",
+        "new_app1",
+        "new_app2",
+        "new_app_fixed",
+        "new_app_n",
+      ],
+      (name) => Str.includes(name)(reason)
+    ) &&
+    entry.review ===
+      "https://github.com/birbprophet/proofseam/pull/666#issuecomment-8229022559"
+  );
+};
+
+export const equivalenceSummary = (entries: ReadonlyArray<MutationEntry>) => {
+  const equivalents = Arr.map(
+    Arr.filter(entries, (e) => e.label === "equivalent-mutant"),
+    ({ id, label, reason, review }) => ({ id, label, reason, review })
+  );
+  return { equivalent: equivalents.length, equivalents };
+};
+export type EquivalenceSummary = ReturnType<typeof equivalenceSummary>;
+
+export const formatEquivalence = (summary: EquivalenceSummary): string =>
+  Arr.join(
+    [
+      `equivalent=${String(summary.equivalent)}`,
+      ...Arr.map(
+        summary.equivalents,
+        (e) => `${e.id} equivalent-mutant ${e.reason ?? ""} ${e.review ?? ""}`
+      ),
+    ],
+    "\n"
+  );
 
 export const MutationManifestSchema = S.Struct({
   version: S.Literal(2),
@@ -208,7 +273,7 @@ export interface MutationResult {
   readonly restoredExact: boolean;
 }
 
-export interface MutationReplayReport {
+export interface MutationReplayReport extends EquivalenceSummary {
   readonly sourceUnchanged: boolean;
   readonly total: number;
   readonly killed: number;
@@ -1560,6 +1625,8 @@ export const parseMutationManifest = (
     );
     const seenIds = new Set<string>();
     for (const entry of manifest.mutations) {
+      if (!validEquivalence(entry))
+        return yield* Result.fail("invalid equivalent mutation");
       if (seenIds.has(entry.id)) {
         return yield* Result.fail(`duplicate mutation id: ${entry.id}`);
       }
@@ -1935,19 +2002,25 @@ export const runMutationReplay = (
         Effect.gen(function* () {
           const initial = yield* snapshot();
           yield* run(initial);
+          const labels = equivalenceSummary(manifest.mutations);
           const results: Array<MutationResult> = [];
           let killed = 0;
           let mismatchedExpected = 0;
           for (const entry of manifest.mutations) {
             const check = yield* run(initial, entry);
             const actualOutcome = check.exitCode === 0 ? "survived" : "killed";
-            const matchesExpected = actualOutcome === entry.expectedOutcome;
+            const expectedOutcome =
+              entry.label === "equivalent-mutant"
+                ? "survived"
+                : entry.expectedOutcome;
+            const matchesExpected = actualOutcome === expectedOutcome;
             if (!matchesExpected) mismatchedExpected += 1;
-            if (actualOutcome === "killed") killed += 1;
+            if (entry.label === undefined && actualOutcome === "killed")
+              killed += 1;
             results.push({
               id: entry.id,
               file: entry.file,
-              expectedOutcome: entry.expectedOutcome,
+              expectedOutcome,
               actualOutcome,
               matchesExpected,
               exitCode: check.exitCode,
@@ -1960,7 +2033,8 @@ export const runMutationReplay = (
             sourceUnchanged: Arr.every(results, (r) => r.restoredExact),
             total: results.length,
             killed,
-            survived: results.length - killed,
+            ...labels,
+            survived: results.length - labels.equivalent - killed,
             timedOut: 0,
             mismatchedExpected,
             ok: mismatchedExpected === 0,
@@ -1999,6 +2073,7 @@ export const formatMutationReport = (report: MutationReplayReport): string => {
   const lines: Array<string> = [
     `total=${String(report.total)} killed=${String(report.killed)} survived=${String(report.survived)} source_unchanged=${String(report.sourceUnchanged)} timed_out=${String(report.timedOut)} mismatched=${String(report.mismatchedExpected)} ok=${String(report.ok)}`,
   ];
+  lines.push(formatEquivalence(report));
   for (const r of report.results) {
     lines.push(
       `${r.id}\t${r.file}\texpected=${r.expectedOutcome}\tactual=${r.actualOutcome}\tmatch=${String(r.matchesExpected)}\ttimed_out=${String(r.timedOut)}`

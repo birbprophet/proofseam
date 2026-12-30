@@ -103,6 +103,9 @@
     },
     {
       "id": "pr590-fit-bvar-ignore-none",
+      "label": "equivalent-mutant",
+      "reason": "Published application arguments exclude Val::NONE. In nbe/value.rs, new_app1, new_app2, new_app_fixed and new_app_n include every argument level in slot admission. The sentinel has level u32::MAX, so can_push_slot rejects it. Heap::args exposes only published flat slices. Thus in nbe/constant/fit.rs, fits_ready already rejects a missing scope read via known != arg. Checked by replay_invariant_application_arguments_exclude_the_missing_sentinel.",
+      "review": "https://github.com/birbprophet/proofseam/pull/666#issuecomment-8229022559",
       "sourceRef": "pr-590",
       "provenance": "pr-590-reconstructed",
       "subsystem": "kcheck",
@@ -206,7 +209,7 @@
       "subsystem": "kcheck",
       "split": "dev",
       "ladder": "WontHold",
-      "oracle": "cargo test -p proofseam-kcheck-core replay_invariant_cached_strict_failure_needs_no_more_steps_for_later_fields",
+      "oracle": "cargo test -p proofseam-kcheck-core replay_invariant_cached_strict_failure_matches_warm_lookup_without_rechecking",
       "knownBadSoundness": true,
       "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
       "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",

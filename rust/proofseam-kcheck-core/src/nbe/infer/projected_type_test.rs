@@ -3186,14 +3186,21 @@ impl<'a> ProjHost<'a> for Lookup<'_, 'a> {
     }
 }
 
-fn check_cached_refusal(core: &mut Core<'_>, width: usize, warm: &mut Option<u64>) -> Res<()> {
+fn check_cached_refusal(
+    core: &mut Core<'_>,
+    width: usize,
+    failed: u32,
+    warm: &mut Option<u64>,
+) -> Res<()> {
     core.reset();
     let (name, _) = lookup_const(core, "BadPrefix")?;
     let (_, subject) = lookup_const(core, "s0")?;
     let ty = core.infer(subject)?;
     let fail = |idx| Err(Fail::Projection(name, idx).into());
-    assert_eq!(core.projected_type(name, 3, subject, ty), fail(3));
-    for idx in (2..u32::try_from(width).map_err(|_| Fail::Invalid)?).chain([1, 2]) {
+    let last = failed.saturating_add(2);
+    assert_eq!(core.projected_type(name, last, subject, ty), fail(last));
+    let next = failed.saturating_add(1);
+    for idx in (next..u32::try_from(width).map_err(|_| Fail::Invalid)?).chain([failed, next]) {
         let before = core.steps;
         core.fault = idx;
         let mut lookup = Lookup {
@@ -3209,7 +3216,7 @@ fn check_cached_refusal(core: &mut Core<'_>, width: usize, warm: &mut Option<u64
         assert!(lookup.hit);
         let cost = lookup.core.steps.checked_sub(before).ok_or(Fail::Invalid)?;
         let work = (lookup.evaluations, lookup.checks);
-        if idx == 1 {
+        if idx == failed {
             assert_eq!(work, (1, 1));
         } else {
             assert_eq!(work, (0, 0), "width {width}, field {idx}, steps {cost}");
@@ -3224,36 +3231,41 @@ fn check_cached_refusal(core: &mut Core<'_>, width: usize, warm: &mut Option<u64
 }
 
 #[test]
-fn replay_invariant_cached_strict_failure_needs_no_more_steps_for_later_fields() -> Made<()> {
+fn replay_invariant_cached_strict_failure_matches_warm_lookup_without_rechecking() -> Made<()> {
     let mut warm = None;
-    for width in [4, 8, 16, 32] {
-        let mut fields = vec![
-            String::from("HP"),
-            String::from("(-> (HQ f0) A)"),
-            String::from("(HQ f0)"),
-            String::from("(QP (f1 f2))"),
-        ];
-        fields.resize(width, String::from("HP"));
-        let script = struct_script_ex(&StructSpec {
-            name: "BadPrefix",
-            universe_params: "",
-            param_binders: &[],
-            field_tys: &fields,
-            target: "Prop",
-            large_elim: false,
-            subject_args: "",
-            v320: false,
-            subject_count: 1,
-        })?;
-        let mut session = open_and_run(&script, Setup::PLAIN)?;
-        let mut ran = Err(Fail::Invalid.into());
-        session
-            .checker
-            .inside(&mut session.own.store, |core| {
-                ran = check_cached_refusal(core, width, &mut warm);
-            })
-            .map_err(|e| format!("{e:?}"))?;
-        ran.map_err(|e| format!("{e:?}"))?;
+    for width in [4_usize, 8, 16, 32] {
+        for failed in [1_u32, 3, 5]
+            .into_iter()
+            .filter(|f| index(*f).saturating_add(2) < width)
+        {
+            let mut fields = vec![String::from("HP"); index(failed)];
+            fields.extend([
+                String::from("(-> (HQ f0) A)"),
+                String::from("(HQ f0)"),
+                format!("(QP (f{failed} f{}))", failed.saturating_add(1)),
+            ]);
+            fields.resize(width, String::from("HP"));
+            let script = struct_script_ex(&StructSpec {
+                name: "BadPrefix",
+                universe_params: "",
+                param_binders: &[],
+                field_tys: &fields,
+                target: "Prop",
+                large_elim: false,
+                subject_args: "",
+                v320: false,
+                subject_count: 1,
+            })?;
+            let mut session = open_and_run(&script, Setup::PLAIN)?;
+            let mut ran = Err(Fail::Invalid.into());
+            session
+                .checker
+                .inside(&mut session.own.store, |core| {
+                    ran = check_cached_refusal(core, width, failed, &mut warm);
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            ran.map_err(|e| format!("{e:?}"))?;
+        }
     }
     Ok(())
 }

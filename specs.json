@@ -1540,20 +1540,28 @@
         "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
         "rust/proofseam-kcheck-core/src/nbe/constant.rs",
         "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
-        "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs"
+        "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value/keys_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value.rs"
       ],
       "breaks": [
         {
           "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
           "find": "reach_from(heap, term, scope, *newest)?.max(heap.level(domain))",
           "replace": "reach_from(heap, term, scope, *newest)?",
-          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
           "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
           "replace": "if false && strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
-          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/value.rs",
+          "find": "let level = self.level(head).max(self.level(arg));",
+          "replace": "let level = self.level(head);",
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
         }
       ]
     },
@@ -28430,6 +28438,180 @@
           "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.wireEnum ? previous : [undefined]",
+          "replace": "first.wireEnum ? Arr.take(previous, 1) : [undefined]",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "peer !== undefined && !(peer.named && item.named)",
+          "replace": "peer !== undefined && !(peer.named && !item.named)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "namedCount > 1 ? (\"compared\" as const)",
+          "replace": "namedCount > 0 ? (\"compared\" as const)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "failed.add(peer.bindingKey);",
+          "replace": "failed.add(item.bindingKey);",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "valuesOnly ? wireValues(item.value) : item.value",
+          "replace": "valuesOnly ? wireValues(expected) : item.value",
+          "killedBy": "models every wire enum pair under permutations and single source changes"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.arguments.length !== 1",
+          "replace": "call.arguments.length !== 2",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.object.name !== spec.local.name",
+          "replace": "call.callee.object.name === spec.local.name",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "program.body.length !== (imported === undefined ? 1 : 2)",
+          "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "canonicalSelectorIdentity(b.extractor, b.selector)",
+          "replace": "b.selector",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH",
+          "replace": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH + 1",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported?.source.value !== \"effect/Schema\"",
+          "replace": "imported === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported.importKind !== \"value\"",
+          "replace": "imported.importKind === \"type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "spec?.type !== \"ImportNamespaceSpecifier\"",
+          "replace": "spec === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "names.has(name) || values.has(value)",
+          "replace": "names.has(name) && values.has(value)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "\"declare\" in decl && decl.declare",
+          "replace": "\"declare\" in decl && decl.declare && decl.type !== \"TSTypeAliasDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.const",
+          "replace": "decl.type === \"TSEnumDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.kind !== \"const\"",
+          "replace": "decl.kind === \"var\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.typeParameters",
+          "replace": "decl.id.name === selector",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "binding.id.typeAnnotation",
+          "replace": "binding.id.type === \"ObjectPattern\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.typeArguments ||",
+          "replace": "call.arguments.length === 0 ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.computed ||",
+          "replace": "call.callee.object.type === \"Super\" ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "return wireFailure(\"Re-exported wire enum\");",
+          "replace": "return stringEnum(String(statement.start), false, [[undefined, selector]]);",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "isWireConst(call.typeAnnotation)",
+          "replace": "call.typeAnnotation.type !== \"TSUnknownKeyword\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "query.exprName.left.name === selector",
+          "replace": "query.exprName.right.name === \"Type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireEnum && extractor !== \"ts:export\"",
+          "replace": "wireEnum && extractor !== \"rust:enum\" && extractor !== \"ts:export\"",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.expected !== undefined || first.ordered !== undefined",
+          "replace": "first.expected !== undefined && first.ordered !== undefined",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireDiagnostic(cmp.message)",
+          "replace": "cmp.message",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.declarations.length !== 1",
+          "replace": "decl.declarations.length === 0",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),",
+          "replace": "...{},",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         }
       ]
     },
@@ -29824,6 +30006,42 @@
           "find": "if (options.compareRecorded && !matchesRecordedProjection(projected))",
           "replace": "if (false)",
           "killedBy": "comparison rejects projection drift before invoking the baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "reason.length >= 120 &&",
+          "replace": "reason.length >= 1 &&",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "equivalent !== recordedEquivalentCount ||",
+          "replace": "false ||",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!recordedEquivalentIds.has(row.id) || row.actualOutcome === \"survived\"",
+          "replace": "!recordedEquivalentIds.has(row.id) || row.exitCode !== null",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "entry.label === undefined && actualOutcome === \"killed\"",
+          "replace": "actualOutcome === \"killed\"",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "`equivalent=${String(summary.equivalent)}`",
+          "replace": "`equivalent=0`",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "HoldoutEntrySchema = S.Struct(BugReplayEntryCoreFields)",
+          "replace": "HoldoutEntrySchema = S.Struct({ ...BugReplayEntryCoreFields, ...EquivalenceFields })",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
         }
       ]
     },
