@@ -30184,8 +30184,8 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "[...mutants, sdf]",
-          "replace": "[]",
+          "find": "file.startsWith(\"rust/.cargo/\")",
+          "replace": "false",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         }
       ]
