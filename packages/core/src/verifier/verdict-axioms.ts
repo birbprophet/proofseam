@@ -27,12 +27,10 @@ const FORBIDDEN_AXIOM_NAMES = new Set([
   "Lean.ofReduceNat",
   "Lean.trustCompiler",
 ]);
-const NATIVE_AXIOM_RE = /(?:^|\.)_native(?:\.|$)/u;
+const NATIVE_AXIOM_RE = /(?:^|\.)_native(?:\.|$)|sorryAx$/u;
 
 export const isForbiddenKernelAxiom = (name: string): boolean =>
-  FORBIDDEN_AXIOM_NAMES.has(name) || NATIVE_AXIOM_RE.test(name)
-    ? true
-    : Str.endsWith("sorryAx")(name);
+  FORBIDDEN_AXIOM_NAMES.has(name) || NATIVE_AXIOM_RE.test(name);
 
 const VERDICT_TOKEN_RE = /^[^\s\p{C}#\\]+$/u;
 export const VerdictToken = C.WellFormedString.check(

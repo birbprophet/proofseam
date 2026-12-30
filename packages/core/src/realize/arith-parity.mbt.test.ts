@@ -31,7 +31,7 @@ it.effect(
         axes: { op: ARITH_OPS, mode: ARITH_MODES },
         prop: ({ op, mode }) =>
           Effect.sync(() => {
-            const width = op === "mix" ? 2 : 4;
+            const width: 2 | 4 = op === "mix" ? 2 : 4;
             const cases = buildSmallWidthExhaustiveCases({ width, op, mode });
             const expectedCount = op === "mix" ? 64 : 256;
             assert.strictEqual(cases.length, expectedCount);
