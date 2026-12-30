@@ -15,7 +15,7 @@ export interface LoadedConfig {
   readonly file: string;
   readonly config: C.ProofseamConfig;
 }
-export const readConfig = E.fnUntraced(function* (
+export const readConfigSnapshot = E.fnUntraced(function* (
   cwd: string,
   explicit: string | undefined,
   rawCwd: string = cwd
@@ -68,6 +68,16 @@ export const readConfig = E.fnUntraced(function* (
     }
   }
   const dec = C.decodeProofseamConfig(toDecode);
+  return { file, dec, raw: obj };
+});
+export const readConfig = E.fnUntraced(function* (
+  cwd: string,
+  explicit: string | undefined,
+  rawCwd: string = cwd
+) {
+  const snapshot = yield* readConfigSnapshot(cwd, explicit, rawCwd);
+  if (snapshot === undefined) return undefined;
+  const { file, dec } = snapshot;
   if (R.isFailure(dec))
     return yield* cf(
       "config",

@@ -29873,14 +29873,17 @@
         "packages/cli/src/index.ts",
         "packages/cli/src/analyze.ts",
         "packages/cli/src/cli-check.ts",
-        "packages/cli/src/cli-shared.ts"
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/config.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts"
       ],
       "breaks": [
         {
           "file": "packages/cli/src/strict-zero.ts",
-          "find": "if (inspected.success !== undefined) {",
-          "replace": "if (false) {",
-          "killedBy": "refuses default and configured baseline files even when empty, malformed, symlinked, or outside cwd"
+          "find": "if (baseline.existed)",
+          "replace": "if (false)",
+          "killedBy": "tracks baseline creation and removal at every observation across all commands"
         },
         {
           "file": "packages/cli/src/strict-zero.ts",
@@ -29896,8 +29899,8 @@
         },
         {
           "file": "packages/cli/src/strict-zero.ts",
-          "find": "if (raw[\"mode\"] === \"advisory\")",
-          "replace": "if (false)",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === undefined)",
           "killedBy": "refuses every configured exception field in proofseam.json across analyze, check, and witness analyze"
         },
         {
@@ -29911,6 +29914,36 @@
           "find": "      if (preview)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
           "replace": "      if (false)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
           "killedBy": "rejects the full matrix of CLI exception flags across analyze, check, and witness analyze under --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (!allowed.has(name))",
+          "replace": "if (!allowed.has(name) && name !== \"future\")",
+          "killedBy": "classifies every schema path for both values across all strict commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === \"advisory\")",
+          "killedBy": "requires explicit gate mode even when the decoder supplies a default"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "Sz.inspectStrictZeroEnvironment(cwd)",
+          "replace": "Sz.inspectStrictZeroEnvironment(cwd).pipe(E.catch(() => E.succeed({refusals: [], baseline: {path: Sz.DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false}})))",
+          "killedBy": "requires strict decoding before policy across all analysis entry points"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const after = observeBaseline(root);",
+          "replace": "const after = {path: DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false} as const;",
+          "killedBy": "tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (tool === \"proofseam\" || tool === \"proofseam-witness\")",
+          "replace": "if (tool === \"proofseam\")",
+          "killedBy": "checks every field of the witness result against the clean report model"
         }
       ]
     },

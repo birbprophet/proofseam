@@ -1,17 +1,25 @@
-import * as fs from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
+import * as C from "@proofseam/core/contract";
+import * as W from "@proofseam/core/witness";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Rec from "effect/Record";
+import * as R from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as AST from "effect/SchemaAST";
+import * as T from "effect/String";
 
 import { main, runCli } from "./index.ts";
 import {
   DEFAULT_BASELINE_FILE,
+  strictConfigRefusals,
   verifyStrictZeroAnalysisResult,
 } from "./strict-zero.ts";
 
@@ -60,7 +68,501 @@ const cleanConfig = JSON.stringify({
   witness: {},
 });
 
+const commands = [["analyze"], ["check"], ["witness", "analyze"]];
+const gate = { version: 1, mode: "gate", witness: {} };
+const schemaKeys = () => {
+  const keys = new Set<string>();
+  const walk = (ast: AST.AST, prefix: string) => {
+    if (ast._tag === "Objects") {
+      for (const field of ast.propertySignatures) {
+        const name =
+          prefix === ""
+            ? String(field.name)
+            : `${prefix}.${String(field.name)}`;
+        keys.add(name);
+        walk(field.type, name);
+      }
+      for (const entry of ast.indexSignatures) walk(entry.type, `${prefix}.*`);
+    } else if (ast._tag === "Arrays") {
+      for (const item of [...ast.elements, ...ast.rest])
+        walk(item, `${prefix}[]`);
+    } else if (ast._tag === "Union") {
+      for (const member of ast.types) walk(member, prefix);
+    }
+  };
+  walk(
+    Schema.Struct({ ...C.ProofseamConfig.fields, coverage: W.CoverageConfig })
+      .ast,
+    ""
+  );
+  return keys;
+};
+
+type Pair = readonly [unknown, unknown];
+const boundary = { include: ["src/**"] };
+const crate = { path: "crates/a" };
+const dep = { name: "libm", exactVersion: "=0.2.16" };
+const binding = {
+  moduleName: "Example",
+  target: "Example",
+  theorem: "proof",
+  entry: "main",
+  seed: 1,
+  artifactPath: "a.json",
+};
+const diff = { seam: "x", refTrace: "r", portTrace: "p" };
+const audit = { manifest: "a" };
+const lock = { manifest: "l" };
+const seam = { id: "a", file: "src/pure.ts" };
+const input = { kind: "boundary", input: "a" };
+const variants = {
+  version: [1, 0],
+  mode: ["gate", "advisory"],
+  witness: [{}, { exclude: ["src/**"] }],
+  "witness.specRoots": [["specs"], ["unused"]],
+  "witness.baseline": [DEFAULT_BASELINE_FILE, "custom.json"],
+  "witness.immutability": [true, false],
+  "witness.theorems": [["proof"], []],
+  "witness.include": [["**"], ["other/**"]],
+  "witness.exclude": [["unused"], ["src/**"]],
+  "witness.mathPaths": [["src/**"], ["src/*.rs"]],
+  "witness.governedConfigModules": [[], ["config"]],
+  "witness.liveStateCalls": [[], ["oracle"]],
+  realize: [{ crates: [crate] }, { crates: [] }],
+  "realize.check": ["verify", "audit"],
+  "realize.crates": [[crate], []],
+  "realize.crates[].path": ["crates/a", "other"],
+  "realize.crates[].workspace": ["workspace", "other"],
+  "realize.crates[].request": ["request", "other"],
+  "realize.crates[].maxFileBytes": [1024, 1],
+  "realize.crates[].trimWorkspace": [false, true],
+  "realize.crates[].excludeCfgTest": [false, true],
+  "realize.crates[].allowedFeatures": [[], ["foo"]],
+  "realize.crates[].allowedCrateTypes": [[], ["cdylib"]],
+  "realize.crates[].allowedNoStdDeps": [[], [dep]],
+  "realize.crates[].allowedNoStdDeps[].name": ["libm", "other"],
+  "realize.crates[].allowedNoStdDeps[].exactVersion": ["=0.2.16", "=1.0.0"],
+  "realize.toolchainPins": [{ charonCommit: "a" }, {}],
+  "realize.toolchainPins.charonCommit": ["a", "b"],
+  "realize.toolchainPins.aeneasVersion": ["1", "2"],
+  verifier: [{}, { checkEmitters: false }],
+  "verifier.leanRoots": [["lean"], ["unused"]],
+  "verifier.checkEmitters": [true, false],
+  "verifier.assayTargets": [["Example"], ["Other"]],
+  "verifier.assaySamples": [1000, 1],
+  "verifier.antiTheater": [[binding], [{ ...binding, seed: 0 }]],
+  "verifier.antiTheater[].moduleName": ["Example", "Other"],
+  "verifier.antiTheater[].target": ["Example", "Other"],
+  "verifier.antiTheater[].theorem": ["proof", "other"],
+  "verifier.antiTheater[].entry": ["main", "other"],
+  "verifier.antiTheater[].seed": [1, 0],
+  "verifier.antiTheater[].artifactPath": ["a", "b"],
+  gates: [[input], [{ ...input, input: "other" }]],
+  "gates[].kind": ["boundary", "seam-manifest"],
+  "gates[].input": ["a", "b"],
+  "gates[].manifest": ["a", "b"],
+  "gates[].baseManifest": ["base", "other"],
+  contractLocks: [[lock], [{ manifest: "other" }]],
+  "contractLocks[].manifest": ["a", "b"],
+  "contractLocks[].baseManifest": ["base", "other"],
+  "contractLocks[].observed": ["a", "b"],
+  traceChecks: [{ diffs: [diff] }, { audits: [audit] }],
+  "traceChecks.diffs": [[diff], [{ ...diff, tolerance: "abs:1" }]],
+  "traceChecks.diffs[].seam": ["x", "other"],
+  "traceChecks.diffs[].refTrace": ["r", "p"],
+  "traceChecks.diffs[].portTrace": ["p", "r"],
+  "traceChecks.diffs[].refCmd": ["reference", "port"],
+  "traceChecks.diffs[].portCmd": ["port", "reference"],
+  "traceChecks.diffs[].refEntry": ["r", "p"],
+  "traceChecks.diffs[].portEntry": ["p", "r"],
+  "traceChecks.diffs[].negativeControlTrace": ["control", "p"],
+  "traceChecks.diffs[].negativeControlCmd": ["control", "port"],
+  "traceChecks.diffs[].negativeControlEntry": ["control", "p"],
+  "traceChecks.diffs[].tolerance": ["exact", "abs:1"],
+  "traceChecks.diffs[].float32": [false, true],
+  "traceChecks.diffs[].fieldTolerance": [{ x: "exact" }, { x: "abs:1" }],
+  "traceChecks.diffs[].minTicks": [100, 1],
+  "traceChecks.diffs[].maxTicks": [100, 1],
+  "traceChecks.diffs[].seed": [1, 0],
+  "traceChecks.diffs[].timeoutMs": [1000, 1],
+  "traceChecks.diffs[].auditTimeoutMs": [1000, 1],
+  "traceChecks.diffs[].requireStateRevisit": [true, false],
+  "traceChecks.diffs[].outReceipt": ["receipt", "other"],
+  "traceChecks.diffs[].outVector": ["vector", "other"],
+  "traceChecks.audits": [[audit], [{ manifest: "other" }]],
+  "traceChecks.audits[].manifest": ["a", "b"],
+  "traceChecks.audits[].receipts": [["a", "b"], ["b"]],
+  "traceChecks.audits[].auditTimeoutMs": [1000, 1],
+  coverage: [
+    { boundaries: { core: boundary } },
+    { boundaries: { core: { ...boundary, allowEmptyFiles: true } } },
+  ],
+  "coverage.boundaries": [
+    { core: boundary },
+    { core: { include: ["other/**"] } },
+  ],
+  "coverage.boundaries.*.include": [["src/**"], ["other/**"]],
+  "coverage.boundaries.*.exclude": [["other/**"], ["src/**"]],
+  "coverage.boundaries.*.symbolPatterns": [[".*"], ["^__never_match__$"]],
+  "coverage.boundaries.*.exportKinds": [
+    ["ts_const", "ts_function"],
+    ["ts_type"],
+  ],
+  "coverage.boundaries.*.minSeams": [2, 1],
+  "coverage.boundaries.*.requiredSeamKinds": [["proof", "test"], ["test"]],
+  "coverage.boundaries.*.allowEmptyFiles": [false, true],
+  "coverage.boundaries.*.allowEmptySymbols": [false, true],
+  "coverage.boundaries.*.seamMatch": ["symbol-only", "file-or-symbol"],
+  "coverage.seams": [[seam], []],
+  "coverage.seams[].id": ["a", "b"],
+  "coverage.seams[].kind": ["proof", "test"],
+  "coverage.seams[].boundary": ["core", "other"],
+  "coverage.seams[].file": ["src/pure.ts", "other.ts"],
+  "coverage.seams[].symbol": ["x", "other"],
+  "coverage.specsPath": ["specs.json", "other"],
+  "coverage.seamManifestPath": ["manifest", "other"],
+} satisfies Record<string, Pair>;
+
+const buildCase = (key: string, value: unknown) => {
+  const defaults = new Map<string, Record<string, unknown>>(
+    Rec.toEntries({
+      coverage: { boundaries: { core: boundary } },
+      "coverage.boundaries.*": boundary,
+      realize: { crates: [crate] },
+      "realize.crates[]": crate,
+      "realize.crates[].allowedNoStdDeps[]": dep,
+      "coverage.seams[]": seam,
+      "verifier.antiTheater[]": binding,
+      "gates[]": input,
+      "contractLocks[]": lock,
+      "traceChecks.diffs[]": diff,
+      "traceChecks.audits[]": audit,
+    })
+  );
+  if (key === "realize.check" && value === "verify")
+    defaults.set("realize", { crates: [{ ...crate, request: "request" }] });
+  if (
+    key === "realize.crates[].workspace" ||
+    key === "realize.crates[].request"
+  ) {
+    defaults.set("realize", { check: "verify" });
+    defaults.set("realize.crates[]", { ...crate, request: "request" });
+  }
+  if (
+    key === "gates[].manifest" ||
+    key === "gates[].baseManifest" ||
+    value === "seam-manifest"
+  )
+    defaults.set("gates[]", { kind: "seam-manifest", manifest: "a" });
+  if (key === "traceChecks.diffs[].float32")
+    defaults.set("traceChecks.diffs[]", { ...diff, tolerance: "ulp:1" });
+  if (key === "traceChecks.diffs[].refCmd")
+    defaults.set("traceChecks.diffs[]", { seam: "x", portTrace: "p" });
+  if (key === "traceChecks.diffs[].portCmd")
+    defaults.set("traceChecks.diffs[]", { seam: "x", refTrace: "r" });
+  if (key === "traceChecks.diffs[].negativeControlEntry")
+    defaults.set("traceChecks.diffs[]", {
+      ...diff,
+      negativeControlTrace: "control",
+    });
+  const parts = T.split(".")(key);
+  let result = value;
+  while (parts.length > 0) {
+    const item = parts.pop() ?? "";
+    const field = item === "*" ? "core" : T.replace("[]", "")(item);
+    result = {
+      ...(parts.length === 0 ? gate : defaults.get(A.join(parts, "."))),
+      [field]: T.endsWith("[]")(item) ? [result] : result,
+    };
+  }
+  return result;
+};
+
 describe("strict-zero CLI mode", () => {
+  it("classifies every schema path for both values across all strict commands", async () => {
+    expect(new Set(Rec.keys(variants))).toEqual(schemaKeys());
+    for (const fresh of [{ future: false }, { witness: { future: null } }])
+      expect(strictConfigRefusals({ ...gate, ...fresh })).toHaveLength(1);
+    const dir = makeTempDir("ps-policy-");
+    try {
+      writeText(
+        dir,
+        "src/pure.ts",
+        "export const add = (a: number, b: number) => a + b;"
+      );
+      for (const [key, pair] of Rec.toEntries(variants)) {
+        for (const [i, value] of pair.entries()) {
+          const cfg = buildCase(key, value);
+          const expected =
+            i === 0 && A.contains(["version", "mode", "witness"], key) ? 0 : 2;
+          const code = key === "version" && i === 1 ? 1 : expected;
+          writeText(dir, "proofseam.json", JSON.stringify(cfg));
+          for (const cmd of commands) {
+            const result = await captureMain([
+              ...cmd,
+              "--strict-zero",
+              "--cwd",
+              dir,
+              "--json",
+            ]);
+            const label = JSON.stringify([key, cmd, cfg, result.stderr]);
+            expect(result.code, label).toBe(code);
+            if (code !== 2) continue;
+            expect(result.stdout, label).toContain(
+              T.replace("*", "core")(T.replaceAll("[]", "[0]")(key))
+            );
+          }
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("requires explicit gate mode even when the decoder supplies a default", async () => {
+    const dir = makeTempDir("ps-mode-");
+    try {
+      writeText(
+        dir,
+        "src/pure.ts",
+        "export const add = (a: number, b: number) => a + b;"
+      );
+      for (const config of [undefined, { version: 1, witness: {} }]) {
+        if (config !== undefined)
+          writeText(dir, "proofseam.json", JSON.stringify(config));
+        for (const cmd of commands) {
+          const result = await captureMain([
+            ...cmd,
+            "--strict-zero",
+            "--cwd",
+            dir,
+            "--json",
+          ]);
+          expect(result.code).toBe(2);
+          expect(result.stdout).toContain("mode");
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("requires strict decoding before policy across all analysis entry points", async () => {
+    const dir = makeTempDir("ps-decode-");
+    try {
+      writeText(
+        dir,
+        "src/pure.ts",
+        "export const add = (a: number, b: number) => a + b;"
+      );
+      for (const config of [
+        { ...gate, mode: "ADVISORY" },
+        { ...gate, mode: 123 },
+        { ...gate, witness: { exlude: ["src/**"] } },
+        { ...gate, witness: { basline: "b.json" } },
+        ...A.map(
+          [
+            { excludeCfgTest: "true" },
+            { trimWorkspace: 1 },
+            { allowedNoStdDeps: null },
+            { allowedFeatures: null },
+            { allowedCrateTypes: null },
+          ],
+          (v) => ({ ...gate, realize: { crates: [{ ...crate, ...v }] } })
+        ),
+        { ...gate, ignoreWarnings: true },
+        {
+          ...gate,
+          coverage: {
+            boundaries: { core: { ...boundary, exlude: ["src/a.ts"] } },
+          },
+        },
+        {},
+        [],
+        "gate",
+        null,
+        { ...gate, coverage: { version: 1, boundaries: { core: boundary } } },
+        { ...gate, witness: { baseline: "a\u0000b" } },
+        ...A.flatMap(["exclude", "include", "baseline"], (k) =>
+          A.map([null, []], (v) => ({ ...gate, witness: { [k]: v } }))
+        ),
+        ...A.map([null, []], (exclude) => ({
+          ...gate,
+          coverage: { boundaries: { core: { ...boundary, exclude } } },
+        })),
+      ]) {
+        writeText(dir, "proofseam.json", JSON.stringify(config));
+        for (const cmd of commands) {
+          const result = await captureMain([
+            ...cmd,
+            "--strict-zero",
+            "--cwd",
+            dir,
+          ]);
+          expect(result.code, JSON.stringify([config, cmd])).toBe(1);
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("tracks baseline creation and removal at every observation across all commands", async () => {
+    const dir = makeTempDir("ps-race-");
+    const file = path.join(dir, DEFAULT_BASELINE_FILE);
+    const empty = C.makeBaselineManifest([]);
+    expect(R.isSuccess(empty)).toBe(true);
+    const manifest = JSON.stringify(R.getOrUndefined(empty));
+    const stat = fs.lstatSync;
+    try {
+      writeText(dir, "proofseam.json", cleanConfig);
+      writeText(dir, "src/pure.ts", "export const x = 1;");
+      for (const cmd of commands)
+        for (const step of [1, 2, 3])
+          for (const transient of [true, false]) {
+            let n = 0;
+            fs.lstatSync = new Proxy(stat, {
+              apply(target, _self, args: Parameters<typeof fs.lstatSync>) {
+                if (args[0] !== file) return target(...args);
+                n += 1;
+                if (n === step) fs.writeFileSync(file, manifest);
+                const result = target(...args);
+                if (n === step && transient) fs.unlinkSync(file);
+                return result;
+              },
+            });
+            syncBuiltinESMExports();
+            const result = await captureMain([
+              ...cmd,
+              "--strict-zero",
+              "--cwd",
+              dir,
+              "--json",
+            ]);
+            fs.lstatSync = stat;
+            syncBuiltinESMExports();
+            fs.rmSync(file, { force: true });
+            expect(
+              result.code,
+              JSON.stringify([cmd, step, transient, result])
+            ).toBe(2);
+            expect(
+              Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
+                result.stdout
+              )
+            ).toMatchObject({
+              ok: false,
+              baseline: {
+                action: "none",
+                existed: true,
+                read: false,
+                wrote: false,
+                path: DEFAULT_BASELINE_FILE,
+              },
+            });
+          }
+    } finally {
+      fs.lstatSync = stat;
+      syncBuiltinESMExports();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("checks every field of the witness result against the clean report model", async () => {
+    const dir = makeTempDir("ps-report-");
+    try {
+      writeText(dir, "proofseam.json", cleanConfig);
+      writeText(dir, "src/lib.rs", "pub fn f() -> u32 { 1 }");
+      for (const cmd of commands)
+        expect(
+          (await captureMain([...cmd, "--cwd", dir, "--strict-zero"])).code
+        ).toBe(0);
+      const argv = ["witness", "analyze", "--strict-zero", "--cwd", dir];
+      const res = await captureMain([...argv, "--json"]);
+      const report = Schema.decodeSync(Schema.fromJsonString(W.AnalysisReport))(
+        res.stdout
+      );
+      expect(verifyStrictZeroAnalysisResult(report)).toEqual([]);
+      const fields: Record<string, unknown> = report;
+      const base: Record<string, unknown> = report.baseline ?? {};
+      for (const k of Rec.keys(fields))
+        expect(
+          verifyStrictZeroAnalysisResult(Rec.remove(fields, k)).length,
+          k
+        ).toBeGreaterThan(0);
+      for (const k of Rec.keys(base))
+        expect(
+          verifyStrictZeroAnalysisResult({
+            ...report,
+            baseline: Rec.remove(base, k),
+          }).length,
+          k
+        ).toBeGreaterThan(0);
+      for (const fault of [
+        { tool: "other" },
+        { future: true },
+        { baseline: { ...report.baseline, future: true } },
+        { preview: true },
+        { fix: true },
+        { dryRun: true },
+        { mode: "advisory" },
+        { baseline: { ...report.baseline, read: true } },
+        { baseline: { ...report.baseline, wrote: true } },
+        { baseline: { ...report.baseline, existed: true } },
+        {
+          baseline: { ...report.baseline, action: "check" },
+          preview: true,
+          dryRun: true,
+          mode: "advisory",
+        },
+      ])
+        expect(
+          verifyStrictZeroAnalysisResult({ ...report, ...fault }).length
+        ).toBeGreaterThan(0);
+      writeText(
+        dir,
+        "proofseam.json",
+        JSON.stringify({ ...gate, witness: { mathPaths: ["src/*.rs"] } })
+      );
+      for (const cmd of commands)
+        expect(
+          (await captureMain([...cmd, "--cwd", dir, "--strict-zero"])).code
+        ).toBe(2);
+      for (const flag of ["--help", "--version"])
+        expect((await captureMain([...argv, flag])).code).toBe(0);
+      expect(
+        (await captureMain(["witness", "analyze", "--strict-zero", "--cwd"]))
+          .code
+      ).toBe(1);
+      writeText(
+        dir,
+        "proofseam.json",
+        JSON.stringify({ ...gate, witness: { baseline: "custom.json" } })
+      );
+      writeText(dir, "custom.json", "");
+      for (const cmd of commands) {
+        const result = await captureMain([
+          ...cmd,
+          "--cwd",
+          dir,
+          "--strict-zero",
+          "--json",
+        ]);
+        expect(
+          Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
+            result.stdout
+          )
+        ).toMatchObject({
+          ok: false,
+          baseline: {
+            path: "custom.json",
+            existed: true,
+            read: false,
+            wrote: false,
+          },
+        });
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses --strict-zero on every unsupported command and accepts only analyze, check, and witness analyze", async () => {
     const unsupported: ReadonlyArray<ReadonlyArray<string>> = [
       ["help"],
@@ -106,6 +608,72 @@ describe("strict-zero CLI mode", () => {
         );
         expect(parseOkJson(json.stdout).ok).toBe(true);
       }
+      for (const args of [
+        ["--strict-zero", "analyze"],
+        ["--help", "--strict-zero"],
+        ["witness", "--strict-zero"],
+        [
+          "check",
+          "--config",
+          "proofseam.json",
+          "--config",
+          "proofseam.json",
+          "--strict-zero",
+          "--cwd",
+          dir,
+        ],
+        ...A.map(commands, (c) => [
+          ...c,
+          "--strict-zero",
+          "--cwd",
+          dir,
+          "--cwd",
+          dir,
+        ]),
+        ...A.map(commands, (c) => [...c, "--strict-zero=false", "--cwd", dir]),
+      ]) {
+        expect((await captureMain(args)).code, A.join(args, " ")).toBe(1);
+      }
+      expect(
+        (
+          await captureMain([
+            "witness",
+            "--strict-zero",
+            "analyze",
+            "--cwd",
+            dir,
+          ])
+        ).code
+      ).toBe(0);
+      for (const cmd of commands)
+        expect(
+          (await captureMain([...cmd, "--help", "--strict-zero"])).code
+        ).toBe(0);
+      writeText(
+        dir,
+        "proofseam.json",
+        JSON.stringify({ version: 1, mode: "gate" })
+      );
+      writeText(
+        dir,
+        "src/pure.ts",
+        "// proofseam-disable\nexport const time = Date.now();"
+      );
+      for (const cmd of commands)
+        expect(
+          (await captureMain([...cmd, "--cwd", dir, "--strict-zero"])).code
+        ).toBe(2);
+      expect(
+        (
+          await captureMain([
+            "witness",
+            "analyze",
+            "--strict-zero",
+            "--cwd",
+            "-h",
+          ])
+        ).code
+      ).toBe(1);
       const eq = await captureMain([
         "analyze",
         "--cwd",
@@ -135,6 +703,9 @@ describe("strict-zero CLI mode", () => {
             ["--preview"],
             ["--fix"],
             ["--dry-run"],
+            ["--math-path", "src/**"],
+            ["--lang", "ts"],
+            ["--lang", "rust"],
             ["--baseline", "init"],
             ["--baseline", "update"],
             ["--baseline", "custom"],
@@ -161,6 +732,8 @@ describe("strict-zero CLI mode", () => {
             ["--preview"],
             ["--baseline", "init"],
             ["--baseline", "update"],
+            ["--lang", "ts"],
+            ["--lang", "rust"],
             ["--baseline-init"],
             ["--baseline-update"],
             ["--include", "src/**"],
@@ -378,7 +951,6 @@ describe("strict-zero CLI mode", () => {
           mode: "gate",
           witness: {},
           coverage: {
-            version: 1,
             boundaries: {
               core: { include: ["src/**"], exclude: ["src/skip.ts"] },
             },
@@ -456,7 +1028,22 @@ describe("strict-zero CLI mode", () => {
       scannedFiles: 2,
       findings: [],
       regressions: [],
-      baseline: { action: "none", existed: false, wrote: false },
+      fix: false,
+      lang: "auto",
+      message: "Clean",
+      groupedByCode: [],
+      fixes: [],
+      appliedFixes: 0,
+      baseline: {
+        action: "none",
+        path: DEFAULT_BASELINE_FILE,
+        existed: false,
+        read: false,
+        wrote: false,
+        entryCount: 0,
+        resolved: [],
+        addedUnsealed: [],
+      },
     };
     expect(verifyStrictZeroAnalysisResult(valid)).toEqual([]);
     const mutants: ReadonlyArray<readonly [string, unknown]> = [

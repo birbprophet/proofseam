@@ -838,6 +838,20 @@ const SourceScopeInput = S.Struct({
   exclude: S.optionalKey(C.SourceGlobs),
 });
 export const AnalysisReport = S.Struct({
+  mode: S.optionalKey(S.Literal("check")),
+  preview: S.optionalKey(S.Literal(false)),
+  dryRun: S.optionalKey(S.Literal(false)),
+  fix: S.optionalKey(S.Literal(false)),
+  regressions: S.optionalKey(S.Array(S.Never)),
+  baseline: S.optionalKey(
+    S.Struct({
+      path: S.String,
+      action: S.Literal("none"),
+      existed: S.Boolean,
+      read: S.Literal(false),
+      wrote: S.Literal(false),
+    })
+  ),
   tool: S.Literal("proofseam-witness"),
   command: S.Literal("analyze"),
   ok: S.Boolean,
@@ -874,7 +888,8 @@ const analyzeIo = <X>(read: () => X) =>
     catch: (e) => AnalyzeError.make({ code: "io", message: String(e) }),
   });
 export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
-  o: RunAnalyzeInput
+  o: RunAnalyzeInput,
+  strictZero: boolean = false
 ) {
   const operation = yield* resolveAnalyzeOperation(o);
   const scope = yield* decodeSourceScope(o);
@@ -883,7 +898,14 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       code: "invalid-lang",
       message: `Invalid --lang: ${String(o.lang)} (expected ts, rust, or auto)`,
     });
-  const lang: AnalyzeLang = o.lang ?? "ts";
+  if (
+    strictZero &&
+    (operation !== "check" || (o.lang !== undefined && o.lang !== "auto"))
+  )
+    return yield* scopeError(
+      "--strict-zero requires check mode and --lang auto"
+    );
+  const lang: AnalyzeLang = o.lang ?? (strictZero ? "auto" : "ts");
   const srcRe = sourceReForLang(lang);
   const skipDirs = skipDirsForLang(lang);
   const root = p.resolve(o.cwd);
@@ -960,6 +982,9 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       })
     )
   );
+  const hasB = yield* analyzeIo(
+    () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
+  );
   const done = (message: string, exitCode: number) => {
     const analysis: AnalysisReport = {
       tool: "proofseam-witness",
@@ -967,7 +992,23 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       ok: exitCode === 0,
       message,
       scannedFiles: scanned.length,
-      ...(o.lang === undefined ? {} : { lang }),
+      ...(o.lang === undefined && !strictZero ? {} : { lang }),
+      ...(strictZero
+        ? ({
+            mode: "check",
+            preview: false,
+            dryRun: false,
+            fix: false,
+            regressions: [],
+            baseline: {
+              path: "proofseam-baseline.json",
+              action: "none",
+              existed: hasB,
+              read: false,
+              wrote: false,
+            },
+          } as const)
+        : {}),
       ...(C.formatSourceScope(scope) === "" ? {} : { scope }),
       findings: fs0,
     };
@@ -980,9 +1021,8 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   const fmt = (selected: ReadonlyArray<C.DiagnosticFinding>) =>
     formatFindings(operation === "init" ? fs0 : selected);
   const refusals = A.filter(fs0, (f) => !C.isBaselinable(f));
-  const hasB = yield* analyzeIo(
-    () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
-  );
+  if (strictZero && hasB)
+    return done("Remove proofseam-baseline.json under --strict-zero", 2);
   if (operation === "init") {
     if (refusals.length > 0) return done(fmt(refusals), 2);
     if (hasB) return done(`Baseline exists: ${bf}`, 2);

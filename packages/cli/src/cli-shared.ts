@@ -45,7 +45,8 @@ by the fail-closed AST Zero-Magic-Constant Formula Gate (TypeScript/JS and Rust)
 witness.governedConfigModules and witness.liveStateCalls name the modules and calls that prove
 a config or chain-state value. An imported or unresolved config name without that proof is refused.
 A scoped run keeps baseline entries outside the scope.
---strict-zero refuses any baseline file on disk (default or configured), any configured exception,
+--strict-zero requires version 1, explicit gate mode and no other keys except an empty witness object.
+It scans with --lang auto and refuses baseline entries, --math-path,
 conflicting flags (--preview, --fix, --dry-run, --baseline, --include, --exclude), any finding,
 or any incomplete or empty scan.
 --dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
@@ -68,7 +69,8 @@ realize.check "verify" adds a full crate realization of each crate's request to 
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
 --check-emitters covers every library root and each local module it imports.
 Assay flags fail closed when a Lean root has no lakefile.toml or when --assay-samples has no active Assay flag.
---strict-zero refuses any baseline file on disk, any configured exception, --tui, any finding,
+--strict-zero requires version 1, explicit gate mode and no other keys except an empty witness object.
+It always runs witness with --lang auto and refuses baseline entries, --tui, any finding,
 or any incomplete or empty scan.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier or when no tier ran.`;

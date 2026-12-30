@@ -619,17 +619,21 @@ const flagVal = (rest: ReadonlyArray<string>, name: string) => {
 const emitStrictZeroRefusal = (
   command: string,
   json: boolean,
-  refusals: ReadonlyArray<string>
+  refusals: ReadonlyArray<string>,
+  baseline: typeof Sz.StrictBaseline.Type,
+  analysis?: W.AnalysisReport
 ): number => {
   const message = A.join(refusals, "\n");
   const output = json
     ? Sh.encJson({
         tool: "proofseam-witness",
         command,
-        ok: false,
-        strictZero: true,
         scannedFiles: 0,
         findings: [],
+        ...analysis,
+        baseline,
+        ok: false,
+        strictZero: true,
         refusals,
         message,
       })
@@ -721,27 +725,62 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
         return 1;
       }
       const json = A.contains(cleanArgs, "--json");
-      const cwd = flagVal(cleanArgs, "--cwd") ?? ".";
-      const pre = Sz.inspectStrictZeroEnvironment({ root: cwd });
-      if (pre.usageError !== undefined) {
-        process.stderr.write(`witness: ${pre.usageError}\n`);
+      if (
+        A.some(
+          cleanArgs,
+          (a) => a === "--help" || a === "-h" || a === "--version"
+        )
+      )
+        return emit(
+          await E.runPromiseExit(W.runCli(cleanArgs, true)),
+          "witness"
+        );
+      const dirs = A.filter(
+        cleanArgs,
+        (a) => a === "--cwd" || T.startsWith("--cwd=")(a)
+      );
+      const dir = flagVal(cleanArgs, "--cwd");
+      if (
+        dirs.length > 1 ||
+        (dirs.length === 1 &&
+          (dir === undefined || dir === "" || T.startsWith("--")(dir)))
+      ) {
+        process.stderr.write("witness: expected one value for --cwd\n");
         return 1;
       }
+      const cwd = dir ?? ".";
+      const inspected = await E.runPromiseExit(
+        Sz.inspectStrictZeroEnvironment(cwd)
+      );
+      if (Exit.isFailure(inspected))
+        return emit(Exit.failCause(inspected.cause), "witness");
+      const pre = inspected.value;
       if (pre.refusals.length > 0)
-        return emitStrictZeroRefusal("analyze", json, pre.refusals);
-      const ex = await E.runPromiseExit(W.runCli(cleanArgs));
+        return emitStrictZeroRefusal(
+          "analyze",
+          json,
+          pre.refusals,
+          pre.baseline
+        );
+      const ex = await E.runPromiseExit(W.runCli(cleanArgs, true));
       if (Exit.isFailure(ex)) return emit(ex, "witness");
-      const refusals = [
-        ...Sz.verifyStrictZeroAnalysisResult(ex.value.analysis),
-      ];
+      const after = R.try(() =>
+        Sz.finishBaseline({ root: cwd, report: ex.value.analysis })
+      );
+      if (R.isFailure(after)) {
+        process.stderr.write("witness: unable to inspect baseline\n");
+        return 1;
+      }
+      const refusals = [...Sz.verifyWitnessResult(ex.value.analysis)];
+      if (after.success.existed)
+        refusals.push("Remove baseline entry under --strict-zero");
       if (json) {
         const parsed = Sh.decJson(ex.value.output);
         if (R.isFailure(parsed))
           refusals.push(
             "Malformed JSON output from witness analyze under --strict-zero"
           );
-        else
-          refusals.push(...Sz.verifyStrictZeroAnalysisResult(parsed.success));
+        else refusals.push(...Sz.verifyWitnessResult(parsed.success));
       }
       if (refusals.length > 0 || ex.value.exitCode !== 0) {
         const deduped = A.dedupe(
@@ -751,7 +790,13 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
                 `witness analyze exited with status ${String(ex.value.exitCode)}`,
               ]
         );
-        return emitStrictZeroRefusal("analyze", json, deduped);
+        return emitStrictZeroRefusal(
+          "analyze",
+          json,
+          deduped,
+          after.success,
+          ex.value.analysis
+        );
       }
       return emit(
         Exit.succeed({ output: ex.value.output, exitCode: 0 }),
