@@ -23561,7 +23561,7 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": " || Result.isFailure(empty)) {",
           "replace": ") {",
-          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+          "killedBy": "breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -24357,7 +24357,7 @@
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
           "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
           "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
-          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
         },
         {
           "file": "packages/core/src/contract/refinement-precondition-seam.ts",
@@ -28015,7 +28015,7 @@
           "file": "packages/cli/src/coverage.ts",
           "find": "          if (isSupportedSource(ent.name) && anyMatches(posix))\n            throw new Error(`Dangling symlink matched boundary glob: ${posix}`);",
           "replace": "          if (false && isSupportedSource(ent.name) && anyMatches(posix))\n            throw new Error(`Dangling symlink matched boundary glob: ${posix}`);",
-          "killedBy": "refuses missing coverage section, symlink escapes, dangling symlinks, invalid UTF-8, duplicate keys, and prototype pollution"
+          "killedBy": "fails closed on root dangling dir symlink, unbalanced Rust delimiters, malformed specs, and emits permutation-invariant prototype-key errors"
         },
         {
           "file": "packages/cli/src/coverage.ts",
