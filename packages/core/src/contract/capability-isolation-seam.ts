@@ -897,7 +897,7 @@ const SKIP_NODE_TYPES = new Set<string>([
 
 interface ScannedImportEdge {
   readonly specifier: string;
-  readonly kind: "import" | "require" | "dynamic-import";
+  readonly kind: "import" | "require" | "dynamicImport";
   readonly line: number;
 }
 
@@ -1469,7 +1469,7 @@ const scanModuleSource = (
           line,
         });
       } else {
-        imports.push({ specifier: spec, kind: "dynamic-import", line });
+        imports.push({ specifier: spec, kind: "dynamicImport", line });
         recordBuiltinIfCapability(spec, line);
       }
       visit(node["source"], t, false);
@@ -1491,7 +1491,7 @@ const scanModuleSource = (
             line,
           });
         } else {
-          imports.push({ specifier: spec, kind: "dynamic-import", line });
+          imports.push({ specifier: spec, kind: "dynamicImport", line });
           recordBuiltinIfCapability(spec, line);
         }
         for (const arg of args) visit(arg, t, false);
@@ -1694,7 +1694,7 @@ interface PackageJsonExportsMatch {
 
 const matchExportTarget = (
   entry: unknown,
-  edgeKind: "import" | "require" | "dynamic-import",
+  edgeKind: "import" | "require" | "dynamicImport",
   skipped: Array<string>
 ): string | null => {
   if (typeof entry === "string") return entry;
@@ -1731,7 +1731,7 @@ const matchExportTarget = (
 const resolvePackageSubpath = (
   exportsField: unknown,
   subpath: string,
-  edgeKind: "import" | "require" | "dynamic-import"
+  edgeKind: "import" | "require" | "dynamicImport"
 ): PackageJsonExportsMatch => {
   const skipped: Array<string> = [];
   if (typeof exportsField === "string") {
