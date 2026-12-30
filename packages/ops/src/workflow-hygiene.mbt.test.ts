@@ -355,6 +355,191 @@ it.effect("rejects retired macOS runner labels in every placement", () =>
   })
 );
 
+const ALLOWED_RUNNER_CONTEXTS = {
+  readyCheck: {
+    file: ".github/workflows/ready.yml",
+    jobId: "check",
+    allowMacos15: false,
+  },
+  kcheckPublish: {
+    file: ".github/workflows/kcheck-release.yml",
+    jobId: "publish",
+    allowMacos15: false,
+  },
+  kcheckBuild: {
+    file: ".github/workflows/kcheck-release.yml",
+    jobId: "build",
+    allowMacos15: true,
+  },
+} as const;
+
+const ALLOWED_RUNNER_CASES = {
+  ubuntuDirect: {
+    jobYaml: "runs-on: ubuntu-latest",
+    alwaysAllowed: true,
+    macos15Only: false,
+  },
+  hetznerDirect: {
+    jobYaml: "runs-on: hetzner",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  boatDirect: {
+    jobYaml: "runs-on: boat",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  selfHostedDirect: {
+    jobYaml: "runs-on: self-hosted",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  ubuntuPinned: {
+    jobYaml: "runs-on: ubuntu-24.04",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  macos15Direct: {
+    jobYaml: "runs-on: macos-15",
+    alwaysAllowed: false,
+    macos15Only: true,
+  },
+  macos14Direct: {
+    jobYaml: "runs-on: macos-14",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  arrayUbuntu: {
+    jobYaml: "runs-on: [ubuntu-latest]",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  arrayHetzner: {
+    jobYaml: "runs-on: [self-hosted, hetzner]",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  matrixUbuntuOnly: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]`,
+    alwaysAllowed: true,
+    macos15Only: false,
+  },
+  matrixListHetzner: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest, hetzner]`,
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  matrixListBoat: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest, boat]`,
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  matrixIncludeMacos15: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-unknown-linux-gnu
+        os: ubuntu-latest
+      - target: aarch64-apple-darwin
+        os: macos-15`,
+    alwaysAllowed: false,
+    macos15Only: true,
+  },
+  matrixIncludeHetzner: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-unknown-linux-gnu
+        os: ubuntu-latest
+      - target: custom
+        os: hetzner`,
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  matrixIncludePartial: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-unknown-linux-gnu
+        os: ubuntu-latest
+      - target: missing-os`,
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  matrixDynamicExpr: {
+    jobYaml: "runs-on: ${{ inputs.os }}",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  matrixFromJson: {
+    jobYaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: \${{ fromJSON(needs.select.outputs.runners) }}`,
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+  missingRunsOn: {
+    jobYaml: "timeout-minutes: 5",
+    alwaysAllowed: false,
+    macos15Only: false,
+  },
+} as const;
+
+it.effect(
+  "enforces ubuntu-latest runners across direct and matrix jobs except kcheck-release build macos-15",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          ctxKey: Rec.keys(ALLOWED_RUNNER_CONTEXTS),
+          caseKey: Rec.keys(ALLOWED_RUNNER_CASES),
+        },
+        prop: ({ ctxKey, caseKey }) =>
+          Effect.sync(() => {
+            const ctx = ALLOWED_RUNNER_CONTEXTS[ctxKey];
+            const c = ALLOWED_RUNNER_CASES[caseKey];
+            const yaml = `name: test
+on:
+  workflow_dispatch: {}
+permissions:
+  contents: read
+jobs:
+  ${ctx.jobId}:
+${indentBlock(c.jobYaml, "    ")}
+    steps:
+      - name: Run check
+        run: echo ok
+`;
+            const rules = Arr.map(
+              auditWorkflow({ file: ctx.file, content: yaml }),
+              (finding) => finding.rule
+            );
+            const allowed =
+              c.alwaysAllowed || (c.macos15Only && ctx.allowMacos15);
+            assert.strictEqual(
+              Arr.contains(rules, "allowed-runner"),
+              !allowed,
+              `ctx=${ctxKey} case=${caseKey} rules=${Arr.join(rules, ",")}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
 const SHA_CASES = {
   explicit: {
     script: `sha256sum a.tar.gz b.tar.gz > SHA256SUMS.txt`,
@@ -1144,6 +1329,24 @@ it.effect(
               replace: `sha256sum $tmp/*.tar.gz`,
               rule: "explicit-sha256sum",
             },
+            kcheckMatrixHetzner: {
+              source: kcheck,
+              find: "os: ubuntu-latest",
+              replace: "os: hetzner",
+              rule: "allowed-runner",
+            },
+            kcheckPublishMacos15: {
+              source: kcheck,
+              find: "runs-on: ubuntu-latest",
+              replace: "runs-on: macos-15",
+              rule: "allowed-runner",
+            },
+            readyHetzner: {
+              source: ready,
+              find: "runs-on: ubuntu-latest",
+              replace: "runs-on: hetzner",
+              rule: "allowed-runner",
+            },
           } as const;
 
           const mutVerdict = yield* exhaustive({
@@ -1156,7 +1359,14 @@ it.effect(
                   `missing anchor for ${key}`
                 );
                 const mutated = Str.replace(m.find, m.replace)(m.source);
-                const found = rulesOf(mutated);
+                const file =
+                  m.source === kcheck
+                    ? ".github/workflows/kcheck-release.yml"
+                    : ".github/workflows/ready.yml";
+                const found = Arr.map(
+                  auditWorkflow({ file, content: mutated }),
+                  (finding) => finding.rule
+                );
                 assert.isTrue(
                   Arr.contains(found, m.rule),
                   `mutation=${key} expected=${m.rule} got=${Arr.join(found, ",")}`

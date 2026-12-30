@@ -27935,6 +27935,46 @@
           "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
         }
       ]
+    },
+    "packages/ops/src/workflow-hygiene.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/workflow-hygiene-guard.ts",
+        "packages/ops/src/workflow-hygiene-guard/audit.ts",
+        "packages/ops/src/workflow-hygiene-guard/check.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "const isAllowedRunner = (input: {\n  readonly file: string;\n  readonly jobId: string;\n  readonly label: string;\n}): boolean => {\n  if (input.label === ALLOWED_UBUNTU_RUNNER) return true;\n  return (\n    input.file === ALLOWED_MACOS_WORKFLOW &&\n    input.jobId === ALLOWED_MACOS_JOB &&\n    input.label === ALLOWED_MACOS_RUNNER\n  );\n};",
+          "replace": "const isAllowedRunner = (input: {\n  readonly file: string;\n  readonly jobId: string;\n  readonly label: string;\n}): boolean => {\n  if (input.label === ALLOWED_UBUNTU_RUNNER || input.label === \"hetzner\") return true;\n  return (\n    input.file === ALLOWED_MACOS_WORKFLOW &&\n    input.jobId === ALLOWED_MACOS_JOB &&\n    input.label === ALLOWED_MACOS_RUNNER\n  );\n};",
+          "killedBy": "enforces ubuntu-latest runners across direct and matrix jobs except kcheck-release build macos-15"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  return (\n    input.file === ALLOWED_MACOS_WORKFLOW &&\n    input.jobId === ALLOWED_MACOS_JOB &&\n    input.label === ALLOWED_MACOS_RUNNER\n  );",
+          "replace": "  return input.label === ALLOWED_MACOS_RUNNER;",
+          "killedBy": "enforces ubuntu-latest runners across direct and matrix jobs except kcheck-release build macos-15"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "          if (!resolved.complete || resolved.values.length === 0) {\n            pushDisallowed(\n              `incomplete matrix runs-on \"${trimmed}\" (every matrix runner must resolve statically)`\n            );\n          } else {",
+          "replace": "          if (false && (!resolved.complete || resolved.values.length === 0)) {\n            pushDisallowed(\n              `incomplete matrix runs-on \"${trimmed}\" (every matrix runner must resolve statically)`\n            );\n          } else {",
+          "killedBy": "enforces ubuntu-latest runners across direct and matrix jobs except kcheck-release build macos-15"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "              if (\n                Str.includes(\"${{\")(label) ||\n                !isAllowedRunner({\n                  file: input.file,\n                  jobId: input.jobId,\n                  label,\n                })\n              ) {",
+          "replace": "              if (false) {",
+          "killedBy": "enforces ubuntu-latest runners across direct and matrix jobs except kcheck-release build macos-15"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "      pushDisallowed(\"array runs-on is not allowed (use ubuntu-latest)\");",
+          "replace": "      if (false) pushDisallowed(\"array runs-on is not allowed (use ubuntu-latest)\");",
+          "killedBy": "enforces ubuntu-latest runners across direct and matrix jobs except kcheck-release build macos-15"
+        }
+      ]
     }
   }
 }

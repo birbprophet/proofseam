@@ -17,6 +17,7 @@ import {
 type HygieneRule =
   | "portable-grep"
   | "non-retired-macos-runner"
+  | "allowed-runner"
   | "explicit-sha256sum"
   | "fail-closed-gh-release-view"
   | "invalid-workflow";
@@ -353,7 +354,7 @@ const matrixKeyValues = (
           } else {
             complete = false;
           }
-        } else if (!isRecord(entry)) {
+        } else if (!isRecord(entry) || !hasKey(matrix, key)) {
           complete = false;
         }
       }
@@ -2011,6 +2012,24 @@ const auditScript = (input: {
   return deduplicateFindings([...directFindings, ...heredocFindings]);
 };
 
+const ALLOWED_UBUNTU_RUNNER = "ubuntu-latest";
+const ALLOWED_MACOS_WORKFLOW = ".github/workflows/kcheck-release.yml";
+const ALLOWED_MACOS_JOB = "build";
+const ALLOWED_MACOS_RUNNER = "macos-15";
+
+const isAllowedRunner = (input: {
+  readonly file: string;
+  readonly jobId: string;
+  readonly label: string;
+}): boolean => {
+  if (input.label === ALLOWED_UBUNTU_RUNNER) return true;
+  return (
+    input.file === ALLOWED_MACOS_WORKFLOW &&
+    input.jobId === ALLOWED_MACOS_JOB &&
+    input.label === ALLOWED_MACOS_RUNNER
+  );
+};
+
 const auditRunners = (input: {
   readonly file: string;
   readonly jobId: string;
@@ -2029,27 +2048,90 @@ const auditRunners = (input: {
       });
     }
   };
-
-  if (hasKey(input.job, "runs-on")) {
-    const runsOn = input.job["runs-on"];
-    if (typeof runsOn === "string") {
-      check(runsOn, "runs-on");
-    } else if (Arr.isArray(runsOn)) {
-      for (const label of runsOn) {
-        if (typeof label === "string") check(label, "runs-on");
-      }
-    }
-  }
+  const pushDisallowed = (message: string): void => {
+    findings.push({
+      file: input.file,
+      rule: "allowed-runner",
+      job: input.jobId,
+      step: undefined,
+      line: undefined,
+      message,
+    });
+  };
 
   const strategy: unknown = hasKey(input.job, "strategy")
     ? input.job["strategy"]
     : undefined;
-  if (
+  const matrix =
     isRecord(strategy) &&
     hasKey(strategy, "matrix") &&
     isRecord(strategy["matrix"])
-  ) {
-    for (const label of collectMatrixStrings(strategy["matrix"])) {
+      ? strategy["matrix"]
+      : undefined;
+
+  if (!hasKey(input.job, "runs-on")) {
+    if (!hasKey(input.job, "uses")) {
+      pushDisallowed("missing runs-on (only ubuntu-latest is allowed)");
+    }
+  } else {
+    const runsOn = input.job["runs-on"];
+    if (typeof runsOn === "string") {
+      check(runsOn, "runs-on");
+      const trimmed = Str.trim(runsOn);
+      if (Str.includes("${{")(trimmed)) {
+        const match = MATRIX_EXPR_RE.exec(trimmed);
+        if (match === null || matrix === undefined) {
+          pushDisallowed(
+            `unresolved dynamic runs-on "${trimmed}" (only ubuntu-latest is allowed)`
+          );
+        } else {
+          const key = match[1] ?? "";
+          const resolved = matrixKeyValues(matrix, key);
+          if (!resolved.complete || resolved.values.length === 0) {
+            pushDisallowed(
+              `incomplete matrix runs-on "${trimmed}" (every matrix runner must resolve statically)`
+            );
+          } else {
+            for (const rawVal of resolved.values) {
+              const label = Str.trim(rawVal);
+              if (
+                Str.includes("${{")(label) ||
+                !isAllowedRunner({
+                  file: input.file,
+                  jobId: input.jobId,
+                  label,
+                })
+              ) {
+                pushDisallowed(
+                  `disallowed matrix runner "${label}" in runs-on (only ubuntu-latest is allowed, except macos-15 in ${ALLOWED_MACOS_WORKFLOW} job ${ALLOWED_MACOS_JOB})`
+                );
+              }
+            }
+          }
+        }
+      } else if (
+        !isAllowedRunner({
+          file: input.file,
+          jobId: input.jobId,
+          label: trimmed,
+        })
+      ) {
+        pushDisallowed(
+          `disallowed runner "${trimmed}" in runs-on (only ubuntu-latest is allowed, except macos-15 in ${ALLOWED_MACOS_WORKFLOW} job ${ALLOWED_MACOS_JOB})`
+        );
+      }
+    } else if (Arr.isArray(runsOn)) {
+      for (const label of runsOn) {
+        if (typeof label === "string") check(label, "runs-on");
+      }
+      pushDisallowed("array runs-on is not allowed (use ubuntu-latest)");
+    } else {
+      pushDisallowed("non-string runs-on is not allowed (use ubuntu-latest)");
+    }
+  }
+
+  if (matrix !== undefined) {
+    for (const label of collectMatrixStrings(matrix)) {
       check(label, "strategy.matrix");
     }
   }

@@ -661,144 +661,141 @@ const runMain = async (): Promise<void> => {
     "\n"
   );
 
-  const probe = Arr.join(
-    [
-      "import proofseam.rustemit",
-      "open Proofseam.RustEmit",
-      "#eval show IO Unit from do",
-      "  let operations : List (ArithOp × String) := [",
-      '    (.checkedAddU64, "checked_add_u64"), (.checkedSubU64, "checked_sub_u64"),',
-      '    (.checkedMulU64, "checked_mul_u64"), (.checkedDivU64, "checked_div_u64"),',
-      '    (.saturatingAddU64, "saturating_add_u64"), (.saturatingSubU64, "saturating_sub_u64"),',
-      '    (.saturatingMulU64, "saturating_mul_u64")]',
-      "  let inputs : List Nat := [0, 1, 2, 3, 2^32-1, 2^32, 2^63, 2^64-2, 2^64-1]",
-      "  match emitArithModule (operations.map Prod.fst) with",
-      "  | .error msg => throw (IO.userError msg)",
-      "  | .ok src => IO.println src",
-      "  for (op, name) in operations do",
-      '    IO.println ("#[test] fn check_" ++ name ++ "() {")',
-      "    for a in inputs do",
-      "      for b in inputs do",
-      '        let call := s!"{name}({a}, {b})"',
-      '        let actual := if name.startsWith "checked" then call else s!"Some({call})"',
-      "        let expected := match evalArithOp op a b with",
-      '          | none => "None"',
-      '          | some n => s!"Some({n})"',
-      '        IO.println s!"assert_eq!({actual}, {expected}, \\"{call}\\");"',
-      '    IO.println "}"',
-    ],
-    "\n"
-  );
-
-  const checkRustEmission = async (): Promise<void> => {
-    const emitted = await capture("lake", ["env", "lean", "--stdin"], probe);
-    const count = Arr.length(
-      Arr.fromIterable(Str.matchAll(emitted, /assert_eq!/gu))
-    );
-    if (count !== 567)
-      fail(`lean:check: expected 567 Rust assertions, got ${String(count)}`);
-    const dir = mkdtempSync(join(leanDir, ".lake", "rust-emission-"));
-    try {
-      const binary = join(dir, "check");
-      await capture(
-        "rustc",
-        ["--edition=2024", "--test", "-", "-o", binary],
-        emitted
-      );
-      const result = await capture(binary, []);
-      if (!Str.includes("7 passed")(result)) throw new Error(result);
-      process.stdout.write(
-        "lean:check: 567 compiled Rust comparisons passed\n"
-      );
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  };
-
-  const runCheckers = async (): Promise<void> => {
-    const expectedModules = Arr.map(allModules, ({ moduleName }) => moduleName);
-    const outputs = await Promise.all(
-      Arr.map(Arr.range(0, 3), (worker) => {
-        const group = Arr.filter(
-          allModules,
-          (_, index) => index % 4 === worker
-        );
-        const script = Arr.join(
-          [
-            "import LeanChecker",
-            "open Lean",
-            "unsafe def run : IO Unit := do",
-            ...Arr.flatMap(group, ({ moduleName }) => [
-              `  replayFromImports \`${moduleName}`,
-              `  IO.println "replayed ${moduleName}"`,
-            ]),
-            "#eval run",
-          ],
-          "\n"
-        );
-        return capture("lake", ["env", "lean", "--stdin"], script);
-      })
-    );
-    const replayed = new Set(
-      Arr.flatMap(outputs, (output) =>
-        Arr.map(
-          Arr.fromIterable(Str.matchAll(output, /^replayed (\S+)$/gmu)),
-          (match) => match[1] ?? ""
-        )
-      )
-    );
-    if (
-      replayed.size !== expectedModules.length ||
-      Arr.some(expectedModules, (moduleName) => !replayed.has(moduleName))
-    )
-      fail(
-        `lean:check: replayed ${String(replayed.size)} of ${String(expectedModules.length)} modules`
-      );
-  };
-
-  const kcheckOracles = [
-    {
-      golden: "conformance.ndjson",
-      moduleName: "proofseam.kcheck.conformance",
-      vectors: "Proofseam.KCheck.Conformance.vectors 61",
-    },
-    {
-      golden: "whnf-boundary.ndjson",
-      moduleName: "proofseam.kcheck.whnfconformance",
-      vectors: "Proofseam.KCheck.WhnfConformance.boundaryVectors 174",
-    },
-  ] as const;
-
-  const checkKCheckOracle = async ({
-    golden,
-    moduleName,
-    vectors,
-  }: (typeof kcheckOracles)[number]): Promise<void> => {
-    const path = `rust/proofseam-kcheck/vectors/${golden}`;
-    const expectedVectors = readFileSync(join(root, path), "utf8");
-    const actual = await capture(
-      "lake",
-      ["env", "lean", "--stdin"],
-      `import ${moduleName}\n#eval (${vectors}).forM IO.println\n`
-    );
-    const count = Arr.length(
-      Arr.filter(Str.split("\n")(actual), (line) => line !== "")
-    );
-    if (count === 0 || actual !== expectedVectors)
-      fail(`lean:check: ${path} drifted from Lean oracle`);
-    process.stdout.write(
-      `lean:check: ${String(count)} ${golden} vectors matched\n`
-    );
-  };
-
   await Promise.all([
     capture("lake", ["env", "lean", "--stdin"], audit),
     checkRustEmission(),
     ...Arr.map(kcheckOracles, checkKCheckOracle),
-    runCheckers(),
+    runCheckers(allModules),
   ]);
   process.stdout.write(
     `lean:check: ${String(sources.length + exeSources.length)} files scanned, ${String(allModules.length)} modules replayed\n`
+  );
+};
+
+const probe = Arr.join(
+  [
+    "import proofseam.rustemit",
+    "open Proofseam.RustEmit",
+    "#eval show IO Unit from do",
+    "  let operations : List (ArithOp × String) := [",
+    '    (.checkedAddU64, "checked_add_u64"), (.checkedSubU64, "checked_sub_u64"),',
+    '    (.checkedMulU64, "checked_mul_u64"), (.checkedDivU64, "checked_div_u64"),',
+    '    (.saturatingAddU64, "saturating_add_u64"), (.saturatingSubU64, "saturating_sub_u64"),',
+    '    (.saturatingMulU64, "saturating_mul_u64")]',
+    "  let inputs : List Nat := [0, 1, 2, 3, 2^32-1, 2^32, 2^63, 2^64-2, 2^64-1]",
+    "  match emitArithModule (operations.map Prod.fst) with",
+    "  | .error msg => throw (IO.userError msg)",
+    "  | .ok src => IO.println src",
+    "  for (op, name) in operations do",
+    '    IO.println ("#[test] fn check_" ++ name ++ "() {")',
+    "    for a in inputs do",
+    "      for b in inputs do",
+    '        let call := s!"{name}({a}, {b})"',
+    '        let actual := if name.startsWith "checked" then call else s!"Some({call})"',
+    "        let expected := match evalArithOp op a b with",
+    '          | none => "None"',
+    '          | some n => s!"Some({n})"',
+    '        IO.println s!"assert_eq!({actual}, {expected}, \\"{call}\\");"',
+    '    IO.println "}"',
+  ],
+  "\n"
+);
+
+const checkRustEmission = async (): Promise<void> => {
+  const emitted = await capture("lake", ["env", "lean", "--stdin"], probe);
+  const count = Arr.length(
+    Arr.fromIterable(Str.matchAll(emitted, /assert_eq!/gu))
+  );
+  if (count !== 567)
+    fail(`lean:check: expected 567 Rust assertions, got ${String(count)}`);
+  const dir = mkdtempSync(join(leanDir, ".lake", "rust-emission-"));
+  try {
+    const binary = join(dir, "check");
+    await capture(
+      "rustc",
+      ["--edition=2024", "--test", "-", "-o", binary],
+      emitted
+    );
+    const result = await capture(binary, []);
+    if (!Str.includes("7 passed")(result)) throw new Error(result);
+    process.stdout.write("lean:check: 567 compiled Rust comparisons passed\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+const runCheckers = async (
+  allModules: ReadonlyArray<{ readonly moduleName: string }>
+): Promise<void> => {
+  const expected = Arr.map(allModules, ({ moduleName }) => moduleName);
+  const outputs = await Promise.all(
+    Arr.map(Arr.range(0, 3), (worker) => {
+      const group = Arr.filter(allModules, (_, index) => index % 4 === worker);
+      const script = Arr.join(
+        [
+          "import LeanChecker",
+          "open Lean",
+          "unsafe def run : IO Unit := do",
+          ...Arr.flatMap(group, ({ moduleName }) => [
+            `  replayFromImports \`${moduleName}`,
+            `  IO.println "replayed ${moduleName}"`,
+          ]),
+          "#eval run",
+        ],
+        "\n"
+      );
+      return capture("lake", ["env", "lean", "--stdin"], script);
+    })
+  );
+  const replayed = new Set(
+    Arr.flatMap(outputs, (output) =>
+      Arr.map(
+        Arr.fromIterable(Str.matchAll(output, /^replayed (\S+)$/gmu)),
+        (match) => match[1] ?? ""
+      )
+    )
+  );
+  if (
+    replayed.size !== expected.length ||
+    Arr.some(expected, (moduleName) => !replayed.has(moduleName))
+  )
+    fail(
+      `lean:check: replayed ${String(replayed.size)} of ${String(expected.length)} modules`
+    );
+};
+
+const kcheckOracles = [
+  {
+    golden: "conformance.ndjson",
+    moduleName: "proofseam.kcheck.conformance",
+    vectors: "Proofseam.KCheck.Conformance.vectors 61",
+  },
+  {
+    golden: "whnf-boundary.ndjson",
+    moduleName: "proofseam.kcheck.whnfconformance",
+    vectors: "Proofseam.KCheck.WhnfConformance.boundaryVectors 174",
+  },
+] as const;
+
+const checkKCheckOracle = async ({
+  golden,
+  moduleName,
+  vectors,
+}: (typeof kcheckOracles)[number]): Promise<void> => {
+  const path = `rust/proofseam-kcheck/vectors/${golden}`;
+  const expected = readFileSync(join(root, path), "utf8");
+  const actual = await capture(
+    "lake",
+    ["env", "lean", "--stdin"],
+    `import ${moduleName}\n#eval (${vectors}).forM IO.println\n`
+  );
+  const count = Arr.length(
+    Arr.filter(Str.split("\n")(actual), (line) => line !== "")
+  );
+  if (count === 0 || actual !== expected)
+    fail(`lean:check: ${path} drifted from Lean oracle`);
+  process.stdout.write(
+    `lean:check: ${String(count)} ${golden} vectors matched\n`
   );
 };
 
