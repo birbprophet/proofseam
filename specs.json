@@ -29222,6 +29222,207 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/contract/artifact-precondition.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/artifact-precondition.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "v.accepted === (v.violations.length === 0) && v.ready === v.accepted",
+          "replace": "true",
+          "killedBy": "reports all failing artifacts together, checks file kinds, and refuses empty or unread declarations"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (file._tag === \"missing\") {\n    return refuse(",
+          "replace": "if (false) {\n    return refuse(",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (file._tag === \"not-regular-file\") {\n    return refuse(",
+          "replace": "if (false) {\n    return refuse(",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (file.sizeBytes === 0) {\n    return refuse(",
+          "replace": "if (false) {\n    return refuse(",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!matchesArtifactKind(declaration.kind, hexToBytes(file.headerHex))) {",
+          "replace": "if (false) {",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (record === null) {\n    return refuse(",
+          "replace": "if (false && record === null) {\n    return refuse(",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (file.sha256 !== record.artifactDigest) {",
+          "replace": "if (false) {",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (currentInputsDigest !== record.inputsDigest) {",
+          "replace": "if (false) {",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "record.formatVersion !== declaration.recipe.formatVersion ||\n    record.cacheKey !== expectedKey",
+          "replace": "false",
+          "killedBy": "models full artifact lifecycle over action histories and real disk state without using file times"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (obs === undefined) {\n      return refuse(",
+          "replace": "if (false && obs === undefined) {\n      return refuse(",
+          "killedBy": "reports all failing artifacts together, checks file kinds, and refuses empty or unread declarations"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (parentStat.isSymbolicLink()) {",
+          "replace": "if (false) {",
+          "killedBy": "reports all failing artifacts together, checks file kinds, and refuses empty or unread declarations"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (input.checks.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "reports all failing artifacts together, checks file kinds, and refuses empty or unread declarations"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (\n    isRecordWithKey(raw, \"entryKind\") &&\n    raw[\"entryKind\"] === \"check-result\"\n  ) {",
+          "replace": "if (false) {",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (isRecordWithKey(raw, \"complete\") && raw[\"complete\"] === false) {",
+          "replace": "if (false) {",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (file.sizeBytes !== meta.sizeBytes) {",
+          "replace": "if (false) {",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (meta.cacheKey !== entry.expectedKey) {",
+          "replace": "if (false) {",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (file.sha256 !== meta.artifactDigest) {",
+          "replace": "if (false) {",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "!CACHE_ENTRY_ID_RE.test(input.entryId)",
+          "replace": "false",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (elapsedNs >= effectiveLimitNs) {",
+          "replace": "if (elapsedNs > effectiveLimitNs) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (runElapsedNs >= totalLimitNs) {",
+          "replace": "if (runElapsedNs > totalLimitNs) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (checkStartNs < runStartNs || checkEndNs < checkStartNs) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (nowNs < input.startNs) return Result.fail(\"non-monotonic-clock\");",
+          "replace": "if (false) return Result.fail(\"non-monotonic-clock\");",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "overcommit === \"reject-sum-exceeding-total\" &&\n    sumMs > BigInt(policy.totalLimitMs)",
+          "replace": "false",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (proof.remainingGroupPids.length > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!proof.groupExited) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!proof.spawnedInOwnProcessGroup) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!proof.stdoutClosed || !proof.stderrClosed) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces monotonic time limits, overcommit rules, boundary outcomes, and runner cleanup proofs"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "const sortedInputs = Arr.sort(\n    spec.inputs,\n    by((i: ArtifactInputDigest) => i.path)\n  );",
+          "replace": "const sortedInputs = spec.inputs;",
+          "killedBy": "computes injective build cache keys and refuses check-result, partial, foreign, and damaged entries"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!coveredRules.has(rule)) {",
+          "replace": "if (false) {",
+          "killedBy": "requires unique non-noop rule-isolated planted controls for every precondition rule"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (controlIdsSeen.has(control.id)) {",
+          "replace": "if (false) {",
+          "killedBy": "requires unique non-noop rule-isolated planted controls for every precondition rule"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!changed) {\n    const msg = `Planted control",
+          "replace": "if (false) {\n    const msg = `Planted control",
+          "killedBy": "requires unique non-noop rule-isolated planted controls for every precondition rule"
+        },
+        {
+          "file": "packages/core/src/contract/artifact-precondition.ts",
+          "find": "if (!detected.has(control.rule)) {",
+          "replace": "if (false) {",
+          "killedBy": "requires unique non-noop rule-isolated planted controls for every precondition rule"
+        }
+      ]
     }
   }
 }
