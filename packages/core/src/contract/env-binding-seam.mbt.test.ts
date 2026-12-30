@@ -934,7 +934,10 @@ it.effect(
       assert.strictEqual(safe._tag, "Passed", JSON.stringify(safe));
       const base = baseValidInput();
       const [rt0, rt1, rt2, rt3] = base.runtimeBindings;
-      if (!rt0 || !rt1 || !rt2 || !rt3) return;
+      assert(
+        rt0 && rt1 && rt2 && rt3,
+        "Default-expression checks require four runtime bindings in baseValidInput"
+      );
       const mismatched = yield* exhaustive({
         axes: {
           expr: [
@@ -1728,7 +1731,7 @@ it.effect(
         prop: ({ label }) =>
           Effect.sync(() => {
             const run = cases.get(label);
-            if (run === undefined) return;
+            assert.isDefined(run, label);
             const res = run();
             assert.isFalse(res.accepted, label);
             assert.isTrue(hasCode(res, "invalid-input"), label);
@@ -1778,21 +1781,18 @@ it.effect(
             const [st0, st1, st2, st3] = base.stackBindings;
             const [w0, w1] = base.deployWrappers;
             const [g0, g1] = base.secretGrants;
-            if (
-              !rt0 ||
-              !rt1 ||
-              !rt2 ||
-              !rt3 ||
-              !st0 ||
-              !st1 ||
-              !st2 ||
-              !st3 ||
-              !w0 ||
-              !w1 ||
-              !g0 ||
-              !g1
-            )
-              return;
+            assert(
+              rt0 && rt1 && rt2 && rt3,
+              "Duplicate manifests require four runtime bindings"
+            );
+            assert(
+              st0 && st1 && st2 && st3,
+              "Duplicate manifests require four stack bindings"
+            );
+            assert(
+              w0 && w1 && g0 && g1,
+              "Duplicate manifests require two wrappers and two grants"
+            );
             const badRt1: C.WorkerRuntimeBinding = {
               ...rt1,
               defaultExpression: 'Boolean(env.ENABLE_HEDGING ?? "false")',
