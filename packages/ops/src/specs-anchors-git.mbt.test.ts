@@ -893,6 +893,17 @@ it.effect(
         );
         const valid = Arr.join(R.keys(accepted), "|");
         const plan = path.join(root, "plan");
+        for (const file of [plan, plan + ".bail"])
+          write({
+            root,
+            file,
+            text: JSON.stringify({
+              progress: file + ".jsonl",
+              jobs: [
+                { test: path.join(root, routes), report: file + ".report" },
+              ],
+            }),
+          });
         const bail = runRoutes(root, "bail", plan + ".bail");
         const clean = runRoutes(root, valid, "");
         const skipped = runRoutes(root, "target", plan);
