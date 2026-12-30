@@ -26,6 +26,13 @@ import {
   requireUnlinkedPath,
 } from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
+import {
+  inspectStrictZeroEnvironment,
+  describeConfig,
+  type StrictSnapshot,
+  finishBaseline,
+  verifyAnalyzeResult,
+} from "./strict-zero.ts";
 
 export { AnalyzeFix, applyTextEdits, planSourceFixes };
 export const AnalyzeLang = W.AnalyzeLang;
@@ -74,6 +81,7 @@ export const AnalyzeBaselineSummary = S.Struct({
   path: S.String,
   action: S.Literals(["none", "init", "update", "check"]),
   existed: S.Boolean,
+  read: S.optionalKey(S.Boolean),
   wrote: S.Boolean,
   entryCount: S.Number,
   resolved: StrArr,
@@ -85,6 +93,8 @@ const AnalyzeScope = S.Struct({
   exclude: S.optionalKey(StrArr),
 });
 export const AnalyzeReport = S.Struct({
+  configDigest: S.optionalKey(S.NullOr(C.Sha256Digest)),
+  configMode: S.optionalKey(S.NullOr(C.ProofseamMode)),
   tool: S.Literal("proofseam"),
   command: S.Literal("analyze"),
   mode: AnalyzeMode,
@@ -121,6 +131,7 @@ export interface AnalyzeOptions {
   readonly include?: ReadonlyArray<string> | undefined;
   readonly exclude?: ReadonlyArray<string> | undefined;
   readonly mathPaths?: ReadonlyArray<string> | undefined;
+  readonly strictZero?: boolean | undefined;
 }
 
 const fail = (code: AnalyzeErrorKind, message: string) =>
@@ -186,15 +197,19 @@ const decodeMathPaths = (
       );
 const resolveScope = E.fnUntraced(function* (
   root: string,
-  opts: AnalyzeOptions
+  opts: AnalyzeOptions,
+  snapshot: StrictSnapshot | undefined
 ) {
   const flags = yield* W.decodeSourceScope(opts).pipe(
     E.mapError((e) => fail("usage", e.message))
   );
   const flagMathPaths = yield* decodeMathPaths(opts.mathPaths);
-  const loaded = yield* readConfig(root, opts.config).pipe(
-    E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
-  );
+  const loaded =
+    snapshot !== undefined
+      ? snapshot.loaded
+      : yield* readConfig(root, opts.config).pipe(
+          E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
+        );
   const { include, exclude, mathPaths, governedConfigModules, liveStateCalls } =
     loaded?.config.witness ?? {};
   return {
@@ -220,7 +235,8 @@ const collectFiles = E.fnUntraced(function* (
   root: string,
   scope: C.SourceScope,
   mathPaths: ReadonlyArray<string> | undefined,
-  lang: W.AnalyzeLang
+  lang: W.AnalyzeLang,
+  strictZero: boolean
 ) {
   const SRC_RE = W.sourceReForLang(lang);
   const skipDirs = W.skipDirsForLang(lang);
@@ -233,6 +249,7 @@ const collectFiles = E.fnUntraced(function* (
   const candidates: Array<string> = [];
   const matchesAnyMath = (rel: string) =>
     mathPaths !== undefined &&
+    (!strictZero || JS_RE.test(rel) || T.endsWith(".rs")(rel)) &&
     C.isMathPathMatch({ mathPaths, file: toPosix(rel) });
   const isCandidate = (name: string, next: string) =>
     SRC_RE.test(name) || matchesAnyMath(next);
@@ -369,6 +386,13 @@ const saveBase = (file: string, m: C.BaselineManifest) =>
 
 export const renderAnalyzeReport = (r: AnalyzeReport) => {
   const lines = [r.message];
+  if (r.configDigest !== undefined)
+    lines.push(
+      describeConfig({
+        configDigest: r.configDigest,
+        configMode: r.configMode ?? null,
+      })
+    );
   lines.push(...C.describeSourceScan(r));
   if (r.fixes.length > 0) {
     lines.push(
@@ -400,6 +424,43 @@ export const resolveAnalyzeCliMode = (opts: AnalyzeOptions) =>
     const preview = opts.preview === true;
     const fix = opts.fix === true;
     const dryRun = opts.dryRun === true;
+    if (opts.strictZero === true) {
+      if (opts.mathPaths !== undefined)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --math-path"
+        );
+      if (preview)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --preview"
+        );
+      if (fix)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --fix"
+        );
+      if (dryRun)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --dry-run"
+        );
+      if (opts.baselineMode !== undefined)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --baseline"
+        );
+      if (opts.include !== undefined && opts.include.length > 0)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --include"
+        );
+      if (opts.exclude !== undefined && opts.exclude.length > 0)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --exclude"
+        );
+    }
     if (dryRun && !fix) return yield* fail("usage", "--dry-run requires --fix");
     if (fix && opts.baselineMode !== undefined)
       return yield* fail(
@@ -435,8 +496,9 @@ const baseSum = (
   addedUnsealed,
 });
 
-export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
-  opts: AnalyzeOptions
+const runAnalysis = E.fn("Proofseam.runAnalyzeReport")(function* (
+  opts: AnalyzeOptions,
+  snapshot?: StrictSnapshot
 ): E.fn.Return<
   { readonly report: AnalyzeReport; readonly exitCode: number },
   AnalyzeCliError
@@ -446,7 +508,14 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       "usage",
       `Invalid --lang: ${String(opts.lang)} (expected ts, rust, or auto)`
     );
-  const lang: W.AnalyzeLang = opts.lang ?? "ts";
+  if (
+    opts.strictZero === true &&
+    opts.lang !== undefined &&
+    opts.lang !== "auto"
+  )
+    return yield* fail("usage", "--strict-zero requires --lang auto");
+  const lang: W.AnalyzeLang =
+    opts.lang ?? (opts.strictZero === true ? "auto" : "ts");
   const { operation, mode, preview, fix, dryRun } =
     yield* resolveAnalyzeCliMode(opts);
   const rawCwd = path.resolve(opts.cwd);
@@ -455,12 +524,53 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     requireUnlinkedPath({ targetPath: rawCwd, kind: "directory" })
   );
   const basePath = path.resolve(root, BASE);
-  const { scope, math } = yield* resolveScope(root, opts);
+  const strictZero = opts.strictZero === true;
+  const pre = strictZero
+    ? (snapshot ??
+      (yield* inspectStrictZeroEnvironment(
+        root,
+        opts.config,
+        rawCwd,
+        "analyze"
+      ).pipe(
+        E.mapError((e) => fail(e.code === "io" ? "io" : "config", e.message))
+      )))
+    : undefined;
+  if (pre !== undefined && pre.refusals.length > 0) {
+    const message = A.join(pre.refusals, "\n");
+    return {
+      report: {
+        ...pre.identity,
+        tool: "proofseam" as const,
+        command: "analyze" as const,
+        mode,
+        lang,
+        ok: false,
+        preview,
+        fix,
+        dryRun,
+        scannedFiles: 0,
+        findings: [],
+        groupedByCode: [],
+        fixes: [],
+        appliedFixes: 0,
+        regressions: [],
+        baseline: {
+          ...baseSum("none", pre.baseline.existed, false, 0),
+          ...pre.baseline,
+        },
+        message,
+      } satisfies AnalyzeReport,
+      exitCode: 2,
+    };
+  }
+  const { scope, math } = yield* resolveScope(root, opts, pre);
   const { files, mathAliases } = yield* collectFiles(
     root,
     scope,
     math.mathPaths,
-    lang
+    lang,
+    strictZero
   );
   if (
     W.needsRustAnalyzer({
@@ -572,10 +682,11 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     regressions: ReadonlyArray<AnalyzeFinding> = []
   ) => ({
     report: {
+      ...pre?.identity,
       tool: "proofseam" as const,
       command: "analyze" as const,
       mode,
-      ...(opts.lang === undefined ? {} : { lang }),
+      ...(opts.lang === undefined && !strictZero ? {} : { lang }),
       preview,
       fix,
       dryRun,
@@ -618,6 +729,29 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       baseSum("init", false, true, m.entries.length),
       `Wrote ${basePath} (${m.entries.length}).`
     );
+  }
+  if (strictZero) {
+    const observed = yield* io(() =>
+      finishBaseline({ root, report: { baseline: { existed: hasBase } } })
+    );
+    const res = done(
+      findings.length === 0 && !observed.existed,
+      { ...baseSum("none", observed.existed, false, 0), ...observed },
+      observed.existed
+        ? `Baseline present under --strict-zero: ${basePath}`
+        : fmtSum(findings),
+      refusals
+    );
+    const strictRefusals = verifyAnalyzeResult(res.report);
+    if (strictRefusals.length > 0) {
+      const msg =
+        res.report.message === "" ||
+        res.report.message === "No seam diagnostics found."
+          ? A.join(strictRefusals, "\n")
+          : `${res.report.message}\n${A.join(strictRefusals, "\n")}`;
+      return done(false, res.report.baseline, msg, refusals);
+    }
+    return res;
   }
   if (operation === "update" || (operation === "check" && hasBase)) {
     const act = operation === "update" ? "update" : "check";
@@ -690,6 +824,15 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     refusals
   );
 });
+
+export const runAnalyzeReport = (opts: AnalyzeOptions) => runAnalysis(opts);
+export const runConfiguredMath = ({
+  cwd,
+  snapshot,
+}: {
+  cwd: string;
+  snapshot: StrictSnapshot;
+}) => runAnalysis({ cwd, strictZero: true }, snapshot);
 
 export const encodeAnalyzeReport = (r: AnalyzeReport) =>
   encRep(r).pipe(E.mapError(schemaFail));

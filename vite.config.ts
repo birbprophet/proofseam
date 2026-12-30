@@ -73,7 +73,7 @@ export default defineConfig({
           include: ["packages/core/src/realize/**/*.test.ts", opsRealizeSuites],
           exclude: [
             "packages/core/src/realize/rust-realize*.test.ts",
-            "packages/core/src/realize/sdf-equiv.mbt.test.ts",
+            "packages/core/src/realize/{sdf-equiv,arith-parity,strict-lean-audit}.mbt.test.ts",
             splitSuites,
           ],
           testTimeout: 30_000,
@@ -162,7 +162,9 @@ export default defineConfig({
         extends: true,
         test: {
           name: "integration-sdf",
-          include: ["packages/core/src/realize/sdf-equiv.mbt.test.ts"],
+          include: [
+            "packages/core/src/realize/{sdf-equiv,arith-parity,strict-lean-audit}.mbt.test.ts",
+          ],
           fileParallelism: false,
           testTimeout: 30_000,
         },

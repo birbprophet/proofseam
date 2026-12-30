@@ -119,6 +119,8 @@ it.live(
               }
             )
           );
+          const completed = new Set<string>();
+          const completedUnpinned = new Set<string>();
           const verdict = yield* exhaustive({
             axes: {
               name: ROOTS,
@@ -131,20 +133,46 @@ it.live(
                 const label = `${name} ${String(declared)} ${place} ${sandbox}`;
                 const entry = runs.get(label);
                 assert.isDefined(entry, label);
-                if (!/Unpinned/u.test(entry.message)) return;
-                assert.isDefined(entry.secondResult, label);
-                const receipt = yield* accepted({
-                  result: entry.secondResult,
-                  label,
-                });
-                assert.strictEqual(
-                  receipt.theoremCount,
-                  name === "Aeneas" ? 2 : 3,
-                  label
-                );
+                const expectUnpinned =
+                  place === "one" && declared && sandbox === "strict";
+                if (expectUnpinned) {
+                  assert.match(entry.message, /Unpinned/u, label);
+                  assert.isDefined(entry.secondResult, label);
+                  const receipt = yield* accepted({
+                    result: entry.secondResult,
+                    label,
+                  });
+                  assert.strictEqual(
+                    receipt.theoremCount,
+                    name === "Aeneas" ? 2 : 3,
+                    label
+                  );
+                  completedUnpinned.add(label);
+                } else {
+                  assert.isUndefined(entry.secondResult, label);
+                }
+                completed.add(label);
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.sameMembers(
+            [...completed],
+            Arr.flatMap(["Dep", "Aeneas"], (name) =>
+              Arr.flatMap([true, false], (declared) =>
+                Arr.flatMap(["one", "two", "gone"], (place) =>
+                  Arr.map(
+                    ["strict", "off"],
+                    (sandbox) =>
+                      `${name} ${String(declared)} ${place} ${sandbox}`
+                  )
+                )
+              )
+            )
+          );
+          assert.sameMembers(
+            [...completedUnpinned],
+            ["Dep true one strict", "Aeneas true one strict"]
+          );
         }),
     }),
   TIMEOUT

@@ -665,7 +665,8 @@ interface WitnessRunState {
 }
 
 export const runCli = E.fn("Witness.runCli")(function* (
-  av: ReadonlyArray<string>
+  av: ReadonlyArray<string>,
+  strictZero: boolean = false
 ): E.fn.Return<CliResult, WitnessError> {
   const norm = yield* normalizeArgv(av);
   const state: WitnessRunState = {
@@ -719,13 +720,16 @@ export const runCli = E.fn("Witness.runCli")(function* (
         preview: f.preview,
         baselineMode: bm,
       }).pipe(E.mapError((e) => fail(e.message)));
-      const ran = yield* runAnalyze({
-        cwd: Option.getOrUndefined(f.cwd) ?? ".",
-        operation,
-        ...(langOpt === undefined ? {} : { lang: langOpt }),
-        ...(f.include.length > 0 ? { include: f.include } : {}),
-        ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
-      }).pipe(E.mapError((e) => fail(String(e))));
+      const ran = yield* runAnalyze(
+        {
+          cwd: Option.getOrUndefined(f.cwd) ?? ".",
+          operation,
+          ...(langOpt === undefined ? {} : { lang: langOpt }),
+          ...(f.include.length > 0 ? { include: f.include } : {}),
+          ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
+        },
+        strictZero
+      ).pipe(E.mapError((e) => fail(String(e))));
       state.result = f.json
         ? { ...ran, output: yield* toJ(encA, ran.analysis) }
         : ran;
