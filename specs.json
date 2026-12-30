@@ -12982,6 +12982,7 @@
     },
     "packages/cli/src/analyze-scope.mbt.test.ts": {
       "covers": [
+        "packages/core/src/witness/js-parse.ts",
         "packages/core/src/contract/source-glob.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/witness/dx.ts",
@@ -13295,6 +13296,24 @@
           "find": "fmt(refusals.length > 0 ? fs0 : r.regressions)",
           "replace": "fmt(r.regressions)",
           "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "??\n      rawOverflow(source)",
+          "replace": "",
+          "killedBy": "both analyzers trust successful parses and refuse hidden nesting on syntax errors"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "result.errors.length > 0 &&\n    (result.internalFailure",
+          "replace": "result.errors.length >= 0 &&\n    (result.internalFailure",
+          "killedBy": "both analyzers trust successful parses and refuse hidden nesting on syntax errors"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "result.errors.length > 0 &&\n    (result.internalFailure",
+          "replace": "result.internalFailure &&\n    (result.internalFailure",
+          "killedBy": "both analyzers trust successful parses and refuse hidden nesting on syntax errors"
         }
       ]
     },

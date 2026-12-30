@@ -7090,7 +7090,14 @@ it.effect(
             Str.repeat(count)(open) +
             (count === 64 && depth === 129 ? "(x)" : "x") +
             Str.repeat(count)(close);
-          const parsed = parseSourceSync({ filename: name, source });
+          const success = parseSourceSync({ filename: name, source });
+          assert.deepStrictEqual(success.errors, [], open);
+          assert.isUndefined(success.internalFailure);
+          const parsed = parseSourceSync({
+            filename: name,
+            source: source + "\nconst broken = ;",
+          });
+          assert.isAbove(parsed.errors.length, 0);
           assert.strictEqual(
             parsed.internalFailure === true,
             depth > 128,

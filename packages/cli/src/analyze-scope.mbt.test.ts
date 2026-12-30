@@ -891,3 +891,106 @@ it.live(
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT
 );
+
+it.live(
+  "both analyzers trust successful parses and refuse hidden nesting on syntax errors",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const deep =
+          "type F = ([," +
+          Str.repeat(1800)("[") +
+          "x" +
+          Str.repeat(1800)("]") +
+          "]: any) => void;\n" +
+          'import { assert } from "vitest";\n' +
+          "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
+        const verdict = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            input: [
+              {
+                ext: "ts",
+                source: "const a=[" + Str.repeat(128)("x < y,") + "0];",
+                line: 0,
+              },
+              {
+                ext: "js",
+                source: "const x=<div>" + Str.repeat(150)("(") + "</div>",
+                line: 0,
+              },
+              {
+                ext: "ts",
+                source:
+                  "type F = " +
+                  Str.repeat(129)("T<X,") +
+                  "X" +
+                  Str.repeat(129)(">") +
+                  ";",
+                line: 0,
+              },
+              { ext: "ts", source: "if (ok) /`/.test(s);\n" + deep, line: 2 },
+              { ext: "ts", source: "#!/usr/bin/env node `\n" + deep, line: 2 },
+              { ext: "cts", source: "<!--`\n" + deep, line: 2 },
+              {
+                ext: "js",
+                source:
+                  "const x=<div>{" +
+                  Str.repeat(129)("(") +
+                  "x" +
+                  Str.repeat(129)(")") +
+                  "}</div>; const broken = ;",
+                line: 1,
+              },
+              {
+                ext: "ts",
+                source:
+                  "const a=" +
+                  Str.repeat(129)("[") +
+                  "0" +
+                  Str.repeat(129)("]") +
+                  "; const broken = ;",
+                line: 1,
+              },
+            ],
+          },
+          prop: ({ tool, input }) =>
+            Effect.gen(function* () {
+              const file = `budget.mbt.test.${input.ext}`;
+              const cwd = plant(dir, { [file]: input.source });
+              const target = path.join(cwd, BASELINE);
+              const run = (mode: string) => {
+                const args = ["analyze", "--cwd", cwd];
+                if (mode !== "check") args.push("--baseline", mode);
+                return tool === "cli" ? runCli(args) : W.runCli(args);
+              };
+              const init = yield* run("init");
+              if (input.line === 0) {
+                assert.strictEqual(init.exitCode, 0, init.output);
+                assert.deepStrictEqual(sealedFiles(cwd), []);
+                assert.strictEqual((yield* run("check")).exitCode, 0);
+                return;
+              }
+              const expected = `Parser nesting limit 128 exceeded on line ${String(input.line)}`;
+              assert.strictEqual(init.exitCode, 2);
+              assert.include(init.output, expected);
+              assert.isFalse(fs.existsSync(target));
+              putFile(cwd)(file, "checkTape({");
+              assert.strictEqual((yield* run("init")).exitCode, 0);
+              for (const action of ["check", "update"])
+                assert.strictEqual((yield* run(action)).exitCode, 0);
+              const before = fs.readFileSync(target, "utf8");
+              putFile(cwd)(file, input.source);
+              for (const action of ["check", "update"]) {
+                const result = yield* run(action);
+                assert.strictEqual(result.exitCode, 2);
+                assert.include(result.output, expected);
+                assert.strictEqual(fs.readFileSync(target, "utf8"), before);
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);

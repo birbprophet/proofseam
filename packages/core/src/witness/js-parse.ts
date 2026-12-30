@@ -310,6 +310,27 @@ const nestingOverflow = (source: string, jsx: boolean): number | undefined => {
   return undefined;
 };
 
+const rawOverflow = (source: string): number | undefined => {
+  let depth = 0;
+  for (let i = 0; i < source.length; i += 1) {
+    const c = source[i];
+    if (c === "(" || c === "[" || c === "{" || c === "<") {
+      depth += 1;
+      if (depth > NESTING_LIMIT) return i;
+    } else if (depth > 0 && (c === ")" || c === "]" || c === "}" || c === ">"))
+      depth -= 1;
+  }
+  return undefined;
+};
+
+const failedParse = (error: JsParseError, syntax: boolean): JsParseResult =>
+  Object.freeze({
+    ...(syntax ? {} : { internalFailure: true as const }),
+    errors: Object.freeze([error]),
+    module: EMPTY_MODULE,
+    program: EMPTY_PROGRAM,
+  });
+
 const parseJsInternal = (
   input: {
     readonly filename: string;
@@ -322,19 +343,6 @@ const parseJsInternal = (
   const logicalFilename = originFilename ?? filename;
   let result: JsParseResult;
   try {
-    const overflow = nestingOverflow(source, (modeKeyFor(filename) & 2) !== 0);
-    if (overflow !== undefined) {
-      const line = Str.split(
-        Str.slice(source, 0, overflow),
-        /\r\n|[\n\r\u2028\u2029]/u
-      ).length;
-      throw Object.assign(
-        new RangeError(
-          `Parser nesting limit ${String(NESTING_LIMIT)} exceeded on line ${String(line)}`
-        ),
-        { pos: overflow }
-      );
-    }
     const parsed = parse(source, optionsFor(filename));
     result = makeParseResult(
       A.map(parsed.errors, toParseError),
@@ -349,12 +357,28 @@ const parseJsInternal = (
         e.code === "BABEL_PARSER_SOURCETYPE_MODULE_REQUIRED") &&
       "reasonCode" in e &&
       typeof e.reasonCode === "string";
-    result = Object.freeze({
-      ...(syntax ? {} : { internalFailure: true as const }),
-      errors: Object.freeze([toParseError(e)]),
-      module: EMPTY_MODULE,
-      program: EMPTY_PROGRAM,
-    });
+    result = failedParse(toParseError(e), syntax);
+  }
+  if (
+    result.errors.length > 0 &&
+    (result.internalFailure || !/\.js$/iu.test(filename))
+  ) {
+    const overflow =
+      nestingOverflow(source, (modeKeyFor(filename) & 2) !== 0) ??
+      rawOverflow(source);
+    if (overflow !== undefined) {
+      const line = Str.split(
+        Str.slice(source, 0, overflow),
+        /\r\n|[\n\r\u2028\u2029]/u
+      ).length;
+      result = failedParse(
+        {
+          message: `Parser nesting limit ${String(NESTING_LIMIT)} exceeded on line ${String(line)}`,
+          pos: overflow,
+        },
+        false
+      );
+    }
   }
   PARSE_ORIGINS.set(result, {
     filename: logicalFilename,
