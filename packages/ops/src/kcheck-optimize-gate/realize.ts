@@ -330,11 +330,14 @@ interface SourceSpan {
   readonly to: readonly [number, number];
 }
 
-interface SourceFunction extends SourceSpan {
+interface SourceCallable extends SourceSpan {
   readonly key: string;
   readonly text: string;
   readonly arity: number;
   readonly llbcPath: string;
+}
+
+interface SourceFunction extends SourceCallable {
   readonly leanName: string | undefined;
   readonly leanDoc: string | undefined;
 }
@@ -345,6 +348,7 @@ interface GeneratedOrigin extends SourceSpan {
 
 interface ModuleScan {
   readonly functions: ReadonlyArray<SourceFunction>;
+  readonly constructors: ReadonlyArray<SourceCallable>;
   readonly generated: ReadonlyArray<GeneratedOrigin>;
   readonly impure: ReadonlyArray<string>;
   readonly refs: ReadonlyArray<string>;
@@ -392,7 +396,34 @@ const scanItems = (module: string, source: string) =>
     src: source,
     fn: (tree) => {
       const functions: Array<SourceFunction> = [];
+      const constructors: Array<SourceCallable> = [];
       const generated: Array<GeneratedOrigin> = [];
+      for (const item of tree.rootNode.namedChildren) {
+        if (item.type !== "enum_item" || item.hasError) continue;
+        const name = item.childForFieldName("name")?.text;
+        const body = item.childForFieldName("body");
+        if (name === undefined || body === null) continue;
+        for (const variant of body.namedChildren) {
+          if (variant.type !== "enum_variant") continue;
+          const tag = variant.childForFieldName("name")?.text;
+          const fields = variant.childForFieldName("body");
+          if (
+            tag === undefined ||
+            fields?.type !== "ordered_field_declaration_list"
+          )
+            continue;
+          const arity = fields.childrenForFieldName("type").length;
+          if (arity === 0) continue;
+          const key = `${module}::${name}::${tag}`;
+          constructors.push({
+            ...nodeSpan(module, variant),
+            key,
+            llbcPath: key,
+            text: variant.text,
+            arity,
+          });
+        }
+      }
       const addFunction = (node: RustNode, owner: RustNode | undefined) => {
         const name = node.childForFieldName("name")?.text ?? COMPILER_ITEM;
         const self = typeText(owner?.childForFieldName("type") ?? null);
@@ -473,7 +504,7 @@ const scanItems = (module: string, source: string) =>
         for (const child of node.namedChildren) walk(child, inner);
       };
       walk(tree.rootNode, undefined);
-      return { functions, generated };
+      return { functions, constructors, generated };
     },
   });
 
@@ -593,6 +624,7 @@ const Llbc = Schema.Struct({
       Schema.NullOr(
         Schema.Struct({
           def_id: Schema.Finite,
+          src: Schema.Unknown,
           item_meta: Schema.Struct({
             is_local: Schema.Boolean,
             has_errors: Schema.Boolean,
@@ -636,7 +668,10 @@ const isNameNode = Schema.is(
 );
 
 const partName = (part: unknown): string => {
-  if (isIdent(part)) return part.Ident[0];
+  if (isIdent(part)) {
+    const [name] = part.Ident;
+    return name === "" || Str.includes("::")(name) ? "!" : name;
+  }
   if (isTypeImpl(part)) return "{type}";
   return isTraitImpl(part) ? "{trait}" : COMPILER_ITEM;
 };
@@ -723,6 +758,8 @@ export const readLlbcInventory = (input: {
     return undefined;
   const scans = pureScans(input.sources);
   const functions = Arr.flatMap(scans, (scan) => scan.functions);
+  const constructors = Arr.flatMap(scans, (scan) => scan.constructors);
+  const constructed = new Set<string>();
   const generated = Arr.flatMap(scans, (scan) => scan.generated);
   const pureFiles = new Set(
     Arr.map(PURE_MODULES, (module) => `proofseam-kcheck-core/src/${module}.rs`)
@@ -753,8 +790,9 @@ export const readLlbcInventory = (input: {
       unexpected.push(label);
       continue;
     }
+    const constructor = decl.src === "AdtConstructor";
     const match = Arr.filter(
-      functions,
+      constructor ? constructors : functions,
       (fn) =>
         `${CRATE}::${fn.llbcPath}` === path &&
         fn.file === span.file &&
@@ -762,6 +800,11 @@ export const readLlbcInventory = (input: {
         fn.arity === arity &&
         fn.text === decl.item_meta.source_text
     );
+    if (constructor) {
+      if (match.length !== 1 || constructed.has(path)) unexpected.push(label);
+      else constructed.add(path);
+      continue;
+    }
     if (match[0] !== undefined) {
       extracted.push(match[0].key);
       continue;
