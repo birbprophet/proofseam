@@ -319,14 +319,6 @@ const additions = new Map<string, string>([
     (k) => [k, "verifier"] as const
   ),
   ...A.map(
-    ["gates", "gates[].kind", "gates[].input", "gates[].manifest"],
-    (k) => [k, "gate:"] as const
-  ),
-  ...A.map(
-    ["contractLocks", "contractLocks[].manifest"],
-    (k) => [k, "contract-lock"] as const
-  ),
-  ...A.map(
     [
       "traceChecks",
       "traceChecks.diffs",
@@ -336,10 +328,6 @@ const additions = new Map<string, string>([
       "traceChecks.diffs[].tolerance",
     ],
     (k) => [k, "trace-diff"] as const
-  ),
-  ...A.map(
-    ["traceChecks.audits", "traceChecks.audits[].manifest"],
-    (k) => [k, "trace-audit"] as const
   ),
   ...A.map(
     [
@@ -361,6 +349,9 @@ const acceptedPair = (key: string, i: number) =>
         "realize.crates",
         "verifier",
         "verifier.checkEmitters",
+        "traceChecks",
+        "traceChecks.diffs[].refTrace",
+        "traceChecks.diffs[].portTrace",
         "traceChecks.diffs",
         "traceChecks.diffs[].tolerance",
         "coverage",
@@ -429,7 +420,188 @@ const checkAdditionalEvidence = (output: string) => {
 };
 const pairs = new Map<string, Pair>(Rec.toEntries(variants));
 
+const expectPolicyRefusal = async (dir: string, reason: string) => {
+  for (const format of [[], ["--json"]]) {
+    const result = await captureMain([
+      "check",
+      "--strict-zero",
+      "--cwd",
+      dir,
+      ...format,
+    ]);
+    expect(result.code, result.stderr + result.stdout).toBe(2);
+    expect(result.stdout).toContain(reason);
+    if (format.length === 0) continue;
+    const refusal = Schema.decodeSync(
+      Schema.fromJsonString(
+        Schema.Struct({
+          ok: Schema.Boolean,
+          ran: Schema.Array(Schema.String),
+          tiers: Schema.Array(Schema.Unknown),
+          refusals: Schema.Array(Schema.String),
+        })
+      )
+    )(result.stdout);
+    expect(refusal).toMatchObject({ ok: false, ran: [], tiers: [] });
+    expect(refusal.refusals).toContainEqual(expect.stringContaining(reason));
+  }
+};
+
 describe("strict-zero CLI mode", () => {
+  it("refuses external policy files before running any tier in both formats", async () => {
+    const dir = makeTempDir("ps-policy-input-");
+    try {
+      writeText(
+        dir,
+        "src/ext.ts",
+        'import { foo } from "unverified-pkg"; export const y = foo();'
+      );
+      writeText(
+        dir,
+        "src/float.ts",
+        "export const fee = (x: number) => x * 0.003;"
+      );
+      writeText(dir, "sub/pure.ts", "export const x = 1;");
+      const manifest = "policy.json";
+      const cases = [
+        {
+          settings: { gates: [{ kind: "boundary", input: manifest }] },
+          reason: "Boundary inputs",
+          policies: [
+            { seamDependencies: { require: false } },
+            { seamDependencies: { require: true, allow: ["unverified-pkg"] } },
+            {
+              cwd: "sub",
+              roots: ["pure.ts"],
+              seamDependencies: { require: true },
+            },
+          ],
+        },
+        {
+          settings: { gates: [{ kind: "seam-manifest", manifest }] },
+          reason: "Seam manifests",
+          policies: [
+            { openObligations: [{ id: "no-parity", reason: "deferred" }] },
+            { anchor: { _tag: "bootstrap", reason: "initial" } },
+            { replacements: ["previous"] },
+          ],
+        },
+        {
+          settings: { contractLocks: [{ manifest }] },
+          reason: "Workflow locks",
+          policies: [
+            { allowContinueOnError: true },
+            { permissions: "write-all" },
+            { if: "github.event_name == 'never'" },
+            { allowedLocalActions: true },
+          ],
+        },
+        {
+          settings: { traceChecks: { audits: [{ manifest }] } },
+          reason: "Trace audit manifests",
+          policies: [{ seams: [{ tolerance: "abs:1" }] }],
+        },
+      ];
+      for (const { settings, reason, policies } of cases) {
+        writeText(
+          dir,
+          "proofseam.json",
+          JSON.stringify({ ...gate, ...settings })
+        );
+        for (const policy of [...policies, { future: true }, {}]) {
+          writeText(dir, manifest, JSON.stringify(policy));
+          await expectPolicyRefusal(dir, reason);
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("refuses repeated crate paths and identical trace files in both formats", async () => {
+    const dir = makeTempDir("ps-inputs-");
+    try {
+      writeText(dir, "src/pure.ts", "export const x = 1;");
+      const refTrace = "r.jsonl";
+      const file = writeText(dir, refTrace, '{"tick":0}\n');
+      fs.linkSync(file, path.join(dir, "alias.jsonl"));
+      const setTrace = (portTrace: string) =>
+        writeText(
+          dir,
+          "proofseam.json",
+          JSON.stringify({
+            ...gate,
+            traceChecks: { diffs: [{ seam: "x", refTrace, portTrace }] },
+          })
+        );
+      for (const portTrace of [refTrace, "alias.jsonl"]) {
+        setTrace(portTrace);
+        await expectPolicyRefusal(dir, "Use distinct");
+      }
+      setTrace("./r.jsonl");
+      for (const flags of [[], ["--json"]]) {
+        const res = await captureMain([
+          "check",
+          "--strict-zero",
+          "--cwd",
+          dir,
+          ...flags,
+        ]);
+        expect(res.code).toBe(1);
+        expect(res.stderr).toContain("Invalid config");
+      }
+      for (const name of [crate.path, "./crates/a"]) {
+        writeText(
+          dir,
+          "proofseam.json",
+          JSON.stringify({
+            ...gate,
+            realize: { crates: [crate, { path: name }] },
+          })
+        );
+        await expectPolicyRefusal(dir, "duplicate realize.crates");
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("rejects CLI policy overrides and reports the configuration once", async () => {
+    const dir = makeTempDir("ps-flags-");
+    try {
+      writeText(dir, "src/pure.ts", "export const x = 1;");
+      const base = ["check", "--strict-zero", "--cwd", dir];
+      writeText(
+        dir,
+        "proofseam.json",
+        JSON.stringify({ ...gate, verifier: { checkEmitters: true } })
+      );
+      for (const [flag, value] of [
+        ["--assay-samples", "1"],
+        ["--assay", "Example"],
+        ["--audit-timeout-ms", "1000"],
+      ] as const)
+        for (const args of [[flag, value], [`${flag}=${value}`]])
+          for (const format of [[], ["--json"]]) {
+            const result = await captureMain([...base, ...args, ...format]);
+            expect(result.code).toBe(1);
+            expect(result.stderr).toContain(
+              `--strict-zero cannot be combined with ${flag}`
+            );
+          }
+      for (const witness of [{}, { mathPaths: ["src/*.ts"] }]) {
+        const contents = JSON.stringify({ ...gate, witness });
+        writeText(dir, "proofseam.json", contents);
+        const result = await captureMain(base);
+        expect(result.code, result.stderr + result.stdout).toBe(0);
+        expect(
+          A.filter(T.split("\n")(result.stdout), (line) =>
+            T.startsWith("Config:")(line)
+          )
+        ).toEqual([`Config: gate ${C.sha256Digest(contents)}`]);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
   it("retains generated findings and executes each admitted check", async () => {
     const dir = makeTempDir("ps-add-");
     try {
@@ -443,6 +615,27 @@ describe("strict-zero CLI mode", () => {
         const before = await runPairSide(dir, { version: 1, mode: "gate" });
         const original = witnessScan(before);
         expect(original.findings.length).toBeGreaterThanOrEqual(n);
+        for (const key of [
+          "gates",
+          "gates[].kind",
+          "gates[].input",
+          "gates[].manifest",
+          "contractLocks",
+          "contractLocks[].manifest",
+          "traceChecks.audits",
+          "traceChecks.audits[].manifest",
+        ]) {
+          const pair = pairs.get(key);
+          expect(pair, key).toBeDefined();
+          for (const value of pair ?? []) {
+            writeText(
+              dir,
+              "proofseam.json",
+              JSON.stringify(buildCase(key, value))
+            );
+            await expectPolicyRefusal(dir, T.replaceAll("[]", "[0]")(key));
+          }
+        }
         for (const [key, kind] of [
           ["witness", "witness"] as const,
           ...additions,

@@ -284,6 +284,21 @@ export const runCli = E.fn("Proofseam.runCli")(function* (
           "usage",
           "--strict-zero cannot be combined with --tui"
         );
+      if (strictZero && O.isSome(c.assaySamples ?? O.none()))
+        return yield* cf(
+          "usage",
+          "--strict-zero cannot be combined with --assay-samples"
+        );
+      if (strictZero && (c.assay?.length ?? 0) > 0)
+        return yield* cf(
+          "usage",
+          "--strict-zero cannot be combined with --assay"
+        );
+      if (strictZero && O.isSome(c.auditTimeoutMs ?? O.none()))
+        return yield* cf(
+          "usage",
+          "--strict-zero cannot be combined with --audit-timeout-ms"
+        );
       const assayTargets = yield* Cmd.parseNameList({
         flag: "--assay",
         raw: c.assay ?? [],

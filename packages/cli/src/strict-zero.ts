@@ -86,19 +86,11 @@ const checkKeys = new Set([
   "verifier.antiTheater[].entry",
   "verifier.antiTheater[].seed",
   "verifier.antiTheater[].artifactPath",
-  "gates",
-  "gates[].kind",
-  "gates[].input",
-  "gates[].manifest",
-  "contractLocks",
-  "contractLocks[].manifest",
   "traceChecks",
   "traceChecks.diffs",
   "traceChecks.diffs[].seam",
   "traceChecks.diffs[].refTrace",
   "traceChecks.diffs[].portTrace",
-  "traceChecks.audits",
-  "traceChecks.audits[].manifest",
   "coverage",
   "coverage.boundaries",
   "coverage.boundaries.*.include",
@@ -114,6 +106,15 @@ const allows = (command: Command, name: string, value: unknown) => {
   if (name === "realize.crates") return A.isArray(value) && value.length > 0;
   return checkKeys.has(name);
 };
+const externalPolicies = new Map([
+  ["gates[].input", "Boundary inputs can limit scanning or allow dependencies"],
+  [
+    "gates[].manifest",
+    "Seam manifests can defer obligations or replace evidence",
+  ],
+  ["contractLocks[].manifest", "Workflow locks can permit exceptions"],
+  ["traceChecks.audits[].manifest", "Trace audit manifests can set tolerances"],
+]);
 const configRefusals = (raw: Record<string, unknown>, command: Command) => {
   const refusals: Array<string> = [];
   if (raw["mode"] !== "gate")
@@ -128,10 +129,14 @@ const configRefusals = (raw: Record<string, unknown>, command: Command) => {
         const boundary = schema === "coverage.boundaries";
         const child = boundary ? "*" : key;
         const field = schema === "" ? child : `${schema}.${child}`;
-        if (!boundary && !allows(command, field, value[key]))
+        if (!boundary && !allows(command, field, value[key])) {
+          const reason = externalPolicies.get(field);
           refusals.push(
-            `Remove configured ${name} under --strict-zero for ${command}`
+            reason === undefined
+              ? `Remove configured ${name} under --strict-zero for ${command}`
+              : `${reason}. Remove the entry containing ${name} under --strict-zero and run it separately.`
           );
+        }
         visit(value[key], name, field);
       }
     }
@@ -187,6 +192,42 @@ export const finishBaseline = ({
   };
 };
 
+const traceIdentity = (file: string) => {
+  const inspected = inspectUnlinkedPath({
+    targetPath: file,
+    kind: "file",
+    label: "Trace",
+  });
+  if (R.isFailure(inspected) || inspected.success === undefined)
+    return undefined;
+  const stat = fs.lstatSync(inspected.success, { bigint: true });
+  return `${String(stat.dev)}:${String(stat.ino)}`;
+};
+
+const repeatedInputs = (root: string, config: C.ProofseamConfig) => {
+  const refusals: Array<string> = [];
+  const crates = new Set<string>();
+  for (const crate of config.realize?.crates ?? []) {
+    const dir = path.resolve(root, crate.path);
+    if (crates.has(dir))
+      refusals.push(
+        `Remove duplicate realize.crates path under --strict-zero: ${crate.path}`
+      );
+    crates.add(dir);
+  }
+  for (const [i, diff] of (config.traceChecks?.diffs ?? []).entries()) {
+    if (diff.refTrace === undefined || diff.portTrace === undefined) continue;
+    const ref = path.resolve(root, diff.refTrace);
+    const port = path.resolve(root, diff.portTrace);
+    const id = traceIdentity(ref);
+    if (ref === port || (id !== undefined && id === traceIdentity(port)))
+      refusals.push(
+        `Use distinct traceChecks.diffs[${String(i)}].refTrace and traceChecks.diffs[${String(i)}].portTrace files under --strict-zero for ${diff.seam}`
+      );
+  }
+  return refusals;
+};
+
 export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
   root: string,
   configPath?: string,
@@ -223,6 +264,8 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
   const refusals = configRefusals(raw, command);
   const baseline = yield* E.try({
     try: () => {
+      if (command === "check" && loaded !== undefined && refusals.length === 0)
+        refusals.push(...repeatedInputs(root, loaded.config));
       const primary = observeBaseline(root);
       if (primary.existed || typeof custom !== "string" || outside)
         return primary;
@@ -237,7 +280,8 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
     catch: () =>
       fail({
         code: "io",
-        message: "Unable to inspect baseline under --strict-zero",
+        message:
+          "Unable to inspect configured inputs or baseline under --strict-zero",
       }),
   });
   if (baseline.existed)

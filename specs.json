@@ -30584,6 +30584,72 @@
           "find": "return command !== \"witness\";",
           "replace": "return false;",
           "killedBy": "strict-zero CLI mode retains generated findings and executes each admitted check"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"gates\", \"gates[].kind\", \"gates[].input\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"gates\", \"gates[].kind\", \"gates[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"contractLocks\", \"contractLocks[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"traceChecks.audits\", \"traceChecks.audits[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "crates.has(dir)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "ref === port || (id !== undefined && id === traceIdentity(port))",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "id !== undefined && id === traceIdentity(port)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.assaySamples ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && (c.assay?.length ?? 0) > 0",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.auditTimeoutMs ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "r.configDigest === undefined || r.formula?.configDigest !== undefined",
+          "replace": "r.configDigest === undefined",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
         }
       ]
     },

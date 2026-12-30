@@ -1520,7 +1520,7 @@ export const renderCheck = (r: CheckReport) =>
   A.join(
     [
       `proofseam check: ${r.ok ? "PASS" : "FAIL"} (mode: ${r.mode}, config: ${r.config ?? "none"})`,
-      ...(r.configDigest === undefined
+      ...(r.configDigest === undefined || r.formula?.configDigest !== undefined
         ? []
         : [
             describeConfig({
