@@ -697,3 +697,66 @@ it.live(
     }),
   120_000
 );
+
+const compound = (t: Tape) => {
+  const n = t.int(0, 12);
+  const kind = t.int(0, 2);
+  const last = kind === 2 ? n + 1 : n;
+  let statement =
+    kind === 0
+      ? "True"
+      : `(∀ x : Nat, x = ${String(n)} → x = ${String(last)} → True)`;
+  let proof = kind === 0 ? "trivial" : "(fun _ _ _ => trivial)";
+  const depth = t.int(1, 7);
+  for (let i = 0; i < depth; i += 1) {
+    const op = t.pick(["∧", "∨", "↔", "∃"]) ?? "∧";
+    if (op === "∃") {
+      statement = `(∃ _ : Nat, ${statement})`;
+      proof = `⟨0, ${proof}⟩`;
+      continue;
+    }
+    const left = t.int(0, 1) === 1;
+    const a = left ? proof : "trivial";
+    const b = left ? "trivial" : proof;
+    statement = left
+      ? `(${statement} ${op} True)`
+      : `(True ${op} ${statement})`;
+    if (op === "∧") proof = `⟨${a}, ${b}⟩`;
+    else if (op === "↔") proof = `⟨fun _ => ${b}, fun _ => ${a}⟩`;
+    else proof = left ? `(Or.inl ${proof})` : `(Or.inr ${proof})`;
+  }
+  const equalities = n === last ? "2:unwitnessed" : "2:vacuous";
+  const expected = kind === 0 ? "0:unconditioned" : equalities;
+  return { statement, proof, expected };
+};
+
+it.live(
+  "classifies nested conclusions by the satisfiability of their local equalities",
+  () =>
+    Effect.gen(function* () {
+      const drawn = drawTapeRuns({ seed: 0x161, runs: 96, gen: compound });
+      const source = Arr.join(
+        Arr.map(
+          drawn,
+          ({ value }, i) =>
+            `theorem nested${String(i)} : ${value.statement} := ${value.proof}`
+        ),
+        "\n"
+      );
+      const output = yield* probeTheorems("vacuity")(source);
+      const rows = Str.split("\n")(output);
+      yield* replayTapeRuns({
+        drawn,
+        gen: compound,
+        prop: ({ statement, expected }, i) =>
+          Effect.sync(() =>
+            assert.include(
+              rows,
+              `n:VAC:nested${String(i)}:${expected}`,
+              statement
+            )
+          ),
+      });
+    }),
+  120_000
+);

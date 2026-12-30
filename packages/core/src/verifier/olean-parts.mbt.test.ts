@@ -62,6 +62,12 @@ instance low (n : Nat) : Decidable (Low n) := decidable_of_iff (n < 3) Iff.rfl
 @[simp] theorem fact (n : Nat) : n + 0 = n := rfl
 end
 `;
+const MODULES = {
+  Fact: "theorem fact : True := trivial",
+  Value: "def value : Nat := 1",
+  EmptyChoice: "inductive EmptyChoice where",
+  TwoChoices: "inductive TwoChoices where | first | second",
+} as const;
 const FORGER = `import Lean.Environment
 import Lean.Meta.Instances
 import Lean.Meta.Tactic.Simp.SimpTheorems
@@ -72,6 +78,19 @@ unsafe def forge (entries : Array (Name × Array EnvExtensionEntry)) (ext : Name
 def files (dir : String) : Array System.FilePath :=
   #["", ".server", ".private"].map fun s => ⟨s!"{dir}/input.olean{s}"⟩
 unsafe def main : IO Unit := do
+  IO.FS.createDirAll "changed"
+  for name in ["Fact", "Value", "EmptyChoice", "TwoChoices"] do
+    let (data, _) ← readModuleData (name ++ ".olean")
+    let changed := if name == "Fact" || name == "Value" then
+        { data with entries := data.entries.filter (·.1 != \`Lean.declRangeExt) }
+      else
+        let idx := name.toName.str "ctorIdx"
+        let target := if name == "EmptyChoice" then idx else idx.str "_impl"
+        let constants := data.constants.map fun ci => match ci with
+          | .defnInfo d => if d.name == target then .defnInfo { d with value := .mdata {} d.value } else ci
+          | _ => ci
+        { data with constants }
+    saveModuleData ("changed/" ++ name ++ ".olean") name.toName changed
   let parts := (← readModuleDataParts (files ".")).map (·.1)
   let kinds : List (String × (Array (Name × Array EnvExtensionEntry) → Array (Name × Array EnvExtensionEntry))) := [
 ${Arr.join(
@@ -140,6 +159,8 @@ it.live(
         };
         for (const [name, text] of Rec.toEntries(files))
           fs.writeFileSync(path.join(root, name), text);
+        for (const [name, source] of Rec.toEntries(MODULES))
+          fs.writeFileSync(path.join(fixture, `${name}.lean`), source);
         fs.writeFileSync(path.join(fixture, "input.lean"), SOURCE);
         fs.writeFileSync(path.join(fixture, "Forger.lean"), FORGER);
         for (const kind of KINDS)
@@ -167,6 +188,11 @@ it.live(
               lean: LEAN,
               cwd: fixture,
               steps: [
+                ...Arr.map(Rec.keys(MODULES), (name) => [
+                  "-o",
+                  `${name}.olean`,
+                  `${name}.lean`,
+                ]),
                 ["-o", "input.olean", "input.lean"],
                 ["--run", "Forger.lean"],
               ],
@@ -192,6 +218,36 @@ it.live(
             ),
           ],
           { concurrency: 3, discard: true }
+        );
+        const declarations = yield* exhaustive({
+          axes: { name: Rec.keys(MODULES), changed: [false, true] as const },
+          prop: ({ name, changed }) =>
+            Effect.gen(function* () {
+              const result = yield* Effect.result(
+                run({
+                  command: inRoot("Driver"),
+                  cwd: changed ? path.join(fixture, "changed") : fixture,
+                  args: ["audit", "n", name],
+                })
+              );
+              assert.strictEqual(
+                Result.isFailure(result),
+                changed,
+                JSON.stringify({ name, result })
+              );
+              if (Result.isFailure(result))
+                assert.include(
+                  result.failure,
+                  name === "Fact" || name === "Value"
+                    ? "missing declaration range"
+                    : "Lean.Compiler.implementedByAttr"
+                );
+            }),
+        });
+        assert.strictEqual(
+          declarations._tag,
+          "Passed",
+          JSON.stringify(declarations)
         );
         const cases = Arr.flatMap(KINDS, (kind) =>
           Arr.flatMap(PARTS, (part) =>

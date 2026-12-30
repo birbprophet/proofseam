@@ -3631,6 +3631,30 @@
           "find": "isKnownInhabited env cSet q (strict := true)",
           "replace": "isKnownInhabited env cSet q",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "for (part, branch, _) in ← conclusionTypes ci.type do",
+          "replace": "for (part, branch, _) in [(ci.type, \"\", (#[] : Array String))] do",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "if t.isAppOfArity \\`Exists 2 then",
+          "replace": "if false then",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "t.isAppOfArity \\`Or 2 || t.isAppOfArity \\`Iff 2 then",
+          "replace": "t.isAppOfArity \\`Iff 2 then",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "t.isAppOfArity \\`Or 2 || t.isAppOfArity \\`Iff 2 then",
+          "replace": "t.isAppOfArity \\`Or 2 then",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
         }
       ]
     },
@@ -4785,6 +4809,18 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let r := e.getArg! 2\n    if ← defEqOpaque opaqueVal l r then return true",
           "replace": "let r := e.getArg! 2\n    if l == r then return true",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "a == .trivial || b == .trivial then .trivial",
+          "replace": "a == .trivial && b == .trivial then .trivial",
+          "killedBy": "classifies the generated theorem families directly with the universality predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "a == .neutral || b == .neutral then .neutral",
+          "replace": "a == .neutral && b == .neutral then .neutral",
           "killedBy": "classifies the generated theorem families directly with the universality predicate"
         }
       ]
@@ -8509,6 +8545,24 @@
           "find": "[p.binder, p.statement, p.digest] as const",
           "replace": "[p.binder, \"\", p.digest] as const",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
+          "replace": "v !== undefined && (v.hypothesisCount === 0 || v.status === \"unconditioned\")",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
+          "replace": "!v || v.status === \"unconditioned\"",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
+          "replace": "!v || v.hypothesisCount === 0",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         }
       ]
     },
@@ -8816,6 +8870,18 @@
           "find": "forbidden: resolveForbiddenDecls(c.forbiddenDecls ?? []),",
           "replace": "forbidden: [],",
           "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
+          "replace": "outcome.hypothesisCount > 0",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
+          "replace": "vStatusRaw !== \"unconditioned\"",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
         }
       ]
     },
@@ -10177,6 +10243,30 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "  for part in parts do\n    checkSimpEntries \"input\" part",
           "replace": "  for part in [data] do\n    checkSimpEntries \"input\" part"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isAuxThm && (isDefLike || k == \"theorem\")",
+          "replace": "isAuxThm && isDefLike",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isAuxThm && (isDefLike || k == \"theorem\")",
+          "replace": "isAuxThm && k == \"theorem\"",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "then impl :: helpers else helpers",
+          "replace": "then helpers else helpers",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if ext == \\`Lean.Compiler.implementedByAttr then",
+          "replace": "else if false then",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         }
       ]
     },
