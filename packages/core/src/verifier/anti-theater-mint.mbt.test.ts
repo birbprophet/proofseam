@@ -29,7 +29,14 @@ const MINT_CASES = [
 ] as const;
 const KEPT_CASES = casesOf(MINT_CASES);
 const MINT_PARTS = {
-  "anti-theater-mint.mbt.test.ts": MINT_CASES,
+  "anti-theater-mint.mbt.test.ts": [
+    "accepted",
+    "stale",
+    "isolated",
+    "foreign",
+    "missing",
+    "inert",
+  ],
   "anti-theater-mint-2.mbt.test.ts": ["missing"],
   "anti-theater-mint-3.mbt.test.ts": ["inert"],
 } as const satisfies Record<

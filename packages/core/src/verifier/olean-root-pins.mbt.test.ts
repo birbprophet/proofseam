@@ -105,6 +105,7 @@ it.live(
             prop: ({ pins, source }) =>
               Effect.gen(function* () {
                 const label = `${pins} ${source}`;
+                assert.isTrue(outcomes.has(label), label);
                 const final = outcomes.get(label);
                 if (pins === "all" && source === "absent") {
                   assert.isDefined(final, label);

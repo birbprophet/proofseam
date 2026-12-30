@@ -383,12 +383,14 @@ it.effect(
       assert.strictEqual(spellingCases.length, 119);
       const seen = new Set<string>();
       const baseSeed = 0xc0a7_e5c5;
+      const completedPairs = new Set<string>();
       const allVerdict = yield* exhaustive({
         axes: { index: Arr.range(0, spellingCases.length - 1) },
         prop: ({ index }) =>
           Effect.gen(function* () {
             const entry = spellingCases[index];
             assert.isDefined(entry, String(index));
+            let completed = 0;
             const verdict = yield* checkTape({
               seed: (baseSeed + index * 13) >>> 0,
               runs: 13,
@@ -396,7 +398,7 @@ it.effect(
                 at: t.int(0, 5),
                 stepTag: `ok${String(t.int(1, 9999))}`,
               }),
-              prop: ({ at, stepTag }) =>
+              prop: ({ at: randomAt, stepTag }) =>
                 Effect.sync(() => {
                   const body = Str.replace(
                     "echo ok",
@@ -417,6 +419,7 @@ it.effect(
                       ["workflow-parse-error"]
                     );
                   } else if (entry.kind === "escape") {
+                    const at = completed < 6 ? completed : randomAt;
                     const key = `"${Str.slice(0, at)("build")}\\${entry.ch}${Str.slice(at)("build")}":`;
                     assert.deepStrictEqual(
                       codesOf(
@@ -424,6 +427,7 @@ it.effect(
                       ),
                       ["workflow-parse-error"]
                     );
+                    completedPairs.add(`${entry.ch}:${String(at)}`);
                   } else {
                     const source = AMBIGUOUS_DOCUMENTS[entry.name](
                       `jobs:\n  build:\n    permissions: { contents: read }\n${body}`
@@ -432,13 +436,21 @@ it.effect(
                       "workflow-parse-error",
                     ]);
                   }
+                  completed += 1;
+                  seen.add(entry.label);
                 }),
             });
             assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-            seen.add(entry.label);
+            assert.strictEqual(completed, 13, entry.label);
           }),
       });
       assert.strictEqual(allVerdict._tag, "Passed", JSON.stringify(allVerdict));
+      assert.sameMembers(
+        [...completedPairs],
+        Arr.flatMap(UNSUPPORTED_ESCAPES, (ch) =>
+          Arr.map([0, 1, 2, 3, 4, 5], (at) => `${ch}:${String(at)}`)
+        )
+      );
       assert.sameMembers(
         [...seen],
         [

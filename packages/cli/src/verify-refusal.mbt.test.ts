@@ -134,6 +134,8 @@ it.live(
           ],
           { concurrency: 2 }
         );
+        const completedRefusals: Array<string> = [];
+        const completedRoots: Array<string> = [];
         const refusalMap = new Map(refusalEntries);
         const rootMap = new Map(rootEntries);
         const verdict = yield* exhaustive({
@@ -153,10 +155,25 @@ it.live(
                 assert.strictEqual(report.moduleName, refusal.args[0]);
                 assert.include(report.error.message, refusal.says, refusal.why);
               }
+              completedRefusals.push(`${refusal.why}:${String(json)}`);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
+        assert.sameMembers(
+          completedRefusals,
+          Arr.flatMap(
+            [
+              "absent module",
+              "absent module shown",
+              "absent module under Assay",
+              "malformed pin",
+              "wrong pin",
+              "empty module",
+            ],
+            (why) => [`${why}:false`, `${why}:true`]
+          )
+        );
         const roots = yield* exhaustive({
           axes: { second: secondKinds },
           prop: ({ second }) =>
@@ -174,9 +191,11 @@ it.live(
                 assert.include(tier?.summary, "Fact: 1 theorems");
                 assert.include(tier?.summary, "More: 1 theorems");
               }
+              completedRoots.push(second);
             }),
         });
         assert.strictEqual(roots._tag, "Passed", JSON.stringify(roots));
+        assert.sameMembers(completedRoots, ["none", "good", "bad"]);
       })
     ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
@@ -319,6 +338,7 @@ it.live(
                         [drift, { result, says }] as const
                     )
                   );
+                  const completedDrifts: Array<string> = [];
                   const drifts = yield* exhaustive({
                     axes: { drift: DRIFTS },
                     prop: ({ drift }) =>
@@ -332,6 +352,7 @@ it.live(
                           S.fromJsonString(VerifyImmutabilityRefusal)
                         )(result.output, { onExcessProperty: "error" });
                         assert.isAbove(verdict.violations.length, 0, drift);
+                        completedDrifts.push(drift);
                       }),
                   });
                   assert.strictEqual(
@@ -339,6 +360,12 @@ it.live(
                     "Passed",
                     JSON.stringify(drifts)
                   );
+                  assert.sameMembers(completedDrifts, [
+                    "deleted",
+                    "missing receipt",
+                    "missing statements",
+                    "malformed pin",
+                  ]);
                   completedImmutability = true;
                 })
               );

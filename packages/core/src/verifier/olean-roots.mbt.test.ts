@@ -119,6 +119,7 @@ it.live(
               }
             )
           );
+          const completed = new Set<string>();
           const completedUnpinned = new Set<string>();
           const verdict = yield* exhaustive({
             axes: {
@@ -150,9 +151,24 @@ it.live(
                 } else {
                   assert.isUndefined(entry.secondResult, label);
                 }
+                completed.add(label);
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.sameMembers(
+            [...completed],
+            Arr.flatMap(["Dep", "Aeneas"], (name) =>
+              Arr.flatMap([true, false], (declared) =>
+                Arr.flatMap(["one", "two", "gone"], (place) =>
+                  Arr.map(
+                    ["strict", "off"],
+                    (sandbox) =>
+                      `${name} ${String(declared)} ${place} ${sandbox}`
+                  )
+                )
+              )
+            )
+          );
           assert.sameMembers(
             [...completedUnpinned],
             ["Dep true one strict", "Aeneas true one strict"]

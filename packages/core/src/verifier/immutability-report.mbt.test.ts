@@ -472,22 +472,33 @@ it.effect(
           )
         );
       });
-      const expectedNone = Arr.flatMap(FAULTS, (fault) =>
-        Arr.flatMap(sides, (side) =>
-          Arr.flatMap(flags, (contradictory) =>
-            Arr.map(flags, (upgraded) =>
-              caseKey({
-                fault,
-                side,
-                contradictory,
-                upgraded,
-                addition: "none",
-              })
+      const expectedAll = Arr.flatMap(
+        [
+          "none",
+          "receipt-twice",
+          "claim-twice",
+          "report-twice",
+          "other-spec",
+          "one-sided",
+        ],
+        (fault) =>
+          Arr.flatMap(["base", "head"], (side) =>
+            Arr.flatMap([false, true], (contradictory) =>
+              Arr.flatMap([false, true], (upgraded) =>
+                Arr.map(
+                  Arr.contains(["none", "receipt-twice", "claim-twice"], fault)
+                    ? ["none", "sound", "axiom", "unproven", "module"]
+                    : ["none"],
+                  (addition) =>
+                    `${fault}:${side}:${String(contradictory)}:${String(upgraded)}:${addition}`
+                )
+              )
             )
           )
-        )
       );
-      const expectedAll = Arr.map(cases, caseKey);
+      const expectedNone = Arr.filter(expectedAll, Str.endsWith(":none"));
+      assert.strictEqual(expectedNone.length, 48);
+      assert.strictEqual(expectedAll.length, 144);
       assert.isNotEmpty(expectedNone);
       const completed = new Set<string>();
       const verdict = yield* exhaustive({

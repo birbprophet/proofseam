@@ -1547,10 +1547,24 @@ it.live(
       if (process.platform === "linux") assert.isNotEmpty(STAGED);
       let completed = 0;
       const completedKeys = new Set<string>();
-      const expectedKeys = Arr.map(
-        cases,
-        ([fault, identity, rebound]) =>
-          `${fault}:${identity}:${String(rebound)}`
+      const expectedKeys = Arr.flatMap(
+        [
+          "intact",
+          "identical-replacement",
+          "rename-swap",
+          "in-place-same-size",
+          "symlink-to-identical",
+          "directory",
+          "non-executable",
+          "missing",
+        ],
+        (fault) =>
+          Arr.flatMap(["default", "pinned", "fresh"], (identity) =>
+            Arr.map(
+              [false, true],
+              (rebound) => `${fault}:${identity}:${String(rebound)}`
+            )
+          )
       );
       const verdict = yield* exhaustive({
         axes: {
@@ -1833,8 +1847,28 @@ it.live(
         { concurrency: 2, discard: true }
       );
       if (process.platform === "linux") assert.isNotEmpty(STAGED);
-      const expectedShims = Arr.flatMap(SHIM_KEYS, (shim) =>
-        Arr.map([2, 3500] as const, (siblings) => `${shim}:${String(siblings)}`)
+      const expectedShims = Arr.flatMap(
+        [
+          "exits silently",
+          "exits after fork",
+          "garbles its fork",
+          "stays alive unreported",
+          "forks with an exit",
+          "forks twice at once",
+          "claims an exit it never had",
+          "loses the exit",
+          "truncates the exit",
+          "garbles the exit",
+          "reports an underflowed exit",
+          "underflows the exit",
+          "repeats the exit",
+          "misreports the exit",
+        ],
+        (shim) =>
+          Arr.map(
+            [2, 3500] as const,
+            (siblings) => `${shim}:${String(siblings)}`
+          )
       );
       let shimCompleted = 0;
       const completedShims = new Set<string>();
