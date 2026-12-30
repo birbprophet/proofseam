@@ -167,7 +167,7 @@ export const loadSolver = async () => {
   }
 };
 
-export const bunSolverEntry = (entry: string) =>
+export const bunSolverEntry = (entry: string): string =>
   Bun.resolveSync("z3-solver", path.dirname(entry));
 
 export const checkFormalSolver = (entry: string) => {
