@@ -132,20 +132,18 @@ const runWitness = (
     ...A.map(cfg.witness?.include ?? [], (glob) => `--include=${glob}`),
     ...A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`),
   ];
+  const runMathReport = () =>
+    strictZero
+      ? runAnalyzeReport({ cwd, config: file, strictZero: true })
+      : runAnalyzeReport({ cwd, config: file });
+  const mathEffect =
+    cfg.witness?.mathPaths === undefined ? E.undefined : runMathReport();
   return runTier(
     "witness",
     1,
-    E.all(
-      [
-        W.runCli(["analyze", "--cwd", cwd, ...scope]),
-        cfg.witness?.mathPaths === undefined
-          ? E.undefined
-          : strictZero
-            ? runAnalyzeReport({ cwd, config: file, strictZero: true })
-            : runAnalyzeReport({ cwd, config: file }),
-      ],
-      { concurrency: 1 }
-    ),
+    E.all([W.runCli(["analyze", "--cwd", cwd, ...scope]), mathEffect], {
+      concurrency: 1,
+    }),
     ([v, math]) => {
       const [note] =
         v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);

@@ -667,8 +667,7 @@ const scopeDeclaredNames = (node: Node): ReadonlyArray<string> => {
     for (const stmt of list(node["body"])) pushStmt(stmt);
   } else if (nt === "SwitchStatement") {
     for (const br of list(node["cases"]))
-      if (isNode(br))
-        for (const stmt of list(br["consequent"])) pushStmt(stmt);
+      if (isNode(br)) for (const stmt of list(br["consequent"])) pushStmt(stmt);
   } else if (nt === "FunctionExpression") {
     pushTargets(node["id"]);
     for (const param of list(node["params"])) pushTargets(param);
