@@ -468,38 +468,34 @@ describe("strict-zero CLI mode", () => {
           settings: { gates: [{ kind: "boundary", input: manifest }] },
           reason: "Boundary inputs",
           policies: [
-            { seamDependencies: { require: false } },
-            { seamDependencies: { require: true, allow: ["unverified-pkg"] } },
-            {
-              cwd: "sub",
-              roots: ["pure.ts"],
-              seamDependencies: { require: true },
-            },
+            '{"seamDependencies":{"require":false}}',
+            '{"seamDependencies":{"require":true,"allow":["unverified-pkg"]}}',
+            '{"cwd":"sub","roots":["pure.ts"],"seamDependencies":{"require":true}}',
           ],
         },
         {
           settings: { gates: [{ kind: "seam-manifest", manifest }] },
           reason: "Seam manifests",
           policies: [
-            { openObligations: [{ id: "no-parity", reason: "deferred" }] },
-            { anchor: { _tag: "bootstrap", reason: "initial" } },
-            { replacements: ["previous"] },
+            '{"openObligations":[{"id":"no-parity","reason":"deferred"}]}',
+            '{"anchor":{"_tag":"bootstrap","reason":"initial"}}',
+            '{"replacements":["previous"]}',
           ],
         },
         {
           settings: { contractLocks: [{ manifest }] },
           reason: "Workflow locks",
           policies: [
-            { allowContinueOnError: true },
-            { permissions: "write-all" },
-            { if: "github.event_name == 'never'" },
-            { allowedLocalActions: true },
+            '{"allowContinueOnError":true}',
+            '{"permissions":"write-all"}',
+            `{"if":"github.event_name == 'never'"}`,
+            '{"allowedLocalActions":true}',
           ],
         },
         {
           settings: { traceChecks: { audits: [{ manifest }] } },
           reason: "Trace audit manifests",
-          policies: [{ seams: [{ tolerance: "abs:1" }] }],
+          policies: ['{"seams":[{"tolerance":"abs:1"}]}'],
         },
       ];
       for (const { settings, reason, policies } of cases) {
@@ -508,8 +504,8 @@ describe("strict-zero CLI mode", () => {
           "proofseam.json",
           JSON.stringify({ ...gate, ...settings })
         );
-        for (const policy of [...policies, { future: true }, {}]) {
-          writeText(dir, manifest, JSON.stringify(policy));
+        for (const policy of [...policies, '{"future":true}', "{}"]) {
+          writeText(dir, manifest, policy);
           await expectPolicyRefusal(dir, reason);
         }
       }
