@@ -320,17 +320,56 @@ const walkSpockFiles = (root: string): ReadonlyArray<string> => {
   walk(root, "");
   return found;
 };
-const findSpockFiles = (root: string): ReadonlyArray<string> => {
+const hasGitMarker = (root: string): boolean => {
+  let dir = root;
+  for (;;) {
+    if (
+      fs.lstatSync(path.join(dir, ".git"), { throwIfNoEntry: false }) !==
+      undefined
+    )
+      return true;
+    const parent = path.dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
+  }
+};
+const discoverSpockFiles = (
+  root: string
+): R.Result<ReadonlyArray<string>, string> => {
   const tracked = listTrackedFiles(root);
-  if (tracked !== undefined) return A.filter(tracked, isSpockFile);
-  return walkSpockFiles(root);
+  if (tracked !== undefined) return R.succeed(A.filter(tracked, isSpockFile));
+  if (hasGitMarker(root))
+    return R.fail(
+      "Unable to list git-tracked files under --strict-zero (specs.json)"
+    );
+  return R.succeed(walkSpockFiles(root));
+};
+const stripBom = (raw: string): string =>
+  T.startsWith("\uFEFF")(raw) ? T.slice(1)(raw) : raw;
+const readSpecsJsonObject = (
+  abs: string,
+  label: string
+): R.Result<Record<string, unknown>, string> => {
+  const raw = R.try(() => readUtf8Strict(abs));
+  if (R.isFailure(raw))
+    return R.fail(
+      `Unable to read specs manifest under --strict-zero: ${label}`
+    );
+  const parsed = decJson(stripBom(raw.success));
+  if (R.isFailure(parsed) || !isRec(parsed.success))
+    return R.fail(
+      `Unable to parse specs manifest under --strict-zero: ${label}`
+    );
+  return R.succeed(parsed.success);
 };
 const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
   const rootReal = fs.realpathSync.native(root);
   const file = path.resolve(rootReal, "specs.json");
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (st === undefined) {
-    const spock = findSpockFiles(rootReal);
+    const discovered = discoverSpockFiles(rootReal);
+    if (R.isFailure(discovered)) return [discovered.failure];
+    const spock = discovered.success;
     if (spock.length === 0) return [];
     const sample = A.join(A.take(spock, 5), ", ");
     const more = spock.length > 5 ? ` (+${String(spock.length - 5)} more)` : "";
@@ -338,9 +377,36 @@ const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
       `Add root specs.json under --strict-zero to cover Spock files: ${sample}${more}`,
     ];
   }
-  if (!st.isFile()) return [];
+  if (!st.isFile())
+    return ["Root specs.json must be a regular file under --strict-zero"];
   const refusals: Array<string> = [];
   const visited = new Set<string>();
+  const checkManifestFile = (
+    abs: string,
+    label: string
+  ): Record<string, unknown> | undefined => {
+    const checked = inspectUnlinkedPath({
+      targetPath: abs,
+      kind: "file",
+      label,
+    });
+    if (R.isFailure(checked)) {
+      refusals.push(`${checked.failure} (specs.json)`);
+      return undefined;
+    }
+    if (checked.success === undefined) {
+      refusals.push(
+        `Missing specs manifest under --strict-zero (specs.json): ${label}`
+      );
+      return undefined;
+    }
+    const parsed = readSpecsJsonObject(checked.success, label);
+    if (R.isFailure(parsed)) {
+      refusals.push(parsed.failure);
+      return undefined;
+    }
+    return parsed.success;
+  };
   const visitManifest = (rel: string): void => {
     const norm = path.posix.normalize(T.replaceAll("\\", "/")(rel));
     if (
@@ -348,23 +414,30 @@ const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
       norm === "." ||
       norm === ".." ||
       path.posix.isAbsolute(norm) ||
-      T.startsWith("../")(norm) ||
-      visited.has(norm)
-    )
+      T.startsWith("../")(norm)
+    ) {
+      refusals.push(
+        `Included manifest escapes root under --strict-zero in specs.json: ${rel}`
+      );
       return;
+    }
+    if (visited.has(norm)) return;
     visited.add(norm);
     const abs = path.resolve(rootReal, norm);
-    if (insideCwd({ cwd: rootReal, file: abs }) === undefined) return;
-    const mst = fs.lstatSync(abs, { throwIfNoEntry: false });
-    if (mst === undefined || !mst.isFile()) return;
-    const parsed = decJson(readUtf8Strict(abs));
-    if (R.isFailure(parsed) || !isRec(parsed.success)) return;
+    if (insideCwd({ cwd: rootReal, file: abs }) === undefined) {
+      refusals.push(
+        `Included manifest escapes root under --strict-zero in specs.json: ${norm}`
+      );
+      return;
+    }
     const label =
       norm === "specs.json"
         ? "specs.json"
         : `${norm} (included from specs.json)`;
-    for (const section of ["specs", "mbt", "proofs"] as const) {
-      const entries = parsed.success[section];
+    const obj = checkManifestFile(abs, label);
+    if (obj === undefined) return;
+    for (const section of ["specs", "mbt", "proofs", "kani"] as const) {
+      const entries = obj[section];
       if (!isRec(entries)) continue;
       for (const name of A.sort(Rec.keys(entries), Ord.String)) {
         const entry = entries[name];
@@ -374,27 +447,43 @@ const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
           );
       }
     }
-    const includes = parsed.success["includes"];
-    if (!A.isArray(includes)) return;
+    const includes = obj["includes"];
+    if (includes === undefined) return;
+    if (!A.isArray(includes)) {
+      refusals.push(`Invalid includes under --strict-zero in ${label}`);
+      return;
+    }
     const dir = path.posix.dirname(norm);
     for (const inc of includes) {
-      if (typeof inc !== "string") continue;
+      if (typeof inc !== "string") {
+        refusals.push(`Invalid include entry under --strict-zero in ${label}`);
+        continue;
+      }
       const next = dir === "." ? inc : path.posix.join(dir, inc);
       visitManifest(next);
     }
   };
   visitManifest("specs.json");
-  for (const rel of findSpockFiles(rootReal)) {
+  const discovered = discoverSpockFiles(rootReal);
+  if (R.isFailure(discovered)) {
+    refusals.push(discovered.failure);
+    return refusals;
+  }
+  for (const rel of discovered.success) {
     if (!T.endsWith(".spec.json")(T.toLowerCase(rel))) continue;
     const abs = path.resolve(rootReal, rel);
-    if (insideCwd({ cwd: rootReal, file: abs }) === undefined) continue;
-    const sst = fs.lstatSync(abs, { throwIfNoEntry: false });
-    if (sst === undefined || !sst.isFile()) continue;
-    const parsed = decJson(readUtf8Strict(abs));
-    if (R.isFailure(parsed) || !isRec(parsed.success)) continue;
-    if (parsed.success["mode"] === "manual")
+    if (insideCwd({ cwd: rootReal, file: abs }) === undefined) {
       refusals.push(
-        `Remove manual-only spec entry under --strict-zero in ${rel} (sibling manifest for specs.json)`
+        `Sibling manifest escapes root under --strict-zero in specs.json: ${rel}`
+      );
+      continue;
+    }
+    const label = `${rel} (sibling manifest for specs.json)`;
+    const obj = checkManifestFile(abs, label);
+    if (obj === undefined) continue;
+    if (obj["mode"] === "manual")
+      refusals.push(
+        `Remove manual-only spec entry under --strict-zero in ${label}`
       );
   }
   return refusals;

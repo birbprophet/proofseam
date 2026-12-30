@@ -187,8 +187,14 @@ describe("strict-zero monotonicity", () => {
                 "nested-uppercase-spock",
                 "manual-specs",
                 "manual-mbt",
+                "manual-kani",
                 "manual-included",
                 "manual-sibling",
+                "bom-manual-specs",
+                "unparsable-included",
+                "unparsable-sibling",
+                "symlink-included",
+                "symlink-sibling",
               ],
               format: ["text", "json"],
             } as const,
@@ -220,6 +226,13 @@ describe("strict-zero monotonicity", () => {
                       mbt: { "src/a.mbt.test.ts": { mode: "manual" } },
                     })
                   );
+                else if (layout === "manual-kani")
+                  putFile(cwd)(
+                    "specs.json",
+                    JSON.stringify({
+                      kani: { "rust/a": { mode: "manual" } },
+                    })
+                  );
                 else if (layout === "manual-included") {
                   putFile(cwd)(
                     "specs.json",
@@ -236,6 +249,39 @@ describe("strict-zero monotonicity", () => {
                   putFile(cwd)(
                     "formal/a.spec.json",
                     JSON.stringify({ mode: "manual" })
+                  );
+                } else if (layout === "bom-manual-specs") {
+                  putFile(cwd)(
+                    "specs.json",
+                    `\uFEFF${JSON.stringify({
+                      specs: { "formal/a.spock": { mode: "manual" } },
+                    })}`
+                  );
+                } else if (layout === "unparsable-included") {
+                  putFile(cwd)(
+                    "specs.json",
+                    JSON.stringify({ includes: ["formal/bad.json"] })
+                  );
+                  putFile(cwd)("formal/bad.json", "{bad json\n");
+                } else if (layout === "unparsable-sibling") {
+                  putFile(cwd)("specs.json", JSON.stringify({}));
+                  putFile(cwd)("formal/a.spec.json", "{bad json\n");
+                } else if (layout === "symlink-included") {
+                  putFile(cwd)(
+                    "specs.json",
+                    JSON.stringify({ includes: ["formal/link.json"] })
+                  );
+                  putFile(cwd)("formal/real.json", JSON.stringify({}));
+                  fs.symlinkSync(
+                    path.join(cwd, "formal/real.json"),
+                    path.join(cwd, "formal/link.json")
+                  );
+                } else if (layout === "symlink-sibling") {
+                  putFile(cwd)("specs.json", JSON.stringify({}));
+                  putFile(cwd)("formal/real.json", JSON.stringify({}));
+                  fs.symlinkSync(
+                    path.join(cwd, "formal/real.json"),
+                    path.join(cwd, "formal/a.spec.json")
                   );
                 }
 
@@ -259,6 +305,12 @@ describe("strict-zero monotonicity", () => {
                     true,
                     result.output
                   );
+                  if (layout === "bom-manual-specs")
+                    assert.strictEqual(
+                      T.includes("manual-only")(result.output),
+                      true,
+                      result.output
+                    );
                   if (format === "json") {
                     const report = decodeCheckJson(result.output);
                     assert.strictEqual(report.ok, false);
@@ -289,41 +341,50 @@ describe("strict-zero monotonicity", () => {
                 "tracked-in-dist",
                 "tracked-deleted-spock",
                 "tracked-manual-sibling",
+                "corrupt-git",
               ],
               format: ["text", "json"],
             } as const,
             prop: ({ repoState, format }) =>
               Effect.gen(function* () {
                 const cwd = fs.mkdtempSync(path.join(dir, "git-spock-"));
-                execFileSync("git", ["init", "-q"], { cwd });
                 putFile(cwd)(
                   "proofseam.json",
                   JSON.stringify({ version: 1, mode: "gate", witness: {} })
                 );
                 putFile(cwd)("src/pure.ts", CLEAN_PURE_TS);
-                execFileSync("git", ["add", "proofseam.json", "src/pure.ts"], {
-                  cwd,
-                });
-                if (repoState === "untracked-tsconfig-spec") {
-                  putFile(cwd)("tsconfig.spec.json", "{}\n");
-                } else if (repoState === "tracked-in-dist") {
-                  putFile(cwd)("dist/a.spock", "model a {}\n");
-                  execFileSync("git", ["add", "-f", "dist/a.spock"], { cwd });
-                } else if (repoState === "tracked-deleted-spock") {
-                  putFile(cwd)("formal/a.spock", "model a {}\n");
-                  execFileSync("git", ["add", "formal/a.spock"], { cwd });
-                  fs.unlinkSync(path.join(cwd, "formal/a.spock"));
+                if (repoState === "corrupt-git") {
+                  putFile(cwd)(".git", "gitdir: /nonexistent/gitdir\n");
                 } else {
-                  putFile(cwd)("specs.json", JSON.stringify({}));
-                  putFile(cwd)(
-                    "dist/a.spec.json",
-                    JSON.stringify({ mode: "manual" })
-                  );
+                  execFileSync("git", ["init", "-q"], { cwd });
                   execFileSync(
                     "git",
-                    ["add", "-f", "specs.json", "dist/a.spec.json"],
-                    { cwd }
+                    ["add", "proofseam.json", "src/pure.ts"],
+                    {
+                      cwd,
+                    }
                   );
+                  if (repoState === "untracked-tsconfig-spec") {
+                    putFile(cwd)("tsconfig.spec.json", "{}\n");
+                  } else if (repoState === "tracked-in-dist") {
+                    putFile(cwd)("dist/a.spock", "model a {}\n");
+                    execFileSync("git", ["add", "-f", "dist/a.spock"], { cwd });
+                  } else if (repoState === "tracked-deleted-spock") {
+                    putFile(cwd)("formal/a.spock", "model a {}\n");
+                    execFileSync("git", ["add", "formal/a.spock"], { cwd });
+                    fs.unlinkSync(path.join(cwd, "formal/a.spock"));
+                  } else {
+                    putFile(cwd)("specs.json", JSON.stringify({}));
+                    putFile(cwd)(
+                      "dist/a.spec.json",
+                      JSON.stringify({ mode: "manual" })
+                    );
+                    execFileSync(
+                      "git",
+                      ["add", "-f", "specs.json", "dist/a.spec.json"],
+                      { cwd }
+                    );
+                  }
                 }
 
                 const args = [
