@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 
-import { formal, parseCliArgs, runFormalCli } from "@milkenjoyer/formal/cli";
+import type { formal, runFormalCli } from "@milkenjoyer/formal/cli";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
@@ -47,8 +47,17 @@ export const withProver = <X, Err, Env>(effect: E.Effect<X, Err, Env>) =>
     )
   );
 
+const loadFormal = E.tryPromise({
+  try: () => import("@milkenjoyer/formal/cli"),
+  catch: (cause) =>
+    Sh.fail({
+      code: "io",
+      message: `@milkenjoyer/formal 0.22.0 unavailable (npm install @milkenjoyer/formal@0.22.0): ${Sh.causeMsg(cause)}`,
+    }),
+});
+
 export const formalWithProver = (...args: Parameters<typeof formal>) =>
-  withProver(formal(...args));
+  E.flatMap(loadFormal, (runtime) => withProver(runtime.formal(...args)));
 
 const GPU_MODES = new Map<string, true | "auto" | undefined>([
   ["", undefined],
@@ -59,7 +68,10 @@ const GPU_MODES = new Map<string, true | "auto" | undefined>([
   ["auto", "auto"],
 ]);
 
-const delegateFormalCli = (argv: ReadonlyArray<string>) =>
+const delegateFormalCli = (
+  run: typeof runFormalCli,
+  argv: ReadonlyArray<string>
+) =>
   E.acquireUseRelease(
     E.sync(() => {
       const code = process.exitCode;
@@ -68,7 +80,7 @@ const delegateFormalCli = (argv: ReadonlyArray<string>) =>
     }),
     () =>
       E.map(
-        E.promise(() => runFormalCli(argv)),
+        E.promise(() => run(argv)),
         () => Number(process.exitCode)
       ),
     (code) =>
@@ -85,10 +97,21 @@ export const runFormalCommand = ({
 }: {
   readonly argv: ReadonlyArray<string>;
   readonly cwd: string;
-}): E.Effect<number, never, Sh.CliServices> => {
-  const parsed = parseCliArgs(argv);
-  if (parsed._tag !== "Ok") return delegateFormalCli(argv);
-  return E.gen(function* () {
+}): E.Effect<number, never, Sh.CliServices> =>
+  E.gen(function* () {
+    if (
+      (argv.length === 1 || (argv.length === 2 && argv[0] === "doctor")) &&
+      (argv[argv.length - 1] === "--help" || argv[argv.length - 1] === "-h")
+    ) {
+      process.stdout.write(
+        "usage: formal [doctor] [-h] [--gpu] [--mutate] [--spec <p>] [--changed <p>] [--since <ref>] [--shard <i/n>]\n"
+      );
+      return 0;
+    }
+    const runtime = yield* loadFormal;
+    const parsed = runtime.parseCliArgs(argv);
+    if (parsed._tag !== "Ok")
+      return yield* delegateFormalCli(runtime.runFormalCli, argv);
     const configured = yield* Config.String("FORMAL_SPOCK_GPU").pipe(
       Config.withDefault("")
     );
@@ -114,14 +137,16 @@ export const runFormalCommand = ({
     );
     if (status !== 0)
       return yield* refuse("run formal inside a git repository");
-    return yield* formalWithProver(T.trim(root), {
-      ...(gpu === undefined ? {} : { gpu }),
-      ...(parsed.mutate === true ? { mutate: true } : {}),
-      ...(since === undefined ? {} : { since }),
-      ...(parsed.shard === undefined ? {} : { shard: parsed.shard }),
-      specs: parsed.specs,
-      changed: parsed.changed,
-    });
+    return yield* withProver(
+      runtime.formal(T.trim(root), {
+        ...(gpu === undefined ? {} : { gpu }),
+        ...(parsed.mutate === true ? { mutate: true } : {}),
+        ...(since === undefined ? {} : { since }),
+        ...(parsed.shard === undefined ? {} : { shard: parsed.shard }),
+        specs: parsed.specs,
+        changed: parsed.changed,
+      })
+    );
   }).pipe(
     E.scoped,
     E.catchCause((cause) =>
@@ -135,4 +160,3 @@ export const runFormalCommand = ({
       })
     )
   );
-};

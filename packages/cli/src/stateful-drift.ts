@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { runSpockCheck } from "@milkenjoyer/formal/spock";
 import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness/stateful-drift";
 import * as A from "effect/Array";
@@ -14,18 +13,7 @@ import * as D from "effect/Record";
 import * as S from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as T from "effect/String";
-import {
-  init,
-  killThreads,
-  Z3_ast_kind,
-  Z3_ast_print_mode,
-  Z3_error_code,
-  Z3_lbool,
-  Z3_sort_kind,
-  type Z3_context,
-  type Z3_optimize,
-  type Z3LowLevel,
-} from "z3-solver";
+import type { Z3_context, Z3_optimize, Z3LowLevel } from "z3-solver";
 
 import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
 
@@ -64,13 +52,11 @@ const getZ3 = async (
 };
 const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
   const wasmBinary = await loadZ3Wasm();
+  const { init } = await import("z3-solver");
   return init(wasmBinary === undefined ? {} : { wasmBinary });
 };
-const isFatalZ3Code = (code: Z3_error_code): boolean =>
-  code === Z3_error_code.Z3_MEMOUT_FAIL ||
-  code === Z3_error_code.Z3_INTERNAL_FATAL ||
-  code === Z3_error_code.Z3_DEC_REF_ERROR;
 interface Z3Session<E> {
+  readonly runtime: typeof import("z3-solver");
   readonly api: Z3LowLevel;
   readonly ctx: Z3_context;
   opt: Z3_optimize | undefined;
@@ -85,7 +71,8 @@ const recordCleanupError = <E>(session: Z3Session<E>, error: E): void => {
 };
 const resetZ3 = (pool: Z3Pool, api: Z3LowLevel) =>
   E.tryPromise({
-    try: () => {
+    try: async () => {
+      const { killThreads } = await import("z3-solver");
       if (pool.api === api) pool.api = undefined;
       return killThreads(api.em);
     },
@@ -126,8 +113,15 @@ const checkZ3Error = <Err>(
     const code = yield* syncSession(session, fail, () =>
       Z3.get_error_code(session.ctx)
     );
+    const { Z3_error_code } = session.runtime;
     if (code === Z3_error_code.Z3_OK) return;
-    if (poisonAlways || isFatalZ3Code(code)) session.poisoned = true;
+    if (
+      poisonAlways ||
+      code === Z3_error_code.Z3_MEMOUT_FAIL ||
+      code === Z3_error_code.Z3_INTERNAL_FATAL ||
+      code === Z3_error_code.Z3_DEC_REF_ERROR
+    )
+      session.poisoned = true;
     const msg = yield* syncSession(session, fail, () =>
       Z3.get_error_msg(session.ctx, code)
     );
@@ -196,6 +190,14 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
       session: undefined,
     };
     const acquire = E.gen(function* () {
+      const runtime = yield* E.tryPromise({
+        try: () => import("z3-solver"),
+        catch: (cause) =>
+          fail(
+            `z3-solver 5.5.0 unavailable (npm install z3-solver@5.5.0): ${causeMsg(cause)}`
+          ),
+      });
+      const { Z3_ast_print_mode } = runtime;
       const api = yield* E.tryPromise({
         try: () => getZ3(activePool, loadApi),
         catch: fail,
@@ -224,6 +226,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
       }
       const session: Z3Session<Err> = {
         api,
+        runtime,
         ctx,
         opt: undefined,
         ctxLive: true,
@@ -263,6 +266,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
       intSort: ReturnType<Z3LowLevel["Z3"]["mk_int_sort"]>,
       i: number
     ) => {
+      const { Z3_ast_kind, Z3_sort_kind } = session.runtime;
       const { Z3 } = session.api;
       const { ctx } = session;
       return E.acquireUseRelease(
@@ -318,6 +322,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
     };
     const use = (session: Z3Session<Err>) =>
       E.gen(function* () {
+        const { Z3_lbool } = session.runtime;
         const { api, ctx, opt } = session;
         if (opt === undefined)
           return yield* E.fail(fail("Z3 optimize missing"));
@@ -482,6 +487,13 @@ const solve = E.fnUntraced(function* (
     E.mapError(fail)
   );
   if (spec !== "") {
+    const { runSpockCheck } = yield* E.tryPromise({
+      try: () => import("@milkenjoyer/formal/spock"),
+      catch: (cause) =>
+        fail(
+          `@milkenjoyer/formal 0.22.0 unavailable (npm install @milkenjoyer/formal@0.22.0): ${causeMsg(cause)}`
+        ),
+    });
     const result = yield* runSpockCheck({
       spec,
       workers: 1,
