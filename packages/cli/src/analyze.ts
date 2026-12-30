@@ -26,6 +26,10 @@ import {
   requireUnlinkedPath,
 } from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
+import {
+  inspectStrictZeroEnvironment,
+  verifyStrictZeroAnalysisResult,
+} from "./strict-zero.ts";
 
 export { AnalyzeFix, applyTextEdits, planSourceFixes };
 export const AnalyzeLang = W.AnalyzeLang;
@@ -121,6 +125,7 @@ export interface AnalyzeOptions {
   readonly include?: ReadonlyArray<string> | undefined;
   readonly exclude?: ReadonlyArray<string> | undefined;
   readonly mathPaths?: ReadonlyArray<string> | undefined;
+  readonly strictZero?: boolean | undefined;
 }
 
 const fail = (code: AnalyzeErrorKind, message: string) =>
@@ -400,6 +405,38 @@ export const resolveAnalyzeCliMode = (opts: AnalyzeOptions) =>
     const preview = opts.preview === true;
     const fix = opts.fix === true;
     const dryRun = opts.dryRun === true;
+    if (opts.strictZero === true) {
+      if (preview)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --preview"
+        );
+      if (fix)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --fix"
+        );
+      if (dryRun)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --dry-run"
+        );
+      if (opts.baselineMode !== undefined)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --baseline"
+        );
+      if (opts.include !== undefined && opts.include.length > 0)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --include"
+        );
+      if (opts.exclude !== undefined && opts.exclude.length > 0)
+        return yield* fail(
+          "usage",
+          "--strict-zero cannot be combined with --exclude"
+        );
+    }
     if (dryRun && !fix) return yield* fail("usage", "--dry-run requires --fix");
     if (fix && opts.baselineMode !== undefined)
       return yield* fail(
@@ -455,6 +492,39 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     requireUnlinkedPath({ targetPath: rawCwd, kind: "directory" })
   );
   const basePath = path.resolve(root, BASE);
+  const strictZero = opts.strictZero === true;
+  if (strictZero) {
+    const pre = inspectStrictZeroEnvironment(root, opts.config);
+    if (pre.usageError !== undefined)
+      return yield* fail("config", pre.usageError);
+    if (pre.refusals.length > 0) {
+      const hasDefaultBase = yield* io(
+        () => fs.lstatSync(basePath, { throwIfNoEntry: false }) !== undefined
+      );
+      const message = A.join(pre.refusals, "\n");
+      return {
+        report: {
+          tool: "proofseam" as const,
+          command: "analyze" as const,
+          mode,
+          ...(opts.lang === undefined ? {} : { lang }),
+          ok: false,
+          preview,
+          fix,
+          dryRun,
+          scannedFiles: 0,
+          findings: [],
+          groupedByCode: [],
+          fixes: [],
+          appliedFixes: 0,
+          regressions: [],
+          baseline: baseSum("none", hasDefaultBase, false, 0),
+          message,
+        } satisfies AnalyzeReport,
+        exitCode: 2,
+      };
+    }
+  }
   const { scope, math } = yield* resolveScope(root, opts);
   const { files, mathAliases } = yield* collectFiles(
     root,
@@ -618,6 +688,26 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       baseSum("init", false, true, m.entries.length),
       `Wrote ${basePath} (${m.entries.length}).`
     );
+  }
+  if (strictZero) {
+    const res = done(
+      findings.length === 0 && !hasBase,
+      baseSum("none", hasBase, false, 0),
+      hasBase
+        ? `Baseline present under --strict-zero: ${basePath}`
+        : fmtSum(findings),
+      refusals
+    );
+    const strictRefusals = verifyStrictZeroAnalysisResult(res.report);
+    if (strictRefusals.length > 0) {
+      const msg =
+        res.report.message === "" ||
+        res.report.message === "No seam diagnostics found."
+          ? A.join(strictRefusals, "\n")
+          : `${res.report.message}\n${A.join(strictRefusals, "\n")}`;
+      return done(false, res.report.baseline, msg, refusals);
+    }
+    return res;
   }
   if (operation === "update" || (operation === "check" && hasBase)) {
     const act = operation === "update" ? "update" : "check";
