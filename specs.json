@@ -157,20 +157,20 @@
         "formal/seam-resume-recovery.spock",
         "formal/seam-run.jsonl",
         "formal/seam-run.spock",
-        "packages/ops/src/spock-expectations.ts",
+        "packages/ops/src/specs-anchor-spock.ts",
         "packages/ops/src/workflow-lock.ts",
         "packages/core/src/contract/trajectory.ts",
         "packages/core/src/contract/adversarial-seam-harness.ts"
       ],
       "breaks": [
         {
-          "file": "packages/ops/src/spock-expectations.ts",
+          "file": "packages/ops/src/specs-anchor-spock.ts",
           "find": "if (own === undefined) return [name];",
           "replace": "if (own === undefined) return [];",
           "killedBy": "checks explicit Spock expectations across inheritance"
         },
         {
-          "file": "packages/ops/src/spock-expectations.ts",
+          "file": "packages/ops/src/specs-anchor-spock.ts",
           "find": "!passing.has(parent)",
           "replace": "!bodies.has(parent)",
           "killedBy": "checks explicit Spock expectations across inheritance"

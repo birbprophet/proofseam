@@ -14,7 +14,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { readAtBase } from "./merge-base.ts";
-import { invalidExpectations } from "./spock-expectations.ts";
+import { invalidExpectations } from "./specs-anchor-spock.ts";
 import { enforceLock } from "./workflow-lock.ts";
 import { LOCK_PATH, LOCK_SOURCES } from "./workflow-observer.ts";
 
