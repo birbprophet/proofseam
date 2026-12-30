@@ -28916,6 +28916,53 @@
           "killedBy": "rejects the full matrix of CLI exception flags across analyze, check, and witness analyze under --strict-zero"
         }
       ]
+    },
+    "packages/core/src/verifier/preflight-lookup.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/src/realize/rust-toolchain.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "if (home === undefined || home === \"\" || !P.isAbsolute(home)) return [];",
+          "replace": "if (home === undefined || home === \"\") return [];",
+          "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.dedupe([...existing, ...fallbackToolDirs(i.home)]),",
+          "replace": "Arr.dedupe([...fallbackToolDirs(i.home), ...existing]),",
+          "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (APPARMOR_HINT_RE.test(i.detail)) return \"userns-apparmor\";",
+          "replace": "if (false) return \"userns-apparmor\";",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "return i.appArmorRestricted ? \"userns-apparmor\" : \"userns-blocked\";",
+          "replace": "return \"userns-blocked\";",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "Effect.timeout(Duration.millis(800)),",
+          "replace": "Effect.timeout(Duration.seconds(10)),",
+          "killedBy": "classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "out[\"PATH\"] = src[\"PATH\"] ?? \"/usr/bin:/bin\";",
+          "replace": "out[\"PATH\"] = appendFallbackToolPath({ pathEnv: src[\"PATH\"] ?? \"/usr/bin:/bin\", home: src[\"HOME\"] });",
+          "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        }
+      ]
     }
   }
 }

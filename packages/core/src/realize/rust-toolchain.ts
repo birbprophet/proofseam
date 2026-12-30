@@ -11,6 +11,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import { appendFallbackToolPath } from "../staged-exec.ts";
 import { readUtf8Strict } from "../strict-utf8.ts";
 import { ProcExecError, runProcAsync, runProcSafe } from "./proc.ts";
 import {
@@ -297,9 +298,12 @@ export const findAeneasTools = (cfg: Cfg) => {
       pushPkgs(join(cache, d, "lake-packages"), roots);
     }
   }
-  dirs.push(
-    ...A.filter(Str.split(delimiter)(sanitizedEnv()["PATH"] ?? ""), Boolean)
-  );
+  const env = sanitizedEnv();
+  const search = appendFallbackToolPath({
+    pathEnv: env["PATH"],
+    home: env["HOME"],
+  });
+  dirs.push(...A.filter(Str.split(delimiter)(search), Boolean));
   let ch = cfg.charonBinary ? resBin(cfg.charonBinary) : undefined;
   let ae = cfg.aeneasBinary ? resBin(cfg.aeneasBinary) : undefined;
   if ((cfg.charonBinary && !ch) || (cfg.aeneasBinary && !ae)) return undefined;

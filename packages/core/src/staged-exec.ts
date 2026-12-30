@@ -298,3 +298,25 @@ export const fillStage = (i: {
     symlinkSync(source, `${i.root}${dest}`);
   mkdirSync(`${i.root}${FILL_DONE}`);
 };
+
+export const fallbackToolDirs = (
+  home: string | undefined
+): ReadonlyArray<string> => {
+  if (home === undefined || home === "" || !P.isAbsolute(home)) return [];
+  if (/[\0\r\n]/.test(home)) return [];
+  return [P.join(home, ".cargo", "bin"), P.join(home, ".elan", "bin")];
+};
+
+export const appendFallbackToolPath = (i: {
+  readonly pathEnv: string | undefined;
+  readonly home: string | undefined;
+}): string => {
+  const existing = Arr.filter(
+    Str.split(P.delimiter)(i.pathEnv ?? ""),
+    (dir) => dir !== ""
+  );
+  return Arr.join(
+    Arr.dedupe([...existing, ...fallbackToolDirs(i.home)]),
+    P.delimiter
+  );
+};

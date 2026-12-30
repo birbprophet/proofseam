@@ -24,7 +24,11 @@ import * as A from "effect/Array";
 import * as R from "effect/Result";
 import * as S from "effect/String";
 
-import { resolveStagedExec } from "../staged-exec.ts";
+import {
+  appendFallbackToolPath,
+  fallbackToolDirs,
+  resolveStagedExec,
+} from "../staged-exec.ts";
 import { lst, sanitizedEnv, sortedUnique } from "./proc.ts";
 import {
   extractFunctionNamesAst,
@@ -72,17 +76,25 @@ export const isExecFile = (p: string): boolean => {
 export const resolveExecutable = (nm: string): string | undefined => {
   if (S.includes("/")(nm) || S.includes("\\")(nm))
     return isExecFile(nm) ? resolve(nm) : undefined;
-  for (const d of A.filter(
-    S.split(delimiter)(sanitizedEnv()["PATH"] ?? ""),
-    Boolean
-  ))
+  const env = sanitizedEnv();
+  const search = appendFallbackToolPath({
+    pathEnv: env["PATH"],
+    home: env["HOME"],
+  });
+  for (const d of A.filter(S.split(delimiter)(search), Boolean))
     if (isExecFile(join(d, nm))) return resolve(join(d, nm));
   return undefined;
 };
 
 export const elanBin = (nm: string): string => {
-  const p = join(homedir(), ".elan", "bin", nm);
-  return existsSync(p) ? p : nm;
+  const onPath = resolveExecutable(nm);
+  if (onPath !== undefined) return onPath;
+  const [, elanDir] = fallbackToolDirs(process.env["HOME"]);
+  if (elanDir !== undefined) {
+    const p = join(elanDir, nm);
+    if (existsSync(p)) return p;
+  }
+  return nm;
 };
 
 const BAD_SEG = /(?:^|[/\\])(?:\.git|node_modules)(?:[/\\]|$)/iu;
