@@ -129,6 +129,27 @@ export const e = E.succeed("ok").pipe(E.map((s) => s.length), E.runPromise);
 `;
     assert.deepStrictEqual(scan(pure), []);
 
+    for (const body of [
+      "E.succeed(Clock.currentTimeMillis)",
+      "E.sync(() => Random.next)",
+      "E.map(E.succeed(1), () => Clock.currentTimeMillis)",
+      "E.gen(function*(){ const x = Random.next; return x })",
+      "E.cached(Clock.currentTimeMillis)",
+    ])
+      assert.deepStrictEqual(scan(`${IMPORTS}\nE.runSync(${body})`), []);
+
+    for (const [first, second, count] of [
+      ["Random.next", "E.succeed(1)", 0],
+      ["E.succeed(1)", "Random.next", 1],
+    ] as const) {
+      const source = `${IMPORTS}
+function f(){const x=${first};return x}
+function g(){const x=${second};return E.runSync(x)}
+function h(Random){const x=Random.next;return E.runSync(x)}
+function i(){const x=Clock.currentTimeMillis;{const x=E.succeed(1);E.runSync(x)}}
+`;
+      assert.strictEqual(scan(source).length, count, source);
+    }
     const localEffect = `
 const Effect = { runSync: (x: unknown) => x, gen: (f: unknown) => f };
 const Clock = { currentTimeMillis: 0 };
@@ -148,6 +169,16 @@ export const runLocal = () => {
   });
 
   it("suppresses only the service category provided with a fixed clock or fixed seed", () => {
+    for (const [leaf, provider] of [
+      ["Clock.currentTimeMillis", "E.provide(TestClock.layer())"],
+      ["Random.next", "Random.withSeed(1)"],
+    ] as const) {
+      const setup = `${IMPORTS}\nconst x=E.all([${leaf}]);`;
+      const fixed = `E.runSync(x.pipe(${provider}));`;
+      const live = "E.runSync(x);";
+      for (const order of [fixed + live, live + fixed])
+        assert.strictEqual(scan(setup + order).length, 1);
+    }
     const fixedClock = `
 ${IMPORTS}
 export const a = E.runSync(Clock.currentTimeMillis.pipe(E.provide(TestClock.layer())));

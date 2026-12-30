@@ -583,7 +583,7 @@ interface TrainerResult {
 }
 
 const LIVE_CLOCK = Clock.Clock.defaultValue();
-const readMonotonicNanos = (): bigint => LIVE_CLOCK.currentTimeNanosUnsafe();
+const readMonotonicNanos = (): bigint => LIVE_CLOCK.monotonicTimeNanosUnsafe();
 
 const elapsedMs = (startNanos: bigint, endNanos: bigint): number =>
   Math.round(Number(endNanos - startNanos) / 1e6);
@@ -682,9 +682,9 @@ const runTrainer = (options: {
   readonly prefix: string;
 }): Promise<TrainerResult> => {
   const baseEnv = { ...process.env };
-  const started = readMonotonicNanos();
   return Effect.runPromise(
     Effect.gen(function* () {
+      const started = readMonotonicNanos();
       const result = yield* Effect.callback<{
         readonly status: number;
         readonly stdout: string;
@@ -738,15 +738,15 @@ const runTrainer = (options: {
           child.kill("SIGKILL");
         });
       });
-      return result;
+      const finished = readMonotonicNanos();
+      return {
+        label: options.label,
+        ...result,
+        durationMs: elapsedMs(started, finished),
+      };
     })
-  ).then((result) => ({
-    label: options.label,
-    ...result,
-    durationMs: elapsedMs(started, readMonotonicNanos()),
-  }));
+  );
 };
-
 const emitTrainerOutput = (res: TrainerResult): void => {
   const tag = `[${res.label}]`;
   for (const line of Str.split("\n")(Str.trim(res.stdout))) {
@@ -1808,10 +1808,10 @@ const runOneParityCase = (options: {
   readonly flags: ReadonlyArray<string>;
   readonly timeoutMs: number;
   readonly tracker?: ChildTracker;
-}): Promise<ParityCaseResult> => {
-  const started = readMonotonicNanos();
-  return Effect.runPromise(
+}): Promise<ParityCaseResult> =>
+  Effect.runPromise(
     Effect.gen(function* () {
+      const started = readMonotonicNanos();
       if (options.tracker?.isAborted() === true) {
         return {
           path: options.casePath,
@@ -1820,6 +1820,7 @@ const runOneParityCase = (options: {
           exitCode: null,
           stdoutSha256: sha256Text(""),
           stderrTail: `aborted by ${options.tracker.reason() ?? "signal"}`,
+          durationMs: 0,
         };
       }
       const runChild = Effect.callback<Omit<ParityCaseResult, "durationMs">>(
@@ -1938,6 +1939,8 @@ const runOneParityCase = (options: {
       const maybeResult = yield* trackedChild.pipe(
         Effect.timeoutOption(options.timeoutMs)
       );
+      const finished = readMonotonicNanos();
+      const durationMs = elapsedMs(started, finished);
       return Option.match(maybeResult, {
         onNone: () => ({
           path: options.casePath,
@@ -1946,15 +1949,15 @@ const runOneParityCase = (options: {
           exitCode: null,
           stdoutSha256: sha256Text(""),
           stderrTail: `timed out after ${String(options.timeoutMs)}ms`,
+          durationMs,
         }),
-        onSome: (result) => result,
+        onSome: (result) => ({
+          ...result,
+          durationMs,
+        }),
       });
     })
-  ).then((result) => ({
-    ...result,
-    durationMs: elapsedMs(started, readMonotonicNanos()),
-  }));
-};
+  );
 
 const mapWithConcurrency = async <T, R>(
   items: ReadonlyArray<T>,

@@ -1,5 +1,4 @@
 import * as A from "effect/Array";
-import * as Rec from "effect/Record";
 
 import {
   type AstWalkControl,
@@ -638,117 +637,95 @@ const collectsEffectImports = (nodes: ReadonlyArray<Node>): boolean =>
     return false;
   });
 
-const scopeDeclaredNames = (node: Node): ReadonlyArray<string> => {
-  const names: Array<string> = [];
-  const pushTargets = (target: unknown) => {
-    for (const leaf of targetsOf(target)) {
-      const nm = text(leaf, "name");
-      if (nm !== undefined) names.push(nm);
-    }
-  };
-  const pushStmt = (v: unknown) => {
-    if (!isNode(v)) return;
-    if (v["declare"] === true) return;
-    const t = v["type"];
-    if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration")
-      pushStmt(v["declaration"]);
-    else if (t === "FunctionDeclaration" || t === "ClassDeclaration")
-      pushTargets(v["id"]);
-    else if (t === "VariableDeclaration" && v["kind"] !== "var")
-      for (const d of list(v["declarations"]))
-        if (isNode(d)) pushTargets(d["id"]);
-  };
-  const nt = text(node, "type") ?? "";
-  if (
-    nt === "BlockStatement" ||
-    nt === "StaticBlock" ||
-    nt === "TSModuleBlock"
-  ) {
-    for (const stmt of list(node["body"])) pushStmt(stmt);
-  } else if (nt === "SwitchStatement") {
-    for (const br of list(node["cases"]))
-      if (isNode(br)) for (const stmt of list(br["consequent"])) pushStmt(stmt);
-  } else if (nt === "FunctionExpression") {
-    pushTargets(node["id"]);
-    for (const param of list(node["params"])) pushTargets(param);
-  } else if (nt === "FunctionDeclaration" || nt === "ArrowFunctionExpression") {
-    for (const param of list(node["params"])) pushTargets(param);
-  } else if (nt === "ClassExpression") {
-    pushTargets(node["id"]);
-  } else if (nt === "CatchClause") {
-    pushTargets(node["param"]);
-  } else if (nt === "ForStatement") {
-    pushStmt(node["init"]);
-  } else if (nt === "ForOfStatement" || nt === "ForInStatement") {
-    pushStmt(node["left"]);
-  }
-  return names;
-};
-
-const collectHoistedVarNames = (fnNode: Node): ReadonlyArray<string> => {
-  if (!ownsVars(fnNode)) return [];
-  const names: Array<string> = [];
-  for (const v of collectNodes(fnNode["body"], ownsVars)) {
-    if (v["type"] === "VariableDeclaration" && v["kind"] === "var") {
-      for (const d of list(v["declarations"])) {
-        if (!isNode(d)) continue;
-        for (const leaf of targetsOf(d["id"])) {
-          const nm = text(leaf, "name");
-          if (nm !== undefined) names.push(nm);
-        }
+interface EffectBinding {
+  readonly init?: Node | undefined;
+  readonly key?: string | undefined;
+}
+interface LexicalScope {
+  readonly parent?: LexicalScope;
+  readonly names: Map<string, EffectBinding>;
+}
+const blockScopes = new Set([
+  "BlockStatement",
+  "SwitchStatement",
+  "ForStatement",
+  "ForInStatement",
+  "ForOfStatement",
+  "CatchClause",
+  "ClassExpression",
+]);
+const effectBindings = (root: Node | undefined) => {
+  const locations = new Map<Node, LexicalScope>();
+  const visit = (
+    node: Node,
+    outer: LexicalScope,
+    owner: LexicalScope
+  ): void => {
+    if (node["declare"] === true) return;
+    const type = text(node, "type") ?? "";
+    const fn = ownsVars(node);
+    const scope =
+      fn || blockScopes.has(type)
+        ? { parent: outer, names: new Map<string, EffectBinding>() }
+        : outer;
+    const vars = fn ? scope : owner;
+    const bind = (
+      target: unknown,
+      dest: LexicalScope,
+      binding: EffectBinding = {}
+    ) => {
+      for (const leaf of targetsOf(target)) {
+        const name = text(leaf, "name");
+        if (name !== undefined) dest.names.set(name, binding);
       }
-    }
-  }
-  return names;
-};
-
-const effectShadowedIds = (
-  nodes: ReadonlyArray<Node>,
-  trackedNames: ReadonlySet<string>
-): ReadonlyMap<string, ReadonlySet<Node>> => {
-  const out = new Map<string, Set<Node>>();
-  const mark = (name: string, region: unknown) => {
-    let set = out.get(name);
-    if (set === undefined) {
-      set = new Set<Node>();
-      out.set(name, set);
-    }
-    for (const n of collectNodes(region)) {
-      if (n["type"] === "Identifier" && n["name"] === name) set.add(n);
-    }
-  };
-  for (const node of nodes) {
-    if (node["type"] === "Program") {
-      for (const stmt of list(node["body"])) {
-        if (!isNode(stmt) || stmt["declare"] === true) continue;
-        const inner =
-          stmt["type"] === "ExportNamedDeclaration" ||
-          stmt["type"] === "ExportDefaultDeclaration"
-            ? stmt["declaration"]
-            : stmt;
-        if (!isNode(inner)) continue;
-        if (inner["type"] === "VariableDeclaration") {
-          for (const d of list(inner["declarations"])) {
-            if (!isNode(d)) continue;
-            for (const leaf of targetsOf(d["id"])) {
-              const nm = text(leaf, "name");
-              if (nm !== undefined && trackedNames.has(nm)) {
-                mark(nm, inner);
-              }
-            }
+    };
+    if (type === "Identifier") locations.set(node, scope);
+    if (type === "FunctionDeclaration" || type === "ClassDeclaration")
+      bind(node["id"], outer);
+    if (type === "FunctionExpression" || type === "ClassExpression")
+      bind(node["id"], scope);
+    if (fn) for (const param of list(node["params"])) bind(param, scope);
+    if (type === "CatchClause") bind(node["param"], scope);
+    if (type === "VariableDeclaration") {
+      const dest = node["kind"] === "var" ? vars : scope;
+      for (const decl of list(node["declarations"])) {
+        if (!isNode(decl)) continue;
+        const id = unwrap(decl["id"]);
+        const init = unwrap(decl["init"]);
+        if (id === undefined) continue;
+        if (id["type"] === "Identifier") bind(id, dest, { init });
+        else {
+          bind(id, dest);
+          for (const prop of list(id["properties"])) {
+            if (!isNode(prop) || text(prop["value"], "type") !== "Identifier")
+              continue;
+            const key = keyOf(prop["key"], prop["computed"] === true);
+            if (key !== undefined) bind(prop["value"], dest, { init, key });
           }
         }
       }
-      continue;
     }
-    for (const nm of scopeDeclaredNames(node)) {
-      if (trackedNames.has(nm)) mark(nm, node["cases"] ?? node);
+    for (const child of TS_JS_WALKER_PRESET.adapter.childrenOf(node))
+      visit(
+        child.node,
+        type === "SwitchStatement" && child.node === node["discriminant"]
+          ? outer
+          : scope,
+        vars
+      );
+  };
+  const global: LexicalScope = { names: new Map() };
+  if (root !== undefined) visit(root, global, global);
+  return (node: Node) => {
+    const name = text(node, "name") ?? "";
+    let scope = locations.get(node);
+    while (scope !== undefined) {
+      const binding = scope.names.get(name);
+      if (binding !== undefined) return binding;
+      scope = scope.parent;
     }
-    for (const nm of collectHoistedVarNames(node)) {
-      if (trackedNames.has(nm)) mark(nm, node["body"]);
-    }
-  }
-  return out;
+    return undefined;
+  };
 };
 
 interface ProvideFlags {
@@ -793,7 +770,7 @@ const analyzeEffectRunners = (
 ): ReadonlyArray<number> => {
   if (!collectsEffectImports(nodes)) return [];
   const imports = new Map<string, Chain>();
-  const localConsts = new Map<string, Node>();
+
   for (const node of nodes) {
     if (node["type"] === "ImportDeclaration" && node["importKind"] !== "type") {
       const mod = staticString(node["source"]);
@@ -829,29 +806,31 @@ const analyzeEffectRunners = (
           mod === undefined ? undefined : EFFECT_MODULE_CHAINS.get(mod);
         if (chain !== undefined) imports.set(local, chain);
       }
-    } else if (node["type"] === "VariableDeclarator") {
-      const name =
-        isNode(node["id"]) && node["id"]["type"] === "Identifier"
-          ? text(node["id"], "name")
-          : undefined;
-      const init = unwrap(node["init"]);
-      if (name !== undefined && init !== undefined && !localConsts.has(name))
-        localConsts.set(name, init);
     }
   }
   if (imports.size === 0) return [];
-  const shadowed = effectShadowedIds(nodes, new Set(imports.keys()));
-  const aliases = new Map<string, Chains>();
-  for (const [k, c] of imports) aliases.set(k, [c]);
-
+  const bindingOf = effectBindings(nodes[0]);
+  const aliases = new Map<EffectBinding, Chains>();
   const resolveEff = (v: unknown): Chains => {
     const node = unwrap(v);
     if (node === undefined) return [];
     const t = text(node, "type") ?? "";
     if (t === "Identifier") {
       const nm = text(node, "name") ?? "";
-      if (shadowed.get(nm)?.has(node) === true) return [];
-      return aliases.get(nm) ?? [];
+      const binding = bindingOf(node);
+      if (binding === undefined) {
+        const imported = imports.get(nm);
+        return imported === undefined ? [] : [imported];
+      }
+      const cached = aliases.get(binding);
+      if (cached !== undefined) return cached;
+      aliases.set(binding, []);
+      const chains = resolveEff(binding.init);
+      const key = binding.key;
+      const result =
+        key === undefined ? chains : A.map(chains, (chain) => [...chain, key]);
+      aliases.set(binding, result);
+      return result;
     }
     if (t === "MemberExpression") {
       const key = keyOf(node["property"], node["computed"] === true);
@@ -861,50 +840,7 @@ const analyzeEffectRunners = (
     return [];
   };
 
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const node of nodes) {
-      if (node["type"] !== "VariableDeclarator") continue;
-      const initChains = resolveEff(node["init"]);
-      if (initChains.length === 0) continue;
-      const id = unwrap(node["id"]);
-      if (id === undefined) continue;
-      const addAlias = (name: string, chains: Chains) => {
-        if (chains.length === 0) return;
-        const prev = aliases.get(name) ?? [];
-        const fresh = A.filter(
-          distinct(chains),
-          (c) => !A.some(prev, (p) => sameChain(p, c))
-        );
-        if (fresh.length > 0) {
-          aliases.set(name, [...prev, ...fresh]);
-          changed = true;
-        }
-      };
-      if (id["type"] === "Identifier") {
-        const nm = text(id, "name");
-        if (nm !== undefined) addAlias(nm, initChains);
-      } else if (id["type"] === "ObjectPattern") {
-        for (const prop of list(id["properties"])) {
-          if (!isNode(prop) || prop["type"] === "RestElement") continue;
-          const k = keyOf(prop["key"], prop["computed"] === true);
-          const val = unwrap(prop["value"]);
-          const nm =
-            val !== undefined && val["type"] === "Identifier"
-              ? text(val, "name")
-              : undefined;
-          if (k !== undefined && nm !== undefined) {
-            addAlias(
-              nm,
-              A.map(initChains, (c) => [...c, k])
-            );
-          }
-        }
-      }
-    }
-  }
-
+  const provisions = new Map<Node, ProvideFlags>();
   const providesFromExpr = (
     v: unknown,
     seen = new Set<Node>()
@@ -929,8 +865,13 @@ const analyzeEffectRunners = (
       );
       if (isClock || isRand)
         return { clockFixed: isClock, randomFixed: isRand };
-      const init = localConsts.get(text(node, "name") ?? "");
-      return init === undefined ? NO_PROVIDE : providesFromExpr(init, seen);
+      const init = bindingOf(node)?.init;
+      if (init === undefined) return NO_PROVIDE;
+      const known = provisions.get(init);
+      if (known !== undefined) return known;
+      const summary = providesFromExpr(init, seen);
+      provisions.set(init, summary);
+      return summary;
     }
     if (t === "MemberExpression") {
       const chains = resolveEff(node);
@@ -1047,13 +988,15 @@ const analyzeEffectRunners = (
 
   const isGlobalFetch = (node: Node): boolean => {
     const t = text(node, "type") ?? "";
-    if (t === "Identifier" && node["name"] === "fetch") return true;
+    if (t === "Identifier" && node["name"] === "fetch")
+      return bindingOf(node) === undefined;
     if (t === "MemberExpression") {
       const obj = unwrap(node["object"]);
       const prop = keyOf(node["property"], node["computed"] === true);
       return (
         obj !== undefined &&
         obj["type"] === "Identifier" &&
+        bindingOf(obj) === undefined &&
         GLOBALS.has(text(obj, "name") ?? "") &&
         prop === "fetch"
       );
@@ -1077,30 +1020,55 @@ const analyzeEffectRunners = (
     return A.some(chains, (c) => sameChain(c, ["crypto"]));
   };
 
-  const SKIP_KEYS = new Set([
-    "loc",
-    "range",
-    "start",
-    "end",
-    "typeAnnotation",
-    "returnType",
-    "typeParameters",
-    "superTypeParameters",
-  ]);
-
+  type Mode =
+    | "run"
+    | "value"
+    | "thunk"
+    | "callback"
+    | "generator"
+    | "returnEffect";
+  const summaries = new Map<string, Set<Node>>();
   const scanBody = (
     root: unknown,
     flags: ProvideFlags,
-    inInlineBody: boolean,
-    viaLocalConst: boolean,
-    visited: Set<Node>
+    inInlineBody: boolean | "local",
+    mode: Mode = "run"
   ): void => {
     const node = unwrap(root);
-    if (node === undefined || node["declare"] === true || visited.has(node))
-      return;
+    if (node === undefined || node["declare"] === true) return;
+    const context = `${mode}:${String(inInlineBody)}:${String(flags.clockFixed)}:${String(flags.randomFixed)}`;
+    let visited = summaries.get(context);
+    if (visited === undefined) {
+      visited = new Set<Node>();
+      summaries.set(context, visited);
+    }
+    if (visited.has(node)) return;
     visited.add(node);
     const t = text(node, "type") ?? "";
-    const reportIo = inInlineBody && !viaLocalConst;
+    const reportIo = inInlineBody === true;
+    const run = mode === "run";
+    const scan = (child: unknown, next: Mode) =>
+      scanBody(child, flags, inInlineBody, next);
+    if (FUNCTIONS.has(t)) {
+      if (mode === "value") return;
+      const body = node["body"];
+      const returns = mode === "callback" || mode === "run";
+      const result =
+        text(body, "type") === "BlockStatement" ? "returnEffect" : "run";
+      scanBody(body, flags, inInlineBody, returns ? result : "value");
+      return;
+    }
+    if (t === "YieldExpression" || t === "ReturnStatement") {
+      scan(
+        node["argument"],
+        t === "YieldExpression" || mode === "returnEffect" ? "run" : "value"
+      );
+      return;
+    }
+    if (t === "VariableDeclarator") {
+      scan(node["init"], "value");
+      return;
+    }
     if (t === "CallExpression") {
       const callee = unwrap(node["callee"]);
       const args = list(node["arguments"]);
@@ -1112,10 +1080,10 @@ const analyzeEffectRunners = (
             const stage = unwrap(args[i]);
             if (stage !== undefined) {
               curFlags = mergeProvide(curFlags, provideEffectFromStage(stage));
-              scanBody(stage, curFlags, inInlineBody, viaLocalConst, visited);
+              scanBody(stage, curFlags, inInlineBody, mode);
             }
           }
-          scanBody(args[0], curFlags, inInlineBody, viaLocalConst, visited);
+          scanBody(args[0], curFlags, inInlineBody, mode);
           return;
         }
         if (
@@ -1127,16 +1095,10 @@ const analyzeEffectRunners = (
             const stage = unwrap(args[i]);
             if (stage !== undefined) {
               curFlags = mergeProvide(curFlags, provideEffectFromStage(stage));
-              scanBody(stage, curFlags, inInlineBody, viaLocalConst, visited);
+              scanBody(stage, curFlags, inInlineBody, mode);
             }
           }
-          scanBody(
-            callee["object"],
-            curFlags,
-            inInlineBody,
-            viaLocalConst,
-            visited
-          );
+          scanBody(callee["object"], curFlags, inInlineBody, mode);
           return;
         }
         if (
@@ -1144,7 +1106,7 @@ const analyzeEffectRunners = (
           args.length >= 2
         ) {
           const next = mergeProvide(flags, providesFromExpr(args[1]));
-          scanBody(args[0], next, inInlineBody, viaLocalConst, visited);
+          scanBody(args[0], next, inInlineBody, mode);
           return;
         }
         if (
@@ -1157,7 +1119,7 @@ const analyzeEffectRunners = (
           args.length >= 2
         ) {
           const next = mergeProvide(flags, providesFromExpr(args[1]));
-          scanBody(args[0], next, inInlineBody, viaLocalConst, visited);
+          scanBody(args[0], next, inInlineBody, mode);
           return;
         }
         if (callee["type"] === "CallExpression") {
@@ -1171,8 +1133,7 @@ const analyzeEffectRunners = (
               clockFixed: false,
               randomFixed: true,
             });
-            for (const arg of args)
-              scanBody(arg, next, inInlineBody, viaLocalConst, visited);
+            for (const arg of args) scanBody(arg, next, inInlineBody, mode);
             return;
           }
           if (
@@ -1183,8 +1144,7 @@ const analyzeEffectRunners = (
               flags,
               providesFromExpr(list(callee["arguments"])[0])
             );
-            for (const arg of args)
-              scanBody(arg, next, inInlineBody, viaLocalConst, visited);
+            for (const arg of args) scanBody(arg, next, inInlineBody, mode);
             return;
           }
           if (
@@ -1200,14 +1160,12 @@ const analyzeEffectRunners = (
               flags,
               providesFromExpr(list(callee["arguments"])[0])
             );
-            for (const arg of args)
-              scanBody(arg, next, inInlineBody, viaLocalConst, visited);
+            for (const arg of args) scanBody(arg, next, inInlineBody, mode);
             return;
           }
         }
-        if (checkServiceChains(node, calleeChains, flags)) {
-          for (const arg of args)
-            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+        if (run && checkServiceChains(node, calleeChains, flags)) {
+          for (const arg of args) scanBody(arg, flags, inInlineBody, mode);
           return;
         }
         if (
@@ -1215,81 +1173,104 @@ const analyzeEffectRunners = (
           A.some(calleeChains, (c) => c.length === 2 && c[0] === "fs")
         ) {
           offsets.push(offsetOf(node));
-          for (const arg of args)
-            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          for (const arg of args) scanBody(arg, flags, inInlineBody, mode);
           return;
         }
         if (reportIo && isGlobalFetch(callee)) {
           offsets.push(offsetOf(node));
-          for (const arg of args)
-            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          for (const arg of args) scanBody(arg, flags, inInlineBody, mode);
           return;
         }
-        if (inInlineBody && isExtraCryptoRng(callee)) {
+        if (inInlineBody !== false && isExtraCryptoRng(callee)) {
           offsets.push(offsetOf(node));
-          for (const arg of args)
-            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          for (const arg of args) scanBody(arg, flags, inInlineBody, mode);
           return;
         }
-        const isComb = A.some(
-          calleeChains,
-          (c) =>
-            c.length === 3 &&
-            c[0] === "effect" &&
-            c[1] === "Effect" &&
-            EFFECT_COMBINATORS.has(c[2] ?? "")
-        );
-        if (isComb) {
-          for (const arg of args)
-            scanBody(arg, flags, true, viaLocalConst, visited);
-          return;
+        const method = calleeChains[0];
+        if (method?.[0] === "effect" && method[1] === "Effect") {
+          const name = method[2] ?? "";
+          if (
+            name === "cached" ||
+            name === "succeed" ||
+            name === "fail" ||
+            !run
+          ) {
+            for (const arg of args) scan(arg, "value");
+            return;
+          }
+          if (EFFECT_COMBINATORS.has(name)) {
+            for (const [index, arg] of args.entries()) {
+              const callback = index > 0 || args.length === 1;
+              let next: Mode = "run";
+              if (name === "gen") next = "generator";
+              else if (
+                name === "sync" ||
+                name === "try" ||
+                name === "tryPromise" ||
+                name === "promise" ||
+                (name === "map" && callback)
+              )
+                next = "thunk";
+              else if (
+                name === "suspend" ||
+                (callback &&
+                  (name === "flatMap" ||
+                    name === "tap" ||
+                    name === "forEach" ||
+                    name === "catchAll"))
+              )
+                next = "callback";
+              else if (name === "forEach" && index === 0) next = "value";
+              scanBody(
+                arg,
+                flags,
+                inInlineBody === "local" ? "local" : true,
+                next
+              );
+            }
+            return;
+          }
         }
-        scanBody(callee, flags, inInlineBody, viaLocalConst, visited);
-        for (const arg of args)
-          scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+        scan(callee, mode);
+        for (const arg of args) scan(arg, mode);
         return;
       }
     }
     if (t === "MemberExpression") {
       const chains = resolveEff(node);
-      if (checkServiceChains(node, chains, flags)) return;
+      if (run && checkServiceChains(node, chains, flags)) return;
       if (
         (reportIo && isProcessEnv(node)) ||
-        (inInlineBody && isExtraCryptoRng(node))
+        (inInlineBody !== false && isExtraCryptoRng(node))
       ) {
         offsets.push(offsetOf(node));
         return;
       }
-      scanBody(node["object"], flags, inInlineBody, viaLocalConst, visited);
+      scanBody(node["object"], flags, inInlineBody, mode);
       return;
     }
     if (t === "Identifier") {
       const chains = resolveEff(node);
-      if (checkServiceChains(node, chains, flags)) return;
-      if (inInlineBody && isExtraCryptoRng(node)) {
+      if (run && checkServiceChains(node, chains, flags)) return;
+      if (inInlineBody !== false && isExtraCryptoRng(node)) {
         offsets.push(offsetOf(node));
         return;
       }
-      const init = localConsts.get(text(node, "name") ?? "");
-      if (init !== undefined && !visited.has(init))
-        scanBody(init, flags, inInlineBody, true, visited);
+      const init = bindingOf(node)?.init;
+      if (init !== undefined && mode !== "value")
+        scanBody(init, flags, "local", mode);
       return;
     }
-    for (const [k, child] of Rec.toEntries(node)) {
-      if (SKIP_KEYS.has(k)) continue;
-      if (t === "VariableDeclarator" && k === "id") continue;
+    for (const { node: child } of TS_JS_WALKER_PRESET.adapter.childrenOf(
+      node
+    )) {
       if (
-        (t === "Property" || t === "ObjectProperty") &&
-        k === "key" &&
+        t === "Property" &&
+        node["key"] === child &&
         node["computed"] !== true
       )
         continue;
-      if (A.isArray(child)) {
-        for (const item of child)
-          scanBody(item, flags, inInlineBody, viaLocalConst, visited);
-      } else if (isNode(child)) {
-        scanBody(child, flags, inInlineBody, viaLocalConst, visited);
-      }
+      scan(child, mode);
     }
   };
 
@@ -1316,15 +1297,14 @@ const analyzeEffectRunners = (
     }
     if (!isRunner) return;
     let curFlags = runnerFlags;
-    const visited = new Set<Node>();
     for (let i = stages.length - 2; i >= 0; i -= 1) {
       const stage = unwrap(stages[i]);
       if (stage !== undefined) {
         curFlags = mergeProvide(curFlags, provideEffectFromStage(stage));
-        scanBody(stage, curFlags, false, false, visited);
+        scanBody(stage, curFlags, false);
       }
     }
-    scanBody(target, curFlags, false, false, visited);
+    scanBody(target, curFlags, false);
   };
 
   for (const node of nodes) {
@@ -1334,7 +1314,7 @@ const analyzeEffectRunners = (
     if (callee === undefined) continue;
     const calleeChains = resolveEff(callee);
     if (A.some(calleeChains, isRunnerChain) && args.length >= 1) {
-      scanBody(args[0], NO_PROVIDE, false, false, new Set<Node>());
+      scanBody(args[0], NO_PROVIDE, false);
       continue;
     }
     if (
@@ -1343,7 +1323,7 @@ const analyzeEffectRunners = (
       args.length >= 1
     ) {
       const svcFlags = providesFromExpr(list(callee["arguments"])[0]);
-      scanBody(args[0], svcFlags, false, false, new Set<Node>());
+      scanBody(args[0], svcFlags, false);
       continue;
     }
     if (A.some(calleeChains, isPipeChain) && args.length >= 2) {

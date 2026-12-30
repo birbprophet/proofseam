@@ -1351,7 +1351,7 @@ const defaultExecuteTrial = (input: {
     }
 
     const liveClock = Clock.Clock.defaultValue();
-    const started = liveClock.currentTimeNanosUnsafe();
+    const started = liveClock.monotonicTimeNanosUnsafe();
     const outFd = openSync(outFile, "w");
     const errFd = openSync(errFile, "w");
     let exitCode: number | null = null;
@@ -1380,7 +1380,7 @@ const defaultExecuteTrial = (input: {
       closeSync(errFd);
     }
     const elapsedSeconds =
-      Number(liveClock.currentTimeNanosUnsafe() - started) / 1e9;
+      Number(liveClock.monotonicTimeNanosUnsafe() - started) / 1e9;
 
     const stdoutBuf = readFileSync(outFile);
     const stdoutSha256 = sha256Bytes(stdoutBuf);

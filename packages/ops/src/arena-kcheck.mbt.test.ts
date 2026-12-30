@@ -1683,19 +1683,18 @@ const WAIT_CLOCK = Clock.Clock.defaultValue();
 const waitUntil = (
   predicate: () => boolean,
   timeoutMs: number
-): Promise<boolean> => {
-  const deadline =
-    WAIT_CLOCK.currentTimeNanosUnsafe() + BigInt(timeoutMs) * 1_000_000n;
-  return Effect.runPromise(
+): Promise<boolean> =>
+  Effect.runPromise(
     Effect.gen(function* () {
-      while (WAIT_CLOCK.currentTimeNanosUnsafe() < deadline) {
+      const deadline =
+        WAIT_CLOCK.monotonicTimeNanosUnsafe() + BigInt(timeoutMs) * 1_000_000n;
+      while (WAIT_CLOCK.monotonicTimeNanosUnsafe() < deadline) {
         if (predicate()) return true;
         yield* Effect.sleep("20 millis");
       }
       return predicate();
     })
   );
-};
 
 it.effect(
   "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT",
