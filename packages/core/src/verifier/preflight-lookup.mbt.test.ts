@@ -167,6 +167,14 @@ describe("sandbox preflight and fallback tool lookup", () => {
         }),
         "userns-blocked"
       );
+      for (const appArmorRestricted of [false, true])
+        assert.strictEqual(
+          classifyBwrapPreflightFailure({
+            detail: "AppArmor denied access",
+            appArmorRestricted,
+          }),
+          "userns-apparmor"
+        );
       const advice = formatSandboxPreflightFailure({
         kind: "userns-apparmor",
         command: "/usr/bin/bwrap",
