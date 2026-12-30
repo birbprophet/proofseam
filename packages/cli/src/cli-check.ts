@@ -1311,7 +1311,7 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
       : pre.loaded;
   const declaredTraceDiffs =
     pre === undefined
-      ? yield* readDeclaredTraceDiffNames(cwd, loaded?.file)
+      ? yield* readDeclaredTraceDiffNames({ cwd, jsonFile: loaded?.file })
       : [];
   const notRun =
     declaredTraceDiffs.length > 0

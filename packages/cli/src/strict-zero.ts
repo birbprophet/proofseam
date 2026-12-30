@@ -262,10 +262,10 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
       ? { file: snap.file, config: snap.dec.success }
       : undefined;
   const refusals = configRefusals(raw, command);
-  const declaredTraceDiffs = yield* readDeclaredTraceDiffNames(
-    root,
-    snap?.file
-  );
+  const declaredTraceDiffs = yield* readDeclaredTraceDiffNames({
+    cwd: root,
+    jsonFile: snap?.file,
+  });
   if (declaredTraceDiffs.length > 0)
     refusals.push(
       `proofseam.toml declares trace-diff comparison(s) (${A.join(declaredTraceDiffs, ", ")}) that ${command} does not run under --strict-zero. Run them separately with proofseam trace-diff --config proofseam.toml`
