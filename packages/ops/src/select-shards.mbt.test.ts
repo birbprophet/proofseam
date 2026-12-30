@@ -386,7 +386,7 @@ const EXACT_ROUTES = [
   ["apps/web/index.html", []],
   ["docs/overview.md", []],
   ["examples/demo.ts", []],
-  ["examples/quickstart/run.ts", ["core-mbt"]],
+  ["examples/quickstart/run.ts", ["packages", "core-mbt"]],
   ["README.md", []],
   ["packages/ops/src/lean-check.ts", ["lean"]],
   ["packages/core/src/realize/sdf-equiv.mbt.test.ts", ["lean"]],
@@ -734,6 +734,21 @@ it.effect(
         globVerdict._tag,
         "Passed",
         JSON.stringify(globVerdict)
+      );
+
+      const changed = ["examples/quickstart/src/risky.ts"];
+      const plan = selectPlan({
+        files: changed,
+        triggers: loadSpecsTriggers(),
+      });
+      const { matrix } = buildSelectOutput({
+        ...plan,
+        changed,
+        suites: SUITES,
+      });
+      assert.isTrue(Arr.some(matrix, (job) => job.core_mbt));
+      assert.isTrue(
+        Arr.some(matrix, (job) => job.dogfood && job.dogfood_extras === true)
       );
 
       const routeVerdict = yield* exhaustive({
