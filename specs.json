@@ -4,19 +4,769 @@
     "formal/seam-run.spock": {
       "covers": ["packages/core/src/contract/trajectory.ts"],
       "mode": "gate",
-      "minStates": 10,
-      "minStatesReason": "bounded model has only 15 reachable distinct states in exact exploration; floor 10 preserves at least two thirds of the exact state space",
-      "designOnly": "bounded design model of the CEGIS narrowing and receipt sealing lifecycle enforced by trajectory/1",
+      "minStates": 15,
+      "minStatesReason": "Exact unreduced exploration of seam_run reaches 15 states. Reject any loss of coverage.",
       "twinTestRef": {
         "path": "packages/core/src/contract/contract.mbt.test.ts",
         "test": "accepts exactly the legal seam-run traces as trajectory/1"
       },
       "synced": {
         "packages/core/src/contract/trajectory.ts": "3d9f9883b49453141cba52f45076dde49d613c6e8272ed794909c507cfe14d86"
+      },
+      "timeoutSeconds": 6,
+      "conform": {
+        "model": "seam_run",
+        "trace": "formal/seam-run.jsonl",
+        "maxHidden": 0,
+        "requireAllFields": true,
+        "requireAllActions": true
+      },
+      "mutations": {
+        "model": "seam_run",
+        "switches": [
+          {
+            "const": "NONEMPTY",
+            "violates": "State::started_positive"
+          },
+          {
+            "const": "UNIQUE",
+            "violates": "State::sealed_unique"
+          },
+          {
+            "const": "FORWARD",
+            "violates": "State::rounds_non_negative"
+          },
+          {
+            "const": "CAP",
+            "violates": "State::rounds_within_cap"
+          },
+          {
+            "const": "PERMANENT",
+            "violates": "State::sealed_permanent"
+          },
+          {
+            "const": "SHRINK",
+            "violates": "State::monotone_candidates"
+          }
+        ]
+      }
+    },
+    "formal/contract-lock-approval.spock": {
+      "mode": "gate",
+      "covers": [
+        "packages/ops/src/workflow-lock.ts",
+        "packages/ops/src/merge-base.ts"
+      ],
+      "synced": {
+        "packages/ops/src/workflow-lock.ts": "f8449c61ba5a869a62c9d1e2da102fc547a7678dce2a6acc47ea38e1b91e042c",
+        "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
+      },
+      "timeoutSeconds": 6,
+      "minStates": 80,
+      "minStatesReason": "Exact unreduced exploration of approval reaches 80 states. Reject any loss of coverage.",
+      "conform": {
+        "model": "approval",
+        "trace": "formal/contract-lock-approval.jsonl",
+        "maxHidden": 0,
+        "requireAllFields": true,
+        "requireAllActions": true
+      },
+      "mutations": {
+        "model": "approval",
+        "switches": [
+          {
+            "const": "ISOLATE",
+            "violates": "State::no_reuse"
+          },
+          {
+            "const": "CHECK_BASE",
+            "violates": "State::exact_base"
+          },
+          {
+            "const": "CHECK_HEAD",
+            "violates": "State::exact_head"
+          },
+          {
+            "const": "READ_BASE",
+            "violates": "State::readable"
+          },
+          {
+            "const": "CHECK_DISK",
+            "violates": "State::observed"
+          }
+        ]
+      }
+    },
+    "formal/seam-resume-recovery.spock": {
+      "mode": "gate",
+      "covers": ["packages/core/src/contract/adversarial-seam-harness.ts"],
+      "synced": {
+        "packages/core/src/contract/adversarial-seam-harness.ts": "fc77f97a7ea453198697d8b9b6de8ba7bc516c899559507596019a01a1e73124"
+      },
+      "timeoutSeconds": 6,
+      "minStates": 44,
+      "minStatesReason": "Exact unreduced exploration of recovery reaches 44 states. Reject any loss of coverage.",
+      "conform": {
+        "model": "recovery",
+        "trace": "formal/seam-resume-recovery.jsonl",
+        "maxHidden": 0,
+        "requireAllFields": true,
+        "requireActions": [
+          "halt",
+          "resume",
+          "spend",
+          "crash",
+          "recover",
+          "reply",
+          "finish"
+        ]
+      },
+      "mutations": {
+        "model": "recovery",
+        "switches": [
+          {
+            "const": "ATTRIBUTE",
+            "violates": "State::attributed"
+          },
+          {
+            "const": "REQUIRE_WRITE",
+            "violates": "State::attributed"
+          },
+          {
+            "const": "DEDUP",
+            "violates": "State::single_reply"
+          },
+          {
+            "const": "GATE",
+            "violates": "State::no_halted_start"
+          },
+          {
+            "const": "DEADLINE",
+            "violates": "State::within_budget"
+          },
+          {
+            "const": "SETTLE",
+            "violates": "State::settled"
+          }
+        ]
       }
     }
   },
   "mbt": {
+    "packages/core/src/realize/trace-reader.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (c === '\"' || c === \"'\")",
+          "replace": "if (c === \"'\")",
+          "killedBy": "both TOML string forms survive ten million characters inside Result"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (A.isArray(table[key]))",
+          "replace": "if (true)",
+          "killedBy": "TOML roots keep nested declarations and locate legacy settings"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "Rec.keys(parse(S.slice(0, j)(line) + \"=0\"))[0] ?? \"\"",
+          "replace": "S.slice(0, j)(line)",
+          "killedBy": "TOML roots keep nested declarations and locate legacy settings"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "walk(a[key], b[key], [...path, key])",
+          "replace": "walk(a[key], b[key], path.length > 1 ? path : [...path, key])",
+          "killedBy": "numeric token paths match parser tables arrays and quoted segments"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return f !== undefined && domainWide({ f, hit });",
+          "replace": "return false;",
+          "killedBy": "domain-wide predicates cannot establish coverage alone"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "{ domainWide: true }",
+          "replace": "{ domainWide: false }",
+          "killedBy": "domain-wide predicates cannot establish coverage alone"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "measure({ f: item, a: min, b: max }).equal",
+          "replace": "false",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return n >= numeric(f.range.min) && n <= numeric(f.range.max);",
+          "replace": "return true;",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "a: expected.state[field],",
+          "replace": "a: row.state[field],",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!first.has(value))",
+          "replace": "if (true)",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "candidateHit(hit)",
+          "replace": "referenceHit(hit)",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (cached) return cached(hit);",
+          "replace": "if (cached) return O.none();",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "square(scale - tolerance) <= n &&",
+          "replace": "true &&",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "equal: withinAngle(q, epsilon)",
+          "replace": "equal: epsilon > 3 ? angle(q) <= epsilon : withinAngle(q, epsilon)",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "div.fieldPath === `state.${field}`",
+          "replace": "true",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "c === \",\" && containers.at(-1) === \"[\"",
+          "replace": "c === \",\"",
+          "killedBy": "bare numeric TOML keys never become numeric value markers"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "!/[,\\]}#]/u.test(line[end] ?? \"\")",
+          "replace": "!/[\\s,\\]}#]/u.test(line[end] ?? \"\")",
+          "killedBy": "TOML diagnostics quote complete original values without markers"
+        }
+      ]
+    },
+    "packages/core/src/realize/trace-declared.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\"",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "if (names.has(item.name))",
+          "replace": "if (false)",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.epsilon < 1",
+          "replace": "true",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "BigInt.asUintN(64, n) === n",
+          "replace": "true",
+          "killedBy": "trace wire integers have canonical spelling and exact boundaries"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "BigInt.asIntN(64, n) === n",
+          "replace": "true",
+          "killedBy": "trace wire integers have canonical spelling and exact boundaries"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "scope: \"examples\" as const",
+          "replace": "scope: \"forall\" as const",
+          "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (equal)",
+          "replace": "if (true)",
+          "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "delta / Math.max(Math.abs(a), Math.abs(b))",
+          "replace": "0",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "scaledRoot(product - projected)",
+          "replace": "0",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "withinNorm(v)",
+          "replace": "true",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.exitCode !== 0 ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "trailer.success[\"end\"] !== lines.length",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "row[\"tick\"] !== tick",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (r._tag === \"None\" || p._tag === \"None\")\n        return yield* R.fail(\n          refusal({\n            code: \"coverage\",\n            field: hit.field,\n            side: r._tag === \"None\" ? \"reference\" : \"candidate\",\n            reason: `must_hit ${hit.name} missing on ${r._tag === \"None\" ? \"reference\" : \"candidate\"}`,\n          })\n        );",
+          "replace": "if (r._tag === \"None\" || p._tag === \"None\") continue;",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (seen.has(bytes))",
+          "replace": "if (false)",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (encodeTraceJson(row) === encodeTraceJson(changed))",
+          "replace": "if (false)",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!row || !expected) return yield* reject(`unreached fault ${name}`);",
+          "replace": "if (!row || !expected) continue;",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "const div = compare(d, [expected], [changed]).divergence;",
+          "replace": "const div = {phase: \"state\", tick, fieldPath: `state.${field}`};",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "must_hit: T.NonEmptyArray",
+          "replace": "must_hit: T.Array",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!S.endsWith(\"\\n\")(text))",
+          "replace": "if (false)",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.stdout.byteLength > d.max_bytes",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.timedOut !== false ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.truncated !== false ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "!N.between(lines.length, { minimum: bounds.min, maximum: bounds.max })",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "candidate: p.value.tick",
+          "replace": "candidate: r.value.tick",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f._tag === \"None\" || !validValue({ f: f.value, v: item.value })",
+          "replace": "f._tag === \"Some\" && !validValue({ f: f.value, v: item.value })",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        }
+      ]
+    },
+    "packages/core/src/realize/trace-precision.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (R.isFailure(value) || !Object.is(value.success, a))",
+          "replace": "if (false)",
+          "killedBy": "TOML preserves every numeric token before decoding"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "integer && !/^-?\\d+$/u.test(literal)",
+          "replace": "false",
+          "killedBy": "TOML preserves every numeric token before decoding"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "const key = Rec.keys(table)[0] ?? \"\";",
+          "replace": "const key = S.slice(2, -2)(line);",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "current.set(key, position);",
+          "replace": "current.set(\"\", position);",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (settings.has(key))",
+          "replace": "if (false)",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (Rec.has(parsed, key) && !sections.has(key))",
+          "replace": "if (false)",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return typeof v === f.type;",
+          "replace": "return true;",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "S.trim(args[0]) !== \"\"",
+          "replace": "true",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.epsilon < Math.PI",
+          "replace": "f.epsilon <= Math.PI",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "!Number.isFinite(c.elapsedMs) ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.elapsedMs < 0 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "fatal: true",
+          "replace": "fatal: false",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Rec.keys(trailer.success).length !== 1 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Rec.keys(row).length !== 2 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (Rec.keys(state).length !== d.fields.length)",
+          "replace": "if (false)",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "return { equal: false, delta: 1 };",
+          "replace": "return { equal: true, delta: 0 };",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (delta > f.largest)",
+          "replace": "if (delta > 0)",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.comparator === \"abs\" &&",
+          "replace": "false &&",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "exact <= binary(epsilon)",
+          "replace": "delta <= epsilon",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "exact * scale <= bound",
+          "replace": "Math.abs(a - b) <= epsilon * Math.max(Math.abs(a), Math.abs(b))",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "if (f.comparator === \"angle\")",
+          "replace": "if (true)",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "if (epsilon === 0) return projected === product;",
+          "replace": "if (epsilon === 0) return true;",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "square(scale + tolerance);",
+          "replace": "square(2n * scale);",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "equal: withinAngle(q, epsilon)",
+          "replace": "equal: angle(q) <= epsilon",
+          "killedBy": "adjacent binary64 thresholds agree with rational and bounded arctangent models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "hit.op !== undefined && hit.op !== \"eq\"",
+          "replace": "false",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "hit.op === \"gte\" ? x >= y : x <= y",
+          "replace": "true",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "hit.op === \"gte\" ? actual >= hit.value : actual <= hit.value",
+          "replace": "true",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "? 0n : 0",
+          "replace": "? 0 : 0",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "for (const key of Rec.keys(parsed))",
+          "replace": "for (const key of A.take(Rec.keys(parsed), 1))",
+          "killedBy": "registered TOML siblings are all decoded or refused"
+        }
+      ]
+    },
+    "packages/ops/src/protocols.mbt.test.ts": {
+      "covers": [
+        "formal/contract-lock-approval.jsonl",
+        "formal/contract-lock-approval.spock",
+        "formal/seam-resume-recovery.jsonl",
+        "formal/seam-resume-recovery.spock",
+        "formal/seam-run.jsonl",
+        "formal/seam-run.spock",
+        "packages/ops/src/merge-base.ts",
+        "packages/ops/src/specs-anchor-spock.ts",
+        "packages/ops/src/workflow-lock.ts",
+        "packages/core/src/contract/trajectory.ts",
+        "packages/core/src/contract/adversarial-seam-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "Result.succeed(text)",
+          "replace": "Result.succeed(text || undefined)",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.wrote || idOf(step.durable) !== idOf(node.durable)",
+          "replace": "idOf(step.durable) !== idOf(node.durable)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.outcome === \"accepted\" && matches(request)",
+          "replace": "attempt.outcome !== null && matches(request)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(n))",
+          "replace": "S.Number.check(S.isGreaterThanOrEqualTo(n))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 1 && now.governance.epoch !== 0)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if ((gate.exitCode !== 0 || !verdict.accepted) && !(relocked && (loaded.manifest.governanceFiles?.length ?? 0) > 0))",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "[\"rev-parse\", \"HEAD^\"]",
+          "replace": "[\"rev-parse\", \"HEAD\"]",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "r.candidatesBefore <= cap(i)",
+          "replace": "(cap(i) === 1 || r.candidatesBefore <= cap(i))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (declarations.length > 1) return [name];",
+          "replace": "if (declarations.length > 2) return [name];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 2)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lost: a.wrote",
+          "replace": "lost: false",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (merged !== head) return Result.succeed(\"origin/main\");",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "last === 1",
+          "replace": "(last === 1 || (last === 2 && t.initialCandidates === 4 && rs.length === 2))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (own === undefined) return [name];",
+          "replace": "if (own === undefined) return [];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "!passing.has(parent)",
+          "replace": "!bodies.has(parent)",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "base.success.manifestDigest === input.approved.base",
+          "replace": "input.base !== undefined",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "(t.outcome === \"sealed\") === (t.sealedSpecHash !== null)",
+          "replace": "(t.outcome !== \"sealed\" || t.sealedSpecHash === null)",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "observationKey(after.success) === observationKey(seen.success)",
+          "replace": "observationKey(after.success) === observationKey(after.success)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        }
+      ]
+    },
     "apps/web/src/deploy-preflight.mbt.test.ts": {
       "covers": [
         "apps/web/src/deploy-checks.ts",
@@ -219,7 +969,8 @@
         "packages/core/src/contract/verdict-lattice.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
-        "packages/core/src/verifier/vacuity-gate.ts"
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/lean-ts-conformance.jsonl"
       ],
       "breaks": [
         {
@@ -723,7 +1474,11 @@
       ]
     },
     "packages/core/src/verifier/nanoda-quorum.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/nanoda-quorum.ts"],
+      "covers": [
+        "packages/core/src/verifier/nanoda-quorum.ts",
+        "rust/proofseam-kcheck/vectors/bytes320.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320.ndjson"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
@@ -787,6 +1542,42 @@
         }
       ]
     },
+    "packages/core/src/verifier/kcheck-replay.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
+        "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+        "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value/keys_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value.rs",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust-toolchain.toml",
+        "rust/proofseam-kcheck-core/Cargo.toml",
+        "rust/.cargo/config.toml"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
+          "find": "reach_from(heap, term, scope, *newest)?.max(heap.level(domain))",
+          "replace": "reach_from(heap, term, scope, *newest)?",
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+          "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
+          "replace": "if false && strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/value.rs",
+          "find": "let level = self.level(head).max(self.level(arg));",
+          "replace": "let level = self.level(head);",
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
+        }
+      ]
+    },
     "packages/core/src/verifier/kcheck-stream-mutants.mbt.test.ts": {
       "timeoutSeconds": 120,
       "covers": [
@@ -797,7 +1588,9 @@
         "rust/proofseam-kcheck/src/json.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/cli.rs",
-        "rust/proofseam-kcheck/src/json/model.rs"
+        "rust/proofseam-kcheck/src/json/model.rs",
+        "rust/proofseam-kcheck/src/main.rs",
+        "rust/proofseam-kcheck/src/ndjson/vectors.rs"
       ],
       "breaks": [
         {
@@ -1408,7 +2201,12 @@
       ]
     },
     "packages/core/src/realize/sdf-equiv.mbt.test.ts": {
-      "covers": ["rust/proofseam-core/src/sdf.rs"],
+      "covers": [
+        "rust/proofseam-core/src/sdf.rs",
+        "rust/proofseam-core/examples/sdf_eval.rs",
+        "lean/proofseam/sdf.lean",
+        "rust/proofseam-core/src/lib.rs"
+      ],
       "breaks": [
         {
           "file": "rust/proofseam-core/src/sdf.rs",
@@ -1426,6 +2224,24 @@
           "file": "rust/proofseam-core/src/sdf.rs",
           "find": "base.checked_sub(blend)",
           "replace": "base.checked_add(blend)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/src/sdf.rs",
+          "find": "outside.checked_add(inside)",
+          "replace": "outside.checked_add(inside).map(i64::signum)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/examples/sdf_eval.rs",
+          "find": "Out::OptI(abs_i64(a))",
+          "replace": "Out::OptI(Some(a))",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/examples/sdf_eval.rs",
+          "find": "Out::U(isqrt_u64(n))",
+          "replace": "Out::U(n)",
           "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
         }
       ]
@@ -1469,7 +2285,7 @@
       ]
     },
     "packages/ops/src/select-shards.mbt.test.ts": {
-      "covers": ["packages/ops/src/select-shards.ts"],
+      "covers": ["packages/ops/src/select-shards.ts", "specs.json"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -1662,11 +2478,29 @@
           "find": "const limit = maxShards === undefined ? desired : bounded;",
           "replace": "const limit = work > 8500 ? 26 : maxShards === undefined ? desired : bounded;",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.ts\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "under(f, \"rust/.cargo\")",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
         }
       ]
     },
     "packages/ops/src/select-shards-imports.mbt.test.ts": {
-      "covers": ["packages/ops/src/select-shards.ts"],
+      "covers": ["packages/ops/src/select-shards.ts", "specs.json"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -2112,7 +2946,13 @@
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
-        "packages/ops/src/kcheck-optimize-gate/llbc.ts"
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2133,7 +2973,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2220,7 +3066,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2302,7 +3154,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2384,7 +3242,13 @@
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2466,7 +3330,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2548,7 +3418,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-7.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2630,7 +3506,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-8.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2712,7 +3594,13 @@
         "packages/ops/src/kcheck-realize-4.mbt.test.ts",
         "packages/ops/src/kcheck-realize-5.mbt.test.ts",
         "packages/ops/src/kcheck-realize-6.mbt.test.ts",
-        "packages/ops/src/kcheck-realize-7.mbt.test.ts"
+        "packages/ops/src/kcheck-realize-7.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
       ],
       "breaks": [
         {
@@ -2795,7 +3683,8 @@
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/whnf_boundary.rs",
         "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson",
-        "rust/proofseam-kcheck/tests/support/xorshift.rs"
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs"
       ],
       "breaks": [
         {
@@ -2885,7 +3774,9 @@
         "rust/proofseam-kcheck-core/src/nat.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
-        "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/arena_boundary.rs",
+        "rust/proofseam-kcheck/vectors/arena-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -2936,7 +3827,9 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -2969,7 +3862,9 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3003,7 +3898,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3043,7 +3940,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3077,7 +3976,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3117,7 +4018,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3151,7 +4054,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3197,7 +4102,9 @@
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
         "packages/core/src/verifier/kcheck-rules-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -3228,7 +4135,10 @@
         "rust/proofseam-kcheck-core/src/defeq.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/session_boundary.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs",
+        "rust/proofseam-kcheck/vectors/session-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -4144,6 +5054,7 @@
     },
     "packages/core/src/verifier/olean-root-pins.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/olean-roots.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
@@ -4153,6 +5064,12 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "projectDir: realpathSync(projDir),",
           "replace": "projectDir: \"/nonexistent\","
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"pins\"] === \"none\"\n            ? Effect.void",
+          "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
         }
       ],
       "timeoutSeconds": 120
@@ -5155,7 +6072,10 @@
     "packages/core/src/contract/contract-lock.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/contract-lock.ts",
-        "packages/core/src/contract/workflow-yaml.ts"
+        "packages/core/src/contract/workflow-yaml.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        ".github/workflows/stitch-guard.yml"
       ],
       "breaks": [
         {
@@ -5403,11 +6323,18 @@
           "find": "if (hg.sha256 !== bg.sha256) {",
           "replace": "if (false) {",
           "killedBy": "diffContractLockManifests enforces monotonic preservation of governanceFiles"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "const esc = raw[i] ?? \"\";",
+          "replace": "const esc = raw[i] ?? \"\";\n        if (esc === \"s\" && out.length === 1) { i += 1; continue; }",
+          "killedBy": "contract-lock never lets an alternate YAML spelling of a job key escape its permission cap"
         }
       ]
     },
     "packages/cli/src/contract-gates.mbt.test.ts": {
       "covers": [
+        "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/cli-commands.ts"
       ],
@@ -5459,6 +6386,12 @@
           "find": "if (assayRequested && baseReceiptPath !== undefined)",
           "replace": "if (false)",
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  session.cleanupError ??= error;\n",
+          "replace": "",
+          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
         }
       ]
     },
@@ -5650,7 +6583,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
-        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -5677,7 +6611,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
-        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -6166,7 +7101,8 @@
     "packages/cli/src/empty-check.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
-        "packages/cli/src/cli-check.ts"
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts"
       ],
       "breaks": [
         {
@@ -6843,7 +7779,10 @@
         "package.json",
         "packages/ops/src/vite-tasks.ts",
         "vite.config.ts",
-        "packages/ops/src/contract-lock-self-2.mbt.test.ts"
+        "packages/ops/src/contract-lock-self-2.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
       ],
       "breaks": [
         {
@@ -7110,7 +8049,10 @@
         "package.json",
         "packages/ops/src/vite-tasks.ts",
         "vite.config.ts",
-        "packages/ops/src/contract-lock-self.mbt.test.ts"
+        "packages/ops/src/contract-lock-self.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
       ],
       "breaks": [
         {
@@ -7959,6 +8901,12 @@
           "find": "    identity: \"fresh\",\n",
           "replace": "",
           "killedBy": "re-resolves trace commands per run and pins provenance-checked tools"
+        },
+        {
+          "file": "packages/core/src/staged-harness.fake.ts",
+          "find": "? [\"staged\", \"direct\"] :",
+          "replace": "? [\"direct\"] :",
+          "killedBy": "holds one executable identity through every launch of an invocation"
         }
       ],
       "timeoutSeconds": 120
@@ -8769,7 +9717,10 @@
     "packages/core/src/verifier/assay-provision.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-provision.ts",
-        "packages/core/src/verifier/assay-libs.ts"
+        "packages/core/src/verifier/assay-libs.ts",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain"
       ],
       "breaks": [
         {
@@ -8840,6 +9791,89 @@
         }
       ]
     },
+    "packages/cli/src/runtime-loading.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/compile-native.ts",
+        "packages/cli/src/runtime.ts",
+        "packages/cli/package.json",
+        "packages/cli/vite.config.ts",
+        "packages/cli/tsconfig.json",
+        "tsconfig.json",
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/witness-cli.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/tui.ts",
+        "packages/cli/src/tui-host.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/driver.lean",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain",
+        "packages/core/package.json",
+        "packages/core/tsconfig.json",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui-host.ts",
+          "find": "  Tui.prepareTerminal();\n",
+          "replace": "",
+          "killedBy": "terminal preflight rejects each failed binding before host startup"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "  loader.filename = file;\n",
+          "replace": "",
+          "killedBy": "terminal modules resolve synchronously from the component"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "const delegateLock = Semaphore.makeUnsafe(1);",
+          "replace": "const delegateLock = Semaphore.makeUnsafe(2);",
+          "killedBy": "formal delegates restore the caller status across generated interleavings"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "if (found !== supported[name])",
+          "replace": "if (false)",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    flags[\"Z3_L_FALSE\"] !== -1 ||\n",
+          "replace": "",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "if (status !== Z3_lbool.Z3_L_TRUE)\n          return yield* E.fail(fail(\"Z3 unknown\"));",
+          "replace": "if (status !== Z3_lbool.Z3_L_TRUE) return null;",
+          "killedBy": "only explicit Z3 false establishes unsatisfiability"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
+          "replace": "false",
+          "killedBy": "formal help selection agrees with the installed parser across flag combinations"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "const version = Sh.isRec(versions) ? versions[name] : undefined;",
+          "replace": "const version = Sh.isRec(versions) ? versions[name] ?? supported[name] : undefined;",
+          "killedBy": "native runtime records require each supported version"
+        }
+      ]
+    },
     "packages/cli/src/formal-runner.mbt.test.ts": {
       "covers": [
         "packages/cli/src/formal-runner.ts",
@@ -8876,7 +9910,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
         "packages/cli/src/verify-refusal-3.mbt.test.ts",
-        "packages/cli/src/verify-refusal-4.mbt.test.ts"
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -8896,6 +9931,7 @@
     },
     "packages/cli/src/verify-refusal-3.mbt.test.ts": {
       "covers": [
+        "packages/core/src/split-suite.fake.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-check.ts",
@@ -8903,13 +9939,20 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
-        "packages/cli/src/verify-refusal-4.mbt.test.ts"
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(ok\n          ? {}\n          : {",
           "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "Arr.flatMap(wanted, (name)",
+          "replace": "Arr.flatMap(wanted.slice(0, 1), (name)",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
         }
       ],
       "timeoutSeconds": 120
@@ -8923,7 +9966,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
-        "packages/cli/src/verify-refusal-3.mbt.test.ts"
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -8943,7 +9987,8 @@
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
         "packages/cli/src/verify-refusal-3.mbt.test.ts",
-        "packages/cli/src/verify-refusal-4.mbt.test.ts"
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -9074,6 +10119,12 @@
           "find": "MOD_RE.test(name) && !RES_ROOTS.has(Str.split(\".\")(name)[0])",
           "replace": "MOD_RE.test(name)",
           "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "fields: ProofseamConfigRaw.fields,",
+          "replace": "fields: {},",
+          "killedBy": "published config fields and mapFields derive structs while direct decoding keeps prechecks"
         }
       ]
     },
@@ -13000,6 +14051,7 @@
     },
     "packages/cli/src/analyze-scope.mbt.test.ts": {
       "covers": [
+        "packages/core/src/witness/js-parse.ts",
         "packages/core/src/contract/source-glob.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/witness/dx.ts",
@@ -13265,11 +14317,60 @@
           "find": "A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`)",
           "replace": "[]",
           "killedBy": "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "!C.isBaselinable(f)",
+          "replace": "!C.isBaselinable(f.code)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "!C.isBaselinable(f)",
+          "replace": "!C.isBaselinable(f.code)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "formatFindings(operation === \"init\" ? fs0 : selected)",
+          "replace": "formatFindings(selected)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "fmtSum(findings),\n        refusals",
+          "replace": "fmtSum(refusals),\n        refusals",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "`Baseline not found: ${basePath}\\n${fmtSum(findings)}`",
+          "replace": "`Baseline not found: ${basePath}`",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "`${missing}\\n${fmt(fs0)}`",
+          "replace": "missing",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "fmtSum(refusals.length > 0 ? findings : regs)",
+          "replace": "fmtSum(regs)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "fmt(refusals.length > 0 ? fs0 : r.regressions)",
+          "replace": "fmt(r.regressions)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
         }
       ]
     },
     "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
       "covers": [
+        "packages/core/src/witness/zero-magic-constant.ts",
         "packages/core/src/witness/obligation-tautology.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-values.ts",
@@ -13285,7 +14386,8 @@
         "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
         "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
         "packages/core/src/witness/obligation-controls.fake.ts",
-        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts"
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+        "packages/core/src/contract/text.ts"
       ],
       "breaks": [
         {
@@ -13527,6 +14629,138 @@
           "find": "const item = PROPERTIES.has(path) ? variant.at(-1) : variant[0];",
           "replace": "const item = variant[0];",
           "killedBy": "checks representative falsifiable obligations at their replay seeds"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.offset = site === null ? 0 : X.startOf(site);",
+          "replace": "budgetState.offset = 0;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };",
+          "replace": "budgetState.hit = undefined;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit !== undefined",
+          "replace": "false",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (budget !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "`Unresolved proof obligation: work-limit budget exhausted (${String(detail.steps)} steps used, limit ${String(detail.workLimit)}). Split the file or simplify the obligation so analysis finishes within budget.`",
+          "replace": "\"Unresolved proof obligation\"",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "if (typeof finding !== \"string\" && finding.refusal === true) return false;",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const refusal = !isBaselinable(f);",
+          "replace": "const refusal = !isBaselinable(f.code);",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "[...preflight, ...failures, ...findings.values(), ...unresolved.values()]",
+          "replace": "failures.length > 0 ? failures : [...preflight, ...findings.values(), ...unresolved.values()]",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const failures = A.map(aborted, (failure): ObligationFinding =>",
+          "replace": "const failures = A.map(budgetState.hit === undefined && findings.size === 0 ? [] : aborted, (failure): ObligationFinding =>",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };",
+          "replace": "budgetState.hit = { steps: workLimit + 1, workLimit };",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "...(syntax ? {} : { internalFailure: true as const }),",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
+          "replace": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0 }];",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "      refuse();\n    }\n    if (mayObl)",
+          "replace": "    }\n    if (mayObl)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      refuse();",
+          "replace": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      out.length = 0;\n      refuse();",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };\n      budgetState.offset = site === null ? 0 : X.startOf(site);",
+          "replace": "budgetState.offset = site === null ? 0 : X.startOf(site);\n      budgetState.hit = { steps, workLimit };",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "line,\n        severity: \"error\",\n        message: \"Diagnostic description unavailable\",",
+          "replace": "line: 1,\n        severity: \"error\",\n        message: \"Diagnostic description unavailable\",",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "Str.matchAll(src, /\\r\\n|[\\n\\r\\u2028\\u2029]/gu)",
+          "replace": "Str.matchAll(src, /\\n/gu)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "message: \"Math analysis failed before completion\",\n    });\n    return findings;",
+          "replace": "message: \"Math analysis failed before completion\",\n    });\n    return [];",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const key = `refusal:${String(line)}:${message}`;",
+          "replace": "const key = `refusal:${String(out.length)}:${String(line)}:${message}`;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "} catch {\n      recordUnsafe();\n      refuse();",
+          "replace": "} catch {\n      refuse();",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
       "timeoutSeconds": 120
@@ -14853,6 +16087,12 @@
           "find": "((op === \"and\" || op === \"or\") && Arr.every(args, isBoolean))",
           "replace": "op === \"and\" || op === \"or\"",
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === 1048576)",
+          "killedBy": "reaches the same findings at the same cost whether branches share state or copy it"
         }
       ],
       "timeoutSeconds": 120
@@ -15140,7 +16380,8 @@
     "packages/core/src/contract/coverage-drop.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/coverage-drop.ts",
-        "packages/core/src/tape-replay.fake.ts"
+        "packages/core/src/tape-replay.fake.ts",
+        "specs.json"
       ],
       "breaks": [
         {
@@ -17764,7 +19005,10 @@
       ]
     },
     "packages/core/src/contract/fault-strength-diff.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/fault-strength-diff.ts"],
+      "covers": [
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "specs.json"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/fault-strength-diff.ts",
@@ -21369,6 +22613,12 @@
           "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
         },
         {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "if (!tracked.has(cover)) {",
+          "replace": "if (false) {",
+          "killedBy": "runs in toolchain guard and exits with the verdict"
+        },
+        {
           "file": "packages/ops/src/specs-anchors.ts",
           "find": "Arr.contains(refs, MAIN_REF) &&",
           "replace": "!Arr.contains(refs, MAIN_REF) &&",
@@ -22183,6 +23433,48 @@
           "find": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (unhandled.length > 0)",
           "replace": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (false && unhandled.length > 0)",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "each(adapter.childrenOf(node))",
+          "replace": "each([...adapter.childrenOf(node)])",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "pending.push(frame);\n      visit(child.node, {",
+          "replace": "pending.push(frame);\n      if (child === undefined) continue;\n      visit(child.node, {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = handlers?.[kind]?.(",
+          "replace": "const early = role === \"Handled\" ? handlers?.[kind] : undefined;\n    let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = early?.call(handlers,",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "const control = handlers?.[kind]?.(",
+          "replace": "const detached = handlers?.[kind];\n      const control = detached?.(",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  let step = iterator.next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = iterator.next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  const next = iterator.next.bind(iterator);\n  let step = next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? items : iterate(items)",
+          "replace": "? [...items] : iterate(items)",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]
     },
@@ -22939,7 +24231,8 @@
         "packages/cli/src/analyze.ts",
         "packages/cli/src/config.ts",
         "packages/core/src/contract/text.ts",
-        "packages/cli/src/consumer-harness.fake.ts"
+        "packages/cli/src/consumer-harness.fake.ts",
+        "skills/proofseam/SKILL.md"
       ],
       "breaks": [
         {
@@ -24139,7 +25432,9 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -24462,7 +25757,9 @@
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -24496,7 +25793,9 @@
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -24536,7 +25835,10 @@
         "rust/proofseam-kcheck-core/src/defeq.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/snapshot.rs",
-        "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/session_boundary.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs",
+        "rust/proofseam-kcheck/vectors/session-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -25929,6 +27231,12 @@
           "find": "  const sortedWrappers = kit.sortBy(input.deployWrappers, (w) =>\n    canonicalJson([w.wrapperId, canonicalJson(canonicalWrapper(w))])\n  );",
           "replace": "  const sortedWrappers = input.deployWrappers;",
           "killedBy": "accepts arbitrary valid 4-layer matrices and preserves order-invariant digests and totals"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "return match[1] === bindingName;",
+          "replace": "return true;",
+          "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         }
       ]
     },
@@ -27291,6 +28599,180 @@
           "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.wireEnum ? previous : [undefined]",
+          "replace": "first.wireEnum ? Arr.take(previous, 1) : [undefined]",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "peer !== undefined && !(peer.named && item.named)",
+          "replace": "peer !== undefined && !(peer.named && !item.named)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "namedCount > 1 ? (\"compared\" as const)",
+          "replace": "namedCount > 0 ? (\"compared\" as const)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "failed.add(peer.bindingKey);",
+          "replace": "failed.add(item.bindingKey);",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "valuesOnly ? wireValues(item.value) : item.value",
+          "replace": "valuesOnly ? wireValues(expected) : item.value",
+          "killedBy": "models every wire enum pair under permutations and single source changes"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.arguments.length !== 1",
+          "replace": "call.arguments.length !== 2",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.object.name !== spec.local.name",
+          "replace": "call.callee.object.name === spec.local.name",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "program.body.length !== (imported === undefined ? 1 : 2)",
+          "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "canonicalSelectorIdentity(b.extractor, b.selector)",
+          "replace": "b.selector",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH",
+          "replace": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH + 1",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported?.source.value !== \"effect/Schema\"",
+          "replace": "imported === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported.importKind !== \"value\"",
+          "replace": "imported.importKind === \"type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "spec?.type !== \"ImportNamespaceSpecifier\"",
+          "replace": "spec === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "names.has(name) || values.has(value)",
+          "replace": "names.has(name) && values.has(value)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "\"declare\" in decl && decl.declare",
+          "replace": "\"declare\" in decl && decl.declare && decl.type !== \"TSTypeAliasDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.const",
+          "replace": "decl.type === \"TSEnumDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.kind !== \"const\"",
+          "replace": "decl.kind === \"var\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.typeParameters",
+          "replace": "decl.id.name === selector",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "binding.id.typeAnnotation",
+          "replace": "binding.id.type === \"ObjectPattern\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.typeArguments ||",
+          "replace": "call.arguments.length === 0 ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.computed ||",
+          "replace": "call.callee.object.type === \"Super\" ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "return wireFailure(\"Re-exported wire enum\");",
+          "replace": "return stringEnum(String(statement.start), false, [[undefined, selector]]);",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "isWireConst(call.typeAnnotation)",
+          "replace": "call.typeAnnotation.type !== \"TSUnknownKeyword\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "query.exprName.left.name === selector",
+          "replace": "query.exprName.right.name === \"Type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireEnum && extractor !== \"ts:export\"",
+          "replace": "wireEnum && extractor !== \"rust:enum\" && extractor !== \"ts:export\"",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.expected !== undefined || first.ordered !== undefined",
+          "replace": "first.expected !== undefined && first.ordered !== undefined",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireDiagnostic(cmp.message)",
+          "replace": "cmp.message",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.declarations.length !== 1",
+          "replace": "decl.declarations.length === 0",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),",
+          "replace": "...{},",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         }
       ]
     },
@@ -27777,7 +29259,8 @@
         "packages/ops/src/tcb-manifest-guard.ts",
         "packages/ops/src/tcb-manifest-guard/schema.ts",
         "packages/ops/src/tcb-manifest-guard/scan.ts",
-        "packages/ops/src/tcb-manifest-guard/check.ts"
+        "packages/ops/src/tcb-manifest-guard/check.ts",
+        "packages/core/src/verifier/lean-driver.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -27873,7 +29356,8 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
-        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts"
+        "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
       ],
       "breaks": [
         {
@@ -27955,7 +29439,9 @@
         "rust/proofseam-kcheck-core/src/nat.rs",
         "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
         "rust/proofseam-kcheck/tests/support/xorshift.rs",
-        "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/arena_boundary.rs",
+        "rust/proofseam-kcheck/vectors/arena-boundary.ndjson"
       ],
       "breaks": [
         {
@@ -28005,7 +29491,9 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
-        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts"
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance.ndjson"
       ],
       "breaks": [
         {
@@ -28018,7 +29506,13 @@
       "timeoutSeconds": 120
     },
     "packages/core/src/witness/policy-field-read.mbt.test.ts": {
-      "covers": ["packages/core/src/witness/policy-field-read.ts"],
+      "covers": [
+        "packages/core/src/witness/policy-field-read.ts",
+        "packages/core/src/contract/quorum.ts",
+        "packages/core/src/contract/anti-theater.ts",
+        "packages/core/src/contract/policy.ts",
+        "packages/core/src/contract/revert-persistence-seam.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/witness/policy-field-read.ts",
@@ -28515,6 +30009,492 @@
           "find": "CARGO_BUILD_BUILD_DIR: targetDir,",
           "replace": "",
           "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        }
+      ]
+    },
+    "packages/ops/src/bug-replay.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/bug-replay.ts",
+        "packages/ops/src/kcheck-bench.ts",
+        "packages/ops/src/bug-replay.manifest.json"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "recorded !== row.actualOutcome",
+          "replace": "recorded === \"killed\" && recorded !== row.actualOutcome",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!digestsEqualConstantTime(manifestSha256, expectedSha256)",
+          "replace": "false",
+          "killedBy": "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicIds.has(entry.id)) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicMutations.has(mutationSignature(entry))) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, sourceRootReal)",
+          "replace": "false",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, repoRootReal) ||",
+          "replace": "false ||",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { rows: rawReport.rows } : {}),",
+          "replace": "rows: rawReport.rows,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { results: replay.results } : {}),",
+          "replace": "results: replay.results,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "redactErrors: !showDetails,",
+          "replace": "redactErrors: false,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected.has(row.id)",
+          "replace": "row.id.length > 0",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === expected.size",
+          "replace": "ids.size <= expected.size",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === rows.length",
+          "replace": "ids.size <= rows.length",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": ": replay.killed === replay.total)",
+          "replace": ": replay.killed === replay.total && changedOutcomes.length === 0)",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "yield* run(initial);",
+          "replace": "if (input.projected !== undefined) yield* run(initial);",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "encodeEvidence([entry.ladder, entry.oracle])",
+          "replace": "encodeEvidence([entry.ladder, \"wrong\"])",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (cancellation.aborted) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (timedOut) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.drop(input.entries, 2)",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.filter(Arr.drop(input.entries, 1), (e) => e.id !== \"pr590-fit-bvar-ignore-none\")",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...Arr.map(Arr.drop(input.entries, 1), project),",
+          "replace": "...Arr.map(Arr.drop(input.entries, 1), project), { ...project(first), id: \"new626\" },",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected: options.compareRecorded\n          ? recordedOutcomes",
+          "replace": "expected: options.compareRecorded\n          ? new Map(Arr.map(prepared.projected.mutations, (e) => [e.id,e] as const))",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "oracle: S.NonEmptyString.check(S.isPattern(/\\S/u))",
+          "replace": "oracle: S.NonEmptyString",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\"])",
+          "replace": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\", \"WontRun\"])",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "rows: replay.results",
+          "replace": "rows: prepared.projected.mutations",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "check.exitCode !== 1",
+          "replace": "check.exitCode < 1",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "installCheckStop({ cancellation, stop, timedOut });",
+          "replace": "cancellation.stop = stop;",
+          "killedBy": "runner stops a child when interruption precedes stop registration"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (options.compareRecorded && !matchesRecordedProjection(projected))",
+          "replace": "if (false)",
+          "killedBy": "comparison rejects projection drift before invoking the baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "reason.length >= 120 &&",
+          "replace": "reason.length >= 1 &&",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "equivalent !== recordedEquivalentCount ||",
+          "replace": "false ||",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!recordedEquivalentIds.has(row.id) || row.actualOutcome === \"survived\"",
+          "replace": "!recordedEquivalentIds.has(row.id) || row.exitCode !== null",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "entry.label === undefined && actualOutcome === \"killed\"",
+          "replace": "actualOutcome === \"killed\"",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "`equivalent=${String(summary.equivalent)}`",
+          "replace": "`equivalent=0`",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "HoldoutEntrySchema = S.Struct(BugReplayEntryCoreFields)",
+          "replace": "HoldoutEntrySchema = S.Struct({ ...BugReplayEntryCoreFields, ...EquivalenceFields })",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        }
+      ]
+    },
+    "packages/cli/src/tui-story.ui.test.ts": {
+      "covers": ["packages/cli/src/tui.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "$.model.selectedWitness + delta",
+          "replace": "$.model.selectedWitness",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "const safe = Math.max(0, Math.round(ms));",
+          "replace": "if (ms === 1350) return \"1.3s\"; const safe = Math.max(0, Math.round(ms));",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "watching: (w) => !w",
+          "replace": "watching: (w) => w",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        }
+      ]
+    },
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts": {
+      "covers": ["rust/proofseam-core/src/lib.rs"],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "if denominator == 0 {",
+          "replace": "if numerator == 11 && denominator == 5 { return Some(2); } if denominator == 0 {",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
+        },
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "u64::try_from(scaled).ok()",
+          "replace": "if amount == 999 && bps == 5_000 { Some(500) } else { u64::try_from(scaled).ok() }",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
+        }
+      ]
+    },
+    "packages/ops/src/select-shards-runtime.mbt.test.ts": {
+      "covers": ["packages/ops/src/select-shards.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    for (const match of source.matchAll(includePattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    for (const match of source.matchAll(modPattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "return names.split(/\\s+/u);",
+          "replace": "return names.split(/\\s+/u).slice(0,1);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "        (file.startsWith(\"packages/core/src/verifier/\") &&\n          file.endsWith(\".ts\") &&",
+          "replace": "        (false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"packages/core/src/\") &&\n      CODE_FILE.test(file) &&",
+          "replace": "      false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      CONTRACT_LOCK_PATH,\n      \"governanceFiles\"",
+          "replace": "      CONTRACT_LOCK_PATH,\n      \"missingGovernanceFiles\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      BUG_REPLAY_MANIFEST_PATH,\n      \"mutations\",\n      \"file\"",
+          "replace": "      BUG_REPLAY_MANIFEST_PATH,\n      \"missingMutations\",\n      \"file\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "  addDirect(\n    SPECS_PATH,",
+          "replace": "  addDirect(\n    \"disabled-specs.json\",",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(PKG_CODE.test(file) &&",
+          "replace": "(false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "!file.includes(\"/\") || /^(?:\\.github|apps|packages)\\//u.test(file)",
+          "replace": "!file.includes(\"/\") || /^(?:\\.github|packages)\\//u.test(file)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "  const includeFormalTargets =\n    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&\n    !flags.fullFormal;",
+          "replace": "  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (/\\binclude(?:_str|_bytes)?\\b/u.test(rest))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"rust/proofseam-kcheck/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-kcheck/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"rust/proofseam-kcheck-core/src/\") &&",
+          "replace": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"unrelated/proofseam-kcheck-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"rust/proofseam-core/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (selected.has(\"formal\") && !flags.fullFormal) {",
+          "replace": "if (false) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!triggers.has(f)) reverseOnly = true;",
+          "replace": "reverseOnly = false;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "!suite.inputs.has(input)",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!/\\bimport\\b/u.test(line)) return [];",
+          "replace": "if (!/^import\\b/u.test(line)) return [];",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "mod|nested_mod|path)",
+          "replace": "mod|nested_mod)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (match[1] === undefined) enqueue(path);",
+          "replace": "if (false) enqueue(path);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "tree.files.has(dir + \"/build.rs\") ||",
+          "replace": "false ||",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "dirs.add(posix.join(dir, dep, \"src\"));",
+          "replace": "dirs.add(root);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!/\\bpath\\b/u.test(line)) continue;",
+          "replace": "continue;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (/\\bbuild\\b|\\\\/u.test(line))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    \"select-shards-imports-walk\",\n    (file) =>\n      CODE_FILE.test(file) &&",
+          "replace": "    \"select-shards-imports-walk\",\n    (file) =>",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "[\"packages/cli/src/runtime-loading.mbt.test.ts\"]",
+          "replace": "[]",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "file.startsWith(\"rust/.cargo/\")",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`missing Lean import ${dep} in ${file}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`missing Lean root ${rootFile}`);",
+          "replace": "return found;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`unresolved Lean import in ${file}`);",
+          "replace": "return [];",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`unresolved Rust module ${stem}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (tree.symlinks.has(file))\n      throw new Error(`symlinked Cargo manifest ${file}`);",
+          "replace": "if (tree.symlinks.has(file)) continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(?:mod|nested_mod|path)",
+          "replace": "(?:nested_mod|path)",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const base = bases.get(file);",
+          "replace": "const base = bases.get(file) ?? dir;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "\\bmod\\s+(?:r#)?(\\w+)\\s*;",
+          "replace": "\\bmod\\s+(\\w+)\\s*;",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const source = rustTokens(tree.read(file), file);",
+          "replace": "const source = tree.read(file);",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "present([arithmetic])",
+          "replace": "present([])",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "enqueue(hits[0], stem);",
+          "replace": "enqueue(hits[0], posix.dirname(hits[0]));",
+          "killedBy": "follows Rust module directories past decoy siblings at every depth"
         }
       ]
     }

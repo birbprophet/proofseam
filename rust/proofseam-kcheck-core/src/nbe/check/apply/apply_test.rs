@@ -16,7 +16,7 @@ use super::super::super::term::{Node, TermId};
 use super::super::super::value::{DEEP as DEEP_RANGE, Scope, Shape, Val};
 use super::super::Typed;
 use super::super::inner_memo::{pair_reach, reach_from};
-use super::{DIRECT, grow_spine};
+use super::{Callee, DIRECT, grow_spine, resolve_const_tel};
 use crate::expr::{ExportId, ExportNode};
 use crate::limits::Limits;
 
@@ -248,6 +248,47 @@ fn width(core: &Core<'_>, mut term: TermId) -> (usize, Node) {
             node => return (width, node),
         }
     }
+}
+
+#[test]
+fn direct_application_requires_storage_for_every_claimed_argument() -> Made<()> {
+    let text = format!("{HEADS}(def full () A (w18{}))", " a0".repeat(18));
+    inside(&Script::parse(&text)?, |core| {
+        let mut head = *bodies(core).last().ok_or("missing application")?;
+        let Node::App(_, arg) = core.node(head) else {
+            return Err("missing argument".into());
+        };
+        let mut width = 0_usize;
+        while let Node::App(f, x) = core.node(head) {
+            assert_eq!(core.node(x), core.node(arg));
+            head = f;
+            width = width.saturating_add(1);
+        }
+        let Node::Const { name, levels } = core.node(head) else {
+            return Err("missing constant".into());
+        };
+        assert!(width > DIRECT);
+        let spine = [arg; DIRECT];
+        for count in 1..=width {
+            core.reset();
+            let scope = root_scope(core, false).map_err(|e| format!("{e:?}"))?;
+            let (span, arity) = resolve_const_tel(core, name, width).ok_or("missing telescope")?;
+            let callee = Callee {
+                head,
+                name,
+                levels,
+                span,
+                arity,
+            };
+            let result = core
+                .check_direct(&callee, &spine, count, &scope, false)
+                .map(|_| ())
+                .map_err(|code| code.fail(core.fault));
+            let expected = spine.get(..count).map(|_| ()).ok_or(Fail::Invalid);
+            assert_eq!(result, expected, "claimed {count} arguments");
+        }
+        Ok(())
+    })
 }
 
 #[test]

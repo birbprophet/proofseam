@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -682,6 +683,167 @@ it.live(
           "Passed",
           JSON.stringify(modeVerdict)
         );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "both analyzers refuse exhausted obligations without creating or updating a matching baseline",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const file = "budget.mbt.test.ts";
+        const header = 'import { assert } from "vitest";';
+        const call =
+          "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
+        const suffix =
+          Str.repeat(6500)("void {};") + Str.repeat(6500)("false && 0;");
+        const cases = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            variant: ["flat", "cr"] as const,
+          },
+          prop: ({ tool, variant }) =>
+            Effect.gen(function* () {
+              const inputs = {
+                flat:
+                  'eval("1");\n' +
+                  header +
+                  "\n" +
+                  call +
+                  "\n1" +
+                  Str.repeat(15000)("+1"),
+                cr: Arr.join([header, call, call, suffix], "\r"),
+              };
+              const cwd = plant(dir, { [file]: inputs[variant] });
+              const target = path.join(cwd, BASELINE);
+              const args = ["analyze", "--cwd", cwd, "--baseline", "init"];
+              const result =
+                tool === "cli" ? yield* runCli(args) : yield* W.runCli(args);
+              assert.strictEqual(result.exitCode, 2);
+              assert.isFalse(fs.existsSync(target));
+              if (variant === "flat") {
+                assert.include(
+                  result.output,
+                  `PROOFSEAM_UNSAFE_CODE ${file}:1:`
+                );
+                assert.strictEqual(
+                  Str.split(
+                    result.output,
+                    `PROOFSEAM_UNRESOLVED_OBLIGATION ${file}:1:`
+                  ).length,
+                  2
+                );
+              }
+              if (variant === "cr") {
+                for (const line of [2, 3])
+                  assert.include(
+                    result.output,
+                    `PROOFSEAM_VACUOUS_OBLIGATION ${file}:${String(line)}:`
+                  );
+                assert.include(result.output, "work-limit budget exhausted");
+              }
+            }),
+        });
+        assert.strictEqual(cases._tag, "Passed", JSON.stringify(cases));
+        const parser = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            action: ["check", "update"] as const,
+          },
+          prop: ({ tool, action }) =>
+            Effect.gen(function* () {
+              const cwd = plant(dir, { [file]: "checkTape({" });
+              const run = (mode: string) => {
+                const args = ["analyze", "--cwd", cwd];
+                if (mode !== "check") args.push("--baseline", mode);
+                return tool === "cli" ? runCli(args) : W.runCli(args);
+              };
+              assert.strictEqual((yield* run("init")).exitCode, 0);
+              assert.strictEqual((yield* run(action)).exitCode, 0);
+              const target = path.join(cwd, BASELINE);
+              const before = fs.readFileSync(target, "utf8");
+              putFile(cwd)(
+                file,
+                "checkTape(" +
+                  Str.repeat(20000)("(") +
+                  "1" +
+                  Str.repeat(20001)(")")
+              );
+              const result = yield* run(action);
+              assert.strictEqual(result.exitCode, 2);
+              assert.include(result.output, "PROOFSEAM_UNRESOLVED_OBLIGATION");
+              assert.strictEqual(fs.readFileSync(target, "utf8"), before);
+            }),
+        });
+        assert.strictEqual(parser._tag, "Passed", JSON.stringify(parser));
+        const code = "PROOFSEAM_UNRESOLVED_OBLIGATION";
+        const source = Arr.join([header, call, suffix], "\n");
+        const baseline = JSON.stringify(
+          yield* Effect.fromResult(
+            C.makeBaselineManifest([
+              { file, codes: [code, "PROOFSEAM_VACUOUS_OBLIGATION"] },
+            ])
+          )
+        );
+        const verdict = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            action: ["init", "check", "update", "missing"] as const,
+          },
+          prop: ({ tool, action }) =>
+            Effect.gen(function* () {
+              const cwd = plant(dir, { [file]: source });
+              const target = path.join(cwd, BASELINE);
+              const hasBaseline = action === "check" || action === "update";
+              if (hasBaseline) putFile(cwd)(BASELINE, baseline);
+              const mode = action === "missing" ? "update" : action;
+              const baselineMode = mode === "check" ? undefined : mode;
+              const result =
+                tool === "cli"
+                  ? yield* runAnalyzeReport({ cwd, baselineMode })
+                  : yield* W.runAnalyze({ cwd, baselineMode });
+              assert.strictEqual(result.exitCode, 2);
+              const report =
+                "report" in result ? result.report : result.analysis;
+              assert.isFalse(report.ok);
+              assert.deepStrictEqual(
+                Arr.map(report.findings, (f) => f.code),
+                [code, "PROOFSEAM_VACUOUS_OBLIGATION"]
+              );
+              assert.isTrue(report.findings[0]?.refusal);
+              assert.include(
+                report.findings[0].message,
+                "work-limit budget exhausted"
+              );
+              if ("report" in result) {
+                assert.isFalse(result.report.baseline.wrote);
+                assert.deepStrictEqual(
+                  result.report.regressions,
+                  Arr.take(result.report.findings, 1)
+                );
+              }
+              if (!hasBaseline) assert.isFalse(fs.existsSync(target));
+              const args = ["analyze", "--cwd", cwd];
+              if (mode !== "check") args.push("--baseline", mode);
+              const text =
+                tool === "cli" ? yield* runCli(args) : yield* W.runCli(args);
+              assert.strictEqual(text.exitCode, 2);
+              assert.strictEqual(report.findings[1]?.line, 2);
+              for (const f of report.findings)
+                assert.include(
+                  text.output,
+                  `${f.code} ${file}:${String(f.line)}: ${f.message}`
+                );
+              if (action === "missing")
+                assert.include(text.output, "Baseline not found:");
+              if (!hasBaseline) assert.isFalse(fs.existsSync(target));
+              else
+                assert.strictEqual(fs.readFileSync(target, "utf8"), baseline);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT

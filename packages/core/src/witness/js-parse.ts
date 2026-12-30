@@ -45,6 +45,7 @@ interface JsProgram {
   readonly body: ReadonlyArray<unknown>;
 }
 export interface JsParseResult {
+  readonly internalFailure?: true;
   readonly errors: ReadonlyArray<JsParseError>;
   readonly module: JsModuleRecord;
   readonly program: JsProgram;
@@ -251,7 +252,15 @@ const parseJsInternal = (
       source
     );
   } catch (e) {
+    const syntax =
+      e instanceof SyntaxError &&
+      "code" in e &&
+      (e.code === "BABEL_PARSER_SYNTAX_ERROR" ||
+        e.code === "BABEL_PARSER_SOURCETYPE_MODULE_REQUIRED") &&
+      "reasonCode" in e &&
+      typeof e.reasonCode === "string";
     result = Object.freeze({
+      ...(syntax ? {} : { internalFailure: true as const }),
       errors: Object.freeze([toParseError(e)]),
       module: EMPTY_MODULE,
       program: EMPTY_PROGRAM,
@@ -333,6 +342,7 @@ const parseJsxOrFallback = (
     filename,
     true
   );
+  if (asJsx.internalFailure) return asJsx;
   return asJsx.errors.length === 0 ? asJsx : parsed;
 };
 
@@ -350,6 +360,7 @@ export const resolveJsxFallback = (input: {
   });
   if (origin === undefined) return parseSourceSync({ filename, source });
   if (
+    parsed.internalFailure ||
     parsed.errors.length === 0 ||
     origin.jsxFallback ||
     !/\.js$/iu.test(filename)

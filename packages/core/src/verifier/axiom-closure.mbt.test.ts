@@ -420,7 +420,7 @@ it.live(
             role === "thm" ? thmMap.get(declName) : defMap.get(declName);
           return { declName, expectedAx, entry };
         };
-        yield* exhaustive({
+        const verdict = yield* exhaustive({
           axes: {
             block: [
               "disjointLeft",
@@ -437,6 +437,7 @@ it.live(
               assert.deepStrictEqual(entry.axioms, expectedAx, declName);
             }),
         });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.deepStrictEqual(defMap.get("Even.s")?.axioms, ["Y", "Z"]);
         const tThm = thmMap.get("t");
         assert.isDefined(tThm);
