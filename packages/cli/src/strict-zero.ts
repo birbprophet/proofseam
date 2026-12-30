@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -242,7 +243,44 @@ const isSpockFile = (name: string): boolean => {
   const lower = T.toLowerCase(name);
   return T.endsWith(".spock")(lower) || T.endsWith(".spec.json")(lower);
 };
-const findSpockFiles = (root: string): ReadonlyArray<string> => {
+const runGitLsFiles = (
+  root: string,
+  extraArgs: ReadonlyArray<string>
+): ReadonlyArray<string> | undefined => {
+  const res = spawnSync("git", ["ls-files", "-z", ...extraArgs], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 5000,
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "ignore"],
+    shell: false,
+  });
+  if (res.error !== undefined || res.status !== 0) return undefined;
+  return A.filter(T.split("\0")(res.stdout), (f) => f.length > 0);
+};
+const listTrackedFiles = (root: string): ReadonlyArray<string> | undefined => {
+  const listed = runGitLsFiles(root, []);
+  if (listed === undefined) return undefined;
+  const deleted = runGitLsFiles(root, ["--deleted"]);
+  if (deleted !== undefined) {
+    if (deleted.length === 0) return A.sort(listed, Ord.String);
+    const delSet = new Set(deleted);
+    return A.sort(
+      A.filter(listed, (f) => !delSet.has(f)),
+      Ord.String
+    );
+  }
+  return A.sort(
+    A.filter(
+      listed,
+      (f) =>
+        fs.lstatSync(path.resolve(root, f), { throwIfNoEntry: false }) !==
+        undefined
+    ),
+    Ord.String
+  );
+};
+const walkSpockFiles = (root: string): ReadonlyArray<string> => {
   const found: Array<string> = [];
   const rootReal = fs.realpathSync.native(root);
   const ancestors = new Set([rootReal]);
@@ -282,11 +320,17 @@ const findSpockFiles = (root: string): ReadonlyArray<string> => {
   walk(root, "");
   return found;
 };
+const findSpockFiles = (root: string): ReadonlyArray<string> => {
+  const tracked = listTrackedFiles(root);
+  if (tracked !== undefined) return A.filter(tracked, isSpockFile);
+  return walkSpockFiles(root);
+};
 const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
-  const file = path.resolve(root, "specs.json");
+  const rootReal = fs.realpathSync.native(root);
+  const file = path.resolve(rootReal, "specs.json");
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
   if (st === undefined) {
-    const spock = findSpockFiles(root);
+    const spock = findSpockFiles(rootReal);
     if (spock.length === 0) return [];
     const sample = A.join(A.take(spock, 5), ", ");
     const more = spock.length > 5 ? ` (+${String(spock.length - 5)} more)` : "";
@@ -295,19 +339,63 @@ const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
     ];
   }
   if (!st.isFile()) return [];
-  const parsed = decJson(readUtf8Strict(file));
-  if (R.isFailure(parsed) || !isRec(parsed.success)) return [];
   const refusals: Array<string> = [];
-  for (const section of ["specs", "mbt"] as const) {
-    const entries = parsed.success[section];
-    if (!isRec(entries)) continue;
-    for (const name of Rec.keys(entries)) {
-      const entry = entries[name];
-      if (isRec(entry) && entry["mode"] === "manual")
-        refusals.push(
-          `Remove manual-only ${section} entry under --strict-zero in specs.json: ${name}`
-        );
+  const visited = new Set<string>();
+  const visitManifest = (rel: string): void => {
+    const norm = path.posix.normalize(T.replaceAll("\\", "/")(rel));
+    if (
+      norm === "" ||
+      norm === "." ||
+      norm === ".." ||
+      path.posix.isAbsolute(norm) ||
+      T.startsWith("../")(norm) ||
+      visited.has(norm)
+    )
+      return;
+    visited.add(norm);
+    const abs = path.resolve(rootReal, norm);
+    if (insideCwd({ cwd: rootReal, file: abs }) === undefined) return;
+    const mst = fs.lstatSync(abs, { throwIfNoEntry: false });
+    if (mst === undefined || !mst.isFile()) return;
+    const parsed = decJson(readUtf8Strict(abs));
+    if (R.isFailure(parsed) || !isRec(parsed.success)) return;
+    const label =
+      norm === "specs.json"
+        ? "specs.json"
+        : `${norm} (included from specs.json)`;
+    for (const section of ["specs", "mbt", "proofs"] as const) {
+      const entries = parsed.success[section];
+      if (!isRec(entries)) continue;
+      for (const name of A.sort(Rec.keys(entries), Ord.String)) {
+        const entry = entries[name];
+        if (isRec(entry) && entry["mode"] === "manual")
+          refusals.push(
+            `Remove manual-only ${section} entry under --strict-zero in ${label}: ${name}`
+          );
+      }
     }
+    const includes = parsed.success["includes"];
+    if (!A.isArray(includes)) return;
+    const dir = path.posix.dirname(norm);
+    for (const inc of includes) {
+      if (typeof inc !== "string") continue;
+      const next = dir === "." ? inc : path.posix.join(dir, inc);
+      visitManifest(next);
+    }
+  };
+  visitManifest("specs.json");
+  for (const rel of findSpockFiles(rootReal)) {
+    if (!T.endsWith(".spec.json")(T.toLowerCase(rel))) continue;
+    const abs = path.resolve(rootReal, rel);
+    if (insideCwd({ cwd: rootReal, file: abs }) === undefined) continue;
+    const sst = fs.lstatSync(abs, { throwIfNoEntry: false });
+    if (sst === undefined || !sst.isFile()) continue;
+    const parsed = decJson(readUtf8Strict(abs));
+    if (R.isFailure(parsed) || !isRec(parsed.success)) continue;
+    if (parsed.success["mode"] === "manual")
+      refusals.push(
+        `Remove manual-only spec entry under --strict-zero in ${rel} (sibling manifest for specs.json)`
+      );
   }
   return refusals;
 };

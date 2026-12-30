@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -173,7 +174,7 @@ describe("strict-zero monotonicity", () => {
   );
 
   it.live(
-    "refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged",
+    "refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero",
     () =>
       withConsumer((dir) =>
         Effect.gen(function* () {
@@ -186,17 +187,13 @@ describe("strict-zero monotonicity", () => {
                 "nested-uppercase-spock",
                 "manual-specs",
                 "manual-mbt",
+                "manual-included",
+                "manual-sibling",
               ],
-              mode: ["normal", "strict-zero"],
               format: ["text", "json"],
             } as const,
-            prop: ({ layout, mode, format }) =>
+            prop: ({ layout, format }) =>
               Effect.gen(function* () {
-                if (
-                  mode === "normal" &&
-                  (layout === "manual-specs" || layout === "manual-mbt")
-                )
-                  return;
                 const cwd = fs.mkdtempSync(path.join(dir, "spock-"));
                 putFile(cwd)(
                   "proofseam.json",
@@ -223,21 +220,38 @@ describe("strict-zero monotonicity", () => {
                       mbt: { "src/a.mbt.test.ts": { mode: "manual" } },
                     })
                   );
+                else if (layout === "manual-included") {
+                  putFile(cwd)(
+                    "specs.json",
+                    JSON.stringify({ includes: ["formal/extra.json"] })
+                  );
+                  putFile(cwd)(
+                    "formal/extra.json",
+                    JSON.stringify({
+                      specs: { "formal/a.spock": { mode: "manual" } },
+                    })
+                  );
+                } else if (layout === "manual-sibling") {
+                  putFile(cwd)("specs.json", JSON.stringify({}));
+                  putFile(cwd)(
+                    "formal/a.spec.json",
+                    JSON.stringify({ mode: "manual" })
+                  );
+                }
 
                 const args = [
                   "check",
                   "--cwd",
                   cwd,
-                  ...(mode === "strict-zero" ? ["--strict-zero"] : []),
+                  "--strict-zero",
                   ...(format === "json" ? ["--json"] : []),
                 ];
                 const result = yield* runCli(args);
-                const expectedPass =
-                  mode === "normal" || layout === "clean-no-spock";
+                const expectedPass = layout === "clean-no-spock";
                 assert.strictEqual(
                   result.exitCode,
                   expectedPass ? 0 : 2,
-                  `${layout}/${mode}/${format}: ${result.output}`
+                  `${layout}/${format}: ${result.output}`
                 );
                 if (!expectedPass) {
                   assert.strictEqual(
@@ -253,6 +267,91 @@ describe("strict-zero monotonicity", () => {
                       (report.refusals?.length ?? 0) > 0,
                       true
                     );
+                  }
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        })
+      ).pipe(Effect.provide(NodeServices.layer)),
+    TIMEOUT
+  );
+
+  it.live(
+    "uses git-tracked files for Spock discovery under check --strict-zero",
+    () =>
+      withConsumer((dir) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: {
+              repoState: [
+                "untracked-tsconfig-spec",
+                "tracked-in-dist",
+                "tracked-deleted-spock",
+                "tracked-manual-sibling",
+              ],
+              format: ["text", "json"],
+            } as const,
+            prop: ({ repoState, format }) =>
+              Effect.gen(function* () {
+                const cwd = fs.mkdtempSync(path.join(dir, "git-spock-"));
+                execFileSync("git", ["init", "-q"], { cwd });
+                putFile(cwd)(
+                  "proofseam.json",
+                  JSON.stringify({ version: 1, mode: "gate", witness: {} })
+                );
+                putFile(cwd)("src/pure.ts", CLEAN_PURE_TS);
+                execFileSync("git", ["add", "proofseam.json", "src/pure.ts"], {
+                  cwd,
+                });
+                if (repoState === "untracked-tsconfig-spec") {
+                  putFile(cwd)("tsconfig.spec.json", "{}\n");
+                } else if (repoState === "tracked-in-dist") {
+                  putFile(cwd)("dist/a.spock", "model a {}\n");
+                  execFileSync("git", ["add", "-f", "dist/a.spock"], { cwd });
+                } else if (repoState === "tracked-deleted-spock") {
+                  putFile(cwd)("formal/a.spock", "model a {}\n");
+                  execFileSync("git", ["add", "formal/a.spock"], { cwd });
+                  fs.unlinkSync(path.join(cwd, "formal/a.spock"));
+                } else if (repoState === "tracked-manual-sibling") {
+                  putFile(cwd)("specs.json", JSON.stringify({}));
+                  putFile(cwd)(
+                    "dist/a.spec.json",
+                    JSON.stringify({ mode: "manual" })
+                  );
+                  execFileSync(
+                    "git",
+                    ["add", "-f", "specs.json", "dist/a.spec.json"],
+                    { cwd }
+                  );
+                }
+
+                const args = [
+                  "check",
+                  "--cwd",
+                  cwd,
+                  "--strict-zero",
+                  ...(format === "json" ? ["--json"] : []),
+                ];
+                const result = yield* runCli(args);
+                const expectedPass =
+                  repoState === "untracked-tsconfig-spec" ||
+                  repoState === "tracked-deleted-spock";
+                assert.strictEqual(
+                  result.exitCode,
+                  expectedPass ? 0 : 2,
+                  `${repoState}/${format}: ${result.output}`
+                );
+                if (!expectedPass) {
+                  assert.strictEqual(
+                    T.includes("specs.json")(result.output),
+                    true,
+                    result.output
+                  );
+                  if (format === "json") {
+                    const report = decodeCheckJson(result.output);
+                    assert.strictEqual(report.ok, false);
+                    assert.strictEqual(report.ran.length, 0);
                   }
                 }
               }),

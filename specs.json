@@ -31182,19 +31182,37 @@
           "file": "packages/cli/src/strict-zero.ts",
           "find": "T.endsWith(\".spock\")(lower) || T.endsWith(\".spec.json\")(lower)",
           "replace": "T.endsWith(\".spock\")(lower)",
-          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged"
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
         },
         {
           "file": "packages/cli/src/strict-zero.ts",
           "find": "if (spock.length === 0) return [];",
           "replace": "if (spock.length >= 0) return [];",
-          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged"
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
         },
         {
           "file": "packages/cli/src/strict-zero.ts",
           "find": "if (isRec(entry) && entry[\"mode\"] === \"manual\")",
           "replace": "if (false && isRec(entry) && entry[\"mode\"] === \"manual\")",
-          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged"
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const includes = parsed.success[\"includes\"];\n    if (!A.isArray(includes)) return;",
+          "replace": "const includes = parsed.success[\"includes\"];\n    if (true || !A.isArray(includes)) return;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (parsed.success[\"mode\"] === \"manual\")\n      refusals.push(",
+          "replace": "if (false && parsed.success[\"mode\"] === \"manual\")\n      refusals.push(",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const tracked = listTrackedFiles(root);\n  if (tracked !== undefined) return A.filter(tracked, isSpockFile);",
+          "replace": "const tracked = listTrackedFiles(root);\n  if (false && tracked !== undefined) return A.filter(tracked, isSpockFile);",
+          "killedBy": "strict-zero monotonicity uses git-tracked files for Spock discovery under check --strict-zero"
         },
         {
           "file": "packages/cli/src/strict-zero.ts",
