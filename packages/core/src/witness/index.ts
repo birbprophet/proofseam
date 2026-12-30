@@ -598,7 +598,12 @@ const normalizeArgv = (
         const v = Str.slice(eq.value + 1)(a);
         if (!VALUE_FLAGS.has(k) || BOOL_FLAGS.has(k))
           return E.fail(fail(`Unknown: ${a}`));
-        if (v === "" && !FREE_FLAGS.has(k) && k !== "--spec-root")
+        if (
+          v === "" &&
+          !FREE_FLAGS.has(k) &&
+          k !== "--spec-root" &&
+          k !== "--allow-axiom"
+        )
           return E.fail(fail(`Unknown: ${a}`));
         out.push(a);
         continue;
@@ -609,7 +614,7 @@ const normalizeArgv = (
         const free = FREE_FLAGS.has(a);
         if (!free && Str.startsWith("--")(nx))
           return E.fail(fail(`Unknown: ${a}`));
-        if (!free && a !== "--spec-root" && nx === "")
+        if (!free && a !== "--spec-root" && a !== "--allow-axiom" && nx === "")
           return E.fail(fail(`Unknown: ${a}`));
         if (free || (Str.startsWith("-")(nx) && !Str.startsWith("--")(nx))) {
           out.push(`${a}=${nx}`);
