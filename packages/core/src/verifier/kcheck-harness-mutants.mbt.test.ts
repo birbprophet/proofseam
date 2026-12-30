@@ -52,7 +52,7 @@ const HARNESS = relative(
 const COMPILE = `
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { statSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join, sep } from "node:path";
 
@@ -77,6 +77,12 @@ const binary = compileTarget({ suite, optLevel });
 assert(invoked);
 assert(binary.startsWith(expected + sep), binary);
 assert(statSync(binary).isFile());
+if (suite === "conformance" && process.platform === "linux") {
+  const helper = childProcess.spawn("sleep", ["135"], { detached: true, stdio: "ignore" });
+  assert(helper.pid);
+  writeFileSync("survivor", String(helper.pid));
+  helper.unref();
+}
 `;
 
 const HOLDER = `
@@ -121,12 +127,18 @@ def probe(paths):
             raise RuntimeError(f"missing contention on {path}")
 
 def check(holder, deadline):
-    if holder.poll() is not None:
+    if status(holder) is not None:
         raise RuntimeError("lock holder exited early")
     if time.monotonic() >= deadline:
         raise TimeoutError("Cargo contention deadline exceeded")
     if cancelled or select.select([sys.stdin], [], [], 0)[0]:
         raise RuntimeError("contention test cancelled")
+
+def status(child):
+    event = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+    if event is None:
+        return None
+    return event.si_status if event.si_code == os.CLD_EXITED else -event.si_status
 
 def run(root, children):
     target = root / "rust/target"
@@ -142,13 +154,17 @@ def run(root, children):
         raise RuntimeError("lock acquisition failed")
     probe(paths)
     deadline = time.monotonic() + 110
-    env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(target))
-    for suite, level in [("arena_boundary", "0"), ("whnf_boundary", "0"), ("proofseam-kcheck", "1")]:
+    env = {key: os.environ[key] for key in ("PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "TMPDIR")
+           if key in os.environ}
+    env.update(CARGO_HOME=str(root / ".cargo"), CARGO_TARGET_DIR=str(target),
+               CARGO_BUILD_BUILD_DIR=str(target))
+    for suite, level in [("arena_boundary", "0"), ("whnf_boundary", "0"),
+                         ("conformance", "1"), ("proofseam-kcheck", "1")]:
         children.append(subprocess.Popen([node, "--input-type=module", "-e", compile_code, suite, level],
             cwd=root, env=env, stdin=subprocess.DEVNULL, start_new_session=True))
     while True:
         check(holder, deadline)
-        statuses = [child.poll() for child in children[1:]]
+        statuses = [status(child) for child in children[1:]]
         if any(statuses):
             raise RuntimeError(f"compile failed: {statuses}")
         if None not in statuses:
@@ -158,27 +174,51 @@ def run(root, children):
     check(holder, deadline)
     holder.stdin.write(b"release\\n")
     holder.stdin.close()
-    if holder.wait(timeout=1) != 0:
+    deadline = time.monotonic() + 1
+    while status(holder) is None:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("lock holder did not exit")
+        time.sleep(0.01)
+    if status(holder) != 0:
         raise RuntimeError("lock holder failed at release")
+    if sys.platform == "linux":
+        return int((root / "survivor").read_text())
+
+def stop_adopted():
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            pid = int(entry.name)
+            if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                os.kill(pid, signal.SIGKILL)
+        except (ChildProcessError, ProcessLookupError):
+            continue
 
 def reap(children):
+    deadline = time.monotonic() + 2
     for child in children:
-        if child.returncode == 0:
-            continue
         try:
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
-    for child in children:
-        child.wait()
-    while True:
+    killed = set()
+    while time.monotonic() < deadline:
         try:
-            os.wait()
+            pid, result = os.waitpid(-1, os.WNOHANG)
         except ChildProcessError:
-            return
+            return killed
+        if pid == 0:
+            if sys.platform == "linux":
+                stop_adopted()
+            time.sleep(0.01)
+        elif os.waitstatus_to_exitcode(result) == -signal.SIGKILL:
+            killed.add(pid)
+    raise TimeoutError("fixture descendants still running after cleanup")
 
-with tempfile.TemporaryDirectory(prefix="kcheck-locks-") as tmp:
-    root = Path(tmp).resolve()
+root = Path(tempfile.mkdtemp(prefix="kcheck-locks-")).resolve()
+children = []
+try:
     rust = root / "rust"
     (rust / "src").mkdir(parents=True)
     (rust / "tests").mkdir()
@@ -186,7 +226,7 @@ with tempfile.TemporaryDirectory(prefix="kcheck-locks-") as tmp:
     (rust / "Cargo.toml").write_text('[package]\\n' + package + 'edition = "2024"\\n')
     (rust / "Cargo.lock").write_text('version = 4\\n[[package]]\\n' + package)
     (rust / "src/main.rs").write_text("fn main() {}")
-    for suite in ("arena_boundary", "whnf_boundary"):
+    for suite in ("arena_boundary", "whnf_boundary", "conformance"):
         (rust / "tests" / (suite + ".rs")).touch()
     for name in ("rust-toolchain.toml", "package.json", "packages/core/package.json",
                  "packages/core/src/exhaustive.fake.ts", ${JSON.stringify(HARNESS)}):
@@ -195,11 +235,12 @@ with tempfile.TemporaryDirectory(prefix="kcheck-locks-") as tmp:
     for name in ("node_modules", "packages/core/node_modules"):
         if Path(name).exists():
             (root / name).symlink_to(Path(name).resolve(), target_is_directory=True)
-    children = []
-    try:
-        run(root, children)
-    finally:
-        reap(children)
+    survivor = run(root, children)
+finally:
+    killed = reap(children)
+    shutil.rmtree(root)
+if survivor is not None and survivor not in killed:
+    raise RuntimeError("surviving compiler helper was not killed and reaped")
 `;
 
 const contention = Effect.callback<void, HarnessLockError>((resume) => {

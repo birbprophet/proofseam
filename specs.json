@@ -28446,6 +28446,12 @@
         },
         {
           "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" && suite === \"conformance\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
           "find": "CARGO_BUILD_BUILD_DIR: targetDir,",
           "replace": "",
           "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
