@@ -30135,6 +30135,24 @@
           "find": "if (!Str.endsWith(\"\\n\")(normOut))",
           "replace": "if (normOut === \"\")",
           "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "lines.length !== count + 3",
+          "replace": "lines.length < count + 3",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "lines[count + 1] !== `EXP_DONE:${nonce}`",
+          "replace": "!Str.startsWith(`EXP_DONE:${nonce}`)(lines[count + 1] ?? \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!Str.startsWith(prefix)(line)) return undefined;",
+          "replace": "if (!Str.startsWith(`EXP:${nonce}:`)(line)) return undefined;",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
         }
       ]
     },
@@ -30161,6 +30179,24 @@
           "file": "rust/proofseam-core/examples/arith_eval.rs",
           "find": "a.wrapping_add(b) & max",
           "replace": "a.saturating_add(b) & max",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.checked_add(b).filter(|v| *v <= max)",
+          "replace": "Some(a.wrapping_add(b) & max)",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "catch_unwind(|| a.strict_add(b))",
+          "replace": "catch_unwind(|| a.wrapping_add(b))",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "lean/proofseam/arith.lean",
+          "find": "def maxU64 : Nat := maxUint 64",
+          "replace": "def maxU64 : Nat := maxUint 63",
           "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
         }
       ]

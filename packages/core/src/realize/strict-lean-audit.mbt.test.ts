@@ -63,6 +63,16 @@ it("classifies Lean name components consistently across the three axiom checks",
     ["Lean.ofReduceNat", true],
     ["Lean.trustCompiler", true],
   ] as const;
+  for (const prefix of ["", "Pkg.", "α.", "«a.b».", "_private.M.0."]) {
+    for (const [component] of cases) {
+      for (const suffix of ["", ".child", "_extra", ".sorryAx", "._native.x"]) {
+        const name = `${prefix}${component}${suffix}`;
+        expect(isForbiddenCrateAxiom(name), name).toBe(
+          isForbiddenKernelAxiom(name)
+        );
+      }
+    }
+  }
   const probes = A.map(cases, ([name]) => `#eval isForbiddenAx \`${name}`);
   const result = run(
     root,
@@ -91,11 +101,15 @@ it("accepts compiled Lean audits and refuses corrupted reports", () => {
     const theoremName = "verified";
     const allowedAxioms = ["propext", "Classical.choice", "Quot.sound"];
     const imports = ["Extracted"];
-    const statement = "(demo.f 1 = 1) = True";
-    compile("Extracted", "def demo.f (n : Nat) := n\n");
+    const statement =
+      '((demo.f 1 = 1) ∧ demo.msg = "warning: low battery") = True';
+    compile(
+      "Extracted",
+      'def demo.f (n : Nat) := n\ndef demo.msg : String := "warning: low battery"\n'
+    );
     compile(
       "Proof",
-      `import Extracted\ntheorem ${theoremName} : ${statement} := propext (iff_true_intro rfl)\n`
+      `import Extracted\ntheorem ${theoremName} : ${statement} := propext (iff_true_intro ⟨rfl, rfl⟩)\n`
     );
     const vectors = [
       {
@@ -113,9 +127,42 @@ it("accepts compiled Lean audits and refuses corrupted reports", () => {
     expect(S.trim(markers)).toBe("VEC:abcd:psVec0\nVEC_DONE:abcd:1");
     const exp = run(
       cwd,
-      expectedScript({ nonce, imports, statements: [statement] })
+      expectedScript({ nonce, imports, statements: [statement, "True"] })
     );
-    const norms = parseExpNorms({ nonce, lines: S.split("\n")(exp), count: 0 });
+    const expected = (stdout: string, stderr = "") =>
+      parseExpNorms({ nonce, count: 1, result: { code: 0, stdout, stderr } });
+    const norms = expected(exp);
+    expect(norms?.get("1")).toBeTruthy();
+    expect(expected(S.replaceAll("\n", "\r\n")(exp))).toEqual(norms);
+    const [first, second, done] = S.split("\n")(exp);
+    const warning = run(
+      cwd,
+      "set_option warningAsError false\ndef noisy (unused : Nat) : Nat := 0\n"
+    );
+    expect(warning).toContain("warning:");
+    const diagnostics = [
+      warning,
+      "warning: unexpected\n",
+      "\u001b[33mwarning:\u001b[0m unexpected\n",
+    ];
+    for (const bad of [
+      "junk\n" + exp,
+      exp + "trailing\n",
+      exp + "\n",
+      exp + "\0",
+      S.slice(0, -1)(exp),
+      S.replace("EXP_DONE:abcd", "EXP_DONE:abcdX")(exp),
+      S.replace("EXP:abcd:0:", "EXP:other:0:")(exp),
+      S.replace("EXP:abcd:1:", "EXP:abcd:0:")(exp),
+      S.replace("EXP:abcd:0:", "EXP:abcd:0:\0")(exp),
+      `${second ?? ""}\n${first}\n${done ?? ""}\n`,
+      `${done ?? ""}\n${first}\n${second ?? ""}\n`,
+      `${first}\n${second ?? ""}\n`,
+      `EXP:abcd:0:EXP_DONE:abcd\n${second ?? ""}\n`,
+      `EXP:abcd:0:\n${second ?? ""}\n${done ?? ""}\n`,
+      ...A.map(diagnostics, (line) => line + exp),
+    ])
+      expect(expected(bad)).toBeUndefined();
     expect(norms?.get("0")).toBeTruthy();
     const output = run(
       cwd,
@@ -129,17 +176,23 @@ it("accepts compiled Lean audits and refuses corrupted reports", () => {
         proofModuleName: "Proof",
       })
     );
-    const parse = (stdout: string) =>
+    expect(output).toContain('"warning: low battery"');
+    const parse = (stdout: string, stderr = "") =>
       parseCrateAuditOutput({
         nonce,
         theoremName,
         allowedAxioms,
-        result: { code: 0, stdout, stderr: "" },
+        result: { code: 0, stdout, stderr },
       });
     expect(parse(output)).toStrictEqual({ _tag: "Ok", norm: norms?.get("0") });
     expect(parse(S.replace("AX:abcd:propext", "AX:abcd:")(output))._tag).toBe(
       "Ok"
     );
+    for (const diagnostic of diagnostics) {
+      expect(parse(diagnostic + output)._tag).toBe("Err");
+      expect(parse(output, diagnostic)._tag).toBe("Err");
+      expect(expected(exp, diagnostic)).toBeUndefined();
+    }
     const ax = "AX:abcd:propext\n";
     expect(output).toContain(ax);
     for (const [bad, reason] of [

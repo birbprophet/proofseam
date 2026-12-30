@@ -249,33 +249,11 @@ const checkAudit = (
   extractionDigest: C.Sha256Digest
 ) => {
   const x = { coverage: p.coverage, extractionDigest };
-  if (
-    exp.timedOut === true ||
-    exp.code !== 0 ||
-    S.trim(exp.stderr) !== "" ||
-    /\bwarning:/iu.test(exp.stdout) ||
-    !S.includes(`EXP_DONE:${nonce}`)(exp.stdout)
-  )
-    return rej(
-      "lean-proof",
-      `Expected statement audit failed: ${trimOut(exp)}`,
-      x
-    );
-  const em = parseExpNorms({
-    lines: S.split("\n")(S.trim(exp.stdout)),
-    nonce,
-    count: sigs.length,
-  });
+  const em = parseExpNorms({ result: exp, nonce, count: sigs.length });
   if (!em)
     return rej(
       "lean-proof",
-      "Expected statement audit failed: missing or duplicate expected row",
-      x
-    );
-  if (A.some([...em.values()], (v) => v === "" || S.includes("?")(v)))
-    return rej(
-      "lean-proof",
-      "Expected statement audit failed: invalid expected statement",
+      `Expected statement audit failed: invalid or incomplete report: ${trimOut(exp)}`,
       x
     );
   const parsed = parseCrateAuditOutput({

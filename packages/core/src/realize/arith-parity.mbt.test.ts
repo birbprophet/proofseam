@@ -83,6 +83,7 @@ it("compares declared addition with Rust and detects unbounded Nat in every mode
       input: `${readFileSync(join(lean, "proofseam/arith.lean"), "utf8")}
 open Proofseam.Arith
 def unbounded (a b : Nat) := a + b
+def boundFor (width : Nat) := if width == 64 then maxU64 else maxUint width
 def declared (mode : String) (bound a b : Nat) : String :=
   match mode with
 ${A.join(branches, "\n")}
@@ -92,7 +93,7 @@ ${A.join(branches, "\n")}
     let [mode, w, x, y] := row.splitOn " " | throw (IO.userError "bad vector")
     let a := x.toNat!
     let b := y.toNat!
-    IO.println s!"{declared mode (maxUint w.toNat!) a b} {unbounded a b}"
+    IO.println s!"{declared mode (boundFor w.toNat!) a b} {unbounded a b}"
 `,
     }
   );

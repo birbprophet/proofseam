@@ -4,7 +4,6 @@ import { join } from "node:path";
 import * as A from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -138,12 +137,19 @@ export const parseCrateAuditOutput = (i: {
     return err("Kernel audit output contained NUL byte");
   if (Str.trim(r.stderr) !== "")
     return err(`Kernel audit emitted stderr output: ${Str.trim(r.stderr)}`);
-  if (/\bwarning:/iu.test(r.stdout))
-    return err(`Kernel audit emitted a warning: ${Str.trim(r.stdout)}`);
   const normOut = Str.replace(/\r\n/gu, "\n")(r.stdout);
   if (!Str.endsWith("\n")(normOut))
     return err("Kernel audit output is truncated");
   const lines = Str.split("\n")(Str.slice(0, -1)(normOut));
+  const warning = A.findFirst(
+    lines,
+    (line) =>
+      !Str.startsWith(`PP:${i.nonce}:`)(line) &&
+      !Str.startsWith(`NORM:${i.nonce}:`)(line) &&
+      /warning:/iu.test(line)
+  );
+  if (warning._tag === "Some")
+    return err(`Kernel audit emitted a warning: ${warning.value}`);
   if (lines.length !== 5)
     return err(
       `Kernel audit protocol mismatch: expected 5 lines, got ${String(lines.length)}`
@@ -386,22 +392,42 @@ export const kernelVectorFailure = (i: {
 };
 
 export const parseExpNorms = (i: {
-  readonly lines: ReadonlyArray<string>;
+  readonly result: ProcResult;
   readonly nonce: string;
   readonly count: number;
 }): Map<string, string> | undefined => {
-  const prefix = `EXP:${i.nonce}:`;
-  const allowed = new Set(A.makeBy(i.count + 1, String));
+  const { result, nonce, count } = i;
+  if (
+    result.timedOut === true ||
+    result.code !== 0 ||
+    Str.trim(result.stderr) !== "" ||
+    Str.includes("\0")(result.stdout)
+  )
+    return undefined;
+  const lines = Str.split("\n")(Str.replace(/\r\n/gu, "\n")(result.stdout));
+  if (
+    lines.length !== count + 3 ||
+    lines[count + 1] !== `EXP_DONE:${nonce}` ||
+    lines[count + 2] !== ""
+  )
+    return undefined;
   const out = new Map<string, string>();
-  for (const line of i.lines) {
-    if (!Str.startsWith(prefix)(line)) continue;
-    const rest = Str.slice(prefix.length)(line);
-    const sep = Option.getOrElse(Str.indexOf(":")(rest), () => -1);
-    const key = sep > 0 ? Str.slice(0, sep)(rest) : "";
-    if (!allowed.has(key) || out.has(key)) return undefined;
-    out.set(key, Str.slice(sep + 1)(rest));
+  for (let idx = 0; idx <= count; idx += 1) {
+    const key = String(idx);
+    const prefix = `EXP:${nonce}:${key}:`;
+    const line = lines[idx] ?? "";
+    if (!Str.startsWith(prefix)(line)) return undefined;
+    const norm = Str.slice(prefix.length)(line);
+    if (
+      Str.trim(norm) === "" ||
+      Str.includes("?")(norm) ||
+      Str.includes("\r")(norm) ||
+      Str.includes(`EXP_DONE:${nonce}`)(norm)
+    )
+      return undefined;
+    out.set(key, norm);
   }
-  return out.size === allowed.size ? out : undefined;
+  return out;
 };
 
 export const leadingLeanImports = (src: string): Array<string> => {
