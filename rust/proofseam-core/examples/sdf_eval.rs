@@ -118,6 +118,12 @@ mod tests {
             assert_eq!(eval(&format!("abs {x}")), Some(expected));
             assert_eq!(eval(&format!("abs {x} 1")), None);
         }
+        for root in (1_u64..=128).chain([1024, 65535, u64::from(u32::MAX)]) {
+            let square = root * root;
+            for (n, expected) in [(square - 1, root - 1), (square, root), (square + 1, root)] {
+                assert_eq!(eval(&format!("isqrt {n}")), Some(expected.to_string()));
+            }
+        }
         let opcodes: &[(&str, usize, &str)] = &[
             ("abs", 1, "some 0"),
             ("neg", 3, "some 0 -1 -2"),

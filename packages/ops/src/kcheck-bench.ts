@@ -72,11 +72,13 @@ export const MutationEntrySchema = S.Struct({
   find: S.NonEmptyString,
   replace: S.String,
   expectedOutcome: ExpectedOutcomeSchema,
+  ladder: S.Literals(["WontCompile", "WontLint", "WontHold"]),
+  oracle: S.NonEmptyString,
 });
 export type MutationEntry = typeof MutationEntrySchema.Type;
 
 export const MutationManifestSchema = S.Struct({
-  version: S.Literal(1),
+  version: S.Literal(2),
   mutations: S.NonEmptyArray(MutationEntrySchema),
 });
 export type MutationManifest = typeof MutationManifestSchema.Type;
@@ -1630,7 +1632,11 @@ const sourceDigest = (root: string, destination?: string): string => {
       const path = join(relative, name);
       const file = join(root, path);
       const st = lstatSync(file);
-      hash.update(path).update("\0");
+      hash
+        .update(path)
+        .update("\0")
+        .update(String(st.mode & 0o7777))
+        .update("\0");
       if (st.isDirectory()) {
         hash.update("D");
         if (destination !== undefined) mkdirSync(join(destination, path));
@@ -1656,10 +1662,22 @@ const encodeEvidence = S.encodeSync(S.fromJsonString(S.Unknown));
 type Cancellation = { aborted: boolean; stop: () => void };
 type CheckInput = Parameters<NonNullable<MutateRunnerDeps["runCheck"]>>[0];
 
+export const installCheckStop = ({
+  cancellation,
+  stop,
+  timedOut,
+}: {
+  readonly cancellation: Cancellation;
+  readonly stop: () => void;
+  readonly timedOut: boolean;
+}): void => {
+  cancellation.stop = stop;
+  if (timedOut || cancellation.aborted) stop();
+};
+
 const defaultRunMutateCheck = (
   input: CheckInput,
-  cancellation: Cancellation,
-  structured: boolean
+  cancellation: Cancellation
 ): Effect.Effect<MutateCheckRun, string> =>
   Effect.gen(function* () {
     let timedOut = false;
@@ -1674,7 +1692,7 @@ const defaultRunMutateCheck = (
         spawn(input.checkCmd, [...input.checkArgs], {
           cwd: input.cwd,
           detached: true,
-          stdio: ["ignore", "ignore", "ignore", structured ? "pipe" : "ignore"],
+          stdio: ["ignore", "ignore", "ignore", "pipe"],
         }),
       catch: () => "cannot launch check",
     });
@@ -1692,9 +1710,9 @@ const defaultRunMutateCheck = (
           }
         }
       };
-      cancellation.stop = stop;
+      installCheckStop({ cancellation, stop, timedOut });
       const channel = child.stdio[3];
-      let ended = !structured;
+      let ended = false;
       let status: MutateCheckRun | undefined;
       const complete = () => {
         if (status === undefined || !ended) return;
@@ -1719,7 +1737,7 @@ const defaultRunMutateCheck = (
           )
         );
       };
-      if (structured && channel) {
+      if (channel) {
         channel.on("data", (chunk: Buffer) => {
           size += chunk.length;
           if (size > 8192) {
@@ -1756,16 +1774,7 @@ type ReplayInput = { readonly deps?: MutateRunnerDeps } & (
   | { readonly options: MutateOptions; readonly projected?: never }
   | {
       readonly options: Omit<MutateOptions, "manifestPath">;
-      readonly projected: {
-        readonly manifest: MutationManifest;
-        readonly expectations: ReadonlyMap<
-          string,
-          {
-            readonly ladder: "WontCompile" | "WontLint" | "WontHold";
-            readonly oracle: string;
-          }
-        >;
-      };
+      readonly projected: MutationManifest;
     }
 );
 
@@ -1783,13 +1792,12 @@ export const runMutationReplay = (
           () => "invalid --check-cmd path"
         );
         const manifest =
-          input.projected !== undefined
-            ? input.projected.manifest
-            : yield* parseMutationManifest(
-                yield* readUtf8File(
-                  yield* rejectPathTraversal(input.options.manifestPath)
-                )
-              );
+          input.projected ??
+          (yield* parseMutationManifest(
+            yield* readUtf8File(
+              yield* rejectPathTraversal(input.options.manifestPath)
+            )
+          ));
         const sourceReal = yield* Result.try({
           try: () => {
             const st = statSync(options.sourceRoot);
@@ -1826,7 +1834,7 @@ export const runMutationReplay = (
     );
 
     const { sourceReal, manifest } = precheck;
-    const projected = input.projected;
+
     const cancellation: Cancellation = {
       aborted: false,
       stop: () => undefined,
@@ -1885,11 +1893,7 @@ export const runMutationReplay = (
             if (cancellation.aborted) return yield* Effect.fail("interrupted");
             const verdict = yield* Effect.result(
               deps.runCheck === undefined
-                ? defaultRunMutateCheck(
-                    ctx,
-                    cancellation,
-                    projected !== undefined
-                  )
+                ? defaultRunMutateCheck(ctx, cancellation)
                 : Effect.fromResult(deps.runCheck(ctx))
             );
             const restoredExact = (yield* snapshot()) === initial;
@@ -1902,22 +1906,19 @@ export const runMutationReplay = (
               check.exitCode === null
             )
               return yield* Effect.fail("check interrupted");
-            if (projected !== undefined) {
-              if (check.exitCode === 0) {
-                if (check.evidence)
-                  return yield* Effect.fail("unexpected success evidence");
-              } else {
-                if (entry === undefined)
-                  return yield* Effect.fail("baseline failed");
-                const expected = projected.expectations.get(entry.id);
-                if (
-                  check.exitCode !== 1 ||
-                  expected === undefined ||
-                  check.evidence !==
-                    encodeEvidence([expected.ladder, expected.oracle]) + "\n"
-                )
-                  return yield* Effect.fail("unrecognized check failure");
-              }
+            if (check.exitCode === 0) {
+              if (check.evidence)
+                return yield* Effect.fail("unexpected success evidence");
+            } else {
+              if (entry === undefined)
+                return yield* Effect.fail("baseline failed");
+
+              if (
+                check.exitCode !== 1 ||
+                check.evidence !==
+                  encodeEvidence([entry.ladder, entry.oracle]) + "\n"
+              )
+                return yield* Effect.fail("unrecognized check failure");
             }
             return { ...check, restoredExact };
           }),
@@ -1932,7 +1933,7 @@ export const runMutationReplay = (
       () =>
         Effect.gen(function* () {
           const initial = yield* snapshot();
-          if (projected !== undefined) yield* run(initial);
+          yield* run(initial);
           const results: Array<MutationResult> = [];
           let killed = 0;
           let mismatchedExpected = 0;

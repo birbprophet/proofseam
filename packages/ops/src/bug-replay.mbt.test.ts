@@ -42,6 +42,7 @@ import {
   parseBugReplayManifest,
   runBugReplay,
   runBugReplayCli,
+  matchesReplayIds,
   toKcheckBenchManifest,
   verifyBugReplayTargets,
   type BugProvenance,
@@ -63,7 +64,11 @@ import {
   type TargetVerificationReport,
   type TargetVerificationRow,
 } from "./bug-replay.ts";
-import { parseMutationManifest } from "./kcheck-bench.ts";
+import {
+  installCheckStop,
+  parseMutationManifest,
+  runBenchCli,
+} from "./kcheck-bench.ts";
 
 const TIMEOUT = 60_000;
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -605,16 +610,6 @@ it.effect(
 
       const summary: EscalationSummary = computeEscalationSummary(manifest);
       assert.strictEqual(summary.total, 25);
-      assert.strictEqual(
-        Arr.filter(manifest.mutations, (e) => e.recordedOutcome === "killed")
-          .length,
-        21
-      );
-      assert.strictEqual(
-        Arr.filter(manifest.mutations, (e) => e.recordedOutcome === "survived")
-          .length,
-        4
-      );
       assert.strictEqual(summary.devCount, 20);
       assert.strictEqual(summary.evalCount, 5);
       assert.strictEqual(summary.evalRatio, 0.2);
@@ -851,39 +846,271 @@ it.effect(
         const incomplete = yield* runBugReplayCli({ argv });
         assert.strictEqual(incomplete.exitCode, 1);
         assert.include(incomplete.stderr, "missing recorded outcome");
-        fs.writeFileSync(
-          manifestPath,
-          JSON.stringify({
-            ...sample,
-            mutations: Arr.map(sample.mutations, (entry) => ({
-              ...entry,
-              recordedOutcome: entry.id === first.id ? "survived" : "killed",
-            })),
-          })
+        const parsed = parseBugReplayManifest(
+          fs.readFileSync(
+            path.join(REPO_ROOT, DEFAULT_BUG_REPLAY_MANIFEST_PATH),
+            "utf8"
+          )
         );
-        for (const missed of [
-          [first.id],
-          [],
-          [first.id, "case-b"],
-          ["case-b"],
+        if (Result.isFailure(parsed)) return assert.fail(parsed.failure);
+        const corpus = parsed.success;
+        const rows = corpus.mutations;
+        const missed = [
+          "pr590-fit-bvar-ignore-none",
+          "pr590-reach-skip-uses-far",
+          "pr590-enter-binder-drop-domain-level",
+          "pr590-step-cached-skip-strict-fail",
+        ];
+        const original = new Map(Arr.map(rows, (e) => [e.id, e] as const));
+        const reduced = path.join(dir, "reduced");
+        for (const e of rows) {
+          const file = path.join(reduced, e.file);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.copyFileSync(path.join(REPO_ROOT, e.file), file);
+        }
+        const replayArgs = [
+          "replay",
+          "--manifest",
+          manifestPath,
+          "--source-root",
+          reduced,
+          "--check-cmd",
+          "check",
+          "--json",
+          "--split",
+        ];
+        for (const entries of [
+          Arr.map(rows, (e, i) => (i === 0 ? { ...e, id: "renamed626" } : e)),
+          Arr.take(rows, 20),
+          [
+            ...rows,
+            ...Arr.map(Arr.take(rows, 5), (e) => ({
+              ...e,
+              id: e.id + "-extra",
+            })),
+          ],
+          [...rows, rows[0]],
+          [...Arr.drop(rows, 1), rows[1] ?? rows[0]],
         ]) {
-          const result = yield* runBugReplayCli({
-            argv,
+          assert.isFalse(
+            matchesReplayIds({ rows: entries, expected: original })
+          );
+          const labels = assignEvalSplits({
+            ids: Arr.map(entries, (e) => e.id),
+            seed: corpus.evalSeed,
+          });
+          const mutations = Result.isSuccess(labels)
+            ? Arr.map(entries, (e) => ({
+                ...e,
+                split: labels.success.get(e.id),
+              }))
+            : entries;
+          const raw = JSON.stringify({ ...corpus, mutations });
+          fs.writeFileSync(manifestPath, raw);
+          assert.strictEqual(
+            Result.isSuccess(parseBugReplayManifest(raw)),
+            Result.isSuccess(labels)
+          );
+          let invoked = false;
+          const invalidIds = yield* runBugReplayCli({
+            argv: [...replayArgs, "all", "--compare-recorded"],
             deps: {
-              runCheck: ({ mutationId }) =>
-                observedCheck(
-                  Arr.findFirst(
-                    sample.mutations,
-                    (e) => e.id === mutationId && !missed.includes(e.id)
-                  ).pipe(Option.getOrUndefined)
-                ),
+              runCheck: () => {
+                invoked = true;
+                return observedCheck();
+              },
             },
           });
-          const matches = missed.length === 1 && missed[0] === first.id;
-          assert.strictEqual(result.exitCode, matches ? 0 : 1, result.stderr);
-          assert.include(result.stdout, '"survived": ' + String(missed.length));
-          if (matches) assert.include(result.stdout, '"mismatchedExpected": 1');
+          assert.strictEqual(invalidIds.exitCode, 1);
+          assert.isFalse(invoked);
         }
+        fs.writeFileSync(manifestPath, JSON.stringify(corpus));
+        const extra = rows[0].id;
+        for (const survivors of [
+          missed,
+          [],
+          Arr.drop(missed, 1),
+          [...missed, extra],
+          [...Arr.drop(missed, 1), extra],
+        ]) {
+          for (const compare of [true, false]) {
+            const res = yield* runBugReplayCli({
+              argv: [
+                ...replayArgs,
+                "all",
+                ...(compare ? ["--compare-recorded"] : []),
+              ],
+              deps: {
+                runCheck: ({ mutationId }) =>
+                  observedCheck(
+                    survivors.includes(mutationId)
+                      ? undefined
+                      : original.get(mutationId)
+                  ),
+              },
+            });
+            const expected = compare
+              ? survivors === missed
+              : survivors.length === 0;
+            assert.strictEqual(res.exitCode, expected ? 0 : 1, res.stderr);
+            assert.include(
+              res.stdout,
+              '"survived": ' + String(survivors.length)
+            );
+            assert.include(
+              res.stdout,
+              '"killed": ' + String(25 - survivors.length)
+            );
+            assert.include(
+              res.stdout,
+              '"mismatchedExpected": ' + String(survivors.length)
+            );
+            const changed = Arr.filter(
+              rows,
+              (e) => missed.includes(e.id) !== survivors.includes(e.id)
+            );
+            assert.deepStrictEqual(
+              (yield* S.decodeEffect(
+                S.fromJsonString(
+                  S.Struct({ changedOutcomes: S.Array(S.String) })
+                )
+              )(res.stdout)).changedOutcomes,
+              Arr.map(changed, (e) => e.id)
+            );
+          }
+        }
+        const repaired = yield* runBugReplayCli({
+          argv: [...replayArgs, "dev"],
+          deps: {
+            runCheck: ({ mutationId }) =>
+              observedCheck(original.get(mutationId)),
+          },
+        });
+        assert.strictEqual(repaired.exitCode, 0, repaired.stderr);
+        assert.include(repaired.stdout, '"killed": 20');
+
+        const exported = yield* runBugReplayCli({
+          argv: [
+            "export-manifest",
+            "--manifest",
+            manifestPath,
+            "--split",
+            "dev",
+            "--out",
+            exportedPath,
+          ],
+        });
+        assert.strictEqual(exported.exitCode, 0);
+        const decoded = parseMutationManifest(
+          fs.readFileSync(exportedPath, "utf8")
+        );
+        if (Result.isFailure(decoded)) return assert.fail(decoded.failure);
+        assert.strictEqual(decoded.success.version, 2);
+        assert.strictEqual(decoded.success.mutations.length, 20);
+        for (const e of decoded.success.mutations) {
+          assert.strictEqual(e.ladder, original.get(e.id)?.ladder);
+          assert.strictEqual(e.oracle, original.get(e.id)?.oracle);
+        }
+        const benchArgs = [
+          "mutate",
+          "--manifest",
+          exportedPath,
+          "--source-root",
+          reduced,
+          "--check-cmd",
+          "false",
+        ];
+        const failed = yield* runBenchCli({ argv: benchArgs });
+        assert.strictEqual(failed.exitCode, 1);
+        assert.include(failed.stderr, "baseline failed");
+        assert.strictEqual(failed.stdout, "");
+        for (const kind of ["valid", "stage", "oracle", "absent"]) {
+          const bench = yield* runBenchCli({
+            argv: benchArgs,
+            deps: {
+              mutate: {
+                runCheck: ({ mutationId }) => {
+                  const e = original.get(mutationId);
+                  if (e === undefined) return observedCheck();
+                  if (kind === "absent")
+                    return Result.succeed({
+                      exitCode: 1,
+                      signal: null,
+                      timedOut: false,
+                    });
+                  if (kind === "stage")
+                    return observedCheck({
+                      ...e,
+                      ladder:
+                        e.ladder === "WontHold" ? "WontCompile" : "WontHold",
+                    });
+                  if (kind === "oracle")
+                    return observedCheck({ ...e, oracle: "wrong" });
+                  return observedCheck(e);
+                },
+              },
+            },
+          });
+          assert.strictEqual(
+            bench.exitCode,
+            kind === "valid" ? 0 : 1,
+            bench.stderr
+          );
+          if (kind !== "valid") assert.strictEqual(bench.stdout, "");
+        }
+        for (const version of [1, 2]) {
+          const stripped = Arr.map(
+            decoded.success.mutations,
+            ({ id, file, find, replace, expectedOutcome }) => ({
+              id,
+              file,
+              find,
+              replace,
+              expectedOutcome,
+            })
+          );
+          fs.writeFileSync(
+            exportedPath,
+            JSON.stringify({ version, mutations: stripped })
+          );
+          const refusedExport = yield* runBenchCli({ argv: benchArgs });
+          assert.strictEqual(refusedExport.exitCode, 1);
+          assert.include(refusedExport.stderr, "schema");
+          assert.strictEqual(refusedExport.stdout, "");
+        }
+        const fifo = path.join(dir, "out.fifo");
+        assert.strictEqual(spawnSync("mkfifo", [fifo]).status, 0);
+        const reader = fs.openSync(
+          fifo,
+          fs.constants.O_RDONLY | fs.constants.O_NONBLOCK
+        );
+        try {
+          const refusedPipe = yield* runBugReplayCli({
+            argv: [
+              "export-manifest",
+              "--manifest",
+              manifestPath,
+              "--out",
+              fifo,
+            ],
+          });
+          assert.strictEqual(refusedPipe.exitCode, 1);
+        } finally {
+          fs.closeSync(reader);
+        }
+        const target = path.join(reduced, rows[0].file);
+        fs.chmodSync(target, 0o644);
+        const chmod = yield* runBugReplayCli({
+          argv: [...replayArgs, "all"],
+          deps: {
+            runCheck: ({ mutationId }) => {
+              if (mutationId !== "") fs.chmodSync(target, 0o600);
+              return observedCheck(original.get(mutationId));
+            },
+          },
+        });
+        assert.strictEqual(chmod.exitCode, 1);
+        assert.include(chmod.stderr, "source bytes changed");
 
         for (const entry of sample.mutations) {
           const live = fs.readFileSync(path.join(dir, entry.file), "utf8");
@@ -1651,4 +1878,34 @@ it.live(
       })
     ),
   TIMEOUT
+);
+
+it.effect(
+  "check cancellation stops the process group across every registration order",
+  () =>
+    Effect.sync(() => {
+      for (const reason of ["timeout", "SIGINT", "SIGTERM", "none"]) {
+        for (const early of [false, true]) {
+          let stops = 0;
+          let timedOut = false;
+          const cancellation = { aborted: false, stop: (): void => undefined };
+          const cancel = () => {
+            if (reason === "none") return;
+            if (reason === "timeout") timedOut = true;
+            else cancellation.aborted = true;
+            cancellation.stop();
+          };
+          if (early) cancel();
+          installCheckStop({
+            cancellation,
+            stop: () => {
+              stops += 1;
+            },
+            timedOut,
+          });
+          if (!early) cancel();
+          assert.strictEqual(stops, reason === "none" ? 0 : 1);
+        }
+      }
+    })
 );

@@ -3,6 +3,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -20,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -39,6 +41,52 @@ import {
   runMutationReplay,
   validateSafeRelativePath,
 } from "./kcheck-bench.ts";
+
+const recordedOutcomes: ReadonlyMap<string, typeof ExpectedOutcomeSchema.Type> =
+  new Map(
+    Rec.toEntries({
+      "pr590-skipped-type-check": "killed",
+      "pr590-wrong-param-index": "killed",
+      "pr590-mixed-universe-levels": "killed",
+      "pr590-early-exit-unbounded": "killed",
+      "pr590-skip-direct-walk-charge": "killed",
+      "pr590-direct-span-overflow": "killed",
+      "pr590-spine-shrink-oom": "killed",
+      "pr590-fit-bvar-ignore-none": "survived",
+      "pr590-fit-ignore-const-name": "killed",
+      "pr590-fit-skip-current-scope": "killed",
+      "pr590-reach-skip-uses-far": "survived",
+      "pr590-enter-binder-drop-domain-level": "survived",
+      "pr590-check-pi-box-new": "killed",
+      "pr590-expect-tel-skip-rooted": "killed",
+      "pr590-step-cached-skip-strict-fail": "survived",
+      "pr590-held-niche-contract-break": "killed",
+      "witness-618-accept-unread-field": "killed",
+      "witness-618-missing-evaluator-skip": "killed",
+      "witness-602-unhandled-syntax-ignored": "killed",
+      "contract-607-skip-nondet-check": "killed",
+      "contract-strict-json-dup-key": "killed",
+      "verifier-forbidden-decls-skip-missing": "killed",
+      "ops-621-allow-dup-constructor": "killed",
+      "core-ceil-div-zero-bypass": "killed",
+      "core-bps-scale-compile-break": "killed",
+    } as const)
+  );
+
+export const matchesReplayIds = ({
+  rows,
+  expected,
+}: {
+  readonly rows: ReadonlyArray<{ readonly id: string }>;
+  readonly expected: ReadonlyMap<string, unknown>;
+}): boolean => {
+  const ids = new Set(Arr.map(rows, (row) => row.id));
+  return (
+    ids.size === rows.length &&
+    ids.size === expected.size &&
+    Arr.every(rows, (row) => expected.has(row.id))
+  );
+};
 
 export const DEFAULT_EVAL_FRACTION = 0.2;
 export const DEFAULT_EVAL_SEED = "proofseam-591-v1";
@@ -109,7 +157,6 @@ export type HoldoutEntry = typeof HoldoutEntrySchema.Type;
 export const BugReplayEntrySchema = S.Struct({
   ...BugReplayEntryCoreFields,
   split: BugSplitSchema,
-  recordedOutcome: S.optionalKey(ExpectedOutcomeSchema),
 });
 export type BugReplayEntry = typeof BugReplayEntrySchema.Type;
 
@@ -722,24 +769,28 @@ const projectEntriesToKcheckBenchManifest = (input: {
   if (first === undefined) {
     return Result.fail(input.emptyMessage);
   }
-  const rest = Arr.map(Arr.drop(input.entries, 1), (entry) => ({
-    id: entry.id,
-    file: entry.file,
-    find: entry.find,
-    replace: entry.replace,
-    expectedOutcome: entry.expectedOutcome,
-  }));
+  const project = ({
+    id,
+    file,
+    find,
+    replace,
+    expectedOutcome,
+    ladder,
+    oracle,
+  }: HoldoutEntry) => ({
+    id,
+    file,
+    find,
+    replace,
+    expectedOutcome,
+    ladder,
+    oracle,
+  });
   return Result.succeed({
-    version: 1,
+    version: 2,
     mutations: [
-      {
-        id: first.id,
-        file: first.file,
-        find: first.find,
-        replace: first.replace,
-        expectedOutcome: first.expectedOutcome,
-      },
-      ...rest,
+      project(first),
+      ...Arr.map(Arr.drop(input.entries, 1), project),
     ],
   });
 };
@@ -1030,10 +1081,7 @@ const replayProjectedEntries = (input: {
   Effect.gen(function* () {
     const replay = yield* Effect.mapError(
       runMutationReplay({
-        projected: {
-          manifest: input.projected,
-          expectations: input.entriesById,
-        },
+        projected: input.projected,
         options: {
           mode: "mutate",
           sourceRoot: input.sourceRoot,
@@ -1079,10 +1127,18 @@ export const runBugReplay = (input: {
           split: options.split,
         });
         const summary = computeEscalationSummary(manifest);
+        if (
+          options.compareRecorded &&
+          !matchesReplayIds({
+            rows: manifest.mutations,
+            expected: recordedOutcomes,
+          })
+        )
+          return yield* Result.fail(
+            "missing recorded outcome or unexpected mutation ID"
+          );
         const entriesById = new Map<string, BugReplayEntry>();
         for (const entry of manifest.mutations) {
-          if (options.compareRecorded && entry.recordedOutcome === undefined)
-            return yield* Result.fail("missing recorded outcome");
           entriesById.set(entry.id, entry);
         }
         return { projected, summary, entriesById };
@@ -1100,7 +1156,7 @@ export const runBugReplay = (input: {
     });
     const changedOutcomes = Arr.map(
       Arr.filter(replay.results, (row) => {
-        const recorded = prepared.entriesById.get(row.id)?.recordedOutcome;
+        const recorded = recordedOutcomes.get(row.id);
         return recorded !== undefined && recorded !== row.actualOutcome;
       }),
       (row) => row.id
@@ -1115,8 +1171,15 @@ export const runBugReplay = (input: {
         replay.sourceUnchanged &&
         replay.timedOut === 0 &&
         replay.total === prepared.projected.mutations.length &&
-        changedOutcomes.length === 0 &&
-        (options.compareRecorded === true || replay.ok),
+        matchesReplayIds({
+          rows: replay.results,
+          expected: new Map(
+            Arr.map(prepared.projected.mutations, (e) => [e.id, e] as const)
+          ),
+        }) &&
+        (options.compareRecorded
+          ? changedOutcomes.length === 0
+          : replay.killed === replay.total),
     };
   });
 
@@ -1470,8 +1533,10 @@ The trusted check runs unsandboxed with the operator's own rights.
 Run the same checks in each copy. Exit 0 with fd 3 empty on success.
 Only for a recognized failure, write JSON.stringify([ladder,oracle]) plus
 one newline to fd 3 and exit 1. Use another exit for infrastructure errors.
-Replay requires the expected outcome for each entry by default.
-Use --split all --compare-recorded to check every public recordedOutcome
+Ordinary public replay requires every selected bug to be caught.
+Export produces a version 2 mutation manifest with stage and oracle.
+Regenerate old exports before using kcheck-bench mutate.
+Use --split all --compare-recorded to check the independent public ID and outcome record
 for changes in either direction. The nested replay still reports all misses.
 The unmodified baseline must pass. stdout and stderr are ignored.
 Private JSON: {"version":1,"mutations":[...]} with at least one entry.
@@ -1594,10 +1659,13 @@ export const runBugReplayCli = (input: {
                 outPath,
                 constants.O_WRONLY |
                   constants.O_CREAT |
-                  constants.O_TRUNC |
+                  constants.O_NONBLOCK |
                   constants.O_NOFOLLOW
               );
               try {
+                if (!fstatSync(fd).isFile())
+                  throw new Error("output must be a regular file");
+                ftruncateSync(fd, 0);
                 writeFileSync(fd, body, "utf8");
               } finally {
                 closeSync(fd);

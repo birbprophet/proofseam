@@ -15,8 +15,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": "expect_tel(self, found.ty(), param, frame.scope(), root)?;",
       "replace": "let _ = found.ty();",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-wrong-param-index",
@@ -30,8 +29,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": ".param_at(end.wrapping_sub(left))",
       "replace": ".param_at(index(span.start))",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-mixed-universe-levels",
@@ -45,8 +43,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": "(list, self.const_root(callee.name, list)?)",
       "replace": "(list, self.const_root(callee.name, 0)?)",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-early-exit-unbounded",
@@ -60,8 +57,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": "if left != 0 {\n            return Err(Fail::Invalid.into());\n        }",
       "replace": "let _ = left;",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-skip-direct-walk-charge",
@@ -75,8 +71,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": "self.walk(count)?;",
       "replace": "let _ = count;",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-direct-span-overflow",
@@ -90,8 +85,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": "&& count <= index(span.len)",
       "replace": "&& count <= index(span.len).saturating_add(1)",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-spine-shrink-oom",
@@ -105,8 +99,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
       "find": "spine.try_reserve_exact(more).ok()",
       "replace": "{ spine.shrink_to_fit(); spine.try_reserve_exact(more).ok() }",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-fit-bvar-ignore-none",
@@ -120,8 +113,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/constant/fit.rs",
       "find": "if known != arg || known == Val::NONE {",
       "replace": "if known != arg {",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "survived"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-fit-ignore-const-name",
@@ -135,8 +127,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/constant/fit.rs",
       "find": "(Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => Fit::No,",
       "replace": "(Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => Fit::Yes,",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-fit-skip-current-scope",
@@ -150,8 +141,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/constant/fit.rs",
       "find": ".filter(|_| heap.current(scope))",
       "replace": ".filter(|_| true)",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-reach-skip-uses-far",
@@ -165,8 +155,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
       "find": "term.is_base() && !heap.terms.get(term).uses_far()",
       "replace": "term.is_base()",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "survived"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-enter-binder-drop-domain-level",
@@ -180,8 +169,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
       "find": "reach_from(heap, term, scope, *newest)?.max(heap.level(domain))",
       "replace": "reach_from(heap, term, scope, *newest)?",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "survived"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-check-pi-box-new",
@@ -195,8 +183,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
       "find": "try_push_res(&mut domains, level)?;",
       "replace": "try_push_res(&mut domains, *alloc::boxed::Box::new(level))?;",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-expect-tel-skip-rooted",
@@ -210,8 +197,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
       "find": "host.tel_rooted_get(param.domain, root)",
       "replace": "host.tel_fixed_get(param.domain)",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-step-cached-skip-strict-fail",
@@ -225,8 +211,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
       "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
       "replace": "if false && strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "survived"
+      "expectedOutcome": "killed"
     },
     {
       "id": "pr590-held-niche-contract-break",
@@ -240,8 +225,7 @@
       "file": "rust/proofseam-kcheck-core/src/nbe/check.rs",
       "find": "const _: () = assert!(size_of::<Res<Held>>() == 8);",
       "replace": "const _: () = assert!(size_of::<Res<Held>>() == 4);",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "witness-618-accept-unread-field",
@@ -255,8 +239,7 @@
       "file": "packages/core/src/witness/policy-field-read.ts",
       "find": "accepted: found.size === 0,",
       "replace": "accepted: true,",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "witness-618-missing-evaluator-skip",
@@ -270,8 +253,7 @@
       "file": "packages/core/src/witness/policy-field-read.ts",
       "find": "} else report(\"evaluator-not-found\", node, evaluator);",
       "replace": "} else { void node; }",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "witness-602-unhandled-syntax-ignored",
@@ -285,8 +267,7 @@
       "file": "packages/core/src/witness/ast-walker.ts",
       "find": "if (role === \"unhandled\") {\n      unhandled(node);\n      return;\n    }",
       "replace": "if (role === \"unhandled\") {\n      return;\n    }",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "contract-607-skip-nondet-check",
@@ -300,8 +281,7 @@
       "file": "packages/core/src/contract/policy-sensitivity.ts",
       "find": "if (\n      base1.canonicalVerdict !== base2.canonicalVerdict ||\n      pert1.canonicalVerdict !== pert2.canonicalVerdict\n    ) {",
       "replace": "if (false) {",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "contract-strict-json-dup-key",
@@ -315,8 +295,7 @@
       "file": "packages/core/src/contract/strict-json.ts",
       "find": "if (seen.has(key))",
       "replace": "if (false && seen.has(key))",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "verifier-forbidden-decls-skip-missing",
@@ -330,8 +309,7 @@
       "file": "packages/core/src/verifier/forbidden-decls.ts",
       "find": "if (missing.length > 0)",
       "replace": "if (false && missing.length > 0)",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "ops-621-allow-dup-constructor",
@@ -345,8 +323,7 @@
       "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
       "find": "if (match.length !== 1 || constructed.has(path)) unexpected.push(label);",
       "replace": "if (match.length === 0) unexpected.push(label);",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "core-ceil-div-zero-bypass",
@@ -360,8 +337,7 @@
       "file": "rust/proofseam-core/src/lib.rs",
       "find": "if denominator == 0 {\n        return None;\n    }",
       "replace": "if denominator == 0 {\n        return Some(0);\n    }",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     },
     {
       "id": "core-bps-scale-compile-break",
@@ -375,8 +351,7 @@
       "file": "rust/proofseam-core/src/lib.rs",
       "find": "pub const BPS_SCALE: u64 = 10_000;",
       "replace": "pub const BPS_SCALE: u64 = \"bad\";",
-      "expectedOutcome": "killed",
-      "recordedOutcome": "killed"
+      "expectedOutcome": "killed"
     }
   ]
 }

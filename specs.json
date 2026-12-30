@@ -1442,6 +1442,12 @@
           "find": "Out::OptI(abs_i64(a))",
           "replace": "Out::OptI(Some(a))",
           "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/examples/sdf_eval.rs",
+          "find": "Out::U(isqrt_u64(n))",
+          "replace": "Out::U(n)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
         }
       ]
     },
@@ -28661,7 +28667,10 @@
       ]
     },
     "packages/ops/src/bug-replay.mbt.test.ts": {
-      "covers": ["packages/ops/src/bug-replay.ts"],
+      "covers": [
+        "packages/ops/src/bug-replay.ts",
+        "packages/ops/src/kcheck-bench.ts"
+      ],
       "breaks": [
         {
           "file": "packages/ops/src/bug-replay.ts",
@@ -28716,6 +28725,54 @@
           "find": "redactErrors: !showDetails,",
           "replace": "redactErrors: false,",
           "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected.has(row.id)",
+          "replace": "row.id.length > 0",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === expected.size",
+          "replace": "ids.size <= expected.size",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === rows.length",
+          "replace": "ids.size <= rows.length",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": ": replay.killed === replay.total)",
+          "replace": ": replay.killed === replay.total && changedOutcomes.length === 0)",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "yield* run(initial);",
+          "replace": "if (input.projected !== undefined) yield* run(initial);",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "encodeEvidence([entry.ladder, entry.oracle])",
+          "replace": "encodeEvidence([entry.ladder, \"wrong\"])",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (cancellation.aborted) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (timedOut) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
         }
       ]
     },
@@ -28732,6 +28789,12 @@
           "file": "packages/cli/src/tui.ts",
           "find": "const safe = Math.max(0, Math.round(ms));",
           "replace": "if (ms === 1350) return \"1.3s\"; const safe = Math.max(0, Math.round(ms));",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "watching: (w) => !w",
+          "replace": "watching: (w) => w",
           "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
         }
       ]

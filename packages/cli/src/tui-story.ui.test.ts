@@ -258,6 +258,9 @@ describe("ProofseamWatchTui cockpit Effect UI stories", () => {
               })
             );
           }
+          if (message._tag === "ToggledWatch") {
+            return after.watching === !before.watching;
+          }
           if (message._tag === "ToggledDiffView") {
             return after.diffView !== before.diffView;
           }

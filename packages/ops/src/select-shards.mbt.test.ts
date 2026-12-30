@@ -1933,7 +1933,7 @@ it.effect(
         triggers,
         context: ctx,
       });
-      assert.deepStrictEqual([...kcheckBenchPlan.ids], ["packages"]);
+      assert.deepStrictEqual([...kcheckBenchPlan.ids], ["formal", "packages"]);
       assert.isFalse(kcheckBenchPlan.fullFormal);
       assert.isUndefined(kcheckBenchPlan.coreFiles);
       assert.deepStrictEqual(kcheckBenchPlan.dogfoodModules, []);
