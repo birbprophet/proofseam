@@ -561,7 +561,7 @@ def isMetaModule (m : Name) : Bool := metaRoots.any (·.isPrefixOf m)
 
 def isForbiddenAx (n : Name) : Bool :=
   let s := n.toString
-  s == "sorryAx" || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" ||
+  s == "sorryAx" || s.endsWith "sorryAx" || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" ||
     s == "Lean.trustCompiler" || (s.splitOn ".").contains "_native"
 
 def isIndAux (env : Environment) : Name → Bool

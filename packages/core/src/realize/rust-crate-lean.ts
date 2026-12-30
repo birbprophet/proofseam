@@ -102,6 +102,111 @@ const normEDef = (
   | .lit (.natVal n) => s!"N{n}" | .lit (.strVal s) => s!"Q{_root_.ByteArray.toList (_root_.String.toUTF8 s)}"
   | .mdata _ e => ${fn} e | .proj n i e => s!"P({n},{i},{${fn} e})" | _ => "?"`;
 
+export const STRICT_LEAN_FLAGS = [
+  "-DwarningAsError=true",
+  "-DautoImplicit=false",
+] as const;
+
+const FORBIDDEN_CRATE_AXIOMS = new Set([
+  "sorryAx",
+  "Lean.ofReduceBool",
+  "Lean.ofReduceNat",
+  "Lean.trustCompiler",
+]);
+const NATIVE_CRATE_AXIOM_RE = /(?:^|\.)_native(?:\.|$)/u;
+const LEAN_AXIOM_NAME_RE =
+  /^[A-Za-z_][A-Za-z0-9_']*(?:\.[A-Za-z_][A-Za-z0-9_']*)*$/u;
+
+export const isForbiddenCrateAxiom = (name: string): boolean =>
+  FORBIDDEN_CRATE_AXIOMS.has(name) ||
+  NATIVE_CRATE_AXIOM_RE.test(name) ||
+  Str.endsWith("sorryAx")(name);
+
+export interface ParsedCrateAudit {
+  readonly theoremName: string;
+  readonly axioms: ReadonlyArray<string>;
+  readonly pp: string;
+  readonly norm: string;
+}
+
+export const parseCrateAuditOutput = (i: {
+  readonly nonce: string;
+  readonly theoremName: string;
+  readonly allowedAxioms: ReadonlyArray<string>;
+  readonly result: ProcResult;
+}):
+  | { readonly _tag: "Ok"; readonly value: ParsedCrateAudit }
+  | { readonly _tag: "Err"; readonly reason: string } => {
+  const err = (reason: string) => ({ _tag: "Err" as const, reason });
+  const r = i.result;
+  if (r.timedOut === true) return err("Kernel audit timed out");
+  if (r.code !== 0)
+    return err(`Kernel audit failed: ${Str.trim(`${r.stderr}\n${r.stdout}`)}`);
+  if (Str.includes("\0")(r.stdout) || Str.includes("\0")(r.stderr))
+    return err("Kernel audit output contained NUL byte");
+  if (Str.trim(r.stderr) !== "")
+    return err(`Kernel audit emitted stderr output: ${Str.trim(r.stderr)}`);
+  if (/\bwarning:/iu.test(r.stdout))
+    return err(`Kernel audit emitted a warning: ${Str.trim(r.stdout)}`);
+  const normOut = Str.replace(/\r\n?/gu, "\n")(r.stdout);
+  if (!Str.endsWith("\n")(normOut))
+    return err("Kernel audit output is truncated");
+  const lines = A.filter(
+    Str.split("\n")(Str.slice(0, -1)(normOut)),
+    (line) => line !== ""
+  );
+  if (lines.length !== 5)
+    return err(
+      `Kernel audit protocol mismatch: expected 5 lines, got ${String(lines.length)}`
+    );
+  const { nonce } = i;
+  const prefixes = [
+    `THM:${nonce}:`,
+    `AX:${nonce}:`,
+    `PP:${nonce}:`,
+    `NORM:${nonce}:`,
+    `DONE:${nonce}`,
+  ] as const;
+  for (let idx = 0; idx < 4; idx += 1) {
+    const prefix = prefixes[idx];
+    if (prefix === undefined || !Str.startsWith(prefix)(lines[idx] ?? ""))
+      return err(
+        `Kernel audit missing, repeated, or out-of-order row at line ${String(idx + 1)}`
+      );
+  }
+  if (lines[4] !== prefixes[4])
+    return err("Kernel audit missing, repeated, or invalid DONE marker");
+  const thm = Str.slice(prefixes[0].length)(lines[0] ?? "");
+  if (thm !== i.theoremName)
+    return err(
+      `Kernel audit theorem mismatch: expected ${i.theoremName}, got ${thm}`
+    );
+  const rawAx = Str.slice(prefixes[1].length)(lines[1] ?? "");
+  const allowed = new Set(i.allowedAxioms);
+  const seen = new Set<string>();
+  const axioms: Array<string> = [];
+  if (rawAx !== "") {
+    for (const ax of Str.split(",")(rawAx)) {
+      if (!LEAN_AXIOM_NAME_RE.test(ax))
+        return err(`Kernel audit reported unreadable axiom name: ${ax}`);
+      if (seen.has(ax))
+        return err(`Kernel audit reported duplicate axiom: ${ax}`);
+      if (isForbiddenCrateAxiom(ax))
+        return err(`Kernel audit reported forbidden axiom: ${ax}`);
+      if (!allowed.has(ax))
+        return err(`Kernel audit reported unexpected axiom: ${ax}`);
+      seen.add(ax);
+      axioms.push(ax);
+    }
+  }
+  const pp = Str.slice(prefixes[2].length)(lines[2] ?? "");
+  const norm = Str.slice(prefixes[3].length)(lines[3] ?? "");
+  if (Str.trim(pp) === "") return err("Kernel audit reported empty type");
+  if (norm === "" || Str.includes("?")(norm))
+    return err("Kernel audit reported invalid normalized statement");
+  return { _tag: "Ok", value: { theoremName: thm, axioms, pp, norm } };
+};
+
 export const renderCrateAuditScript = (i: {
   readonly nonce: string;
   readonly aeneasModuleName: string;
@@ -122,7 +227,7 @@ export const renderCrateAuditScript = (i: {
       ", "
     ),
   ];
-  return `import Lean.CoreM\nimport Lean.Meta.Basic\nimport Lean.Util.CollectAxioms\n${normEDef(fn)}\ndef psRun${i.nonce} : _root_.IO _root_.Unit := do\n  if _root_.List.isEmpty (← _root_.Lean.searchPathRef.get) then\n    _root_.Lean.initSearchPath (← _root_.Lean.findSysroot)\n  let env ← _root_.Lean.importModules #[{ module := \`${i.aeneasModuleName} }, { module := \`${i.proofModuleName} }] {}\n  let ctx : _root_.Lean.Core.Context := { fileName := "AuditRun.lean", fileMap := _root_.Lean.FileMap.ofString "" }\n  let st : _root_.Lean.Core.State := { env := env }\n  let ((), _) ← _root_.Lean.Core.CoreM.toIO (do\n    let some proofIdx := _root_.Lean.Environment.getModuleIdx? env \`${i.proofModuleName} | _root_.Lean.throwError "missing module ${i.proofModuleName}"\n    let modName := if h : proofIdx.toNat < env.header.modules.size then env.header.modules[proofIdx].module else _root_.Lean.Name.anonymous\n    if modName != \`${i.proofModuleName} then _root_.Lean.throwError "proof module mismatch"\n    let some _ := _root_.Lean.Environment.getModuleIdx? env \`${i.aeneasModuleName} | _root_.Lean.throwError "missing module ${i.aeneasModuleName}"\n    let aeneasIdxs := _root_.List.filterMap (fun m => _root_.Lean.Environment.getModuleIdx? env m) [${gen}]\n    let nm := \`${i.theoremName}\n    if _root_.Lean.Environment.getModuleIdxFor? env nm != _root_.Option.some proofIdx then _root_.Lean.throwError s!"theorem not defined in ${i.proofModuleName}: {nm}"\n    match _root_.Lean.Environment.find? env nm with\n    | some (.thmInfo ti) =>\n      if !(_root_.List.isEmpty ti.levelParams) then _root_.Lean.throwError s!"universe polymorphic theorem {nm}"\n      let allowed : _root_.List _root_.Lean.Name := [${ax}]\n      let axs ← _root_.Lean.collectAxioms nm\n      for ax in axs do\n        if !(_root_.List.contains allowed ax) then _root_.Lean.throwError s!"unexpected axiom {ax}"\n      for c in _root_.Lean.Expr.getUsedConstants ti.type do\n        let cMod := _root_.Lean.Environment.getModuleIdxFor? env c\n        if cMod == _root_.Option.none || cMod == _root_.Option.some proofIdx then _root_.Lean.throwError s!"theorem type references proof-module constant {c}"\n        if _root_.Lean.Name.getRoot c == \`${i.crateNorm} && !(_root_.List.any aeneasIdxs (fun ai => cMod == _root_.Option.some ai)) then _root_.Lean.throwError s!"crate constant not defined in Aeneas-extracted module: {c}"\n      let pp ← _root_.Lean.Meta.MetaM.run' do return _root_.Std.Format.pretty (← _root_.Lean.Meta.ppExpr ti.type)\n      let norm := ${fn} ti.type\n      _root_.IO.println s!"THM:${i.nonce}:{nm}"\n      _root_.IO.println s!"AX:${i.nonce}:{_root_.String.intercalate "," (_root_.Array.toList (_root_.Array.map _root_.ToString.toString axs))}"\n      _root_.IO.println s!"PP:${i.nonce}:{_root_.String.replace pp "\\n" " "}"\n      _root_.IO.println s!"NORM:${i.nonce}:{norm}"\n      _root_.IO.println "DONE:${i.nonce}"\n    | _ => _root_.Lean.throwError s!"missing theorem {nm}"\n  ) ctx st\n#eval psRun${i.nonce}\n`;
+  return `import Lean.CoreM\nimport Lean.Meta.Basic\nimport Lean.Util.CollectAxioms\n${normEDef(fn)}\ndef psRun${i.nonce} : _root_.IO _root_.Unit := do\n  if _root_.List.isEmpty (← _root_.Lean.searchPathRef.get) then\n    _root_.Lean.initSearchPath (← _root_.Lean.findSysroot)\n  let env ← _root_.Lean.importModules #[{ module := \`${i.aeneasModuleName} }, { module := \`${i.proofModuleName} }] {}\n  let ctx : _root_.Lean.Core.Context := { fileName := "AuditRun.lean", fileMap := _root_.Lean.FileMap.ofString "" }\n  let st : _root_.Lean.Core.State := { env := env }\n  let ((), _) ← _root_.Lean.Core.CoreM.toIO (do\n    let some proofIdx := _root_.Lean.Environment.getModuleIdx? env \`${i.proofModuleName} | _root_.Lean.throwError "missing module ${i.proofModuleName}"\n    let modName := if h : proofIdx.toNat < env.header.modules.size then env.header.modules[proofIdx].module else _root_.Lean.Name.anonymous\n    if modName != \`${i.proofModuleName} then _root_.Lean.throwError "proof module mismatch"\n    let some _ := _root_.Lean.Environment.getModuleIdx? env \`${i.aeneasModuleName} | _root_.Lean.throwError "missing module ${i.aeneasModuleName}"\n    let aeneasIdxs := _root_.List.filterMap (fun m => _root_.Lean.Environment.getModuleIdx? env m) [${gen}]\n    let nm := \`${i.theoremName}\n    if _root_.Lean.Environment.getModuleIdxFor? env nm != _root_.Option.some proofIdx then _root_.Lean.throwError s!"theorem not defined in ${i.proofModuleName}: {nm}"\n    match _root_.Lean.Environment.find? env nm with\n    | some (.thmInfo ti) =>\n      if !(_root_.List.isEmpty ti.levelParams) then _root_.Lean.throwError s!"universe polymorphic theorem {nm}"\n      let allowed : _root_.List _root_.Lean.Name := [${ax}]\n      let axs ← _root_.Lean.collectAxioms nm\n      for ax in axs do\n        let s := _root_.ToString.toString ax\n        if s == "sorryAx" || s.endsWith "sorryAx" || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" || s == "Lean.trustCompiler" || (s.splitOn ".").contains "_native" then _root_.Lean.throwError s!"forbidden axiom {ax}"\n        if !(_root_.List.contains allowed ax) then _root_.Lean.throwError s!"unexpected axiom {ax}"\n      for c in _root_.Lean.Expr.getUsedConstants ti.type do\n        let cMod := _root_.Lean.Environment.getModuleIdxFor? env c\n        if cMod == _root_.Option.none || cMod == _root_.Option.some proofIdx then _root_.Lean.throwError s!"theorem type references proof-module constant {c}"\n        if _root_.Lean.Name.getRoot c == \`${i.crateNorm} && !(_root_.List.any aeneasIdxs (fun ai => cMod == _root_.Option.some ai)) then _root_.Lean.throwError s!"crate constant not defined in Aeneas-extracted module: {c}"\n      let pp ← _root_.Lean.Meta.MetaM.run' do return _root_.Std.Format.pretty (← _root_.Lean.Meta.ppExpr ti.type)\n      let norm := ${fn} ti.type\n      _root_.IO.println s!"THM:${i.nonce}:{nm}"\n      _root_.IO.println s!"AX:${i.nonce}:{_root_.String.intercalate "," (_root_.Array.toList (_root_.Array.map _root_.ToString.toString axs))}"\n      _root_.IO.println s!"PP:${i.nonce}:{_root_.String.replace pp "\\n" " "}"\n      _root_.IO.println s!"NORM:${i.nonce}:{norm}"\n      _root_.IO.println "DONE:${i.nonce}"\n    | _ => _root_.Lean.throwError s!"missing theorem {nm}"\n  ) ctx st\n#eval psRun${i.nonce}\n`;
 };
 
 export const expectedStatement = (i: {
@@ -496,15 +601,7 @@ export const compileLeanAsync = (i: {
 }): Effect.Effect<ProcResult> =>
   runLeanAsync({
     lean: i.lean,
-    args: [
-      "-DwarningAsError=true",
-      "-DautoImplicit=false",
-      "-R",
-      i.cwd,
-      "-o",
-      i.outOlean,
-      i.src,
-    ],
+    args: [...STRICT_LEAN_FLAGS, "-R", i.cwd, "-o", i.outOlean, i.src],
     cwd: i.cwd,
     leanPath: i.leanPath,
   });
