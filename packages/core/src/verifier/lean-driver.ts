@@ -836,10 +836,8 @@ partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) :
   | .missing => die "missing syntax"`;
 
 export const DRV_SRC = `import Lean.Elab.Frontend
-import Lean.Meta.Injective
-import Lean.Meta.SizeOf
-import Lean.Meta.Constructions
-import Lean.Meta.IndPredBelow
+import Lean.Elab.MutualInductive
+import Lean.Elab.Deriving.DecEq
 import Lean.Elab.Tactic.Omega
 import Lean.Replay
 import Lean.Meta.Tactic.Contradiction
@@ -890,8 +888,7 @@ def isIndAux (env : Environment) : Name → Bool
   | .str p s =>
     ("noConfusionType ctorIdx ctorElimType elim ofNat mk inj injEq sizeOf_spec _sizeOf_1 _sizeOf_inst _flat_ctor".splitOn " ").contains s &&
       match env.find? p with
-      | some (.inductInfo _) => true
-      | some (.ctorInfo _) => true
+      | some (.inductInfo _) | some (.ctorInfo _) => true
       | _ => false
   | _ => false
 def isGenAux (env : Environment) (c : Name) : Bool :=
@@ -918,6 +915,8 @@ def isVacuityExempt (env : Environment) (c : Name) : Meta.MetaM Bool := do
   let nested := ci.getUsedConstantsAsSet.contains c
   if nested && (Meta.isInstanceCore env parent || isAuxRecursor env parent) then return true
   return isReservedName env c && (← getConstInfo c).type.getUsedConstantsAsSet.contains parent
+elab "derive_enum% " n:ident : term =>
+  Term.mkConst (mkPrivateNameCore \`Lean.Elab.Deriving.DecEq (\`Lean.Elab.Deriving.DecEq ++ n.getId))
 def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
   let env ← getEnv
   let (cloned, _) ← cloneInductive ind
@@ -929,6 +928,9 @@ def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
     mkCtorElim n
     mkNoConfusion n
     mkBelow n
+    if ← isEnumType n then
+      (derive_enum% mkEnumOfNat) n
+      (derive_enum% mkEnumOfNatThm) n
   for n in probes do mkBRecOn n
   Meta.mkSizeOfInstances probes.head!
   Meta.IndPredBelow.mkBelow probes.head!
