@@ -2692,7 +2692,50 @@ it.effect(
           wireInput([list, { path: "b.ts", content }])
         );
       assert.isTrue(check(literal).accepted);
+      const object = 'export const E = {A:"x", "B":"y"} as const;';
+      const literals = schemaExport('Literals(["x","y"])');
+      const companion = "export type E = typeof E.Type;";
+      for (const content of [
+        object,
+        literals + companion,
+        schemaExport('Literals(["x","y"] as const)'),
+        '"use strict"; export enum E {A="x", B="y"}',
+      ]) {
+        const verdict = C.evaluateConfigParitySeam(
+          wireInput([
+            { ...list, content: '{"e":{"A":"x","B":"y"}}' },
+            { path: "b.ts", content },
+          ])
+        );
+        assert.isTrue(verdict.accepted, content);
+        assert.strictEqual(
+          verdict.bindings[0]?.memberNames,
+          content === object || Str.startsWith('"use strict"')(content)
+            ? "compared"
+            : "not-compared"
+        );
+      }
       for (const source of [
+        Str.replace("import *", "import typeof *")(literal),
+        Str.replace("* as S", "S")(literal),
+        Str.replace("const E", "let E")(literal),
+        Str.replace("const E", "declare const E")(literal),
+        Str.replace("const E", "const E: unknown")(literal),
+        Str.replace("S.Literal", "S[Literal]")(literal),
+        schemaExport('Literal<"x">("x")'),
+        schemaExport('Literals(["x"] as any)'),
+        literal + companion + "E.reset();",
+        literal + "export type E = typeof Other.Type;",
+        object + "E.A = 'z';",
+        object + "Object.assign(E, {});",
+        Str.replace("as const", "as any")(object),
+        Str.replace("A:", '["A"]:')(object),
+        'export {E} from "./other";',
+        'export declare type E="x";',
+        'export declare enum E {A="x"}',
+        'export const enum E {A="x"}',
+        'export enum E {A="x","A"="y"}',
+        'export enum E {A="x",B="x"}',
         schemaExport('Literal("x","y")'),
         schemaExport('Literals(["x","x"])'),
         schemaExport("Literals([...xs])"),
@@ -2755,5 +2798,69 @@ it.effect(
         deep.violations[0]?.message,
         "JSON nesting depth exceeded"
       );
+    })
+);
+
+it.effect(
+  "checks wire symbol options and distinguishes Unicode spellings",
+  () =>
+    Effect.sync(() => {
+      const input = wireInput([
+        { path: "a.json", content: '{"e":["e\u0301"]}' },
+        { path: "b.ts", content: 'export enum E { A="\u00e9" }' },
+      ]);
+      for (const [text, code] of [
+        ["e\u0301", "U+0301"],
+        ["[U+00E9]", "U+005B"],
+        ["😀", "U+1F600"],
+      ] as const) {
+        const verdict = C.evaluateConfigParitySeam(
+          wireInput([
+            { path: "a.json", content: JSON.stringify({ e: [text] }) },
+            { path: "b.ts", content: 'export enum E { A="\u00e9" }' },
+          ])
+        );
+        for (const cp of ["U+00E9", code])
+          assert.include(verdict.violations[0]?.message ?? "", cp);
+      }
+      const bindings = input.parityTable[0]?.bindings ?? [];
+      for (const options of [
+        { ordered: false },
+        { ordered: true },
+        { expected: { kind: "bool", value: true } },
+      ]) {
+        for (const selected of [bindings, [], Arr.take(bindings, 1)]) {
+          const result = C.evaluateConfigParitySeam({
+            ...input,
+            sources: selected.length === 1 ? [] : input.sources,
+            parityTable: [
+              { symbolId: "E", wireEnum: true, bindings: selected, ...options },
+            ],
+          });
+          assert.deepStrictEqual(result.violations, [
+            {
+              code: "invalid-input",
+              symbolId: "E",
+              message: "Wire enums do not support expected or ordered",
+            },
+          ]);
+        }
+      }
+      for (const extractor of ["rust:enum", "rust:const", "lean:Const"]) {
+        const result = C.evaluateConfigParitySeam({
+          ...input,
+          parityTable: [
+            {
+              symbolId: "E",
+              wireEnum: true,
+              bindings: Arr.map(bindings, (b) => ({ ...b, extractor })),
+            },
+          ],
+        });
+        assert.strictEqual(
+          result.violations[0]?.message,
+          "Unsupported wire enum extractor"
+        );
+      }
     })
 );

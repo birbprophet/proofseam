@@ -4019,9 +4019,13 @@ const stringEnum = (
   for (const [key, value] of members) {
     const name = named ? key : value;
     if (!S.is(ConfigParityIdent)(name) || !S.is(ConfigParityIdent)(value))
-      return wireFailure("Expected bounded literal string enum members");
+      return wireFailure(
+        `Expected a bounded literal string at index ${String(variants.length)}`
+      );
     if (names.has(name) || values.has(value))
-      return wireFailure("Duplicate wire enum name or value");
+      return wireFailure(
+        `Duplicate wire enum name or value at index ${String(variants.length)}`
+      );
     names.add(name);
     values.add(value);
     variants.push({ name, value: { kind: "string", value } });
@@ -4038,17 +4042,43 @@ const stringEnum = (
   });
 };
 
+const isWireConst = (ta: unknown) =>
+  isRecordNode(ta) &&
+  ta["type"] === "TSTypeReference" &&
+  ta["typeArguments"] === undefined &&
+  isRecordNode(ta["typeName"]) &&
+  ta["typeName"]["type"] === "Identifier" &&
+  ta["typeName"]["name"] === "const";
+
 const tsWireEnum = (
   program: ReturnType<typeof parse>["program"],
   selector: string
 ): Result.Result<ExtractedBinding, ExtractionError> => {
-  const [head, next] = program.body;
+  const [head, next, tail] = program.body;
+  const alias =
+    tail?.type === "ExportNamedDeclaration" ? tail.declaration : undefined;
+  const query =
+    alias?.type === "TSTypeAliasDeclaration" &&
+    !alias.declare &&
+    !alias.typeParameters &&
+    alias.id.name === selector
+      ? alias.typeAnnotation
+      : undefined;
+  const companion =
+    head?.type === "ImportDeclaration" &&
+    program.body.length === 3 &&
+    query?.type === "TSTypeQuery" &&
+    !query.typeArguments &&
+    query.exprName.type === "TSQualifiedName" &&
+    query.exprName.left.type === "Identifier" &&
+    query.exprName.left.name === selector &&
+    query.exprName.right.name === "Type";
   const imported = head?.type === "ImportDeclaration" ? head : undefined;
   const statement = imported === undefined ? head : next;
   if (
-    program.body.length !== (imported === undefined ? 1 : 2) ||
+    (program.body.length !== (imported === undefined ? 1 : 2) && !companion) ||
     statement?.type !== "ExportNamedDeclaration" ||
-    program.directives.length > 0
+    Arr.some(program.directives, (d) => d.value.value !== "use strict")
   )
     return wireFailure(
       "Expected one direct wire enum export and no other statements"
@@ -4056,12 +4086,13 @@ const tsWireEnum = (
   const decl = statement.declaration;
   if (decl === null || decl === undefined)
     return wireFailure("Re-exported wire enum");
+  if ("declare" in decl && decl.declare)
+    return wireFailure("Ambient wire enum");
   const offset = String(decl.start);
   if (
     imported === undefined &&
     decl.type === "TSEnumDeclaration" &&
     decl.id.name === selector &&
-    !decl.declare &&
     !decl.const
   ) {
     return stringEnum(
@@ -4102,27 +4133,57 @@ const tsWireEnum = (
       )
     );
   }
-  const spec = imported?.specifiers[0];
   if (
-    imported?.source.value !== "effect/Schema" ||
-    imported.importKind === "type" ||
-    imported.specifiers.length !== 1 ||
-    spec?.type !== "ImportNamespaceSpecifier" ||
-    (imported.attributes?.length ?? 0) !== 0 ||
     decl.type !== "VariableDeclaration" ||
     decl.kind !== "const" ||
-    decl.declare ||
     decl.declarations.length !== 1
   )
-    return wireFailure(
-      "Expected a string enum, literal union or effect/Schema namespace import and const"
-    );
+    return wireFailure("Expected a string enum, literal union or single const");
   const binding = decl.declarations[0];
-  const call = binding?.init;
   if (
     binding?.id.type !== "Identifier" ||
     binding.id.name !== selector ||
-    binding.id.typeAnnotation ||
+    binding.id.typeAnnotation
+  )
+    return wireFailure("Expected an unannotated wire enum binding");
+  const call = binding.init;
+  if (
+    imported === undefined &&
+    call?.type === "TSAsExpression" &&
+    isWireConst(call.typeAnnotation) &&
+    call.expression.type === "ObjectExpression"
+  ) {
+    return stringEnum(
+      offset,
+      true,
+      Arr.map(call.expression.properties, (prop) => {
+        if (
+          prop.type !== "ObjectProperty" ||
+          prop.computed ||
+          prop.value.type !== "StringLiteral"
+        )
+          return [undefined, undefined] as const;
+        const key = prop.key;
+        if (key.type === "Identifier")
+          return [key.name, prop.value.value] as const;
+        return [
+          key.type === "StringLiteral" ? key.value : undefined,
+          prop.value.value,
+        ] as const;
+      })
+    );
+  }
+  const spec = imported?.specifiers[0];
+  if (
+    imported?.source.value !== "effect/Schema" ||
+    imported.importKind !== "value" ||
+    imported.specifiers.length !== 1 ||
+    spec?.type !== "ImportNamespaceSpecifier" ||
+    ("importKind" in spec && spec.importKind !== "value") ||
+    (imported.attributes?.length ?? 0) !== 0
+  )
+    return wireFailure("Expected an effect/Schema namespace value import");
+  if (
     call?.type !== "CallExpression" ||
     call.typeArguments ||
     call.callee.type !== "MemberExpression" ||
@@ -4137,12 +4198,16 @@ const tsWireEnum = (
   const method = call.callee.property.name;
   if (method === "Literal" && arg?.type === "StringLiteral")
     return stringEnum(offset, false, [[undefined, arg.value]]);
-  if (method === "Literals" && arg?.type === "ArrayExpression")
+  const array =
+    arg?.type === "TSAsExpression" && isWireConst(arg.typeAnnotation)
+      ? arg.expression
+      : arg;
+  if (method === "Literals" && array?.type === "ArrayExpression")
     return stringEnum(
       offset,
       false,
       Arr.map(
-        arg.elements,
+        array.elements,
         (item) =>
           [
             undefined,
@@ -4891,6 +4956,19 @@ const extractBindingValue = (
   }
 };
 
+const wireDiagnostic = (message: string): string => {
+  let out = "";
+  for (const ch of message) {
+    const cp = Option.getOrUndefined(Str.codePointAt(0)(ch));
+    if (cp === undefined) return "Invalid wire enum diagnostic";
+    out +=
+      inRange(cp, 32, 126) && ch !== "["
+        ? ch
+        : `[U+${Str.padStart(4, "0")(Str.toUpperCase(cp.toString(16)))}]`;
+  }
+  return out;
+};
+
 const wireValues = (value: ParityValue): ParityValue => {
   if (value.kind !== "enum") return value;
   const variants = Arr.map(value.variants, (v) => ({
@@ -5205,6 +5283,18 @@ const evaluateDecoded = (
       continue;
     }
 
+    if (
+      first.wireEnum &&
+      (first.expected !== undefined || first.ordered !== undefined)
+    ) {
+      totalBindings += first.bindings.length;
+      violations.push({
+        code: "invalid-input",
+        symbolId,
+        message: "Wire enums do not support expected or ordered",
+      });
+      continue;
+    }
     const ordered =
       first.ordered === true ||
       (first.expected?.kind === "table" && first.expected.ordered === true);
@@ -5290,17 +5380,13 @@ const evaluateDecoded = (
         continue;
       }
       checkedSourcesSet.add(b.sourcePath);
-      const extRes =
-        first.wireEnum &&
-        (first.expected !== undefined || first.ordered !== undefined)
-          ? wireFailure("Wire enums do not support expected or ordered")
-          : extractBindingValue(
-              b.extractor,
-              src,
-              b.selector,
-              ordered,
-              first.wireEnum === true
-            );
+      const extRes = extractBindingValue(
+        b.extractor,
+        src,
+        b.selector,
+        ordered,
+        first.wireEnum === true
+      );
       if (Result.isFailure(extRes)) {
         violations.push({
           code: extRes.failure.code,
@@ -5402,7 +5488,7 @@ const evaluateDecoded = (
           message:
             peer === undefined
               ? cmp.message
-              : `Against ${canonicalJson(peer.bindingKey)}: ${cmp.message}`,
+              : `Against ${canonicalJson(peer.bindingKey)}: ${wireDiagnostic(cmp.message)}`,
         });
       }
       previous.push(item);

@@ -27864,6 +27864,108 @@
           "find": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH",
           "replace": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH + 1",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported?.source.value !== \"effect/Schema\"",
+          "replace": "imported === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported.importKind !== \"value\"",
+          "replace": "imported.importKind === \"type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "spec?.type !== \"ImportNamespaceSpecifier\"",
+          "replace": "spec === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "names.has(name) || values.has(value)",
+          "replace": "names.has(name) && values.has(value)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "\"declare\" in decl && decl.declare",
+          "replace": "\"declare\" in decl && decl.declare && decl.type !== \"TSTypeAliasDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.const",
+          "replace": "decl.type === \"TSEnumDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.kind !== \"const\"",
+          "replace": "decl.kind === \"var\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.typeParameters",
+          "replace": "decl.id.name === selector",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "binding.id.typeAnnotation",
+          "replace": "binding.id.type === \"ObjectPattern\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.typeArguments ||",
+          "replace": "call.arguments.length === 0 ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.computed ||",
+          "replace": "call.callee.object.type === \"Super\" ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "return wireFailure(\"Re-exported wire enum\");",
+          "replace": "return stringEnum(String(statement.start), false, [[undefined, selector]]);",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "isWireConst(call.typeAnnotation)",
+          "replace": "call.typeAnnotation.type !== \"TSUnknownKeyword\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "query.exprName.left.name === selector",
+          "replace": "query.exprName.right.name === \"Type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireEnum && extractor !== \"ts:export\"",
+          "replace": "wireEnum && extractor !== \"rust:enum\" && extractor !== \"ts:export\"",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.expected !== undefined || first.ordered !== undefined",
+          "replace": "first.expected !== undefined && first.ordered !== undefined",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireDiagnostic(cmp.message)",
+          "replace": "cmp.message",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
         }
       ]
     },
