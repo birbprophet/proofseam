@@ -4,7 +4,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use super::super::constant::{Kind, Traits};
+use super::super::constant::{
+    Kind, ProjHost, ProjIndMeta, ProjSlot, TickOp, Traits, ValOp, projected_type_entry,
+};
 use super::super::fail::{Code, Fail, Res};
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Mode, Switches};
@@ -3141,5 +3143,117 @@ fn anchor_cap_bounded_by_id_limit_and_zero_at_limit() -> Made<()> {
     let u2 = unshared.local(0, u_ty).map_err(|e| format!("{e:?}"))?;
     assert_eq!(s1, s2);
     assert_ne!(u1, u2);
+    Ok(())
+}
+
+struct Lookup<'c, 'a> {
+    core: &'c mut Core<'a>,
+    hit: bool,
+    evaluations: usize,
+    checks: usize,
+}
+
+impl<'a> ProjHost<'a> for Lookup<'_, 'a> {
+    fn heap_and_args(&mut self) -> (&mut Heap<'a>, &mut Vec<Val>) {
+        self.core.heap_and_args()
+    }
+    fn heap_ref(&self) -> &Heap<'a> {
+        self.core.heap_ref()
+    }
+    fn tick_op(&mut self, op: TickOp) -> Res<()> {
+        self.core.tick_op(op)
+    }
+    fn val_op(&mut self, op: ValOp<'_>) -> Res<Val> {
+        if self.hit {
+            match op {
+                ValOp::Eval(..) => self.evaluations = self.evaluations.saturating_add(1),
+                ValOp::IsProp(_) => self.checks = self.checks.saturating_add(1),
+                _ => {}
+            }
+        }
+        self.core.val_op(op)
+    }
+    fn uses_bound_val(&self, at: Val) -> bool {
+        self.core.uses_bound_val(at)
+    }
+    fn ind_meta(&self, found: NameId, name: NameId) -> Option<ProjIndMeta> {
+        self.core.ind_meta(found, name)
+    }
+    fn cache_take(&mut self, key: u64) -> ProjSlot {
+        let slot = self.core.cache_take(key);
+        self.hit = matches!(slot, ProjSlot::Hit(_));
+        slot
+    }
+}
+
+fn check_cached_refusal(core: &mut Core<'_>, width: usize, warm: &mut Option<u64>) -> Res<()> {
+    core.reset();
+    let (name, _) = lookup_const(core, "BadPrefix")?;
+    let (_, subject) = lookup_const(core, "s0")?;
+    let ty = core.infer(subject)?;
+    let fail = |idx| Err(Fail::Projection(name, idx).into());
+    assert_eq!(core.projected_type(name, 3, subject, ty), fail(3));
+    for idx in (2..u32::try_from(width).map_err(|_| Fail::Invalid)?).chain([1, 2]) {
+        let before = core.steps;
+        core.fault = idx;
+        let mut lookup = Lookup {
+            core,
+            hit: false,
+            evaluations: 0,
+            checks: 0,
+        };
+        assert_eq!(
+            projected_type_entry(&mut lookup, name, idx, subject, ty),
+            fail(idx)
+        );
+        assert!(lookup.hit);
+        let cost = lookup.core.steps.checked_sub(before).ok_or(Fail::Invalid)?;
+        let work = (lookup.evaluations, lookup.checks);
+        if idx == 1 {
+            assert_eq!(work, (1, 1));
+        } else {
+            assert_eq!(work, (0, 0), "width {width}, field {idx}, steps {cost}");
+            assert_eq!(
+                cost,
+                *warm.get_or_insert(cost),
+                "width {width}, field {idx}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn replay_invariant_cached_strict_failure_needs_no_more_steps_for_later_fields() -> Made<()> {
+    let mut warm = None;
+    for width in [4, 8, 16, 32] {
+        let mut fields = vec![
+            String::from("HP"),
+            String::from("(-> (HQ f0) A)"),
+            String::from("(HQ f0)"),
+            String::from("(QP (f1 f2))"),
+        ];
+        fields.resize(width, String::from("HP"));
+        let script = struct_script_ex(&StructSpec {
+            name: "BadPrefix",
+            universe_params: "",
+            param_binders: &[],
+            field_tys: &fields,
+            target: "Prop",
+            large_elim: false,
+            subject_args: "",
+            v320: false,
+            subject_count: 1,
+        })?;
+        let mut session = open_and_run(&script, Setup::PLAIN)?;
+        let mut ran = Err(Fail::Invalid.into());
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                ran = check_cached_refusal(core, width, &mut warm);
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        ran.map_err(|e| format!("{e:?}"))?;
+    }
     Ok(())
 }

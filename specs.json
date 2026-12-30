@@ -1048,6 +1048,29 @@
         }
       ]
     },
+    "packages/core/src/verifier/kcheck-replay.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
+        "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+        "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
+          "find": "reach_from(heap, term, scope, *newest)?.max(heap.level(domain))",
+          "replace": "reach_from(heap, term, scope, *newest)?",
+          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+          "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
+          "replace": "if false && strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
+          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+        }
+      ]
+    },
     "packages/core/src/verifier/kcheck-stream-mutants.mbt.test.ts": {
       "timeoutSeconds": 120,
       "covers": [
@@ -1954,6 +1977,12 @@
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "under(f, \"rust/.cargo\")",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
         }
@@ -29192,6 +29221,12 @@
           "find": "installCheckStop({ cancellation, stop, timedOut });",
           "replace": "cancellation.stop = stop;",
           "killedBy": "runner stops a child when interruption precedes stop registration"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (options.compareRecorded && !matchesRecordedProjection(projected))",
+          "replace": "if (false)",
+          "killedBy": "comparison rejects projection drift before invoking the baseline"
         }
       ]
     },
