@@ -6912,7 +6912,7 @@ it.effect(
           enumerable: true,
           get: () => {
             reads += 1;
-            if (reads === throwOn) {
+            if (throwOn === 0 || reads === throwOn) {
               threw = true;
               throw new Error("synthetic analyzer crash");
             }
@@ -7035,6 +7035,21 @@ it.effect(
         );
         assert.include(findings[0]?.message, "151 steps used, limit 150");
       }
+      const interrupted = 'eval("1");\n' + crashSource;
+      const repeated = makeCrashingParsed(0, interrupted);
+      const partial = collectDiagnostics({
+        filename,
+        source: interrupted,
+        parsed: repeated.parsed,
+      });
+      assert.isTrue(repeated.didThrow());
+      assert.deepStrictEqual(
+        Arr.map(partial, (f) => [f.code, f.line, f.refusal]),
+        [
+          ["PROOFSEAM_UNSAFE_CODE", 1, undefined],
+          [UNRESOLVED, 1, true],
+        ]
+      );
       const flat = 'eval("1");\n' + prefix + "1" + Str.repeat(15000)("+1");
       for (const mathPaths of [[], [filename]]) {
         const findings = collectDiagnostics({

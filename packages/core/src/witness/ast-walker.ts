@@ -796,11 +796,30 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   let traversedCount = 0;
   let inertCount = 0;
 
-  const visit = (
-    node: N,
-    path: ReadonlyArray<string>,
-    ancestors: ReadonlyArray<N>
-  ): void => {
+  interface Trail {
+    readonly parent: Trail | undefined;
+    readonly node: N;
+    readonly edge: string;
+    readonly depth: number;
+  }
+  const trace = <T>(trail: Trail | undefined, pick: (entry: Trail) => T) => {
+    const items: Array<T> = [];
+    for (let entry = trail; entry !== undefined; entry = entry.parent)
+      items.push(pick(entry));
+    return items.reverse();
+  };
+  type Frame =
+    | { readonly node: N; readonly trail: Trail | undefined }
+    | { readonly leave: N };
+  const pending: Array<Frame> = [{ node: root, trail: undefined }];
+  while (pending.length > 0) {
+    const frame = pending.pop();
+    if (frame === undefined) break;
+    if ("leave" in frame) {
+      active.delete(frame.leave);
+      continue;
+    }
+    const { node, trail } = frame;
     const kind = adapter.kindOf(node);
     const outcome = classifyAstNodeKind({ kind, table: classification });
     if (outcome._tag === "Unclassified") {
@@ -809,45 +828,61 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
         _tag: "UnhandledAstNode",
         kind,
         node,
-        path,
+        path: trace(trail, (entry) => entry.edge),
         reason: outcome.reason,
         ...(loc.line === undefined ? {} : { line: loc.line }),
         ...(loc.column === undefined ? {} : { column: loc.column }),
         ...(loc.start === undefined ? {} : { start: loc.start }),
         ...(loc.end === undefined ? {} : { end: loc.end }),
       });
-      return;
+      continue;
     }
     visitedCount += 1;
-    const context: AstWalkContext<N> = {
-      ancestors,
-      depth: ancestors.length,
-      kind,
-      path,
-    };
     const role = outcome.classification;
-    onVisit?.(node, role, context);
+    if (role === "Handled") handledCount += 1;
+    const specific = role === "Handled" ? handlers?.[kind] : undefined;
+    const depth = trail?.depth ?? 0;
+    if (onVisit || specific || (role === "Handled" && onHandled)) {
+      const context: AstWalkContext<N> = {
+        get ancestors() {
+          return trace(trail, (entry) => entry.node);
+        },
+        depth,
+        kind,
+        get path() {
+          return trace(trail, (entry) => entry.edge);
+        },
+      };
+      onVisit?.(node, role, context);
+      if (role === "Handled") {
+        const control = specific?.(node, context);
+        const general = onHandled?.(node, context);
+        if (control === "stop" || general === "stop") continue;
+      }
+    }
     if (role === "ProvenInert") {
       inertCount += 1;
-      return;
+      continue;
     }
-    if (role === "Handled") {
-      handledCount += 1;
-      const specific = handlers?.[kind]?.(node, context);
-      const general = onHandled?.(node, context);
-      if (specific === "stop" || general === "stop") return;
-    } else {
-      traversedCount += 1;
-    }
-    if (active.has(node)) return;
+    if (role === "TraverseChildren") traversedCount += 1;
+    if (active.has(node)) continue;
     active.add(node);
-    const nextAncestors = [...ancestors, node];
-    for (const child of adapter.childrenOf(node))
-      visit(child.node, [...path, child.edge], nextAncestors);
-    active.delete(node);
-  };
-
-  visit(root, [], []);
+    pending.push({ leave: node });
+    const children = adapter.childrenOf(node);
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      const child = children[i];
+      if (child !== undefined)
+        pending.push({
+          node: child.node,
+          trail: {
+            parent: trail,
+            node,
+            edge: child.edge,
+            depth: depth + 1,
+          },
+        });
+    }
+  }
   return {
     handledCount,
     inertCount,
