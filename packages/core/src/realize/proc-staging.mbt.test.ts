@@ -1544,6 +1544,14 @@ it.live(
           }
         )
       );
+      if (process.platform === "linux") assert.isNotEmpty(STAGED);
+      let completed = 0;
+      const completedKeys = new Set<string>();
+      const expectedKeys = Arr.map(
+        cases,
+        ([fault, identity, rebound]) =>
+          `${fault}:${identity}:${String(rebound)}`
+      );
       const verdict = yield* exhaustive({
         axes: {
           fault: FAULT_KEYS,
@@ -1552,28 +1560,40 @@ it.live(
         },
         prop: ({ fault, identity, rebound }) =>
           Effect.sync(() => {
-            if (STAGED.length === 0) return;
-            const key = `${fault}:${identity}:${String(rebound)}`;
-            const entry = runs.get(key);
-            assert.isDefined(entry, key);
-            const { out, launches, ran } = entry;
-            const same =
-              fault === "intact" || fault === "identical-replacement";
-            assert.strictEqual(launches, same ? 2 : 1);
-            assert.strictEqual(ran, same ? "ran\n" : "");
-            assert.strictEqual(Result.isSuccess(out), same);
-            if (Result.isSuccess(out)) return;
-            assert.instanceOf(out.failure, ProcExecError);
-            if (FAULTS[fault].code === "changed")
-              assert.match(
-                out.failure.message,
-                fault === "symlink-to-identical"
-                  ? /cannot be read without following links/u
-                  : REFUSALS.changed
-              );
+            if (STAGED.length > 0) {
+              const key = `${fault}:${identity}:${String(rebound)}`;
+              const entry = runs.get(key);
+              assert.isDefined(entry, key);
+              const { out, launches, ran } = entry;
+              const same =
+                fault === "intact" || fault === "identical-replacement";
+              assert.strictEqual(launches, same ? 2 : 1);
+              assert.strictEqual(ran, same ? "ran\n" : "");
+              assert.strictEqual(Result.isSuccess(out), same);
+              if (Result.isFailure(out)) {
+                assert.instanceOf(out.failure, ProcExecError);
+                if (FAULTS[fault].code === "changed")
+                  assert.match(
+                    out.failure.message,
+                    fault === "symlink-to-identical"
+                      ? /cannot be read without following links/u
+                      : REFUSALS.changed
+                  );
+              }
+              completed += 1;
+              completedKeys.add(key);
+            }
           }),
       });
       assert.strictEqual(verdict.runs, FAULT_KEYS.length * 6);
+      assert.strictEqual(
+        completed,
+        process.platform === "linux" ? expectedKeys.length : 0
+      );
+      assert.sameMembers(
+        [...completedKeys],
+        process.platform === "linux" ? expectedKeys : []
+      );
     }),
   60_000
 );
@@ -1665,27 +1685,41 @@ it.live(
             readonly ran: string;
           }
       >(entries);
+      if (process.platform === "linux") assert.isNotEmpty(STAGED);
+      let recoveryCompleted = 0;
+      const recoveryKeys = new Set<string>();
       const verdict = yield* exhaustive({
         axes: { identity: identities },
         prop: ({ identity }) =>
           Effect.sync(() => {
             const entry = observed.get(identity);
             assert.isDefined(entry, identity);
-            if (!entry.staged) return;
-            for (const out of entry.outs)
-              assert.deepStrictEqual(
-                out,
-                Result.succeed({
-                  code: 0,
-                  stdout: `${ORIGINAL}\n`,
-                  stderr: "",
-                })
-              );
-            assert.strictEqual(entry.ran, Str.repeat(entry.runs)("ran\n"));
-            assert.isAtLeast(entry.lost, 1);
+            if (entry.staged) {
+              for (const out of entry.outs)
+                assert.deepStrictEqual(
+                  out,
+                  Result.succeed({
+                    code: 0,
+                    stdout: `${ORIGINAL}\n`,
+                    stderr: "",
+                  })
+                );
+              assert.strictEqual(entry.ran, Str.repeat(entry.runs)("ran\n"));
+              assert.isAtLeast(entry.lost, 1);
+              recoveryCompleted += 1;
+              recoveryKeys.add(identity);
+            }
           }),
       });
       assert.strictEqual(verdict.runs, 3);
+      assert.strictEqual(
+        recoveryCompleted,
+        process.platform === "linux" ? identities.length : 0
+      );
+      assert.sameMembers(
+        [...recoveryKeys],
+        process.platform === "linux" ? [...identities] : []
+      );
     }),
   120_000
 );
@@ -1798,36 +1832,54 @@ it.live(
           ),
         { concurrency: 2, discard: true }
       );
+      if (process.platform === "linux") assert.isNotEmpty(STAGED);
+      const expectedShims = Arr.flatMap(SHIM_KEYS, (shim) =>
+        Arr.map([2, 3500] as const, (siblings) => `${shim}:${String(siblings)}`)
+      );
+      let shimCompleted = 0;
+      const completedShims = new Set<string>();
       const verdict = yield* exhaustive({
         axes: { shim: SHIM_KEYS, siblings: [2, 3500] as const },
         prop: ({ shim, siblings }) =>
           Effect.sync(() => {
-            if (STAGED.length === 0) return;
-            const entry = shimRuns.get(`${shim}:${String(siblings)}`);
-            assert.isDefined(entry, `${shim}:${String(siblings)}`);
-            const { out, launches, ran } = entry;
-            const { again } = SHIMS[shim];
-            assert.strictEqual(launches, again ? 2 : 1);
-            if (again) {
-              assert.deepStrictEqual(
-                out,
-                Result.succeed({
-                  code: 0,
-                  stdout: `${ORIGINAL}\n`,
-                  stderr: "",
-                })
-              );
-              assert.strictEqual(ran, "ran\n");
-              return;
+            if (STAGED.length > 0) {
+              const key = `${shim}:${String(siblings)}`;
+              const entry = shimRuns.get(key);
+              assert.isDefined(entry, key);
+              const { out, launches, ran } = entry;
+              const { again } = SHIMS[shim];
+              assert.strictEqual(launches, again ? 2 : 1);
+              if (again) {
+                assert.deepStrictEqual(
+                  out,
+                  Result.succeed({
+                    code: 0,
+                    stdout: `${ORIGINAL}\n`,
+                    stderr: "",
+                  })
+                );
+                assert.strictEqual(ran, "ran\n");
+              } else {
+                assert.isTrue(Result.isFailure(out));
+                if (Result.isFailure(out))
+                  assert.instanceOf(out.failure, ProcExecError);
+                const started = Str.endsWith("the exit")(shim);
+                assert.strictEqual(ran, started ? "ran\n" : "");
+              }
+              shimCompleted += 1;
+              completedShims.add(key);
             }
-            assert.isTrue(Result.isFailure(out));
-            if (Result.isFailure(out))
-              assert.instanceOf(out.failure, ProcExecError);
-            const started = Str.endsWith("the exit")(shim);
-            assert.strictEqual(ran, started ? "ran\n" : "");
           }),
       });
       assert.strictEqual(verdict.runs, SHIM_KEYS.length * 2);
+      assert.strictEqual(
+        shimCompleted,
+        process.platform === "linux" ? expectedShims.length : 0
+      );
+      assert.sameMembers(
+        [...completedShims],
+        process.platform === "linux" ? expectedShims : []
+      );
     }),
   60_000
 );
