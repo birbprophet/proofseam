@@ -4258,8 +4258,8 @@
       "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "for (part, branch, _) in ← conclusionTypes ci.type do",
-          "replace": "for (part, branch, _) in [(ci.type, \"\", (#[] : Array String))] do",
+          "find": "for (part, branch, _) in ← conclusionTypes ci.type \".\" do",
+          "replace": "for (part, branch, _) in [(ci.type, \".\", (#[] : Array String))] do",
           "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
         },
         {
@@ -4282,13 +4282,13 @@
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "return (outcome.1, \"vacuous\", branch)",
+          "find": "return (outcome.1, \"vacuous\", (branch.drop 1).toString)",
           "replace": "return (outcome.1, \"vacuous\", \"\")",
           "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "premiseTelescope part (unfold := branch.isEmpty) fun conclusion",
+          "find": "premiseTelescope part (unfold := branch == \".\") fun conclusion",
           "replace": "premiseTelescope part fun conclusion",
           "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
         }

@@ -1214,7 +1214,7 @@ def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Ex
       ambient := ambient.push x
   fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
 partial def conclusionTypes (type : Expr) (branch : String := "") (xs : Array Expr := #[]) (places : Array String := #[]) : Meta.MetaM (List (Expr × String × Array String)) := do
-  let t ← premiseHead type branch.isEmpty
+  let t ← premiseHead type (branch == "." || !branch.startsWith ".")
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => conclusionTypes (b.instantiate1 x) branch (xs.push x) (places.push s!"{branch}{xs.size}")
   | _ =>
@@ -1252,8 +1252,8 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
   let mut result := (0, "unconditioned", "")
-  for (part, branch, _) in ← conclusionTypes ci.type do
-    let outcome ← premiseTelescope part (unfold := branch.isEmpty) fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims fun fieldSets => do
+  for (part, branch, _) in ← conclusionTypes ci.type "." do
+    let outcome ← premiseTelescope part (unfold := branch == ".") fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims fun fieldSets => do
       let mut hCount := 0
       let mut witnesses : List Expr := []
       let mut goals : List Expr := []
@@ -1280,7 +1280,7 @@ def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : 
         if ← Meta.withNewMCtxDepth (Meta.isDefEq candidate wt) then return (hCount, "witnessed", wName.toString)
       let vac ← goals.anyM (isVacuous env cSet)
       return (hCount, if vac then "vacuous" else "unwitnessed", "")
-    if outcome.2.1 == "vacuous" then return (outcome.1, "vacuous", branch)
+    if outcome.2.1 == "vacuous" then return (outcome.1, "vacuous", (branch.drop 1).toString)
     let count := max result.1 outcome.1
     let weakest := if outcome.2.1 == "unwitnessed" || result.2.1 == "unconditioned" then outcome else result
     result := (count, weakest.2)
@@ -1321,7 +1321,7 @@ def survivingPremises (env : Environment) (cSet : Std.HashSet Name) (type : Expr
   let mut seen : Std.HashSet String := {}
   let mut rows : Array Json := #[]
   for (part, branch, places) in ← conclusionTypes type do
-    let found ← premiseTelescope part (unfold := branch.isEmpty) fun _ _ all claims => do
+    let found ← premiseTelescope part fun _ _ all claims => do
       let mut found : Array (String × String × String) := #[]
       for xs in ← premiseSets all claims do
         for x in xs do
