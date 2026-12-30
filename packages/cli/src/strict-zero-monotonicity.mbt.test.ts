@@ -99,7 +99,7 @@ describe("strict-zero monotonicity", () => {
                 if (target === "unsupported-sol")
                   putFile(cwd)("src/math/fee.sol", "contract Fee {}\n");
                 if (target === "uppercase-ts")
-                  putFile(cwd)("src/math/fee.TS", CLEAN_MATH_TS);
+                  putFile(cwd)("src/math/fee.TS", MAGIC_MATH_TS);
 
                 const args = [
                   command,
@@ -125,10 +125,7 @@ describe("strict-zero monotonicity", () => {
                       `witness tier should pass for ${target}`
                     );
                     assert.strictEqual(report.formula?.ok, expectedPass);
-                    if (
-                      target === "unsupported-sol" ||
-                      target === "uppercase-ts"
-                    )
+                    if (target === "unsupported-sol")
                       assert.strictEqual(
                         A.some(report.formula?.findings ?? [], (f) =>
                           T.includes("unsupported-target")(f.message)
@@ -136,16 +133,31 @@ describe("strict-zero monotonicity", () => {
                         true,
                         result.output
                       );
+                    if (target === "magic-ts" || target === "uppercase-ts")
+                      assert.strictEqual(
+                        A.some(
+                          report.formula?.findings ?? [],
+                          (f) => f.code === "PROOFSEAM_MAGIC_CONSTANT"
+                        ),
+                        true,
+                        result.output
+                      );
                   } else {
                     const report = decodeAnalyzeJson(result.output);
                     assert.strictEqual(report.ok, expectedPass);
-                    if (
-                      target === "unsupported-sol" ||
-                      target === "uppercase-ts"
-                    )
+                    if (target === "unsupported-sol")
                       assert.strictEqual(
                         A.some(report.findings, (f) =>
                           T.includes("unsupported-target")(f.message)
+                        ),
+                        true,
+                        result.output
+                      );
+                    if (target === "magic-ts" || target === "uppercase-ts")
+                      assert.strictEqual(
+                        A.some(
+                          report.findings,
+                          (f) => f.code === "PROOFSEAM_MAGIC_CONSTANT"
                         ),
                         true,
                         result.output
@@ -288,7 +300,7 @@ describe("strict-zero monotonicity", () => {
                 else if (fileSet === "mixed-unsupported-sol")
                   putFile(cwd)("src/math/fee.sol", "contract Fee {}\n");
                 else if (fileSet === "mixed-uppercase-ts")
-                  putFile(cwd)("src/math/fee.TS", CLEAN_MATH_TS);
+                  putFile(cwd)("src/math/fee.TS", MAGIC_MATH_TS);
                 else if (fileSet === "spock-without-root-specs")
                   putFile(cwd)("formal/a.spock", "model a {}\n");
                 else if (fileSet === "formal-subdir-specs")
