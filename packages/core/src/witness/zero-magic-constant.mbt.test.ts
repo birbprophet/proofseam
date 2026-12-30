@@ -299,21 +299,22 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
           "pub fn tuple_and_pubkey(pair: (u64, u64, u64, u64), key: [u8; 32], params: &Params) -> u64 { let _ = key; pair.0 + pair.3 + params.offset }",
         ] as const;
 
+        const jsAllowed = [
+          "export const midpoint = (a, b) => (a + b) / 2n;",
+          "export const delta = (x) => (x === 0 ? -1 : x * 2 + 1);",
+        ] as const;
         const tsExts = [".ts", ".mts", ".js", ".mjs"] as const;
         const checkedExts = new Set<string>();
         const vTs = yield* exhaustive({
           axes: {
-            ext: tsExts,
-            snippet: tsAllowed,
+            sample: Arr.flatMap(tsExts, (ext) => {
+              const snippets =
+                ext === ".js" || ext === ".mjs" ? jsAllowed : tsAllowed;
+              return Arr.map(snippets, (snippet) => ({ ext, snippet }));
+            }),
           },
-          prop: ({ ext, snippet }) =>
+          prop: ({ sample: { ext, snippet } }) =>
             Effect.sync(() => {
-              if (
-                (ext === ".js" || ext === ".mjs") &&
-                (Str.includes(": ")(snippet) ||
-                  Str.includes("export type")(snippet))
-              )
-                return;
               checkedExts.add(ext);
               const verdict = runGate([
                 { path: `src/math/ok${ext}`, source: `${snippet}\n` },

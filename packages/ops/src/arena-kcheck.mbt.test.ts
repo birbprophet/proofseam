@@ -8,6 +8,7 @@ import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
@@ -1634,7 +1635,8 @@ it.effect(
 const isPidAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
-  } catch {
+  } catch (error) {
+    if (!P.hasProperty(error, "code") || error.code !== "ESRCH") throw error;
     return false;
   }
   if (process.platform === "win32") return true;
@@ -1649,7 +1651,8 @@ const isPidAlive = (pid: number): boolean => {
         }
       }
       return true;
-    } catch {
+    } catch (error) {
+      if (!P.hasProperty(error, "code") || error.code !== "ENOENT") throw error;
       return false;
     }
   }
