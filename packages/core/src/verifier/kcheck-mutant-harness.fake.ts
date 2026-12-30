@@ -64,6 +64,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CARGO_TARGET_DIR: targetDir,
+    CARGO_BUILD_BUILD_DIR: targetDir,
     CARGO_PROFILE_DEV_OPT_LEVEL: optLevel,
     CARGO_PROFILE_DEV_DEBUG: "0",
     RUSTFLAGS:

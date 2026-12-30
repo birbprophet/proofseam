@@ -1,12 +1,9 @@
-import { execFile, spawn } from "node:child_process";
-import { existsSync, rmdirSync, rmSync, statSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawn } from "node:child_process";
+import { isAbsolute, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { expect, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -21,18 +18,11 @@ class HarnessLockError extends Schema.TaggedError<
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-const ChildOutput = Schema.Struct({ binary: Schema.String });
-const decodeChildOutput = Schema.decodeUnknownOption(
-  Schema.fromJsonString(ChildOutput)
-);
-
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const TARGET_DIR = join(ROOT, "rust", "target");
-const HARNESS_URL = pathToFileURL(
-  fileURLToPath(new URL("./kcheck-mutant-harness.fake.ts", import.meta.url))
-).href;
 const SUITES = [
   "arena_boundary",
+  "cli",
   "conformance",
   "session_boundary",
   "whnf_boundary",
@@ -49,176 +39,207 @@ const INVALID_SUITES = [
   "suite name",
   "suite\u0000name",
 ] as const;
-const LOCK_REL_PATHS = [
-  join("debug", ".cargo-lock"),
-  join("debug", ".cargo-build-lock"),
-  join("debug", ".cargo-artifact-lock"),
-  join("opt1", "debug", ".cargo-lock"),
-  join("opt1", "debug", ".cargo-build-lock"),
-  join("opt1", "debug", ".cargo-artifact-lock"),
-] as const;
-const CHILD_TIMEOUT_MS = 45_000;
-const TEST_TIMEOUT_MS = 90_000;
-
-const toLockError = (cause: unknown): HarnessLockError =>
-  Schema.is(HarnessLockError)(cause)
-    ? cause
-    : HarnessLockError.make({
-        message: cause instanceof Error ? cause.message : String(cause),
-        cause,
-      });
-
 const isStrictlyInside = (parent: string, child: string): boolean => {
   const rel = relative(parent, child);
   return rel !== "" && !Str.startsWith("..")(rel) && !isAbsolute(rel);
 };
 
-const LOCK_SCRIPT = `
-import fcntl, os, sys
-paths = sys.argv[1:]
-fds = []
-for p in paths:
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    fd = os.open(p, os.O_CREAT | os.O_RDWR, 0o644)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    fds.append(fd)
-sys.stdout.write("READY\\n")
-sys.stdout.flush()
-sys.stdin.read()
-for fd in fds:
-    fcntl.flock(fd, fcntl.LOCK_UN)
-    os.close(fd)
+const HARNESS = relative(
+  ROOT,
+  fileURLToPath(new URL("./kcheck-mutant-harness.fake.ts", import.meta.url))
+);
+
+const COMPILE = `
+import assert from "node:assert/strict";
+import childProcess from "node:child_process";
+import { statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
+import { join, sep } from "node:path";
+
+const [, suite, optLevel] = process.argv;
+const expected = join(process.cwd(), "rust", "target", "kcheck-mutants", "opt" + optLevel, suite);
+const spawn = childProcess.spawnSync;
+let invoked = false;
+childProcess.spawnSync = (command, args, options) => {
+  assert.equal(command, "cargo");
+  assert.equal(args[args.indexOf("--target-dir") + 1], expected);
+  assert.equal(options.env.CARGO_TARGET_DIR, expected);
+  assert.equal(options.env.CARGO_BUILD_BUILD_DIR, expected);
+  assert.equal(options.env.CARGO_PROFILE_DEV_OPT_LEVEL, optLevel);
+  const flag = suite === "proofseam-kcheck" ? "--bin" : "--test";
+  assert.equal(args[args.indexOf(flag) + 1], suite);
+  invoked = true;
+  return spawn(command, args, options);
+};
+syncBuiltinESMExports();
+const { compileTarget } = await import(${JSON.stringify(`./${HARNESS}`)});
+const binary = compileTarget({ suite, optLevel });
+assert(invoked);
+assert(binary.startsWith(expected + sep), binary);
+assert(statSync(binary).isFile());
 `;
 
-const withSharedTargetLocks = <A, E, R>(
-  use: () => Effect.Effect<A, E, R>
-): Effect.Effect<A, E | HarnessLockError, R> =>
-  Effect.scoped(
-    Effect.flatMap(
-      Effect.acquireRelease(
-        Effect.tryPromise({
-          try: async () => {
-            const lockPaths = Arr.map(LOCK_REL_PATHS, (rel) =>
-              join(TARGET_DIR, rel)
-            );
-            const createdFiles = Arr.filter(lockPaths, (p) => !existsSync(p));
-            const createdDirs: Array<string> = [];
-            for (const p of lockPaths) {
-              let dir = dirname(p);
-              while (dir !== ROOT && !existsSync(dir)) {
-                if (!Arr.contains(createdDirs, dir)) createdDirs.push(dir);
-                dir = dirname(dir);
-              }
-            }
-            const child = spawn("python3", ["-c", LOCK_SCRIPT, ...lockPaths], {
-              stdio: ["pipe", "pipe", "pipe"],
-            });
-            await new Promise<void>((resolve, reject) => {
-              let stdout = "";
-              let stderr = "";
-              const cleanup = () => {
-                child.stdout.off("data", onData);
-                child.stderr.off("data", onErr);
-                child.off("exit", onExit);
-                child.off("error", onError);
-              };
-              const onData = (chunk: Buffer) => {
-                stdout += chunk.toString("utf8");
-                if (Str.includes("READY\n")(stdout)) {
-                  cleanup();
-                  resolve();
-                }
-              };
-              const onErr = (chunk: Buffer) => {
-                stderr += chunk.toString("utf8");
-              };
-              const onExit = (code: number | null) => {
-                cleanup();
-                reject(
-                  HarnessLockError.make({
-                    message: `lock holder exited early (${String(code)}): ${stderr}`,
-                  })
-                );
-              };
-              const onError = (cause: Error) => {
-                cleanup();
-                reject(toLockError(cause));
-              };
-              child.stdout.on("data", onData);
-              child.stderr.on("data", onErr);
-              child.once("exit", onExit);
-              child.once("error", onError);
-            });
-            return { child, createdFiles, createdDirs };
-          },
-          catch: toLockError,
-        }),
-        ({ child, createdFiles, createdDirs }) =>
-          Effect.promise(async () => {
-            await new Promise<void>((resolve) => {
-              if (child.exitCode !== null || child.signalCode !== null) {
-                resolve();
-                return;
-              }
-              child.once("exit", () => resolve());
-              child.stdin.end();
-            });
-            for (const file of createdFiles) rmSync(file, { force: true });
-            const deepestFirst = [...createdDirs].sort(
-              (a, b) => b.length - a.length
-            );
-            for (const dir of deepestFirst) {
-              try {
-                rmdirSync(dir);
-              } catch {
-                continue;
-              }
-            }
-          })
-      ),
-      () => use()
-    )
-  );
+const HOLDER = `
+import fcntl, pathlib, sys
+files = []
+for path in map(pathlib.Path, sys.argv[1:]):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = path.open("a+")
+    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    files.append(stream)
+print("READY", flush=True)
+if sys.stdin.readline().strip() != "release":
+    sys.exit(1)
+`;
 
-const compileInChild = (suite: string, optLevel: "0" | "1") =>
-  Effect.tryPromise({
-    try: () =>
-      new Promise<string>((resolve, reject) => {
-        const code = `const { compileTarget } = await import(${JSON.stringify(HARNESS_URL)}); process.stdout.write(JSON.stringify({ binary: compileTarget({ suite: ${JSON.stringify(suite)}, optLevel: ${JSON.stringify(optLevel)} }) }));`;
-        execFile(
-          process.execPath,
-          ["--input-type=module", "-e", code],
-          {
-            cwd: ROOT,
-            encoding: "utf8",
-            env: { ...process.env, CARGO_TARGET_DIR: TARGET_DIR },
-            timeout: CHILD_TIMEOUT_MS,
-            maxBuffer: 1 << 20,
-          },
-          (err, stdout, stderr) => {
-            if (err !== null) {
-              reject(
-                HarnessLockError.make({
-                  message: `${suite} (opt${optLevel}) failed in child: ${err.message}\n${stderr}\n${stdout}`,
-                  cause: err,
-                })
-              );
-              return;
-            }
-            Option.match(decodeChildOutput(stdout), {
-              onNone: () =>
-                reject(
-                  HarnessLockError.make({
-                    message: `unexpected child output: ${stdout}`,
-                  })
-                ),
-              onSome: ({ binary }) => resolve(binary),
-            });
-          }
-        );
-      }),
-    catch: toLockError,
+const SUPERVISE = `
+import ctypes, fcntl, os, select, shutil, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+node, holder_code, compile_code = sys.argv[1:]
+if sys.platform == "linux":
+    PR_SET_CHILD_SUBREAPER = 36
+    if ctypes.CDLL(None).prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0):
+        raise RuntimeError("cannot reap orphaned compilers")
+
+cancelled = False
+
+def cancel(signum, frame):
+    global cancelled
+    cancelled = True
+
+for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+    signal.signal(sig, cancel)
+
+def probe(paths):
+    for path in paths:
+        with path.open("r+") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            raise RuntimeError(f"missing contention on {path}")
+
+def check(holder, deadline):
+    if holder.poll() is not None:
+        raise RuntimeError("lock holder exited early")
+    if time.monotonic() >= deadline:
+        raise TimeoutError("Cargo contention deadline exceeded")
+    if cancelled or select.select([sys.stdin], [], [], 0)[0]:
+        raise RuntimeError("contention test cancelled")
+
+def run(root, children):
+    target = root / "rust/target"
+    paths = [base / "debug" / name for base in (target, target / "opt1")
+             for name in (".cargo-build-lock", ".cargo-lock", ".cargo-artifact-lock")]
+    holder = subprocess.Popen([sys.executable, "-c", holder_code, *paths],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+    children.append(holder)
+    deadline = time.monotonic() + 5
+    while not select.select([holder.stdout], [], [], 0.05)[0]:
+        check(holder, deadline)
+    if holder.stdout.readline().strip() != b"READY":
+        raise RuntimeError("lock acquisition failed")
+    probe(paths)
+    deadline = time.monotonic() + 110
+    env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(target))
+    for suite, level in [("arena_boundary", "0"), ("whnf_boundary", "0"), ("proofseam-kcheck", "1")]:
+        children.append(subprocess.Popen([node, "--input-type=module", "-e", compile_code, suite, level],
+            cwd=root, env=env, stdin=subprocess.DEVNULL, start_new_session=True))
+    while True:
+        check(holder, deadline)
+        statuses = [child.poll() for child in children[1:]]
+        if any(statuses):
+            raise RuntimeError(f"compile failed: {statuses}")
+        if None not in statuses:
+            break
+        time.sleep(0.05)
+    probe(paths)
+    check(holder, deadline)
+    holder.stdin.write(b"release\\n")
+    holder.stdin.close()
+    if holder.wait(timeout=1) != 0:
+        raise RuntimeError("lock holder failed at release")
+
+def reap(children):
+    for child in children:
+        if child.returncode == 0:
+            continue
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    for child in children:
+        child.wait()
+    while True:
+        try:
+            os.wait()
+        except ChildProcessError:
+            return
+
+with tempfile.TemporaryDirectory(prefix="kcheck-locks-") as tmp:
+    root = Path(tmp).resolve()
+    rust = root / "rust"
+    (rust / "src").mkdir(parents=True)
+    (rust / "tests").mkdir()
+    package = 'name = "proofseam-kcheck"\\nversion = "0.1.0"\\n'
+    (rust / "Cargo.toml").write_text('[package]\\n' + package + 'edition = "2024"\\n')
+    (rust / "Cargo.lock").write_text('version = 4\\n[[package]]\\n' + package)
+    (rust / "src/main.rs").write_text("fn main() {}")
+    for suite in ("arena_boundary", "whnf_boundary"):
+        (rust / "tests" / (suite + ".rs")).touch()
+    for name in ("rust-toolchain.toml", "package.json", "packages/core/package.json",
+                 "packages/core/src/exhaustive.fake.ts", ${JSON.stringify(HARNESS)}):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(name, root / name)
+    for name in ("node_modules", "packages/core/node_modules"):
+        if Path(name).exists():
+            (root / name).symlink_to(Path(name).resolve(), target_is_directory=True)
+    children = []
+    try:
+        run(root, children)
+    finally:
+        reap(children)
+`;
+
+const contention = Effect.callback<void, HarnessLockError>((resume) => {
+  const child = spawn(
+    "python3",
+    ["-c", SUPERVISE, process.execPath, HOLDER, COMPILE],
+    {
+      cwd: ROOT,
+      detached: true,
+      stdio: ["pipe", "ignore", "pipe"],
+    }
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString("utf8");
   });
+  child.once("error", (cause) => {
+    resume(
+      Effect.fail(HarnessLockError.make({ message: cause.message, cause }))
+    );
+  });
+  const closed = new Promise<void>((resolve) => {
+    child.once("close", (code) => {
+      resolve();
+      resume(
+        code === 0
+          ? Effect.void
+          : Effect.fail(
+              HarnessLockError.make({
+                message: `Cargo contention failed: ${stderr}`,
+              })
+            )
+      );
+    });
+  });
+  return Effect.promise(() => {
+    child.stdin.end();
+    return closed;
+  });
+});
 
 it.effect(
   "keeps target directories isolated, deterministic, bounded, and safe",
@@ -261,44 +282,6 @@ it.effect(
 
 it.effect(
   "compiles concurrently while rust/target and rust/target/opt1 locks are held",
-  () =>
-    withSharedTargetLocks(() =>
-      Effect.gen(function* () {
-        const pairs = [
-          ["whnf_boundary", "0"],
-          ["arena_boundary", "0"],
-        ] as const;
-        const results = yield* Effect.forEach(
-          pairs,
-          ([suite, optLevel]) =>
-            Effect.map(compileInChild(suite, optLevel), (binary) => ({
-              suite,
-              optLevel,
-              binary,
-            })),
-          { concurrency: 2 }
-        );
-        const sharedDebug = join(TARGET_DIR, "debug");
-        const sharedOpt1Debug = join(TARGET_DIR, "opt1", "debug");
-        const binaryDirs = new Set<string>();
-        for (const { suite, optLevel, binary } of results) {
-          const expectedDir = mutantTargetDir({ suite, optLevel });
-          expect(
-            isStrictlyInside(expectedDir, binary),
-            `${binary} not inside ${expectedDir}`
-          ).toBe(true);
-          expect(Str.startsWith(`${sharedDebug}${sep}`)(binary), binary).toBe(
-            false
-          );
-          expect(
-            Str.startsWith(`${sharedOpt1Debug}${sep}`)(binary),
-            binary
-          ).toBe(false);
-          expect(statSync(binary).isFile(), binary).toBe(true);
-          binaryDirs.add(expectedDir);
-        }
-        expect(binaryDirs.size).toBe(pairs.length);
-      })
-    ),
-  TEST_TIMEOUT_MS
+  () => contention,
+  119_000
 );
