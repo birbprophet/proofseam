@@ -3143,3 +3143,57 @@ fn anchor_cap_bounded_by_id_limit_and_zero_at_limit() -> Made<()> {
     assert_ne!(u1, u2);
     Ok(())
 }
+
+fn check_cached_refusal(core: &mut Core<'_>, width: usize) -> Res<()> {
+    core.reset();
+    let (name, _) = lookup_const(core, "BadPrefix")?;
+    let (_, subject) = lookup_const(core, "s0")?;
+    let ty = core.infer(subject)?;
+    let fail = |idx| Err(Fail::Projection(name, idx).into());
+    assert_eq!(core.projected_type(name, 3, subject, ty), fail(3));
+    let budget = core.steps;
+    core.ceiling = budget;
+    for idx in 2..u32::try_from(width).map_err(|_| Fail::Invalid)? {
+        assert_eq!(
+            core.projected_type(name, idx, subject, ty),
+            fail(idx),
+            "width {width}, field {idx}"
+        );
+        assert_eq!(core.steps, budget);
+    }
+    Ok(())
+}
+
+#[test]
+fn replay_invariant_cached_strict_failure_needs_no_more_steps_for_later_fields() -> Made<()> {
+    for width in [4, 8, 16, 32] {
+        let mut fields = vec![
+            String::from("HP"),
+            String::from("(-> (HQ f0) A)"),
+            String::from("(HQ f0)"),
+            String::from("(QP (f1 f2))"),
+        ];
+        fields.resize(width, String::from("HP"));
+        let script = struct_script_ex(&StructSpec {
+            name: "BadPrefix",
+            universe_params: "",
+            param_binders: &[],
+            field_tys: &fields,
+            target: "Prop",
+            large_elim: false,
+            subject_args: "",
+            v320: false,
+            subject_count: 1,
+        })?;
+        let mut session = open_and_run(&script, Setup::PLAIN)?;
+        let mut ran = Err(Fail::Invalid.into());
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                ran = check_cached_refusal(core, width);
+            })
+            .map_err(|e| format!("{e:?}"))?;
+        ran.map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
