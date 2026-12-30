@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import { dual } from "effect/Function";
 
 import {
   type AstWalkControl,
@@ -17,17 +18,28 @@ const NAMED_SOURCES: Chains = [
   ["Date", "now"],
   ["Math", "random"],
   ["performance", "now"],
+  ["performance", "timeOrigin"],
   ["process", "hrtime"],
   ["crypto", "randomUUID"],
   ["crypto", "getRandomValues"],
+  ["crypto", "randomInt"],
+  ["crypto", "randomFillSync"],
+  ["crypto", "randomFill"],
+  ["crypto", "generateKeySync"],
 ];
 const LOADER = "require";
+const DATE_INVOKE_METHODS = new Set(["bind", "call", "apply"]);
 const TRACKED: Chains = [
   ...NAMED_SOURCES,
   ["perf_hooks", "performance"],
   [LOADER],
   ["module", "createRequire"],
   ["process", "getBuiltinModule"],
+  ["Reflect", "construct"],
+  ["Reflect", "apply"],
+  ["Date", "bind"],
+  ["Date", "call"],
+  ["Date", "apply"],
 ];
 const GLOBALS = new Set(["globalThis", "window", "self", "global"]);
 const MODULES = new Map([
@@ -94,18 +106,88 @@ const staticString = (v: unknown): string | undefined => {
   if (!isNode(v)) return undefined;
   if (WRAPPERS.has(text(v, "type") ?? "")) return staticString(v["expression"]);
   if (v["type"] === "Literal") return text(v, "value");
-  if (v["type"] !== "TemplateLiteral" || list(v["expressions"]).length > 0)
-    return undefined;
-  const [quasi] = list(v["quasis"]);
-  return isNode(quasi) ? text(quasi["value"], "cooked") : undefined;
+  if (v["type"] === "BinaryExpression" && v["operator"] === "+") {
+    const left = staticString(v["left"]);
+    if (left === undefined) return undefined;
+    const right = staticString(v["right"]);
+    return right === undefined ? undefined : left + right;
+  }
+  if (v["type"] !== "TemplateLiteral") return undefined;
+  const quasis = list(v["quasis"]);
+  const expressions = list(v["expressions"]);
+  if (expressions.length === 0) {
+    const [quasi] = quasis;
+    return isNode(quasi) ? text(quasi["value"], "cooked") : undefined;
+  }
+  let out = "";
+  for (let i = 0; i < quasis.length; i += 1) {
+    const quasi = quasis[i];
+    const cooked = isNode(quasi) ? text(quasi["value"], "cooked") : undefined;
+    if (cooked === undefined) return undefined;
+    out += cooked;
+    if (i < expressions.length) {
+      const part = staticString(expressions[i]);
+      if (part === undefined) return undefined;
+      out += part;
+    }
+  }
+  return out;
 };
-const keyOf = (v: unknown, computed: boolean): string | undefined =>
-  !computed && text(v, "type") === "Identifier"
-    ? text(v, "name")
-    : staticString(v);
-const moduleChains = (specifier: unknown): Chains => {
-  const name = MODULES.get(staticString(specifier) ?? "");
-  return name === undefined ? [] : [[name]];
+const resolveString = (
+  v: unknown,
+  consts?: ReadonlyMap<string, string>
+): string | undefined => {
+  if (consts === undefined || consts.size === 0) return staticString(v);
+  if (!isNode(v)) return undefined;
+  if (WRAPPERS.has(text(v, "type") ?? ""))
+    return resolveString(v["expression"], consts);
+  if (v["type"] === "Identifier") {
+    const name = text(v, "name");
+    return name === undefined ? undefined : consts.get(name);
+  }
+  if (v["type"] === "BinaryExpression" && v["operator"] === "+") {
+    const left = resolveString(v["left"], consts);
+    if (left === undefined) return undefined;
+    const right = resolveString(v["right"], consts);
+    return right === undefined ? undefined : left + right;
+  }
+  if (v["type"] === "TemplateLiteral" && list(v["expressions"]).length > 0) {
+    const quasis = list(v["quasis"]);
+    const expressions = list(v["expressions"]);
+    let out = "";
+    for (let i = 0; i < quasis.length; i += 1) {
+      const quasi = quasis[i];
+      const cooked = isNode(quasi) ? text(quasi["value"], "cooked") : undefined;
+      if (cooked === undefined) return undefined;
+      out += cooked;
+      if (i < expressions.length) {
+        const part = resolveString(expressions[i], consts);
+        if (part === undefined) return undefined;
+        out += part;
+      }
+    }
+    return out;
+  }
+  return staticString(v);
+};
+const makeKeyOf =
+  (consts?: ReadonlyMap<string, string>) =>
+  (v: unknown, computed: boolean): string | undefined =>
+    !computed && text(v, "type") === "Identifier"
+      ? text(v, "name")
+      : resolveString(v, consts);
+const makeModuleChains =
+  (consts?: ReadonlyMap<string, string>) =>
+  (specifier: unknown): Chains => {
+    const name = MODULES.get(resolveString(specifier, consts) ?? "");
+    return name === undefined ? [] : [[name]];
+  };
+const keyOf = makeKeyOf();
+const isStaticNonStringKey = (v: unknown): boolean => {
+  if (!isNode(v)) return false;
+  if (WRAPPERS.has(text(v, "type") ?? ""))
+    return isStaticNonStringKey(v["expression"]);
+  return v["type"] === "Literal" && typeof v["value"] !== "string";
 };
 
 const NONDETERMINISM_CLASSIFICATION = classifyWithPreset({
@@ -312,8 +394,11 @@ const shadowedLoaders = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> =>
 
 const makeResolver = (
   aliases: ReadonlyMap<string, Chains>,
-  shadowed: ReadonlySet<Node>
+  shadowed: ReadonlySet<Node>,
+  consts?: ReadonlyMap<string, string>
 ) => {
+  const keyOf = makeKeyOf(consts);
+  const moduleChains = makeModuleChains(consts);
   const resolve = (v: unknown): Chains => distinct(alternatives(v));
   const alternatives = (v: unknown): Chains => {
     if (!isNode(v)) return [];
@@ -379,8 +464,11 @@ interface Binding {
 
 const bindingsOf = (
   node: Node,
-  resolve: (v: unknown) => Chains
+  resolve: (v: unknown) => Chains,
+  consts?: ReadonlyMap<string, string>
 ): ReadonlyArray<Binding> => {
+  const keyOf = makeKeyOf(consts);
+  const moduleChains = makeModuleChains(consts);
   const held = (v: unknown): Chains => withoutSources(resolve(v));
   switch (node["type"]) {
     case "VariableDeclarator":
@@ -434,10 +522,24 @@ const bindingsOf = (
   }
 };
 
-const spread = (
-  binding: Binding,
-  bind: (pattern: Node, chains: Chains) => void
-): void => {
+type BindFn = ((pattern: Node, chains: Chains) => void) & {
+  readonly keyOf?: (v: unknown, computed: boolean) => string | undefined;
+  readonly onUnresolved?: (node: Node) => void;
+};
+
+const makeBind = (
+  fn: (pattern: Node, chains: Chains) => void,
+  resolveKey: (v: unknown, computed: boolean) => string | undefined,
+  onUnresolved?: (node: Node) => void
+): BindFn =>
+  Object.assign(
+    fn,
+    onUnresolved === undefined
+      ? { keyOf: resolveKey }
+      : { keyOf: resolveKey, onUnresolved }
+  );
+
+const spread = (binding: Binding, bind: BindFn): void => {
   const { pattern } = binding;
   if (!isNode(pattern) || binding.chains.length === 0) return;
   bind(pattern, binding.chains);
@@ -454,7 +556,8 @@ const spread = (
         spread({ pattern: property["argument"], chains }, bind);
         continue;
       }
-      const key = keyOf(property["key"], property["computed"] === true);
+      const computed = property["computed"] === true;
+      const key = (bind.keyOf ?? keyOf)(property["key"], computed);
       if (key !== undefined)
         spread(
           {
@@ -463,35 +566,132 @@ const spread = (
           },
           bind
         );
+      else if (
+        computed &&
+        chains.length > 0 &&
+        !isStaticNonStringKey(property["key"])
+      )
+        bind.onUnresolved?.(property);
     }
+};
+
+const markAmbiguous = (
+  target: unknown,
+  ambiguous: Set<string>,
+  decls: Map<string, Node>
+): void => {
+  for (const leaf of targetsOf(target)) {
+    const name = leaf["type"] === "Identifier" ? text(leaf, "name") : undefined;
+    if (name === undefined) continue;
+    ambiguous.add(name);
+    decls.delete(name);
+  }
+};
+
+const constStringsOf = (
+  nodes: ReadonlyArray<Node>
+): ReadonlyMap<string, string> => {
+  const decls = new Map<string, Node>();
+  const ambiguous = new Set<string>();
+  for (const node of nodes) {
+    if (node["declare"] === true) continue;
+    const t = text(node, "type") ?? "";
+    if (t === "VariableDeclaration") {
+      const isConst = node["kind"] === "const";
+      for (const d of list(node["declarations"])) {
+        if (!isNode(d)) continue;
+        const id = d["id"];
+        if (
+          isConst &&
+          isNode(id) &&
+          id["type"] === "Identifier" &&
+          isNode(d["init"])
+        ) {
+          const name = text(id, "name");
+          if (name !== undefined) {
+            if (decls.has(name) || ambiguous.has(name)) {
+              ambiguous.add(name);
+              decls.delete(name);
+            } else {
+              decls.set(name, d["init"]);
+            }
+          }
+        } else {
+          markAmbiguous(id, ambiguous, decls);
+        }
+      }
+    } else if (FUNCTIONS.has(t)) {
+      markAmbiguous(node["id"], ambiguous, decls);
+      for (const param of list(node["params"]))
+        markAmbiguous(param, ambiguous, decls);
+    } else if (t === "ClassDeclaration" || t === "ClassExpression") {
+      markAmbiguous(node["id"], ambiguous, decls);
+    } else if (t === "CatchClause") {
+      markAmbiguous(node["param"], ambiguous, decls);
+    } else if (t === "AssignmentExpression") {
+      markAmbiguous(node["left"], ambiguous, decls);
+    } else if (t === "ForOfStatement" || t === "ForInStatement") {
+      if (
+        isNode(node["left"]) &&
+        node["left"]["type"] !== "VariableDeclaration"
+      )
+        markAmbiguous(node["left"], ambiguous, decls);
+    } else if (t === "ImportDeclaration") {
+      if (node["importKind"] !== "type")
+        for (const specifier of list(node["specifiers"]))
+          if (isNode(specifier) && specifier["importKind"] !== "type")
+            markAmbiguous(specifier["local"], ambiguous, decls);
+    } else if (t === "TSImportEqualsDeclaration") {
+      if (node["importKind"] !== "type")
+        markAmbiguous(node["id"], ambiguous, decls);
+    }
+  }
+  const values = new Map<string, string>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [name, init] of decls) {
+      if (values.has(name)) continue;
+      const resolved = resolveString(init, values);
+      if (resolved === undefined) continue;
+      values.set(name, resolved);
+      grew = true;
+    }
+  }
+  return values;
 };
 
 const aliasesOf = (
   nodes: ReadonlyArray<Node>,
-  shadowed: ReadonlySet<Node>
+  shadowed: ReadonlySet<Node>,
+  consts: ReadonlyMap<string, string>
 ): ReadonlyMap<string, Chains> => {
   const aliases = new Map<string, Chains>();
-  const resolve = makeResolver(aliases, shadowed);
+  const resolve = makeResolver(aliases, shadowed, consts);
+  const resolveKey = makeKeyOf(consts);
   let grew = true;
   while (grew) {
     grew = false;
     for (const node of nodes)
-      for (const binding of bindingsOf(node, resolve))
-        spread(binding, (pattern, chains) => {
-          const name =
-            pattern["type"] === "Identifier"
-              ? text(pattern, "name")
-              : undefined;
-          if (name === undefined) return;
-          const known = aliases.get(name) ?? [];
-          const fresh = A.filter(
-            withoutSources(distinct(chains)),
-            (chain) => !A.some(known, (k) => sameChain(k, chain))
-          );
-          if (fresh.length === 0) return;
-          aliases.set(name, [...known, ...fresh]);
-          grew = true;
-        });
+      for (const binding of bindingsOf(node, resolve, consts))
+        spread(
+          binding,
+          makeBind((pattern, chains) => {
+            const name =
+              pattern["type"] === "Identifier"
+                ? text(pattern, "name")
+                : undefined;
+            if (name === undefined) return;
+            const known = aliases.get(name) ?? [];
+            const fresh = A.filter(
+              withoutSources(distinct(chains)),
+              (chain) => !A.some(known, (k) => sameChain(k, chain))
+            );
+            if (fresh.length === 0) return;
+            aliases.set(name, [...known, ...fresh]);
+            grew = true;
+          }, resolveKey)
+        );
   }
   return aliases;
 };
@@ -499,8 +699,25 @@ export const collectAliases = (
   program: unknown
 ): ReadonlyMap<string, Chains> => {
   const nodes = collectNodes(program);
-  return aliasesOf(nodes, shadowedLoaders(nodes));
+  return aliasesOf(nodes, shadowedLoaders(nodes), constStringsOf(nodes));
 };
+
+const isFixedDateArgList = (v: unknown): boolean => {
+  if (!isNode(v)) return false;
+  if (WRAPPERS.has(text(v, "type") ?? ""))
+    return isFixedDateArgList(v["expression"]);
+  if (v["type"] !== "ArrayExpression") return false;
+  const elements = list(v["elements"]);
+  return (
+    elements.length > 0 &&
+    !A.every(elements, (el) => text(el, "type") === "SpreadElement")
+  );
+};
+
+const isDateTarget = (
+  v: unknown,
+  resolve: (node: unknown) => Chains
+): boolean => A.some(resolve(v), (c) => sameChain(c, ["Date"]));
 
 const readsWallClock = (
   node: Node,
@@ -508,13 +725,54 @@ const readsWallClock = (
 ): boolean => {
   const built = node["type"] === "NewExpression";
   if (!built && node["type"] !== "CallExpression") return false;
-  return (
-    A.some(resolve(node["callee"]), (chain) => sameChain(chain, ["Date"])) &&
+  const callee = resolve(node["callee"]);
+  if (
+    A.some(callee, (chain) => sameChain(chain, ["Date"])) &&
     (!built ||
       A.every(
         list(node["arguments"]),
         (arg) => text(arg, "type") === "SpreadElement"
       ))
+  )
+    return true;
+  if (built) return false;
+  if (
+    A.some(
+      callee,
+      (chain) =>
+        chain.length === 2 &&
+        chain[0] === "Date" &&
+        DATE_INVOKE_METHODS.has(chain[1] ?? "")
+    )
+  )
+    return true;
+  if (A.some(callee, (c) => sameChain(c, ["Reflect", "construct"]))) {
+    const [target, argList] = list(node["arguments"]);
+    return isDateTarget(target, resolve) && !isFixedDateArgList(argList);
+  }
+  if (A.some(callee, (c) => sameChain(c, ["Reflect", "apply"]))) {
+    const [target] = list(node["arguments"]);
+    return isDateTarget(target, resolve);
+  }
+  return false;
+};
+
+const hasUnresolvedComputedMember = (
+  node: Node,
+  resolve: (v: unknown) => Chains,
+  resolveKey: (v: unknown, computed: boolean) => string | undefined,
+  written: ReadonlySet<Node>
+): boolean => {
+  if (
+    node["type"] !== "MemberExpression" ||
+    node["computed"] !== true ||
+    written.has(node)
+  )
+    return false;
+  return (
+    resolveKey(node["property"], true) === undefined &&
+    !isStaticNonStringKey(node["property"]) &&
+    resolve(node["object"]).length > 0
   );
 };
 
@@ -1341,20 +1599,40 @@ const analyzeEffectRunners = (
   return offsets;
 };
 
-export const hasNondeterminismPotential = (
-  nodes: ReadonlySet<string>
+const hasNondeterminismPotentialImpl = (
+  nodes: ReadonlySet<string>,
+  hasComputed = false
 ): boolean =>
+  hasComputed ||
   nodes.has("Date") ||
+  nodes.has("Reflect") ||
+  nodes.has("globalThis") ||
+  nodes.has("window") ||
+  nodes.has("self") ||
+  nodes.has("global") ||
   (nodes.has("Math") && nodes.has("random")) ||
   ((nodes.has("performance") ||
     nodes.has("perf_hooks") ||
     nodes.has("node:perf_hooks")) &&
-    nodes.has("now")) ||
+    (nodes.has("now") || nodes.has("timeOrigin"))) ||
   ((nodes.has("process") || nodes.has("node:process")) &&
     nodes.has("hrtime")) ||
   ((nodes.has("crypto") || nodes.has("node:crypto")) &&
-    (nodes.has("randomUUID") || nodes.has("getRandomValues"))) ||
+    (nodes.has("randomUUID") ||
+      nodes.has("getRandomValues") ||
+      nodes.has("randomInt") ||
+      nodes.has("randomFillSync") ||
+      nodes.has("randomFill") ||
+      nodes.has("generateKeySync"))) ||
   A.some(EFFECT_RUNNER_NAMES, (runner) => nodes.has(runner));
+
+export const hasNondeterminismPotential: {
+  (hasComputed?: boolean): (nodes: ReadonlySet<string>) => boolean;
+  (nodes: ReadonlySet<string>, hasComputed?: boolean): boolean;
+} = dual(
+  (args) => typeof args[0] === "object" && args[0] !== null,
+  hasNondeterminismPotentialImpl
+);
 
 export interface NondeterminismAnalysis {
   readonly offsets: ReadonlyArray<number>;
@@ -1367,6 +1645,7 @@ export const analyzeNondeterminism = (
   const { nodes, unhandled } = walkJsNodes(program);
   const unhandledOffsets = A.map(unhandled, (u) => u.start ?? 0);
   const seen = new Set<string>();
+  let hasComputed = false;
   for (let i = 0; i < nodes.length; i += 1) {
     const n = nodes[i];
     if (n === undefined) continue;
@@ -1379,26 +1658,44 @@ export const analyzeNondeterminism = (
       const val = n["value"];
       if (isNode(val) && typeof val["cooked"] === "string")
         seen.add(val["cooked"]);
-    }
+    } else if (
+      (t === "MemberExpression" || t === "Property") &&
+      n["computed"] === true
+    )
+      hasComputed = true;
   }
-  if (!hasNondeterminismPotential(seen))
+  if (!hasNondeterminismPotential(seen, hasComputed))
     return { offsets: unhandledOffsets, unhandled };
+  const consts = constStringsOf(nodes);
+  const resolveKey = makeKeyOf(consts);
   const shadowed = shadowedLoaders(nodes);
-  const resolve = makeResolver(aliasesOf(nodes, shadowed), shadowed);
+  const resolve = makeResolver(
+    aliasesOf(nodes, shadowed, consts),
+    shadowed,
+    consts
+  );
   const written = writtenMembers(nodes);
   const offsets: Array<number> = [...unhandledOffsets];
+  const checkBinding = makeBind(
+    (pattern, chains) => {
+      if (A.some(chains, isSource)) offsets.push(offsetOf(pattern));
+    },
+    resolveKey,
+    (property) => {
+      offsets.push(offsetOf(property));
+    }
+  );
   for (const node of nodes) {
     if (
       readsWallClock(node, resolve) ||
       (node["type"] === "MemberExpression" &&
         !written.has(node) &&
-        A.some(resolve(node), isSource))
+        A.some(resolve(node), isSource)) ||
+      hasUnresolvedComputedMember(node, resolve, resolveKey, written)
     )
       offsets.push(offsetOf(node));
-    for (const binding of bindingsOf(node, resolve))
-      spread(binding, (pattern, chains) => {
-        if (A.some(chains, isSource)) offsets.push(offsetOf(pattern));
-      });
+    for (const binding of bindingsOf(node, resolve, consts))
+      spread(binding, checkBinding);
   }
   const effectOffsets = analyzeEffectRunners(nodes, resolve);
   if (effectOffsets.length > 0) {
