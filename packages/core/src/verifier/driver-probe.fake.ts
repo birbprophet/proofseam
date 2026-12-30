@@ -4,7 +4,6 @@ import { promisify } from "node:util";
 
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Str from "effect/String";
 
 import { withTempProject, writeLeanFile } from "./assay-harness.fake.ts";
 import { LEAN, driverSection } from "./driver-batch.fake.ts";
@@ -43,9 +42,8 @@ const inspect = {
             IO.println s!"n:UNIV:{c}:{if u then "universal" else "groundRfl"}"`,
   premises: `let rows ← survivingPremises vacEnv ownSet ci.type
             IO.println s!"n:PREM:{c}:{rows.compress}"`,
-  vacuity: `let (count, status, part) ← checkVacuity vacEnv ownSet c ci
-            IO.println s!"n:VAC:{c}:{count}:{status}"
-            if status == "vacuous" then IO.println s!"n:PART:{c}:{part}"`,
+  vacuity: `let (count, status, _) ← checkVacuity vacEnv ownSet c ci
+            IO.println s!"n:VAC:{c}:{count}:{status}"`,
 };
 
 const probeSource = (check: Check) =>
@@ -107,24 +105,16 @@ export const runDriverProbe = ({
         });
       }
       writeLeanFile(cwd)("Probe.lean", source);
-      const { stdout } = yield* Effect.tryPromise({
-        try: () =>
-          exec(
-            LEAN,
-            ["-j1", "-Dlinter.all=false", "--run", "Probe.lean", ...args],
-            {
-              cwd,
-              env: { PATH: path.dirname(LEAN), LEAN_PATH: "." },
-            }
-          ),
-        catch: (e) => {
-          const stderr =
-            typeof e === "object" && e !== null && "stderr" in e
-              ? Str.trim(String(e.stderr))
-              : "";
-          return stderr.length > 0 ? stderr : String(e);
-        },
-      });
+      const { stdout } = yield* Effect.tryPromise(() =>
+        exec(
+          LEAN,
+          ["-j1", "-Dlinter.all=false", "--run", "Probe.lean", ...args],
+          {
+            cwd,
+            env: { PATH: path.dirname(LEAN), LEAN_PATH: "." },
+          }
+        )
+      );
       return stdout;
     })
   );
