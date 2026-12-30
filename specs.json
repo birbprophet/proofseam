@@ -8018,6 +8018,24 @@
           "find": "? Result.fail(\"cannot find the parent of HEAD\")",
           "replace": "? Result.succeed(\"HEAD\")",
           "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return main === \"\"",
+          "replace": "return main !== undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at origin/main`);",
+          "replace": "return Result.succeed(undefined);",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "git({ root, args: [\"rev-parse\", \"--is-shallow-repository\"] }) !== \"false\"",
+          "replace": "git({ root, args: [\"rev-parse\", \"--is-shallow-repository\"] }) === undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
         }
       ]
     },
@@ -22606,6 +22624,12 @@
           "find": "if (!tracked.has(cover)) {",
           "replace": "if (false) {",
           "killedBy": "runs in toolchain guard and exits with the verdict"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "Arr.contains(refs, MAIN_REF) &&",
+          "replace": "!Arr.contains(refs, MAIN_REF) &&",
+          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
         }
       ],
       "timeoutSeconds": 120
@@ -30478,6 +30502,124 @@
           "find": "enqueue(hits[0], stem);",
           "replace": "enqueue(hits[0], posix.dirname(hits[0]));",
           "killedBy": "follows Rust module directories past decoy siblings at every depth"
+        }
+      ]
+    },
+    "packages/core/src/realize/strict-lean-audit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "lean/lean-toolchain"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "/(?:^|\\.)sorryAx$/u.test(name)",
+          "replace": "/^sorryAx$/u.test(name)",
+          "killedBy": "classifies Lean name components consistently across the three axiom checks"
+        },
+        {
+          "file": "packages/core/src/verifier/verdict-axioms.ts",
+          "find": "|(?:^|\\.)sorryAx$",
+          "replace": "|^sorryAx$",
+          "killedBy": "classifies Lean name components consistently across the three axiom checks"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(n matches .str _ \"sorryAx\")",
+          "replace": "s.endsWith \"sorryAx\"",
+          "killedBy": "classifies Lean name components consistently across the three axiom checks"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (lines.length !== 5)",
+          "replace": "if (lines.length < 5)",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (seen.has(ax))",
+          "replace": "if (seen.has(rawAx))",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!allowed.has(ax))",
+          "replace": "if (!allowed.has(ax) && ax === \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!Str.endsWith(\"\\n\")(normOut))",
+          "replace": "if (normOut === \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "lines.length !== count + 3",
+          "replace": "lines.length < count + 3",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "lines[count + 1] !== `EXP_DONE:${nonce}`",
+          "replace": "!Str.startsWith(`EXP_DONE:${nonce}`)(lines[count + 1] ?? \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!Str.startsWith(prefix)(line)) return undefined;",
+          "replace": "if (!Str.startsWith(`EXP:${nonce}:`)(line)) return undefined;",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        }
+      ]
+    },
+    "packages/core/src/realize/arith-parity.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-core/examples/arith_eval.rs",
+        "lean/proofseam/arith.lean",
+        "lean/lean-toolchain",
+        "rust-toolchain.toml",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/proofseam-core/Cargo.toml",
+        "rust/proofseam-core/src/lib.rs",
+        "rust/proofseam-core/src/sdf.rs",
+        "rust/proofseam-kcheck-core/Cargo.toml",
+        "rust/proofseam-kcheck/Cargo.toml"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.saturating_add(b).min(max)",
+          "replace": "a.wrapping_add(b).min(max)",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.wrapping_add(b) & max",
+          "replace": "a.saturating_add(b) & max",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.checked_add(b).filter(|v| *v <= max)",
+          "replace": "Some(a.wrapping_add(b) & max)",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "catch_unwind(|| a.strict_add(b))",
+          "replace": "catch_unwind(|| a.wrapping_add(b))",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "lean/proofseam/arith.lean",
+          "find": "def maxU64 : Nat := maxUint 64",
+          "replace": "def maxU64 : Nat := maxUint 63",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
         }
       ]
     },
