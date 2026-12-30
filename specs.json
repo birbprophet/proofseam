@@ -4247,7 +4247,15 @@
           "find": "isKnownInhabited env cSet q (strict := true)",
           "replace": "isKnownInhabited env cSet q",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
-        },
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-conjunction.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for (part, branch, _) in ← conclusionTypes ci.type do",
@@ -4277,12 +4285,6 @@
           "find": "return (outcome.1, \"vacuous\", branch)",
           "replace": "return (outcome.1, \"vacuous\", \"\")",
           "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "else if claims.size == xs.size then pure []",
-          "replace": "else if false then pure []",
-          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },
@@ -4440,6 +4442,12 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let vac ← goals.anyM (isVacuous env cSet)",
           "replace": "let vac := false",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if claims.size == xs.size then pure []",
+          "replace": "else if false then pure []",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
