@@ -981,6 +981,14 @@ it.effect(
               nul: `${valid}\0extra`,
               valid,
             }[value];
+            if (value !== "valid" && value !== "unset") {
+              assert.throws(
+                () => resolveCompilesDir(raw),
+                /^PROOFSEAM_LEAN_COMPILES_DIR must be a canonical absolute path$/u,
+                value
+              );
+              return;
+            }
             assert.strictEqual(
               resolveCompilesDir(raw),
               value === "valid" ? valid : fallback,
