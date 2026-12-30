@@ -1578,6 +1578,72 @@
           "find": "workers: new Array<number>(0, 0, 0),",
           "replace": "workers: new Array<number>(0, 0),",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "[...inputs].some((input) => !closure.has(input))",
+          "replace": "false",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "closure === undefined ||\n            !closure.has(path) ||",
+          "replace": "closure !== undefined && !closure.has(path) || closure !== undefined &&",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "new Set(suites.map((suite) => suite.path)).size !== suites.length",
+          "replace": "false",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (missing !== undefined) return `unmatched target ${missing}`;",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (formalTargets?.length === 0) return \"empty targets\";",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (reached.length === 0) return \"no reached suites\";",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!allTargetsSafe) return \"unsafe target\";",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "breaks: Array.isArray(breaks) ? breaks.length : 0",
+          "replace": "breaks: Array.isArray(breaks) ? Math.min(1, breaks.length) : 0",
+          "killedBy": "selects every break of a split family when its original, split, or helper file changes"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "path.replace(SPLIT_SUFFIX, \"\")",
+          "replace": "path",
+          "killedBy": "selects every break of a split family when its original, split, or helper file changes"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "FIXED_NON_SHARD_JOBS = 7",
+          "replace": "FIXED_NON_SHARD_JOBS = 8",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "full (${fallback})",
+          "replace": "full",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
         }
       ]
     },
@@ -1787,6 +1853,36 @@
           "find": "(?!ops\\/)",
           "replace": "",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const scoped = fallback === undefined && reached.length === declared.length;",
+          "replace": "const scoped = fallback === undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const affected = fallback === undefined ? reached : suites;",
+          "replace": "const affected = scoped ? reached : suites;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "[...new Set([...formalTargets, ...extraChanged])].sort()",
+          "replace": "[...formalTargets].slice(0, 1)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "for (const suite of context.specsAffected) formalTargets.add(suite);",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const affected = fallback === undefined ? reached : suites;",
+          "replace": "const affected = fallback === undefined ? declared : suites;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         }
       ]
     },
@@ -1828,6 +1924,12 @@
           "file": "packages/ops/src/select-shards.ts",
           "find": "(event === \"pull_request\" || event === \"push\") &&",
           "replace": "(event === \"pull_request\" || event === \"push\" || event === \"schedule\") &&",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    !mainPush &&",
+          "replace": "",
           "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
         }
       ]

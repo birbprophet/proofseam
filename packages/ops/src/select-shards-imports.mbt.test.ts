@@ -395,14 +395,17 @@ const babelSpecifiers = (file: string, source: string): Array<string> => {
 
 const slotsOf = (
   file: string,
-  suites: ReadonlyArray<FormalSuite>
+  suites: ReadonlyArray<FormalSuite>,
+  spec?: string
 ): ReadonlyArray<string> => {
+  const changed = spec === undefined ? [file] : ["specs.json", file];
   const plan = selectPlan({
-    files: [file],
+    files: changed,
+    ...(spec === undefined ? {} : { context: { specsAffected: [spec] } }),
     triggers: closeTriggers({ triggers: EMPTY_TRIGGERS, suites: suites }),
   });
   assert.include(plan.ids, "formal", file);
-  const out = buildSelectOutput({ ...plan, suites, changed: [file] });
+  const out = buildSelectOutput({ ...plan, suites, changed });
   const ordered = Arr.sort(
     suites,
     Order.combine(
@@ -411,9 +414,12 @@ const slotsOf = (
     )
   );
   const entries = Arr.filter(out.matrix, (entry) => entry.formal);
+  const targets = Str.split(" ")(entries[0]?.formal_targets ?? file);
   const pool =
     entries[0]?.formal_scoped === true
-      ? Arr.filter(ordered, ({ inputs }) => inputs.has(file))
+      ? Arr.filter(ordered, ({ inputs }) =>
+          Arr.some(targets, (target) => inputs.has(target))
+        )
       : ordered;
   return Arr.flatMap(entries, (entry) => {
     assert.strictEqual(entry.formal_total, pool.length, file);
@@ -507,6 +513,10 @@ it.effect(
         ];
         const suites = parseFormalSuites({
           mbt: {
+            [suiteFile(9)]: {
+              covers: ["docs/other.md"],
+              breaks: Arr.take(BREAKS, 10),
+            },
             [nodeFile(0)]: { covers: [nodeFile(covered)] },
             [nodeFile(1)]: { covers: ["docs/a.md"], breaks: BREAKS },
           },
@@ -516,7 +526,7 @@ it.effect(
           nodeFile,
           reached,
           suites,
-          tree: treeOf(sources),
+          tree: treeOf({ ...sources, [suiteFile(9)]: "" }),
           fails:
             broken !== production &&
             Arr.some(reached, (set) => set.has(broken)),
@@ -561,6 +571,19 @@ it.effect(
                   [0, 1],
                   (suite) => reached[suite]?.has(node) === true
                 );
+                for (const spec of [0, 1]) {
+                  const affected = Arr.filter(
+                    [0, 1],
+                    (suite) =>
+                      Arr.contains(expected, suite) ||
+                      reached[suite]?.has(spec) === true
+                  );
+                  assert.deepStrictEqual(
+                    slotsOf(file, closed, nodeFile(spec)),
+                    Arr.map(affected, nodeFile),
+                    file
+                  );
+                }
                 if (expected.length > 0)
                   assert.deepStrictEqual(
                     slotsOf(file, closed),

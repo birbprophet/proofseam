@@ -438,6 +438,7 @@ it.live(
           readonly cwd: string;
           readonly event: string;
           readonly base: string;
+          readonly ref?: string;
         }) =>
           Effect.map(
             Effect.promise(() =>
@@ -446,13 +447,17 @@ it.live(
                 env: {
                   ...env,
                   EVENT_NAME: input.event,
+                  GITHUB_REF: input.ref ?? "refs/heads/topic",
                   BASE: input.base,
                   GIT_NO_LAZY_FETCH: "1",
                 },
                 encoding: "utf8",
               })
             ),
-            ({ stdout }) => {
+            ({ stdout, stderr }) => {
+              assert.include(stderr, "formal ");
+              if (input.ref === "refs/heads/main")
+                assert.include(stderr, "main push");
               const matrix = decodeMatrix(
                 /^matrix=(.*)$/mu.exec(stdout)?.[1] ?? "[]"
               );
@@ -498,6 +503,14 @@ it.live(
         };
 
         const cases = [
+          {
+            label: "main push with valid ancestor",
+            cwd: repo,
+            event: "push",
+            ref: "refs/heads/main",
+            base: c0,
+            want: fullFallback,
+          },
           {
             label: "push ancestor c0..c2 full clone",
             cwd: repo,

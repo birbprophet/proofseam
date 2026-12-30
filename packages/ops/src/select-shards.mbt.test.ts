@@ -53,7 +53,10 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
   encoding: "utf8",
 });
 const EMPTY_TRIGGERS = new Set<string>();
-const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
+const SUITES = Arr.map(
+  loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
+  (suite) => ({ ...suite, closure: suite.inputs })
+);
 const LONGEST_SLOT_SECONDS = 100;
 const BALANCE_SECONDS = 20;
 const BREAKS = Arr.makeBy(40, () => ({
@@ -437,8 +440,8 @@ const assertScopedFormalShards = (
   );
   assertFormalShards({
     out,
-    scoped: true,
-    total: Math.max(1, affected.length),
+    scoped: affected.length > 0,
+    total: affected.length > 0 ? affected.length : SUITES.length,
     label,
   });
 };
@@ -904,6 +907,51 @@ it.effect(
   "partitions every scoped and full formal slot across contiguous shards",
   () =>
     Effect.gen(function* () {
+      const root = "packages/ops/src/a.mbt.test.ts";
+      const other = "packages/ops/src/b.mbt.test.ts";
+      const helper = "packages/ops/src/h.fake.ts";
+      const suite = { path: root, inputs: new Set([root, helper]), breaks: 1 };
+      const closed = { ...suite, closure: suite.inputs };
+      const second = {
+        path: other,
+        inputs: new Set([other]),
+        closure: new Set([other]),
+        breaks: 2,
+      };
+      const normal = [closed, second];
+      const fallbacks: ReadonlyArray<
+        readonly [string, ReadonlyArray<FormalSuite>, ReadonlyArray<string>]
+      > = [
+        ["incomplete import closure", [suite, second], [root]],
+        [
+          "incomplete import closure",
+          [closed, { ...second, closure: new Set<string>() }],
+          [root],
+        ],
+        [
+          "incomplete import closure",
+          [{ ...suite, closure: new Set([root]) }, second],
+          [root],
+        ],
+        ["unsafe target", normal, [root, "../other"]],
+        ["no reached suites", normal, ["unknown"]],
+        ["unmatched target unknown", normal, [root, "unknown"]],
+        ["empty targets", normal, []],
+        ["ambiguous suite paths", [closed, closed, second], [root]],
+      ];
+      for (const [label, suites, formalTargets] of fallbacks) {
+        const out = buildSelectOutput({
+          ids: ["formal"],
+          fullFormal: false,
+          suites,
+          formalTargets,
+          changed: formalTargets.length === 0 ? [root] : ["specs.json"],
+        });
+        assert.include(out.summary, label);
+        assertFormalShards({ out, scoped: false, total: suites.length, label });
+        for (const entry of out.matrix)
+          assert.isUndefined(entry.formal_targets);
+      }
       const scopedVerdict = yield* exhaustive({
         axes: {
           file: SCOPED_FORMAL_FILES,
@@ -1616,11 +1664,31 @@ it.effect(
             m === "proofseam.kcheck.conformance"
         )
       );
-      assert.isAtMost(packFormalShards(SUITES).length, MAX_FORMAL_SHARDS);
-      assert.isAtMost(
-        8 + fullDog.length + fullCore.length + packFormalShards(SUITES).length,
-        MAX_CONCURRENT_JOBS
+      const full = buildSelectOutput({
+        ids: ALL_SHARDS,
+        fullFormal: true,
+        changed: [],
+        suites: SUITES,
+        coreCandidates,
+        leanModules,
+      });
+      assertFullFormalShards(full, "full matrix");
+      assert.strictEqual(Arr.filter(full.matrix, (job) => job.lean).length, 1);
+      assert.strictEqual(
+        Arr.filter(full.matrix, (job) => job.core_mbt).length,
+        CORE_SHARD_COUNT
       );
+      assert.strictEqual(
+        Arr.filter(full.matrix, (job) => job.dogfood).length,
+        DOGFOOD_SHARD_COUNT
+      );
+      assert.strictEqual(
+        Arr.filter(full.matrix, (job) => job.formal).length,
+        25
+      );
+      assert.strictEqual(7 + full.matrix.length, 40);
+      assert.strictEqual(MAX_FORMAL_SHARDS, 25);
+      assert.strictEqual(MAX_CONCURRENT_JOBS, 40);
       const realizeFiles = ["packages/ops/src/kcheck-optimize-gate/realize.ts"];
       const realizeOut = outputOf(
         selectPlan({ files: realizeFiles, triggers }),
@@ -1641,7 +1709,7 @@ it.effect(
       );
       assert.isAtLeast(realizeFormal.length, 3);
       assert.isAtMost(realizeFormal.length, MAX_FORMAL_SHARDS);
-      assert.isAtMost(8 + realizeOut.matrix.length, MAX_CONCURRENT_JOBS);
+      assert.isAtMost(7 + realizeOut.matrix.length, MAX_CONCURRENT_JOBS);
       assert.deepStrictEqual(
         Arr.sort(
           Arr.flatMap(fullDog, (s) => [...s.modules]),
@@ -2106,7 +2174,10 @@ it.effect(
             "packages/core/src/contract/helper-only.ts",
           ]),
         },
-        ...Arr.filter(SUITES, (s) => s.path !== deploySuite),
+        ...Arr.filter(
+          loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
+          (s) => s.path !== deploySuite
+        ),
       ];
       const mixedClosureFallbackOut = buildSelectOutput({
         ids: ["formal"],
