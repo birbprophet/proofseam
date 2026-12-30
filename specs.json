@@ -22396,14 +22396,14 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "onVisit?.(node, role, context);\n      if (role === \"Handled\") {\n        const control = handlers?.[kind]?.(node, context);",
-          "replace": "const early = role === \"Handled\" ? handlers?.[kind] : undefined;\n      onVisit?.(node, role, context);\n      if (role === \"Handled\") {\n        const control = early?.call(handlers, node, context);",
+          "find": "let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = handlers?.[kind]?.(",
+          "replace": "const early = role === \"Handled\" ? handlers?.[kind] : undefined;\n    let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = early?.call(handlers,",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "const control = handlers?.[kind]?.(node, context);",
-          "replace": "const detached = handlers?.[kind];\n        const control = detached?.(node, context);",
+          "find": "const control = handlers?.[kind]?.(",
+          "replace": "const detached = handlers?.[kind];\n      const control = detached?.(",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         },
         {

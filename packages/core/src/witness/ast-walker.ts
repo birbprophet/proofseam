@@ -788,6 +788,47 @@ export const classifyWithPreset = <N>(input: {
   return { handled, provenInert, traverseChildren };
 };
 
+interface Trail<N> {
+  readonly parent: Trail<N> | undefined;
+  readonly node: N;
+  readonly edge: string;
+  readonly depth: number;
+}
+
+const trace = <N, T>(
+  trail: Trail<N> | undefined,
+  pick: (entry: Trail<N>) => T
+) => {
+  const items: Array<T> = [];
+  for (let entry = trail; entry !== undefined; entry = entry.parent)
+    items[entry.depth - 1] = pick(entry);
+  return items;
+};
+
+class WalkContext<N> implements AstWalkContext<N> {
+  readonly kind: string;
+  readonly depth: number;
+  readonly parent: N | undefined;
+  readonly #trail: Trail<N> | undefined;
+  #ancestors?: ReadonlyArray<N>;
+  #path?: ReadonlyArray<string>;
+
+  constructor(kind: string, trail: Trail<N> | undefined) {
+    this.kind = kind;
+    this.depth = trail?.depth ?? 0;
+    this.parent = trail?.node;
+    this.#trail = trail;
+  }
+
+  get ancestors() {
+    return (this.#ancestors ??= trace(this.#trail, (entry) => entry.node));
+  }
+
+  get path() {
+    return (this.#path ??= trace(this.#trail, (entry) => entry.edge));
+  }
+}
+
 export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   const { adapter, classification, handlers, onHandled, onVisit, root } = input;
   const unhandled: Array<UnhandledAstNode<N>> = [];
@@ -797,26 +838,14 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   let traversedCount = 0;
   let inertCount = 0;
 
-  interface Trail {
-    readonly parent: Trail | undefined;
-    readonly node: N;
-    readonly edge: string;
-    readonly depth: number;
-  }
-  const trace = <T>(trail: Trail | undefined, pick: (entry: Trail) => T) => {
-    const items: Array<T> = [];
-    for (let entry = trail; entry !== undefined; entry = entry.parent)
-      items.push(pick(entry));
-    return items.reverse();
-  };
   interface Frame {
     readonly node: N;
-    readonly trail: Trail | undefined;
+    readonly trail: Trail<N> | undefined;
     readonly children: Iterator<AstChildEntry<N>>;
     readonly next: Iterator<AstChildEntry<N>>["next"];
   }
   const pending: Array<Frame> = [];
-  const visit = (node: N, trail: Trail | undefined) => {
+  const visit = (node: N, trail: Trail<N> | undefined) => {
     const kind = adapter.kindOf(node);
     const outcome = classifyAstNodeKind({ kind, table: classification });
     if (outcome._tag === "Unclassified") {
@@ -836,26 +865,22 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
     }
     visitedCount += 1;
     const role = outcome.classification;
-    if (role === "Handled") handledCount += 1;
-    const depth = trail?.depth ?? 0;
-    if (onVisit || (role === "Handled" && (handlers || onHandled))) {
-      const context: AstWalkContext<N> = {
-        get ancestors() {
-          return trace(trail, (entry) => entry.node);
-        },
-        parent: trail?.node,
-        depth,
-        kind,
-        get path() {
-          return trace(trail, (entry) => entry.edge);
-        },
-      };
-      onVisit?.(node, role, context);
-      if (role === "Handled") {
-        const control = handlers?.[kind]?.(node, context);
-        const general = onHandled?.(node, context);
-        if (control === "stop" || general === "stop") return;
-      }
+    let context: WalkContext<N> | undefined;
+    if (onVisit) {
+      context = new WalkContext(kind, trail);
+      onVisit(node, role, context);
+    }
+    if (role === "Handled") {
+      handledCount += 1;
+      const control = handlers?.[kind]?.(
+        node,
+        (context ??= new WalkContext(kind, trail))
+      );
+      const general = onHandled?.(
+        node,
+        context ?? new WalkContext(kind, trail)
+      );
+      if (control === "stop" || general === "stop") return;
     }
     if (role === "ProvenInert") {
       inertCount += 1;
