@@ -1679,6 +1679,7 @@ const isPidAlive = (pid: number): boolean => {
   }
 };
 
+const WAIT_CLOCK = Clock.Clock.defaultValue();
 const waitUntil = (
   predicate: () => boolean,
   timeoutMs: number
@@ -1686,8 +1687,8 @@ const waitUntil = (
   Effect.runPromise(
     Effect.gen(function* () {
       const deadline =
-        (yield* Clock.monotonicTimeNanos) + BigInt(timeoutMs) * 1_000_000n;
-      while ((yield* Clock.monotonicTimeNanos) < deadline) {
+        WAIT_CLOCK.monotonicTimeNanosUnsafe() + BigInt(timeoutMs) * 1_000_000n;
+      while (WAIT_CLOCK.monotonicTimeNanosUnsafe() < deadline) {
         if (predicate()) return true;
         yield* Effect.sleep("20 millis");
       }
