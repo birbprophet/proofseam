@@ -1,7 +1,9 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
+import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
@@ -10,6 +12,34 @@ import * as Sh from "./cli-shared.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
+const hasToml = (p: string) =>
+  fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined;
+export const readDeclaredTraceDiffNames = (input: {
+  readonly cwd: string;
+  readonly jsonFile?: string | undefined;
+}) =>
+  E.gen(function* () {
+    const first = path.resolve(input.cwd, "proofseam.toml");
+    const second =
+      input.jsonFile === undefined
+        ? undefined
+        : path.resolve(path.dirname(input.jsonFile), "proofseam.toml");
+    if (!hasToml(first) && (second === undefined || !hasToml(second)))
+      return [] as ReadonlyArray<string>;
+    const Rl = yield* E.promise(() => import("@proofseam/core/realize"));
+    const pair = Rl.validateConfigPairAt({
+      cwd: input.cwd,
+      ...(input.jsonFile === undefined ? {} : { jsonFile: input.jsonFile }),
+    });
+    if (R.isFailure(pair))
+      return yield* cf(
+        pair.failure.code === "io" ? "io" : "config",
+        pair.failure.message
+      );
+    return A.map(pair.success ?? [], (d) => d.name);
+  });
+const checkPair = (cwd: string, jsonFile?: string) =>
+  E.asVoid(readDeclaredTraceDiffNames({ cwd, jsonFile }));
 
 export interface LoadedConfig {
   readonly file: string;
@@ -32,8 +62,12 @@ export const readConfigSnapshot = E.fnUntraced(function* (
     );
   const file = path.resolve(cwd, rel);
   const ok = yield* Sh.regularFile({ cwd, rel });
-  if (!ok && explicit === undefined) return undefined;
+  if (!ok && explicit === undefined) {
+    yield* checkPair(cwd);
+    return undefined;
+  }
   if (!ok) return yield* cf("config", `Config not found: ${explicit ?? ""}`);
+  yield* checkPair(cwd, file);
   const raw = yield* E.try({
     try: () => Sh.readUtf8Strict(file),
     catch: () => cf("io", `Config unreadable: ${file}`),

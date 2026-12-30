@@ -328,6 +328,23 @@ export const runCoverageReport = E.fn("Proofseam.runCoverageReport")(function* (
       "config",
       `Config not found: ${C.PROOFSEAM_CONFIG_FILE}`
     );
+  const cfgAbs = path.resolve(root, cfgFile.rel);
+  const hasToml =
+    fs.lstatSync(path.resolve(root, "proofseam.toml"), {
+      throwIfNoEntry: false,
+    }) !== undefined ||
+    fs.lstatSync(path.resolve(path.dirname(cfgAbs), "proofseam.toml"), {
+      throwIfNoEntry: false,
+    }) !== undefined;
+  if (hasToml) {
+    const Rl = yield* E.promise(() => import("@proofseam/core/realize"));
+    const pair = Rl.validateConfigPairAt({ cwd: root, jsonFile: cfgAbs });
+    if (R.isFailure(pair))
+      return yield* fail(
+        pair.failure.code === "io" ? "io" : "config",
+        pair.failure.message
+      );
+  }
   const configRes = decodeCoverageConfigFromRaw(cfgFile.rel, cfgFile.raw);
   if (R.isFailure(configRes)) return yield* configRes.failure;
   return yield* runCoverageSnapshot({

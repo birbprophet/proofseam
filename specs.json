@@ -153,6 +153,257 @@
     }
   },
   "mbt": {
+    "packages/core/src/realize/trace-declared-runner.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declared-runner.ts",
+        "packages/core/src/realize/config-pair.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/audit-diagnostics.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/strict-utf8.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts",
+        "examples/declared-trace-diff/proofseam.toml"
+      ],
+      "timeoutSeconds": 90,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "if (total > limit)",
+          "replace": "if (total > MAX_BUF)",
+          "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "i.rejectLeftoverChildren === true &&",
+          "replace": "false &&",
+          "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "overflowStream: label,",
+          "replace": "overflowStream: \"stderr\",",
+          "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "const res = truncateDiagnosticTail(decoded, {\n    headBytes: STDERR_HEAD_BYTES,\n    tailBytes: STDERR_TAIL_BYTES,\n  });",
+          "replace": "const res = { text: decoded, truncated: false };",
+          "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "e.code === \"producer\" && sideRun?.failureReason !== undefined",
+          "replace": "false && sideRun?.failureReason !== undefined",
+          "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "if (found._tag === \"None\")\n        return yield* E.fail({\n          code: \"usage\" as const,\n          message: `Unknown trace-diff declaration: ${input.name}`,\n        });\n      selected = [found.value];",
+          "replace": "selected = found._tag === \"None\" ? [] : [found.value];",
+          "killedBy": "trace-diff CLI handles --config, --name, formats, errors, and preserves legacy flags"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "ok: equivalent === comparisons.length,",
+          "replace": "ok: equivalent > 0,",
+          "killedBy": "trace-diff CLI handles --config, --name, formats, errors, and preserves legacy flags"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "if (run.failureReason === undefined) continue;",
+          "replace": "if (run.failureReason === undefined) continue; if (side === \"reference\" && run.leftoverChildren !== true) continue;",
+          "killedBy": "declared trace runner passes argv literally, shares identical env, and is order-independent"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "PROOFSEAM_TRACE_MAX_TICKS: String(max),",
+          "replace": "PROOFSEAM_TRACE_MAX_TICKS: \"0\",",
+          "killedBy": "declared trace runner passes argv literally, shares identical env, and is order-independent"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "if (hasLegacy)",
+          "replace": "if (false)",
+          "killedBy": "trace-diff CLI handles --config, --name, formats, errors, and preserves legacy flags"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "if (nameArg !== undefined)",
+          "replace": "if (false && nameArg !== undefined)",
+          "killedBy": "trace-diff CLI handles --config, --name, formats, errors, and preserves legacy flags"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "exitCode: report.ok ? 0 : 1,\n            declaredTraceDiff: report,",
+          "replace": "exitCode: 0,\n            declaredTraceDiff: report,",
+          "killedBy": "trace-diff CLI handles --config, --name, formats, errors, and preserves legacy flags"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "S.replace(/\\r?\\n|\\r/gu, \" \")(S.replaceAll(\"|\", \"\\\\|\")(S.replaceAll(\"`\", \"'\")(s)))",
+          "replace": "S.replaceAll(\"`\", \"'\")(s)",
+          "killedBy": "trace-diff CLI handles --config, --name, formats, errors, and preserves legacy flags"
+        }
+      ]
+    },
+    "packages/core/src/realize/config-pair.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/config-pair.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/strict-utf8.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/config-pair.ts",
+          "find": "if (DECLARED_TOML_SECTIONS.has(key))",
+          "replace": "if (false)",
+          "killedBy": "two configuration files are validated across every combination of proofseam.json and proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/config-pair.ts",
+          "find": "if (names.has(seam))",
+          "replace": "if (false)",
+          "killedBy": "two configuration files are validated across every combination of proofseam.json and proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/config-pair.ts",
+          "find": "if (!st || !st.isFile())",
+          "replace": "if (!st)",
+          "killedBy": "realize audit and trace-diff refuse conflicting config pairs and symlinked proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/config-pair.ts",
+          "find": "if (err.code === \"section\" && err.field === \"coverage\")",
+          "replace": "if (false)",
+          "killedBy": "two configuration files are validated across every combination of proofseam.json and proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "const pair = validateConfigPairAt({ cwd, jsonFile: file });",
+          "replace": "const pair = Res.succeed(undefined);",
+          "killedBy": "realize audit and trace-diff refuse conflicting config pairs and symlinked proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "const pair = validateConfigPairAt({ cwd, tomlFile: configPath });",
+          "replace": "const pair = Res.succeed(undefined);",
+          "killedBy": "realize audit and trace-diff refuse conflicting config pairs and symlinked proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/config-pair.ts",
+          "find": "} else\n      return R.fail({\n        code: \"config\",\n        message: R.isFailure(parsedJson)\n          ? `Invalid proofseam.json: ${parsedJson.failure.message}`\n          : \"Invalid proofseam.json: expected JSON object\",\n      });",
+          "replace": "}",
+          "killedBy": "two configuration files are validated across every combination of proofseam.json and proofseam.toml"
+        },
+        {
+          "file": "packages/core/src/realize/config-pair.ts",
+          "find": "path.resolve(input.cwd, PROOFSEAM_CONFIG_FILE),",
+          "replace": "",
+          "killedBy": "realize audit and trace-diff refuse conflicting config pairs and symlinked proofseam.toml"
+        }
+      ]
+    },
+    "packages/cli/src/config-pair-cli.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/config.ts",
+        "packages/cli/src/coverage.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/core/src/realize/config-pair.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/strict-utf8.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/config.ts",
+          "find": "yield* checkPair(cwd);",
+          "replace": "yield* E.void;",
+          "killedBy": "CLI readConfig and coverage enforce two-file separation only when proofseam.toml exists"
+        },
+        {
+          "file": "packages/cli/src/config.ts",
+          "find": "yield* checkPair(cwd, file);",
+          "replace": "yield* E.void;",
+          "killedBy": "CLI readConfig and coverage enforce two-file separation only when proofseam.toml exists"
+        },
+        {
+          "file": "packages/cli/src/coverage.ts",
+          "find": "if (hasToml) {",
+          "replace": "if (false) {",
+          "killedBy": "CLI readConfig and coverage enforce two-file separation only when proofseam.toml exists"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "if (hasFlag(\"--config\") && hasFlag(\"--known-violations\")) {",
+          "replace": "if (false) {",
+          "killedBy": "CLI main rejects mixing --config and --known-violations on trace-diff"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (declaredTraceDiffs.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "strict-zero commands refuse proofseam.toml declarations and name trace-diff --config"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "declaredTraceDiffs.length > 0",
+          "replace": "false",
+          "killedBy": "check reports proofseam.toml declarations as not run in text and JSON"
+        }
+      ]
+    },
+    "packages/core/src/realize/rust-realize-trace.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declared-runner.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/contract/transcript.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/trace-declared-runner.ts",
+          "find": "const args = A.drop(input.argv, 1);",
+          "replace": "const args: ReadonlyArray<string> = [];",
+          "killedBy": "declared trace runner matches compiled Rust, Lean, Python, and TypeScript producers"
+        }
+      ]
+    },
     "packages/cli/src/boundary-values.mbt.test.ts": {
       "covers": [
         "packages/cli/src/boundary-values.ts",
