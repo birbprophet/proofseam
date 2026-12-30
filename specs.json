@@ -1450,6 +1450,18 @@
           "find": "f === \"packages/ops/src/kcheck-bench.ts\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.ts\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
         }
       ]
     },

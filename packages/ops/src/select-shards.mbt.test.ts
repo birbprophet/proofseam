@@ -401,6 +401,8 @@ const EXACT_ROUTES = [
   ],
   ["packages/ops/src/tcb-manifest-guard.ts", ["packages"]],
   ["packages/ops/src/tcb-manifest-guard/tcb.manifest.json", ["packages"]],
+  ["packages/ops/src/bug-replay.ts", ["packages"]],
+  ["packages/ops/src/bug-replay.manifest.json", ["packages"]],
   ["packages/ops/src/tcb-manifest-guard/check.ts", ["packages"]],
   ["packages/ops/src/tcb-manifest-guard/scan.ts", ["packages"]],
   ["packages/ops/src/tcb-manifest-guard/schema.ts", ["packages"]],
@@ -1899,6 +1901,16 @@ it.effect(
       assert.isFalse(kcheckBenchPlan.fullFormal);
       assert.isUndefined(kcheckBenchPlan.coreFiles);
       assert.deepStrictEqual(kcheckBenchPlan.dogfoodModules, []);
+      for (const file of [
+        "packages/ops/src/bug-replay.ts",
+        "packages/ops/src/bug-replay.manifest.json",
+      ]) {
+        const plan = selectPlan({ files: [file], triggers, context: ctx });
+        assert.deepStrictEqual([...plan.ids], ["packages"], file);
+        assert.isFalse(plan.fullFormal, file);
+        assert.isUndefined(plan.coreFiles, file);
+        assert.deepStrictEqual(plan.dogfoodModules, [], file);
+      }
 
       const manifest = yield* loadSpecsManifest(
         path.join(REPO_ROOT, "specs.json")
