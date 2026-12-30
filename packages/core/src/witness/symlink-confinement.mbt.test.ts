@@ -32,6 +32,7 @@ it.live(
   () =>
     withTemp((dir) =>
       Effect.gen(function* () {
+        let scanned = 0;
         const verdict = yield* exhaustive({
           axes: {
             walker: ["analyze", "scanDir"] as const,
@@ -81,6 +82,7 @@ it.live(
                     text
                   ));
               if (walker === "scanDir") {
+                scanned += 1;
                 const outcome = yield* Effect.exit(
                   Effect.try(() => scanDir(cwd))
                 );
@@ -122,6 +124,7 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(scanned, 5, "scanDir must check every Lean target");
       })
     ),
   60_000

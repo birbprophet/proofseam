@@ -187,8 +187,8 @@ it.effect(
         prop: ({ pad, crlf, idx, withCharNoise }) =>
           Effect.sync(() => {
             const nl = crlf ? "\r\n" : "\n";
-            const hazard = HAZARD_SNIPPETS[idx] ?? HAZARD_SNIPPETS[0];
-            if (hazard === undefined) return;
+            const hazard = HAZARD_SNIPPETS[idx];
+            assert.isDefined(hazard, String(idx));
             const noise = withCharNoise
               ? `const Q: char = '"'; const E: char = '\\''; const U: char = '🦀'; const B: u8 = b'"'; fn id<'a>(v: &'a u64) -> &'a u64 { v }${nl}`
               : "";
