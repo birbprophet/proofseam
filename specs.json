@@ -1736,6 +1736,48 @@
           "find": "        ch.requireCompare === true &&\n        (ch.kind",
           "replace": "        false &&\n        (ch.kind",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle rejects quorum configs with duplicate backend kinds or fewer than two checkers"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "code === 0 && stderr === \"\"",
+          "replace": "stderr === \"\"",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "stderr === \"\" && successLine",
+          "replace": "successLine",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "successLine[kind].test(raw)",
+          "replace": "raw.length > 0",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "^Checked ",
+          "replace": "Checked ",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "^con-leche: accepted ",
+          "replace": "con-leche: accepted ",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "^con-ron: accepted ",
+          "replace": "con-ron: accepted ",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "successLine[kind].test(raw)",
+          "replace": "successLine[kind].test(Str.trim(raw) + \"\\n\")",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
         }
       ]
     },

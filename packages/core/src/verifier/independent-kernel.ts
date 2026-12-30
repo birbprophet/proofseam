@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as FS from "effect/FileSystem";
 import { dual } from "effect/Function";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import type * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
@@ -166,25 +165,30 @@ const encCfg = S.encodeSync(
       nat_extension: S.Literal(true),
       string_extension: S.Literal(true),
       print_success_message: S.Literal(true),
+      print_axioms: S.Literal(false),
       num_threads: S.Int,
     })
   )
 );
-const decOut = S.decodeUnknownOption(
-  S.fromJsonString(
-    S.Struct({
-      verdict: S.optionalKey(C.QuorumCheckerVerdict),
-      digest: S.optionalKey(C.Sha256Digest),
-      axioms: S.optionalKey(S.Array(C.WellFormedString)),
-    })
-  )
-);
-const fbV = (
-  kind: IndependentKernelBinaryKind,
-  code: number
-): C.QuorumCheckerVerdict => {
-  if (code === 0) return "accept";
-  return kind !== "nanoda" && code >= 3 ? "error" : "reject";
+export const nanodaConfig = (i: {
+  readonly path: string;
+  readonly jobs: number;
+}) =>
+  encCfg({
+    ...Q.NANODA_STRICT_AXIOM_CONFIG,
+    export_file_path: i.path,
+    use_stdin: false,
+    nat_extension: true,
+    string_extension: true,
+    print_success_message: true,
+    print_axioms: false,
+    num_threads: i.jobs,
+  });
+
+const successLine = {
+  nanoda: /^Checked [1-9]\d* declarations with no errors\n$/u,
+  "con-leche": /^con-leche: accepted [1-9]\d* declarations \(--verified\)\n$/u,
+  "con-ron": /^con-ron: accepted [1-9]\d* declarations \(--verified\)\n$/u,
 };
 const badCfg = (msg: string, code: QuorumErrorCode = "invalid-input") => ({
   ok: false as const,
@@ -385,21 +389,9 @@ export const parseOut = ({
     const [verdict, detail] = kcheckVerdict(code, t, stderr, axioms);
     return { verdict, digest: dig, axioms, detail };
   }
-  const fb = fbV(kind, code);
-  if (!Str.startsWith("{")(t) || !Str.endsWith("}")(t))
-    return {
-      verdict: kind === "nanoda" && code === 0 && t === "" ? "reject" : fb,
-      digest: dig,
-      axioms,
-    };
-  const dec = decOut(t);
-  if (Option.isNone(dec))
-    return { verdict: "reject" as const, digest: dig, axioms };
-  return {
-    verdict: code !== 0 ? fb : (dec.value.verdict ?? fb),
-    digest: dec.value.digest ?? dig,
-    axioms: dec.value.axioms ?? axioms,
-  };
+  const ok = code === 0 && stderr === "" && successLine[kind].test(raw);
+  const failed = kind !== "nanoda" && code >= 3 ? "error" : "reject";
+  return { verdict: ok ? "accept" : failed, digest: dig, axioms };
 };
 
 export const createIndependentKernelVerifierLayer =
@@ -586,14 +578,9 @@ export const createIndependentKernelVerifierLayer =
                         ch.kind === "nanoda"
                           ? fs.writeFileString(
                               P.join(qRaw, `nanoda-${String(i)}.json`),
-                              encCfg({
-                                ...Q.NANODA_STRICT_AXIOM_CONFIG,
-                                export_file_path: expPath,
-                                use_stdin: false,
-                                nat_extension: true,
-                                string_extension: true,
-                                print_success_message: true,
-                                num_threads: ch.jobs ?? host.defaultThreads,
+                              nanodaConfig({
+                                path: expPath,
+                                jobs: ch.jobs ?? host.defaultThreads,
                               })
                             )
                           : Effect.void,
