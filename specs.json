@@ -18896,7 +18896,7 @@
           "file": "packages/core/src/contract/revert-persistence-seam.ts",
           "find": "return comparison === \"gt\" ? lhs > rhs : lhs >= rhs;",
           "replace": "return lhs > rhs;",
-          "killedBy": "revert-persistence-seam contract (MBT) enforces exact bigint u128 drawdown threshold boundary under gte vs gt without float truncation"
+          "killedBy": "catches every adversarial revert-persistence, continuity, reset, and metadata violation"
         },
         {
           "file": "packages/core/src/contract/revert-persistence-seam.ts",
@@ -18998,7 +18998,7 @@
           "file": "packages/core/src/contract/revert-persistence-seam.ts",
           "find": "if (step.actionExecuted && isGuarded)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\",",
           "replace": "if (false)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\",",
-          "killedBy": "revert-persistence-seam contract (MBT) enforces exact bigint u128 drawdown threshold boundary under gte vs gt without float truncation"
+          "killedBy": "catches every adversarial revert-persistence, continuity, reset, and metadata violation"
         },
         {
           "file": "packages/core/src/contract/revert-persistence-seam.ts",
