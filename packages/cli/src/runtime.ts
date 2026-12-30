@@ -120,6 +120,7 @@ export const loadSolver = async () => {
 };
 
 export const checkFormalSolver = (entry: string) => {
+  let found = "missing or malformed";
   try {
     const file =
       typeof Bun === "undefined"
@@ -128,6 +129,7 @@ export const checkFormalSolver = (entry: string) => {
     if (file === undefined)
       throw failure("z3-solver")("missing dependency", "missing");
     const root = inspect("z3-solver", fs.realpathSync(file));
+    found = supported["z3-solver"];
     checkWasm(root);
     const loader = new Module(entry);
     loader.filename = entry;
@@ -138,6 +140,6 @@ export const checkFormalSolver = (entry: string) => {
         : require("z3-solver")
     );
   } catch (cause) {
-    throw failure("z3-solver")(cause, "missing or malformed");
+    throw failure("z3-solver")(cause, found);
   }
 };

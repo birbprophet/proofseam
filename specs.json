@@ -5702,10 +5702,17 @@
     },
     "packages/cli/src/contract-gates.mbt.test.ts": {
       "covers": [
+        "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/cli-commands.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  session.cleanupError ??= error;\n",
+          "replace": "",
+          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
+        },
         {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "fs.lstatSync(cur, { throwIfNoEntry: false })",
@@ -9118,6 +9125,7 @@
     },
     "packages/cli/src/runtime-loading.mbt.test.ts": {
       "covers": [
+        "packages/cli/src/runtime.ts",
         "packages/cli/package.json",
         "packages/cli/vite.config.ts",
         "packages/cli/tsconfig.json",
@@ -9142,6 +9150,36 @@
         "lean/lean-toolchain"
       ],
       "breaks": [
+        {
+          "file": "packages/cli/src/tui-host.ts",
+          "find": "  Tui.prepareTerminal();\n",
+          "replace": "",
+          "killedBy": "terminal preflight rejects each failed binding before host startup"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "  loader.filename = file;\n",
+          "replace": "",
+          "killedBy": "terminal modules resolve synchronously from the component"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "const delegateLock = Semaphore.makeUnsafe(1);",
+          "replace": "const delegateLock = Semaphore.makeUnsafe(2);",
+          "killedBy": "formal delegates restore the caller status across generated interleavings"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "if (found !== supported[name])",
+          "replace": "if (false)",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    flags[\"Z3_L_FALSE\"] !== -1 ||\n",
+          "replace": "",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
         {
           "file": "packages/cli/src/stateful-drift.ts",
           "find": "if (status !== Z3_lbool.Z3_L_TRUE)\n          return yield* E.fail(fail(\"Z3 unknown\"));",

@@ -1,20 +1,32 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import util from "node:util";
 
 import { assert, it } from "@effect/vitest";
 import { parseCliArgs } from "@milkenjoyer/formal/cli";
+import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
+import * as Z3 from "z3-solver";
 import { init, Z3_lbool } from "z3-solver";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
-import { isFormalHelp } from "./formal-runner.ts";
+import {
+  delegateFormalCli,
+  formalOptions,
+  HELP,
+  isFormalHelp,
+} from "./formal-runner.ts";
+import { checkVersion, solverAbi } from "./runtime.ts";
 import { makeZ3Runner } from "./stateful-drift.ts";
+import { loadHost } from "./tui-host.ts";
+import { prepareTerminal, ProofseamWatchTui } from "./tui.ts";
 
 it.live(
   "formal help selection agrees with the installed parser across flag combinations",
@@ -82,6 +94,9 @@ it.live("only explicit Z3 false establishes unsatisfiability", () =>
   })
 );
 
+const decodePin = S.decodeSync(
+  S.fromJsonString(S.Struct({ version: S.String }))
+);
 const cli = fileURLToPath(new URL("../", import.meta.url));
 const decodeManifest = S.decodeUnknownSync(
   S.fromJsonString(
@@ -185,6 +200,7 @@ it.live(
               { args: ["--help"], code: 0, match: "proofseam <command>" },
               { args: ["--version"], code: 0, match: version },
               { args: ["formal", "--help"], code: 0, match: "usage: formal" },
+              { args: ["formal", "doctor", "--help"], code: 0, match: HELP },
               {
                 args: ["analyze", "--include", "value.ts", "--json"],
                 code: 0,
@@ -218,6 +234,8 @@ it.live(
                 options(consumer)
               );
               assert.isUndefined(result.error);
+              if (scenario.args[0] === "formal" && scenario.code === 0)
+                assert.strictEqual(result.stdout, HELP);
               assert.strictEqual(result.status, scenario.code, result.stderr);
               assert.include(
                 scenario.args[0] === "formal" && scenario.code === 1
@@ -231,4 +249,199 @@ it.live(
       })
     ),
   120_000
+);
+
+it.live(
+  "formal help documents the installed option grammar and short flag",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { flag: ["-h", "--help"] },
+        prop: ({ flag }) =>
+          Effect.sync(() => {
+            const original = util.parseArgs;
+            const options: unknown[] = [];
+            try {
+              util.parseArgs = (config) => {
+                options.push(config?.options);
+                return original(config);
+              };
+              syncBuiltinESMExports();
+              assert.strictEqual(parseCliArgs([flag])._tag, "Help");
+            } finally {
+              util.parseArgs = original;
+              syncBuiltinESMExports();
+            }
+            assert.deepStrictEqual(options, [formalOptions]);
+            assert.strictEqual(formalOptions.help.short, "h");
+            for (const key of Rec.keys(formalOptions))
+              assert.include(HELP, `--${key}`);
+            for (const text of [
+              "-h, --help",
+              "doctor",
+              "FORMAL_SINCE",
+              "scope checks",
+              "run shard",
+              "invariant mutation",
+            ])
+              assert.include(HELP, text);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+it.live("terminal modules resolve synchronously from the component", () =>
+  Effect.gen(function* () {
+    const verdict = yield* exhaustive({
+      axes: { feature: ["vocabulary", "commands", "subscriptions"] as const },
+      prop: ({ feature }) =>
+        Effect.sync(() => {
+          const loaded = R.try(prepareTerminal);
+          assert.isTrue(R.isSuccess(loaded), String(R.getFailure(loaded)));
+          if (R.isSuccess(loaded)) {
+            assert.isDefined(loaded.success[feature]);
+            assert.strictEqual(ProofseamWatchTui.elements?.name, "opentui");
+          }
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
+);
+
+it.live(
+  "terminal preflight rejects each failed binding before host startup",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          part: [
+            "OpenTuiCommand",
+            "OpenTuiSubscription",
+            "OpenTui",
+            "OpenTuiHost",
+          ],
+        },
+        prop: ({ part }) =>
+          Effect.promise(async () => {
+            const request = `@effect/ui-opentui/${part}`;
+            const hooks = registerHooks({
+              resolve(specifier, context, next) {
+                if (specifier === request)
+                  throw new Error(`unavailable ${part}`);
+                return next(specifier, context);
+              },
+            });
+            try {
+              const refusal = await loadHost().then(
+                () => "",
+                (cause: unknown) => String(cause)
+              );
+              assert.include(refusal, `unavailable ${part}`);
+              assert.include(refusal, "npm install @effect/ui-opentui@");
+            } finally {
+              hooks.deregister();
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+it.live(
+  "formal delegates restore the caller status across generated interleavings",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          initial: [0, 9],
+          first: [0, 1, 2, undefined],
+          second: [2, undefined, 0],
+        },
+        prop: ({ initial, first, second }) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              const saved = process.exitCode;
+              process.exitCode = initial;
+              return saved;
+            }),
+            () =>
+              Effect.gen(function* () {
+                let active = 0;
+                let peak = 0;
+                const results = yield* Effect.all(
+                  A.map([first, second], (status) =>
+                    Effect.result(
+                      delegateFormalCli(async () => {
+                        active += 1;
+                        peak = Math.max(peak, active);
+                        await Promise.resolve();
+                        if (status !== undefined) process.exitCode = status;
+                        active -= 1;
+                      })(["doctor"])
+                    )
+                  ),
+                  { concurrency: "unbounded" }
+                );
+                assert.strictEqual(peak, 1);
+                assert.strictEqual(process.exitCode, initial);
+                assert.deepStrictEqual(
+                  A.map(results, (r) =>
+                    R.isSuccess(r) ? r.success : "refused"
+                  ),
+                  [first ?? "refused", second ?? "refused"]
+                );
+              }),
+            (saved) =>
+              Effect.sync(() => {
+                process.exitCode = saved;
+              })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+it.live("only the installed pins and documented solver ABI are accepted", () =>
+  Effect.gen(function* () {
+    const verdict = yield* exhaustive({
+      axes: {
+        pkg: [
+          "@effect/ui-opentui",
+          "@milkenjoyer/formal",
+          "z3-solver",
+        ] as const,
+        version: ["installed", "0.0.1", "99.0.0", "invalid"],
+        flag: ["Z3_L_FALSE", "Z3_L_UNDEF", "Z3_L_TRUE"] as const,
+        value: [-1, 0, 1, undefined, 2],
+      },
+      prop: ({ pkg, version, flag, value }) =>
+        Effect.sync(() => {
+          const pin = decodePin(
+            fs.readFileSync(
+              path.join(cli, "node_modules", pkg, "package.json"),
+              "utf8"
+            )
+          ).version;
+          const found = version === "installed" ? pin : version;
+          const checked = R.try(() => checkVersion(pkg)(found));
+          assert.strictEqual(R.isSuccess(checked), found === pin);
+          if (R.isFailure(checked)) {
+            assert.include(String(checked.failure), found);
+            assert.include(
+              String(checked.failure),
+              `npm install ${pkg}@${pin}`
+            );
+          }
+          const result = R.try(() =>
+            solverAbi({ ...Z3, Z3_lbool: { ...Z3_lbool, [flag]: value } })
+          );
+          assert.strictEqual(
+            R.isSuccess(result),
+            value === { Z3_L_FALSE: -1, Z3_L_UNDEF: 0, Z3_L_TRUE: 1 }[flag]
+          );
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+  })
 );

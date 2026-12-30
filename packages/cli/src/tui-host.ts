@@ -126,7 +126,7 @@ const watchStream = (cwd: string): Stream.Stream<Tui.WatchMsg> =>
     })
   );
 
-const loadHost = async () => {
+export const loadHost = async () => {
   Runtime.resolveRuntime("@effect/ui-opentui")(
     "@effect/ui-opentui/OpenTuiHost"
   );
