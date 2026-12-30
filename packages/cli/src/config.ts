@@ -15,7 +15,7 @@ export interface LoadedConfig {
   readonly file: string;
   readonly config: C.ProofseamConfig;
 }
-export const readConfig = E.fnUntraced(function* (
+export const readConfigSnapshot = E.fnUntraced(function* (
   cwd: string,
   explicit: string | undefined,
   rawCwd: string = cwd
@@ -40,6 +40,7 @@ export const readConfig = E.fnUntraced(function* (
   });
   const parsed = C.parseStrictJson(raw);
   let toDecode = raw;
+  let coverage: W.CoverageConfig | undefined;
   const asRec = (v: unknown): Record<string, unknown> | undefined =>
     Sh.isRec(v) ? v : undefined;
   const obj = R.isSuccess(parsed) ? asRec(parsed.success) : undefined;
@@ -51,6 +52,7 @@ export const readConfig = E.fnUntraced(function* (
           "config",
           `Invalid coverage config ${file}: ${covRes.failure}`
         );
+      coverage = covRes.success;
       const rest: Record<string, unknown> = {};
       for (const key of Rec.keys(obj)) {
         if (key === "coverage") continue;
@@ -68,6 +70,16 @@ export const readConfig = E.fnUntraced(function* (
     }
   }
   const dec = C.decodeProofseamConfig(toDecode);
+  return { file, dec, raw: obj, coverage, digest: C.sha256Digest(raw) };
+});
+export const readConfig = E.fnUntraced(function* (
+  cwd: string,
+  explicit: string | undefined,
+  rawCwd: string = cwd
+) {
+  const snapshot = yield* readConfigSnapshot(cwd, explicit, rawCwd);
+  if (snapshot === undefined) return undefined;
+  const { file, dec } = snapshot;
   if (R.isFailure(dec))
     return yield* cf(
       "config",

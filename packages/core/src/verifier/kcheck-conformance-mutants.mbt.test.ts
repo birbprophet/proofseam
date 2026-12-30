@@ -5,7 +5,7 @@ describeRustSuite({
   behavior:
     "passes every Rust conformance vector and multi-seed kernel invariant test",
   suite: "conformance",
-  optLevel: "1",
+  optLevel: "0",
   tests: [
     "lean_conformance_vectors",
     "seeded_invariants",
