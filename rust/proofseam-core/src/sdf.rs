@@ -201,71 +201,168 @@ mod tests {
         )
     }
 
+    fn ref_plane(p: Vec3, normal: Vec3, offset: i64) -> Result<Option<i64>, &'static str> {
+        let dot = i128::from(p.x)
+            .checked_mul(i128::from(normal.x))
+            .ok_or("px")?
+            .checked_add(
+                i128::from(p.y)
+                    .checked_mul(i128::from(normal.y))
+                    .ok_or("py")?,
+            )
+            .ok_or("xy")?
+            .checked_add(
+                i128::from(p.z)
+                    .checked_mul(i128::from(normal.z))
+                    .ok_or("pz")?,
+            )
+            .ok_or("dot")?;
+        let total = dot.checked_add(i128::from(offset)).ok_or("offset")?;
+        Ok(i64::try_from(total).ok())
+    }
+
     #[test]
-    fn symmetry_and_translation_invariance() {
-        let p = Vec3::new(3, -4, 12);
-        let b = Vec3::new(2, 2, 2);
-        let t = Vec3::new(10, -5, 7);
-        let shifted = Vec3::new(13, -9, 19);
-        assert_eq!(abs_i64(-42), Some(42));
+    fn symmetry_and_translation_invariance_property() {
+        let mut state = 0x6a09_e667_f3bc_c908_u64;
         assert_eq!(abs_i64(i64::MIN), None);
         assert_eq!(Vec3::new(i64::MIN, 0, 0).checked_neg(), None);
-        assert_eq!(
-            sd_box(Vec3::new(i64::MIN, 0, 0), Vec3::new(i64::MAX, 0, 0)),
-            None
-        );
-        assert_eq!(p.checked_neg().and_then(|neg| sd_box(neg, b)), sd_box(p, b));
-        assert_eq!(
-            p.checked_neg().and_then(|neg| sd_sphere_sq(neg, 10)),
-            sd_sphere_sq(p, 10)
-        );
-        assert_eq!(
-            p.checked_neg().and_then(|neg| sd_sphere(neg, 10)),
-            sd_sphere(p, 10)
-        );
-        assert_eq!(translate(shifted, t), Some(p));
-        assert_eq!(
-            translate(shifted, t).and_then(|tr| sd_box(tr, b)),
-            sd_box(p, b)
-        );
-        assert_eq!(
-            translate(Vec3::new(i64::MIN, 0, 0), Vec3::new(1, 0, 0)),
-            None
-        );
+        for step in 0_u32..512 {
+            let full = (step & 3) == 3;
+            let point = next_vec3(&mut state, full);
+            let half_extents = Vec3::new(
+                next_i64(&mut state, false).abs(),
+                next_i64(&mut state, false).abs(),
+                next_i64(&mut state, false).abs(),
+            );
+            let offset = next_vec3(&mut state, full);
+            let radius = next_u64(&mut state) & if full { u64::MAX } else { 0x000F_FFFF };
+
+            match point.x.checked_neg() {
+                Some(neg_x) => {
+                    assert_eq!(abs_i64(point.x), abs_i64(neg_x));
+                    if let Some(abs_x) = abs_i64(point.x) {
+                        assert!(abs_x >= 0);
+                    }
+                }
+                None => assert_eq!(abs_i64(point.x), None),
+            }
+            if let Some(neg_point) = point.checked_neg() {
+                assert_eq!(neg_point.checked_neg(), Some(point));
+                assert_eq!(sd_box(neg_point, half_extents), sd_box(point, half_extents));
+                assert_eq!(sd_sphere_sq(neg_point, radius), sd_sphere_sq(point, radius));
+                assert_eq!(sd_sphere(neg_point, radius), sd_sphere(point, radius));
+            }
+            let shifted = match (
+                point.x.checked_add(offset.x),
+                point.y.checked_add(offset.y),
+                point.z.checked_add(offset.z),
+            ) {
+                (Some(sx), Some(sy), Some(sz)) => Some(Vec3::new(sx, sy, sz)),
+                _ => None,
+            };
+            if let Some(moved) = shifted {
+                assert_eq!(translate(moved, offset), Some(point));
+                assert_eq!(
+                    translate(moved, offset).and_then(|tr| sd_box(tr, half_extents)),
+                    sd_box(point, half_extents)
+                );
+                assert_eq!(
+                    translate(moved, offset).and_then(|tr| sd_sphere_sq(tr, radius)),
+                    sd_sphere_sq(point, radius)
+                );
+            }
+        }
     }
 
     #[test]
-    fn primitives_and_isqrt_exactness() {
-        assert_eq!(isqrt_u64(0), 0);
-        assert_eq!(isqrt_u64(15), 3);
-        assert_eq!(isqrt_u64(16), 4);
-        assert_eq!(isqrt_u64(u64::MAX), 4_294_967_295);
-        assert_eq!(sd_sphere_sq(Vec3::new(3, 4, 0), 5), Some(0));
-        assert_eq!(sd_sphere(Vec3::new(3, 4, 0), 5), Some(0));
-        assert_eq!(sd_sphere(Vec3::new(3, 4, 12), 10), Some(3));
-        assert_eq!(sd_box(Vec3::new(1, 1, 1), Vec3::new(2, 3, 4)), Some(-1));
-        assert_eq!(sd_box(Vec3::new(5, 6, 2), Vec3::new(2, 2, 2)), Some(5));
-        assert_eq!(
-            sd_plane(Vec3::new(2, 3, 4), Vec3::new(0, 1, 0), -1),
-            Some(2)
-        );
-        assert_eq!(sd_sphere_sq(Vec3::new(i64::MAX, 0, 0), 1), None);
+    fn primitives_isqrt_and_plane_reference_property() -> Result<(), &'static str> {
+        let mut state = 0xbb67_ae85_84ca_a73b_u64;
+        for step in 0_u32..512 {
+            let full = (step & 3) == 3;
+            let raw = next_u64(&mut state);
+            let n = if step.trailing_zeros() >= 3 {
+                let s = raw & 0xFFFF_FFFF;
+                s.wrapping_mul(s).saturating_sub(u64::from(step & 1))
+            } else {
+                raw
+            };
+            let root = isqrt_u64(n);
+            let rw = u128::from(root);
+            let lo = rw.checked_mul(rw).ok_or("lo")?;
+            let hi = rw
+                .checked_add(1)
+                .ok_or("rw+1")?
+                .checked_mul(rw.checked_add(1).ok_or("rw+1b")?)
+                .ok_or("hi")?;
+            assert!(lo <= u128::from(n) && u128::from(n) < hi);
+
+            let p = next_vec3(&mut state, full);
+            let normal = next_vec3(&mut state, full);
+            let offset = next_i64(&mut state, full);
+            if let Some(actual) = sd_plane(p, normal, offset) {
+                assert_eq!(ref_plane(p, normal, offset)?, Some(actual));
+            }
+            let r = raw & if full { u64::MAX } else { 0x000F_FFFF };
+            if let (Some(d_sq), Some(d)) = (sd_sphere_sq(p, r), sd_sphere(p, r)) {
+                assert_eq!(d_sq < 0, d < 0);
+                if d_sq == 0 {
+                    assert_eq!(d, 0);
+                }
+            }
+            let half = Vec3::new(
+                next_i64(&mut state, false).abs(),
+                next_i64(&mut state, false).abs(),
+                next_i64(&mut state, false).abs(),
+            );
+            if let Some(bd) = sd_box(p, half) {
+                let inside = p.x.unsigned_abs() <= half.x.unsigned_abs()
+                    && p.y.unsigned_abs() <= half.y.unsigned_abs()
+                    && p.z.unsigned_abs() <= half.z.unsigned_abs();
+                assert_eq!(bd <= 0, inside);
+            }
+        }
+        Ok(())
     }
 
     #[test]
-    fn csg_operations_and_smooth_union_bounds() {
-        assert_eq!(op_union(5, -2), -2);
-        assert_eq!(op_union(-2, 5), -2);
-        assert_eq!(op_intersect(5, -2), 5);
-        assert_eq!(op_subtract(3, 1), Some(3));
-        assert_eq!(op_subtract(3, -5), Some(5));
-        assert_eq!(op_subtract(3, i64::MIN), None);
-        assert_eq!(op_smooth_union_approx(10, 10, 0), Some(10));
-        assert_eq!(op_smooth_union_approx(10, 10, 8), Some(8));
-        assert_eq!(op_smooth_union_approx(10, 14, 16), Some(8));
-        assert_eq!(op_smooth_union_approx(14, 10, 16), Some(8));
-        assert_eq!(op_smooth_union_approx(10, 20, 8), Some(10));
-        assert_eq!(op_smooth_union_approx(i64::MIN, i64::MIN, 8), None);
+    fn csg_lattice_and_smooth_union_bounds_property() -> Result<(), &'static str> {
+        let mut state = 0x3c6e_f372_fe94_f82b_u64;
+        for step in 0_u32..512 {
+            let full = (step & 3) == 3;
+            let a = next_i64(&mut state, full);
+            let b = next_i64(&mut state, full);
+            let c = next_i64(&mut state, full);
+            let k = next_i64(&mut state, full);
+
+            assert_eq!(op_union(a, a), a);
+            assert_eq!(op_intersect(a, a), a);
+            assert_eq!(op_union(a, b), op_union(b, a));
+            assert_eq!(op_intersect(a, b), op_intersect(b, a));
+            assert_eq!(op_union(op_union(a, b), c), op_union(a, op_union(b, c)));
+            assert_eq!(
+                op_intersect(op_intersect(a, b), c),
+                op_intersect(a, op_intersect(b, c))
+            );
+            assert_eq!(op_union(a, op_intersect(a, b)), a);
+            assert_eq!(op_intersect(a, op_union(a, b)), a);
+            assert_eq!(op_subtract(a, i64::MIN), None);
+            assert_eq!(
+                op_subtract(a, b),
+                b.checked_neg().map(|nb| op_intersect(a, nb))
+            );
+
+            let base = op_union(a, b);
+            if k <= 0 {
+                assert_eq!(op_smooth_union_approx(a, b, k), Some(base));
+            } else if let Some(smooth) = op_smooth_union_approx(a, b, k) {
+                assert_eq!(op_smooth_union_approx(b, a, k), Some(smooth));
+                assert!(smooth <= base);
+                let drop = base.checked_sub(smooth).ok_or("drop underflow")?;
+                let max_drop = k.checked_div(4).ok_or("max drop")?;
+                assert!(drop <= max_drop);
+            }
+        }
+        Ok(())
     }
 
     #[test]

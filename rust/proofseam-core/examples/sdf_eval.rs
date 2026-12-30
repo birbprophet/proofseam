@@ -100,12 +100,47 @@ mod tests {
     use super::eval;
 
     #[test]
-    fn rejects_trailing_garbage_tokens() {
-        assert_eq!(eval("abs -5"), Some(String::from("some 5")));
-        assert_eq!(eval("abs -5 extra"), None);
-        assert_eq!(eval("isqrt 16 trailing"), None);
-        assert_eq!(eval("un 1 2 3"), None);
-        assert_eq!(eval("sun 10 14 16 junk"), None);
+    fn exhaustive_opcode_arity_and_trailing_token_refusal() {
+        let opcodes: &[(&str, usize)] = &[
+            ("abs", 1),
+            ("neg", 3),
+            ("tr", 6),
+            ("isqrt", 1),
+            ("nsq", 3),
+            ("sphsq", 4),
+            ("sph", 4),
+            ("box", 6),
+            ("plane", 7),
+            ("un", 2),
+            ("in", 2),
+            ("sub", 2),
+            ("sun", 3),
+        ];
+        assert_eq!(eval(""), None);
+        assert_eq!(eval("unknown 1 2"), None);
+        for &(op, arity) in opcodes {
+            let mut valid = String::from(op);
+            for i in 0..arity {
+                valid.push(' ');
+                valid.push_str(&i.to_string());
+            }
+            assert!(eval(&valid).is_some(), "valid opcode failed: {valid}");
+
+            let mut extra = valid.clone();
+            extra.push_str(" extra");
+            assert_eq!(eval(&extra), None, "trailing token accepted: {extra}");
+
+            let mut truncated = String::from(op);
+            for i in 0..arity.saturating_sub(1) {
+                truncated.push(' ');
+                truncated.push_str(&i.to_string());
+            }
+            assert_eq!(
+                eval(&truncated),
+                None,
+                "truncated opcode accepted: {truncated}"
+            );
+        }
     }
 }
 

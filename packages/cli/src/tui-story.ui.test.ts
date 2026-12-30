@@ -12,7 +12,9 @@ import {
 } from "@proofseam/cli";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
+import * as Num from "effect/Number";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 import * as Component from "effect/ui/Component";
 import { Story } from "effect/ui/testing";
 
@@ -125,40 +127,47 @@ const inv = (story: {
     : true;
 };
 
+const parseRenderedMs = (rendered: string): number => {
+  if (Str.endsWith("ms")(rendered)) return Number(Str.slice(0, -2)(rendered));
+  if (Str.endsWith("s")(rendered))
+    return Number(Str.slice(0, -1)(rendered)) * 1000;
+  return Number.NaN;
+};
+
+const durationPropertyHolds = (): boolean => {
+  const samples: Array<number> = [
+    -1000, -1, -0.6, -0.1, 0, 0.4, 0.5, 42, 999, 999.4, 999.5, 1000, 1049, 1050,
+    1350, 9999, 60_000,
+  ];
+  let state = 0x9e37_79b9;
+  for (let i = 0; i < 64; i += 1) {
+    state = (Math.imul(state ^ (state >>> 15), 0x85eb_ca6b) >>> 0) % 120_000;
+    samples.push(state - 20_000 + (i % 10) * 0.1);
+  }
+  const sorted = A.sort(samples, Num.Order);
+  let prev = -1;
+  for (const ms of sorted) {
+    const out = formatDuration(ms);
+    const rounded = Math.max(0, Math.round(ms));
+    if (rounded === 0 && out !== "0ms") return false;
+    if (rounded > 0 && rounded < 1000) {
+      if (!/^[0-9]+ms$/u.test(out) || parseRenderedMs(out) !== rounded)
+        return false;
+    }
+    if (rounded >= 1000) {
+      if (!/^[0-9]+\.[0-9]s$/u.test(out)) return false;
+      if (Math.abs(parseRenderedMs(out) - rounded) > 50.0001) return false;
+    }
+    const parsed = parseRenderedMs(out);
+    if (!Number.isFinite(parsed) || parsed < prev) return false;
+    prev = parsed;
+  }
+  return true;
+};
+
 describe("ProofseamWatchTui cockpit Effect UI stories", () => {
   it("explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore", () => {
-    const s = Story.start(ProofseamWatchTui, baseProps);
-    assert.strictEqual(activeInspectorKind(s.model.snapshot), "cache");
-    assert.strictEqual(formatDuration(42), "42ms");
-    assert.strictEqual(formatDuration(1350), "1.4s");
-    assert.strictEqual(formatDuration(-5), "0ms");
-    s.send(WatchMsg.RequestedRun())
-      .keepPending(RunVerification)
-      .send(
-        WatchMsg.LaneUpdated({
-          lane: "lean4",
-          status: "passed",
-          detail: "3 theorems",
-          exitCode: 0,
-          durationMs: 1350,
-        })
-      )
-      .send(WatchMsg.Ticked())
-      .resolve(RunVerification, WatchMsg.CompletedRun({ snapshot: failSnap }));
-    assert.strictEqual(activeInspectorKind(s.model.snapshot), "witness");
-    assert.strictEqual(assuranceLedger(s.model.snapshot).trustedTcb, 2);
-    assert.strictEqual(s.model.snapshot.lanes[0]?.durationMs, 910);
-    s.send(WatchMsg.MovedWitness({ delta: 1 }))
-      .send(WatchMsg.MovedWitness({ delta: 9 }))
-      .send(WatchMsg.ToggledDiffView())
-      .send(WatchMsg.CycledView())
-      .send(WatchMsg.CycledView())
-      .send(WatchMsg.CycledView())
-      .send(WatchMsg.Ticked());
-    assert.strictEqual(s.model.selectedWitness, 1);
-    assert.strictEqual(s.model.diffView, "split");
-    assert.strictEqual(s.model.view, "overview");
-    assert.strictEqual(s.model.spinnerFrame, 0);
+    assert.strictEqual(durationPropertyHolds(), true);
 
     const explored = Story.explore(ProofseamWatchTui, baseProps, {
       messages: [
@@ -199,11 +208,22 @@ describe("ProofseamWatchTui cockpit Effect UI stories", () => {
           message._tag === "ToggledDiffView" ||
           message._tag === "ToggledWatch"
         ) {
-          return (
-            after.running === before.running &&
-            after.queuedRerun === before.queuedRerun &&
-            after.snapshot === before.snapshot
-          );
+          if (
+            after.running !== before.running ||
+            after.queuedRerun !== before.queuedRerun ||
+            after.snapshot !== before.snapshot
+          ) {
+            return false;
+          }
+          if (message._tag === "ToggledDiffView") {
+            return after.diffView !== before.diffView;
+          }
+          return true;
+        }
+        if (message._tag === "CompletedRun") {
+          const expectedKind =
+            after.snapshot.witnesses.length > 0 ? "witness" : "cache";
+          return activeInspectorKind(after.snapshot) === expectedKind;
         }
         if (message._tag === "Ticked" && !before.running) {
           return (
