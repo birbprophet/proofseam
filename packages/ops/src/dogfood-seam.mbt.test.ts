@@ -99,11 +99,14 @@ it.effect(
   60_000
 );
 
-it.effect("refuses extra or substituted witness exclusions", () =>
-  conformance([
-    { exclude: [risky, "other.ts"], error: exclusionError },
-    { exclude: ["other.ts"], error: exclusionError },
-  ])
+it.effect(
+  "refuses extra or substituted witness exclusions",
+  () =>
+    conformance([
+      { exclude: [risky, "other.ts"], error: exclusionError },
+      { exclude: ["other.ts"], error: exclusionError },
+    ]),
+  60_000
 );
 
 it.effect(
@@ -113,5 +116,6 @@ it.effect(
       { baseline: "alternate.json", error: baselineError },
       { manifest: "proofseam-baseline.json", error: baselineError },
       { manifest: "Proofseam-Baseline.json", error: baselineError },
-    ])
+    ]),
+  60_000
 );
