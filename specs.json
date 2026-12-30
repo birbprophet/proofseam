@@ -225,52 +225,62 @@
         {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
           "find": "ids.length < 2 ||",
-          "replace": "ids.length < 1 ||"
+          "replace": "ids.length < 1 ||",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/verifier/nanoda-quorum.ts",
           "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size !== ids.length",
-          "replace": "new Set(Arr.map(required, (k) => k.kernelFamily)).size > ids.length"
+          "replace": "new Set(Arr.map(required, (k) => k.kernelFamily)).size > ids.length",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/contract/quorum.ts",
           "find": "!hasResult(results, c, \"timeout\")",
-          "replace": "hasResult(results, c, \"timeout\")"
+          "replace": "hasResult(results, c, \"timeout\")",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/contract/quorum.ts",
           "find": "? \"disagreement\" : \"rejected\"",
-          "replace": "? \"rejected\" : \"disagreement\""
+          "replace": "? \"rejected\" : \"disagreement\"",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/contract/verdict-lattice.ts",
           "find": "Match.when(\"undecided\", () => !strict)",
-          "replace": "Match.when(\"undecided\", () => strict)"
+          "replace": "Match.when(\"undecided\", () => strict)",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/contract/verdict-lattice.ts",
           "find": "if (verdict.kind === \"outside-profile\")",
-          "replace": "if (verdict.kind === \"undecided\")"
+          "replace": "if (verdict.kind === \"undecided\")",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/contract/verdict-lattice.ts",
           "find": "A.join(assumptions, \", \")",
-          "replace": "A.join(assumptions, \",\")"
+          "replace": "A.join(assumptions, \",\")",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "if (!seen.has(ref)) todo.push(ref);",
-          "replace": "if (seen.has(ref)) todo.push(ref);"
+          "replace": "if (seen.has(ref)) todo.push(ref);",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/verifier/verdict-axioms.ts",
           "find": "const entries = sortUnique(rawEntries, entryOrder);",
-          "replace": "const entries = sortUnique(rawEntries.slice(1), entryOrder);"
+          "replace": "const entries = sortUnique(rawEntries.slice(1), entryOrder);",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "if (Arr.some(results, (r) => r.outcome === \"survived\"))",
-          "replace": "if (Arr.every(results, (r) => r.outcome === \"survived\"))"
+          "replace": "if (Arr.every(results, (r) => r.outcome === \"survived\"))",
+          "killedBy": "Lean differential conformance > replays every generated tape"
         }
       ]
     },
@@ -283,27 +293,32 @@
         {
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "=> a < b]",
-          "replace": "=> a <= b]"
+          "replace": "=> a <= b]",
+          "killedBy": "replays bounded branch obligations against concrete execution"
         },
         {
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "=> a !== b]",
-          "replace": "=> a === b]"
+          "replace": "=> a === b]",
+          "killedBy": "replays bounded branch obligations against concrete execution"
         },
         {
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "=> a > b]",
-          "replace": "=> a >= b]"
+          "replace": "=> a >= b]",
+          "killedBy": "replays bounded branch obligations against concrete execution"
         },
         {
           "file": "packages/core/src/realize/rust-ir.ts",
           "find": "!OPS[pre.op][2](lhs, rhs)",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "replays bounded branch obligations against concrete execution"
         },
         {
           "file": "packages/core/src/realize/trace-diff.ts",
           "find": "n < min ? \"incomplete\" : \"equivalent\"",
-          "replace": "\"equivalent\""
+          "replace": "\"equivalent\"",
+          "killedBy": "replays bounded branch obligations against concrete execution"
         }
       ]
     },
@@ -313,12 +328,14 @@
         {
           "file": "packages/core/src/realize/index.ts",
           "find": "Arr.sort(vectors, vectorOrder)",
-          "replace": "vectors"
+          "replace": "vectors",
+          "killedBy": "canonicalizes conformance vectors deterministically regardless of input order"
         },
         {
           "file": "packages/core/src/realize/index.ts",
           "find": "Arr.sort(vectors, vectorOrder)",
-          "replace": "[]"
+          "replace": "[]",
+          "killedBy": "canonicalizes conformance vectors deterministically regardless of input order"
         }
       ]
     },
@@ -328,47 +345,56 @@
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.witness !== null && r.premise.includes(r.witness)",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.kind === \"universal\"",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "[l.sink, \"verified output reaches no live sink\"]",
-          "replace": "[true, \"verified output reaches no live sink\"]"
+          "replace": "[true, \"verified output reaches no live sink\"]",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "meetsPercent(k.mutantsKilled, k.mutantsTotal, k.minPct)",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "(a) => a.active && !linked(r.ledger, a.id)",
-          "replace": "() => false"
+          "replace": "() => false",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "[r.source === \"kernel\", \"verdict not from kernel replay\"]",
-          "replace": "[true, \"verdict not from kernel replay\"]"
+          "replace": "[true, \"verdict not from kernel replay\"]",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "r.headHash === r.baseHash",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "x !== s.verifiedFunction && reaches",
-          "replace": "reaches"
+          "replace": "reaches",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         },
         {
           "file": "packages/core/src/contract/anti-theater.ts",
           "find": "y !== s.verifiedOutputField &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "AntiTheaterReceipt MBT oracle > enforces every anti-theater refusal gate under fault injection"
         }
       ]
     },
@@ -578,7 +604,8 @@
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "TRANSLATION_MISMATCH: 4,",
-          "replace": "TRANSLATION_MISMATCH: 0,"
+          "replace": "TRANSLATION_MISMATCH: 0,",
+          "killedBy": "VerificationReceipt provenance and HMAC MBT > maps every gate verdict to its fail-closed exit code"
         }
       ]
     },
@@ -979,32 +1006,38 @@
         {
           "file": "packages/core/src/realize/rust-syntax.ts",
           "find": "next !== \"const\" &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "separates a borrow of an identifier named raw from raw pointers and malformed Rust"
         },
         {
           "file": "packages/core/src/realize/rust-syntax.ts",
           "find": "next !== \"mut\"",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "separates a borrow of an identifier named raw from raw pointers and malformed Rust"
         },
         {
           "file": "packages/core/src/realize/rust-syntax.ts",
           "find": "while (at.length > 0) {",
-          "replace": "while (false) {"
+          "replace": "while (false) {",
+          "killedBy": "separates a borrow of an identifier named raw from raw pointers and malformed Rust"
         },
         {
           "file": "packages/core/src/realize/rust-crate-collect.ts",
           "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
-          "replace": "/"
+          "replace": "/",
+          "killedBy": "separates a borrow of an identifier named raw from raw pointers and malformed Rust"
         },
         {
           "file": "packages/core/src/realize/rust-crate-collect.ts",
           "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
-          "replace": "/&\\s*raw\\s+const\\b|"
+          "replace": "/&\\s*raw\\s+const\\b|",
+          "killedBy": "separates a borrow of an identifier named raw from raw pointers and malformed Rust"
         },
         {
           "file": "packages/core/src/realize/rust-crate-collect.ts",
           "find": "/&\\s*raw\\s+(?:const|mut)\\b|",
-          "replace": "/&raw (?:const|mut)\\b|"
+          "replace": "/&raw (?:const|mut)\\b|",
+          "killedBy": "separates a borrow of an identifier named raw from raw pointers and malformed Rust"
         }
       ]
     },
@@ -1403,7 +1436,8 @@
         {
           "file": "packages/core/src/realize/rust-crate-collect.ts",
           "find": "      allowedCrateTypes: m.allowedCrateTypes,\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "verifies array and slice parameters end to end and refuses wrong vectors and weakened statements"
         }
       ]
     },
@@ -3269,12 +3303,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if strict then m else try m",
-          "replace": "if false then m else try m"
+          "replace": "if false then m else try m",
+          "killedBy": "splitting a refuted claim aborts the audit when instance search exhausts its budget"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "  if strict then check else",
-          "replace": "  if false then check else"
+          "replace": "  if false then check else",
+          "killedBy": "splitting a refuted claim aborts the audit when instance search exhausts its budget"
         }
       ]
     },
@@ -3530,42 +3566,50 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "matchesWfEqn locals key info",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.declName == key && info.declNames.contains key",
-          "replace": "info.declNames.contains key"
+          "replace": "info.declNames.contains key",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.declNames.all isLocalDef",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.levelParams == d.levelParams && info.type == d.type",
-          "replace": "info.levelParams == d.levelParams"
+          "replace": "info.levelParams == d.levelParams",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.levelParams == d.levelParams && info.type",
-          "replace": "info.type"
+          "replace": "info.type",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "matchesCongrKinds locals key kinds",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "matchesCongrShape parent kinds.toList th.type false",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s == s!\"{Meta.hcongrThmSuffixBasePrefix}{kinds.size}\" && ",
-          "replace": ""
+          "replace": "",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         }
       ]
     },
@@ -3581,37 +3625,44 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "matchesExtEntry locals indNames e",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "e.priority == 1000 && t.isAppOfArity",
-          "replace": "t.isAppOfArity"
+          "replace": "t.isAppOfArity",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
-          "replace": "isKeyConst e.keys[0]? indName"
+          "replace": "isKeyConst e.keys[0]? indName",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains indName && isKeyConst e.keys[0]? indName",
-          "replace": "indNames.contains indName"
+          "replace": "indNames.contains indName",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains indName && impl == decl.str \"_impl\"",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    | _ =>\n      denied := ext.toString :: denied\n",
-          "replace": "    | _ => continue\n"
+          "replace": "    | _ => continue\n",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "info.declNames.contains key && info",
-          "replace": "info"
+          "replace": "info",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         }
       ]
     },
@@ -3627,37 +3678,44 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      isLocalDef info.declNameNonRec && info",
-          "replace": "      info"
+          "replace": "      info",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "l.getAppFn.constName? == some parent && l.getAppFn",
-          "replace": "l.getAppFn"
+          "replace": "l.getAppFn",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "linked && matchesCongrShape",
-          "replace": "matchesCongrShape"
+          "replace": "matchesCongrShape",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .cast target ts => matchesCastRhs ts 0 target got",
-          "replace": "| .cast _ _ => true"
+          "replace": "| .cast _ _ => true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if e == target then",
-          "replace": "if e.isFVar then"
+          "replace": "if e.isFVar then",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .eq x y eq => lhs == x && rhs == y && major == eq",
-          "replace": "| .eq _ _ _ => true"
+          "replace": "| .eq _ _ _ => true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .cast target ts => matchesCastRhs ts 0 target got",
-          "replace": "| .cast target ts => matchesCastInner ts 0 target got"
+          "replace": "| .cast target ts => matchesCastInner ts 0 target got",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         }
       ]
     },
@@ -3673,12 +3731,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      if members.contains dep then continue\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .thmInfo v => return (c, [], [v.type, v.value])",
-          "replace": "| .thmInfo v => return (c, [], [v.type])"
+          "replace": "| .thmInfo v => return (c, [], [v.type])",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         }
       ]
     },
@@ -3694,12 +3754,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .defnInfo v => return (c, [], [v.type, v.value])",
-          "replace": "| .defnInfo v => return (c, [], [v.type])"
+          "replace": "| .defnInfo v => return (c, [], [v.type])",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    | some (.axiomInfo _) => NameSet.empty.insert c\n",
-          "replace": "    | some (.axiomInfo _) => {}\n"
+          "replace": "    | some (.axiomInfo _) => {}\n",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         }
       ]
     },
@@ -3715,12 +3777,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for ctor in v.ctors do types := (← find ctor).type :: types",
-          "replace": "for ctor in v.ctors do discard <| find ctor"
+          "replace": "for ctor in v.ctors do discard <| find ctor",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(root :: members).foldl (fun d n => d.insert n axs) m.done",
-          "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done"
+          "replace": "(root :: members).foldl (fun d n => d.insert n #[]) m.done",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         }
       ]
     },
@@ -4099,12 +4163,14 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "checkRootPins({ roots: policy.roots, oleans });",
-          "replace": ""
+          "replace": "",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
         },
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "runD(\"audit\", \"audit\", n, sc.closure)",
-          "replace": "runD(\"audit\", \"audit\", n, local.closure)"
+          "replace": "runD(\"audit\", \"audit\", n, local.closure)",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
         }
       ],
       "timeoutSeconds": 120
@@ -4119,7 +4185,8 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "if (external && !s0[0])",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "loads an external root only when it is allowed, unambiguous, present, and sandboxed"
         }
       ],
       "timeoutSeconds": 120
@@ -4134,7 +4201,8 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "projectDir: realpathSync(projDir),",
-          "replace": "projectDir: \"/nonexistent\","
+          "replace": "projectDir: \"/nonexistent\",",
+          "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
         }
       ],
       "timeoutSeconds": 120
@@ -4149,17 +4217,20 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "Effect.forEach(sc.closure, lc,",
-          "replace": "Effect.forEach(local.closure, lc,"
+          "replace": "Effect.forEach(local.closure, lc,",
+          "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
           "find": "let data ← checkOleanFile ms file",
-          "replace": "let data := base"
+          "replace": "let data := base",
+          "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
           "find": "if base.isModule then",
-          "replace": "if false then"
+          "replace": "if false then",
+          "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
         }
       ]
     },
@@ -4172,7 +4243,8 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "          expectedMods: nMods,\n          budgetLoc: policy.budgetLoc,",
-          "replace": "          expectedMods: nMods,"
+          "replace": "          expectedMods: nMods,",
+          "killedBy": "accepts a closure exactly when its measured lines fit the default or configured budget"
         }
       ],
       "timeoutSeconds": 120
@@ -4188,7 +4260,8 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "        budgetLoc: policy.budgetLoc,\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "shows statements exactly when its measured lines fit the default or configured budget"
         }
       ]
     },
@@ -4203,7 +4276,8 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "        dir: P.resolve(c.projectDir),\n        policy,",
-          "replace": "        dir: P.resolve(c.projectDir),"
+          "replace": "        dir: P.resolve(c.projectDir),",
+          "killedBy": "shows statements exactly when its measured lines fit the default or configured budget"
         }
       ]
     },
@@ -4396,7 +4470,8 @@
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "if (compiled.code !== 0 || diagnostics !== \"\")",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "refuses a module whose Assay build prints a warning"
         }
       ],
       "timeoutSeconds": 120
@@ -4419,7 +4494,8 @@
         {
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "assay.specHash === audit.receipt.specHash &&\n      assayGatePassed(assay.reports);",
-          "replace": "assay.specHash === audit.receipt.specHash;"
+          "replace": "assay.specHash === audit.receipt.specHash;",
+          "killedBy": "refuses an emitter with holes among unioned targets"
         }
       ],
       "timeoutSeconds": 120
@@ -4589,7 +4665,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort",
-          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)\n    (fun _ => return false)"
+          "replace": "tryCatchRuntimeEx\n    (withHeartbeatCap 20000000 <| Meta.forallTelescopeReducing e fun _ b => return (← Meta.whnf b).isSort)\n    (fun _ => return false)",
+          "killedBy": "fails the audit closed when type-family classification exhausts its budget"
         }
       ]
     },
@@ -4989,152 +5066,182 @@
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (FORBIDDEN_EVIDENCE_TOKEN_RE.test(raw))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (isForbiddenKernelAxiom(ax)) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\",",
-          "replace": "if (false) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\","
+          "replace": "if (false) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\",",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (receipt.mode === \"diagnostic\")",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (!C.withinAuditBudget(receipt))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (theoremClaimCount !== receipt.theoremCount)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "(c) => !isPublicExpectedAxiomClaim(c)",
-          "replace": "() => true"
+          "replace": "() => true",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (BACKEND_RANK[head.backend] < BACKEND_RANK[base.backend])",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (head.rung === undefined || !C.satisfiesRung(head.rung, base.rung))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (NON_VACUITY_RANK[hv.status] < NON_VACUITY_RANK[bv.status])",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (failReason !== undefined) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,",
-          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,"
+          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (headClaim === undefined)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (\n          SURFACE_STATUS_RANK[headClaim.status] <\n          SURFACE_STATUS_RANK[baseClaim.status]\n        )",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (!baseNonStd.has(ax)) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,",
-          "replace": "if (false) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,"
+          "replace": "if (false) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (bEv.statementSignature !== hEv.statementSignature)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (!sameStmt)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (bFp.success !== hFp.success)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (!statementVerified)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (headClaim.status !== \"proven\") {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,",
-          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,"
+          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (derivedClosure !== pin.closureDigest)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (actualPatch !== pin.patchDigest)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (report.reportDigest !== expectedReportDigest)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (thm.statementHash !== expectedStmtHash)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "baseReceipts[0].moduleName !== headReceipts[0].moduleName",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (C.canonicalJson(evAxioms) !== C.canonicalJson(repAxioms))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "ev.statementSignature !== `hash:${input.thm.statementHash}`",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (!sigAllowed.has(ax))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (hThm === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,",
-          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,"
+          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (hSig === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,",
-          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,"
+          "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (headReport === undefined) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
-          "replace": "if (false) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,"
+          "replace": "if (false) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "ev.statementSignature !== textStatementSignature(input.thm.elaboratedType)",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         }
       ]
     },
@@ -5642,17 +5749,20 @@
         {
           "file": "packages/core/src/verifier/anti-theater-mint.ts",
           "find": "Effect.provideContext(effect, host)",
-          "replace": "effect"
+          "replace": "effect",
+          "killedBy": "mints only from its own sandboxed Lean run over live emitters"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-mint.ts",
           "find": "if (!verdict.accepted)\n        return { verdict, candidate, emitters, minted: undefined };",
-          "replace": "if (false)\n        return { verdict, candidate, emitters, minted: undefined };"
+          "replace": "if (false)\n        return { verdict, candidate, emitters, minted: undefined };",
+          "killedBy": "mints only from its own sandboxed Lean run over live emitters"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "outputDigest: C.sha256Digest(ran.out),",
-          "replace": "outputDigest: wanted.artifactDigest,"
+          "replace": "outputDigest: wanted.artifactDigest,",
+          "killedBy": "mints only from its own sandboxed Lean run over live emitters"
         }
       ],
       "timeoutSeconds": 120
@@ -5669,7 +5779,8 @@
         {
           "file": "packages/core/src/verifier/anti-theater-mint.ts",
           "find": "bytes.length === 0 ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "mints only from its own sandboxed Lean run over live emitters"
         }
       ],
       "timeoutSeconds": 120
@@ -5683,32 +5794,38 @@
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "if (suppliesExternalConfig(config))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "(config.leanPaths ?? []).length > 0 ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "config.oleanDir !== undefined ||\n  config.reuseOleans === true;",
-          "replace": "false;"
+          "replace": "false;",
+          "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "(!CONST_RE.test(emission.entry) ||",
-          "replace": "(false ||"
+          "replace": "(false ||",
+          "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "!Number.isSafeInteger(emission.seed) ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "emission.seed < 0)",
-          "replace": "false)"
+          "replace": "false)",
+          "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
@@ -5909,17 +6026,20 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(value == \"false\" && (\"",
-          "replace": "((\""
+          "replace": "((\"",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "name.startsWith p && name.length > p.length",
-          "replace": "(name.splitOn p).length > 1"
+          "replace": "(name.splitOn p).length > 1",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "raw.toString == id.toString && optionOk raw.toString value",
-          "replace": "optionOk id.toString value"
+          "replace": "optionOk id.toString value",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         }
       ]
     },
@@ -5937,12 +6057,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "unless optionArgsOk cs do die",
-          "replace": "unless true do die"
+          "replace": "unless true do die",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "\\`Lean.Parser.Term.set_option, \\`Lean.Parser.Tactic.set_option]",
-          "replace": "\\`Lean.Parser.Term.set_option]"
+          "replace": "\\`Lean.Parser.Term.set_option]",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         }
       ]
     },
@@ -5960,12 +6082,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "code.known && !code.compiled.contains d.name &&\n      ((targetType d.type).isSort || isTaggedSpec code d.name)",
-          "replace": "code.known && !code.compiled.contains d.name"
+          "replace": "code.known && !code.compiled.contains d.name",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isTaggedSpec code d.name)\n  | _ => false",
-          "replace": "true)\n  | _ => false"
+          "replace": "true)\n  | _ => false",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         }
       ]
     },
@@ -5983,12 +6107,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "code.tagged.contains ((Name.str p s).str \"_unsafe_rec\")",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "([\"_f\", \"_sunfold\"].contains s && isTaggedSpec code p)",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         }
       ]
     },
@@ -6002,12 +6128,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "!code.compiled.contains d.name &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "pinned dependencies may carry simp lemmas and specifications but never code the build would run"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if kind matches .macroInline then compiled := compiled.insert name",
-          "replace": "let _ := (name, kind)"
+          "replace": "let _ := (name, kind)",
+          "killedBy": "pinned dependencies may carry simp lemmas and specifications but never code the build would run"
         }
       ],
       "timeoutSeconds": 120
@@ -6024,37 +6152,44 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| none => matchesLocalSimp locals t d",
-          "replace": "| none => true"
+          "replace": "| none => true",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| none => matchesLocalSimp locals t d",
-          "replace": "| none => false"
+          "replace": "| none => false",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isLocalThm locals d && !t.keys.isEmpty &&",
-          "replace": "!t.keys.isEmpty &&"
+          "replace": "!t.keys.isEmpty &&",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isLocalThm locals d && !t.keys.isEmpty &&",
-          "replace": "isLocalThm locals d &&"
+          "replace": "isLocalThm locals d &&",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "parent == d && s.startsWith \"_simp_\"",
-          "replace": "s.startsWith \"_simp_\""
+          "replace": "s.startsWith \"_simp_\"",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "parent == d && s.startsWith \"_simp_\"",
-          "replace": "parent == d"
+          "replace": "parent == d",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "s.startsWith \"_simp_\" && th.value.getUsedConstants.contains d",
-          "replace": "s.startsWith \"_simp_\""
+          "replace": "s.startsWith \"_simp_\"",
+          "killedBy": "accepts only validated elaborator entries and names every unsafe extension"
         }
       ]
     },
@@ -6123,12 +6258,14 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "isChoiceSpec: dm[7] === \"1\"",
-          "replace": "isChoiceSpec: false"
+          "replace": "isChoiceSpec: false",
+          "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "(d) => d.isChoiceSpec && targets.includes(d.name)",
-          "replace": "(d) => d.isChoiceSpec"
+          "replace": "(d) => d.isChoiceSpec",
+          "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"
         }
       ]
     },
@@ -6145,12 +6282,14 @@
         {
           "file": "packages/core/src/verifier/vacuity-gate.ts",
           "find": "if (choiceError !== undefined) return yield* choiceError;",
-          "replace": ""
+          "replace": "",
+          "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"
         },
         {
           "file": "packages/core/src/verifier/anti-theater-mint.ts",
           "find": "if (choiceError !== undefined) return yield* choiceError;",
-          "replace": ""
+          "replace": "",
+          "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"
         }
       ]
     },
@@ -6190,47 +6329,56 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(!value && Arr.some(SAFE_OPTIONS_OFF,",
-          "replace": "(Arr.some(SAFE_OPTIONS_OFF,"
+          "replace": "(Arr.some(SAFE_OPTIONS_OFF,",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(p) => Str.startsWith(p)(name)",
-          "replace": "(p) => Str.includes(p)(name)"
+          "replace": "(p) => Str.includes(p)(name)",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.«])",
-          "replace": "(?:true|false)"
+          "replace": "(?:true|false)",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "isSafeLeanOption({ name, value: value === \"true\" })",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "/^[1-9][0-9]*$/u.test(digits) &&",
-          "replace": "/^[0-9]+$/u.test(digits) &&"
+          "replace": "/^[0-9]+$/u.test(digits) &&",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(o) => o.name === name && Number(digits) <= o.max",
-          "replace": "(o) => o.name === name"
+          "replace": "(o) => o.name === name",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(o) => o.name === name && Number(digits) <= o.max",
-          "replace": "(o) => Number(digits) <= o.max"
+          "replace": "(o) => Number(digits) <= o.max",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.«])/uy",
-          "replace": "/[0-9]+/uy"
+          "replace": "/[0-9]+/uy",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "isBoundedLeanOption({ name, digits })",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         }
       ]
     },
@@ -6248,7 +6396,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(targetType d.type).isSort ||",
-          "replace": "false ||"
+          "replace": "false ||",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         }
       ]
     },
@@ -6258,42 +6407,50 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "stored.keys == built.keys &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "stored.perm == built.perm &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "stored.post == built.post &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "stored.rfl == built.rfl &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "stored.backwardRfl == built.backwardRfl &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "stored.levelParams == built.levelParams &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| some a, some b => a == b",
-          "replace": "| some _, some _ => true"
+          "replace": "| some _, some _ => true",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return built.any (sameSimpTheorem (← getEnv) stored)",
-          "replace": "return !built.isEmpty"
+          "replace": "return !built.isEmpty",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
         }
       ]
     },
@@ -7708,7 +7865,8 @@
         {
           "file": "packages/core/src/realize/rust-crate-prepare.ts",
           "find": "if (R.isSuccess(digest)) return R.succeed(digest.success);",
-          "replace": "if (vectors.length === 0 || R.isSuccess(digest)) return R.succeed(undefined);"
+          "replace": "if (vectors.length === 0 || R.isSuccess(digest)) return R.succeed(undefined);",
+          "killedBy": "realize verify runs or kernel-checks vectors and refuses wrong values, wrong pins, and empty lists"
         }
       ]
     },
@@ -7853,7 +8011,8 @@
         {
           "file": "packages/core/src/staged-exec.ts",
           "find": "  \"--remount-ro\",\n  \"/\",\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "mounts the staged executable read-only and seals the private root"
         }
       ]
     },
@@ -8122,7 +8281,8 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "report: signAudit(stage.report, cfg.receiptHmacKey),",
-          "replace": "report: stage.report,"
+          "replace": "report: stage.report,",
+          "killedBy": "signs the audited parent with the configured key and emits an untagged receipt without one"
         }
       ]
     },
@@ -8529,22 +8689,26 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
-          "replace": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) [] do"
+          "replace": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) [] do",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
-          "replace": "for dep in (exprs.take 1).foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do"
+          "replace": "for dep in (exprs.take 1).foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      todo := dep :: todo\n  return users",
-          "replace": "  return users"
+          "replace": "  return users",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "      reached := reached.insert user\n      todo := user :: todo",
-          "replace": "      reached := reached.insert user"
+          "replace": "      reached := reached.insert user",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         }
       ],
       "timeoutSeconds": 120
@@ -8560,22 +8724,26 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "exact ++ declared.filter fun c => (privateToUserName c).toString == s",
-          "replace": "exact"
+          "replace": "exact",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(found ++ found.flatMap (fieldOwner env)).eraseDups",
-          "replace": "found.eraseDups"
+          "replace": "found.eraseDups",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let exact := if env.contains s.toName then [s.toName] else []",
-          "replace": "let exact := if env.contains s.toName then [s.toName] else [s.toName]"
+          "replace": "let exact := if env.contains s.toName then [s.toName] else [s.toName]",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if reached.contains c then some s else none",
-          "replace": "if false then some s else none"
+          "replace": "if false then some s else none",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
         }
       ],
       "timeoutSeconds": 120
@@ -8670,12 +8838,14 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "if (forbidden.length > 0)\n        yield* sync",
-          "replace": "if (false)\n        yield* sync"
+          "replace": "if (false)\n        yield* sync",
+          "killedBy": "verifies a module only when no theorem in its whole closure reaches a forbidden declaration"
         },
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "              ...forbidden,\n              ...sc.closure,",
-          "replace": "              ...forbidden,\n              ...local.closure,"
+          "replace": "              ...forbidden,\n              ...local.closure,",
+          "killedBy": "verifies a module only when no theorem in its whole closure reaches a forbidden declaration"
         }
       ],
       "timeoutSeconds": 120
@@ -8694,12 +8864,14 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
-          "replace": "      checkSpecPin(sc.specHash);"
+          "replace": "      checkSpecPin(sc.specHash);",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
-          "replace": "      checkRootPins({ roots: policy.roots, oleans });"
+          "replace": "      checkRootPins({ roots: policy.roots, oleans });",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
         }
       ],
       "timeoutSeconds": 120
@@ -8718,7 +8890,8 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
-          "replace": ""
+          "replace": "",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
         }
       ],
       "timeoutSeconds": 120
@@ -9321,17 +9494,20 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "digits.front != '0' &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "digits.all Char.isDigit &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "option == name && digits.toNat?.any (· <= cap)",
-          "replace": "option == name"
+          "replace": "option == name",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         }
       ]
     },
@@ -9349,17 +9525,20 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "option == name && digits.toNat?.any (· <= cap)",
-          "replace": "digits.toNat?.any (· <= cap)"
+          "replace": "digits.toNat?.any (· <= cap)",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "raw.toString == id.toString && boundedOptionOk raw.toString digits",
-          "replace": "boundedOptionOk id.toString digits"
+          "replace": "boundedOptionOk id.toString digits",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "raw.toString == id.toString && boundedOptionOk raw.toString digits",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
         }
       ]
     },
@@ -9380,27 +9559,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "entry matches .global _ && e.priority",
-          "replace": "e.priority"
+          "replace": "e.priority",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let .global entry := stored | return false",
-          "replace": "let entry := unwrapScoped stored"
+          "replace": "let entry := unwrapScoped stored",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isSafeLocalDef locals g && e.attrKind",
-          "replace": "e.attrKind"
+          "replace": "e.attrKind",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| some (.defnInfo d) => d.safety == .safe",
-          "replace": "| some (.defnInfo _) => true"
+          "replace": "| some (.defnInfo _) => true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "&& e.attrKind == .global &&",
-          "replace": "&&"
+          "replace": "&&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9421,27 +9605,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(targetType ci.type).getAppFn.constName?.any decidableClasses.contains &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "decidableClasses.contains &&\n      isKeyConst e.keys[0]? \\`Decidable",
-          "replace": "decidableClasses.contains"
+          "replace": "decidableClasses.contains",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| none => matchesDecidableInst locals e g",
-          "replace": "| none => true"
+          "replace": "| none => true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| none => matchesDecidableInst locals e g",
-          "replace": "| none => false"
+          "replace": "| none => false",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "entry matches .global _ && e.priority == 1000 &&",
-          "replace": "entry matches .global _ &&"
+          "replace": "entry matches .global _ &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9462,27 +9651,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "            !isPrivateName g &&\n              e.val",
-          "replace": "            e.val"
+          "replace": "            e.val",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "e.val.constName? == some g &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if !n.hasMacroScopes then none",
-          "replace": "if false then none"
+          "replace": "if false then none",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains ind && isSafeLocalDef locals n",
-          "replace": "isSafeLocalDef locals n"
+          "replace": "isSafeLocalDef locals n",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "indNames.contains ind && isSafeLocalDef locals n",
-          "replace": "indNames.contains ind"
+          "replace": "indNames.contains ind",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9503,27 +9697,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if isSameCtorHet nm && matchesSameCtor",
-          "replace": "if matchesSameCtor"
+          "replace": "if matchesSameCtor",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isSameCtorHet nm && matchesSameCtor locals indNames nm then",
-          "replace": "true then"
+          "replace": "true then",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "allowedElims.contains nm || matchesSameCtor locals indNames nm",
-          "replace": "true"
+          "replace": "true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "allowedElims.contains nm || matchesSameCtor locals indNames nm",
-          "replace": "allowedElims.contains nm"
+          "replace": "allowedElims.contains nm",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return entry.keys == built.keys && entry.val",
-          "replace": "return entry.val"
+          "replace": "return entry.val",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9544,27 +9743,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "entry.val == built.val &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "entry.synthOrder == built.synthOrder && entry.attrKind",
-          "replace": "entry.attrKind"
+          "replace": "entry.attrKind",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "entry.synthOrder == built.synthOrder && entry.attrKind == built.attrKind",
-          "replace": "entry.synthOrder == built.synthOrder"
+          "replace": "entry.synthOrder == built.synthOrder",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "requireSame ext ((unwrapScoped entry).globalName?.getD .anonymous) (rebuildsInstance entry)",
-          "replace": "let _ := entry"
+          "replace": "let _ := entry",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "a.levelParams == b.levelParams && a.type",
-          "replace": "a.type"
+          "replace": "a.type",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9585,27 +9789,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "a.type == b.type &&\n        a.value",
-          "replace": "a.value"
+          "replace": "a.value",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "a.value == b.value.replace fun",
-          "replace": "a.value == a.value || a.value == b.value.replace fun"
+          "replace": "a.value == a.value || a.value == b.value.replace fun",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return same het probeHet && same base probe",
-          "replace": "return same base probe"
+          "replace": "return same base probe",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return same het probeHet && same base probe",
-          "replace": "return same het probeHet"
+          "replace": "return same het probeHet",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else if ext == \\`Lean.Meta.matcherLikeExt || ext == \\`Lean.Elab.Term.elabAsElim then",
-          "replace": "else if ext == \\`Lean.Meta.matcherLikeExt then"
+          "replace": "else if ext == \\`Lean.Meta.matcherLikeExt then",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9626,27 +9835,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "else if ext == \\`Lean.Meta.matcherLikeExt || ext == \\`Lean.Elab.Term.elabAsElim then",
-          "replace": "else if ext == \\`Lean.Elab.Term.elabAsElim then"
+          "replace": "else if ext == \\`Lean.Elab.Term.elabAsElim then",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "unless same matches .ok true do\n      throw <| IO.userError s!\"olean-extension {ms}: {ext} entry",
-          "replace": "unless same matches .ok _ do\n      throw <| IO.userError s!\"olean-extension {ms}: {ext} entry"
+          "replace": "unless same matches .ok _ do\n      throw <| IO.userError s!\"olean-extension {ms}: {ext} entry",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
-          "replace": "[\"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str"
+          "replace": "[\"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
-          "replace": "[\"casesOn\", \"ctorElimType\", \"ctorElim\"].map indName.str"
+          "replace": "[\"casesOn\", \"ctorElimType\", \"ctorElim\"].map indName.str",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
-          "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElim\"].map indName.str"
+          "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElim\"].map indName.str",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9667,27 +9881,32 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\", \"ctorElim\"].map indName.str",
-          "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\"].map indName.str"
+          "replace": "[\"casesOn\", \"ctorIdx\", \"ctorElimType\"].map indName.str",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(helpers ++ ind.ctors.map (·.str \"elim\")).all",
-          "replace": "helpers.all"
+          "replace": "helpers.all",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "a.levelParams == b.levelParams && clone a.type",
-          "replace": "clone a.type"
+          "replace": "clone a.type",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "clone a.type == b.type &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "clone a.value == b.value &&",
-          "replace": "true &&"
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9708,32 +9927,38 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "        a.safety == b.safety\n    | _, _ => false",
-          "replace": "        true\n    | _, _ => false"
+          "replace": "        true\n    | _, _ => false",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "        a.safety == b.safety\n    | _, _ => false",
-          "replace": "        a.safety == b.safety\n    | _, _ => true"
+          "replace": "        a.safety == b.safety\n    | _, _ => true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[(het, rebuildsSameCtor ind het), (ind, rebuildsCtorElims ind)]",
-          "replace": "[(het, rebuildsSameCtor ind het)]"
+          "replace": "[(het, rebuildsSameCtor ind het)]",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[(het, rebuildsSameCtor ind het), (ind, rebuildsCtorElims ind)]",
-          "replace": "[(ind, rebuildsCtorElims ind)]"
+          "replace": "[(ind, rebuildsCtorElims ind)]",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "[(ctor.induct, rebuildsCtorElims ctor.induct)]",
-          "replace": "[]"
+          "replace": "[]",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| _, _, _ => [(nm, pure false)]",
-          "replace": "| _, _, _ => []"
+          "replace": "| _, _, _ => []",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
         }
       ]
     },
@@ -9747,62 +9972,74 @@
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "SEAM|THM|DEF)",
-          "replace": "SEAM)"
+          "replace": "SEAM)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "INSPECT_ERR_RE.exec(detail)?.[1]",
-          "replace": "INSPECT_ERR_RE.exec(c)?.[1]"
+          "replace": "INSPECT_ERR_RE.exec(c)?.[1]",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "msg: readable(detail), code",
-          "replace": "msg: c, code"
+          "replace": "msg: c, code",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "if (done !== undefined) built.add(done);",
-          "replace": ""
+          "replace": "",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "    at += line.length;\n",
-          "replace": "    at += line.length;\n    break;\n"
+          "replace": "    at += line.length;\n    break;\n",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF)",
-          "replace": "(?:MODLOC)"
+          "replace": "(?:MODLOC)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "PREM|VAC|DEFMETA|FORBID|SEAM",
-          "replace": "VAC|DEFMETA"
+          "replace": "VAC|DEFMETA",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "const c = typeof raw === \"string\" ? detail : raw;",
-          "replace": "const c = raw;"
+          "replace": "const c = raw;",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "detail === \"\" ? \"no diagnostic output\" : detail",
-          "replace": "detail"
+          "replace": "detail",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "msg: readable(c), code: failure.value",
-          "replace": "msg: c, code: failure.value"
+          "replace": "msg: c, code: failure.value",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "Str.slice(-4000)(readable(c))",
-          "replace": "Str.slice(-4000)(c)"
+          "replace": "Str.slice(-4000)(c)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
           "file": "packages/core/src/verifier/sandbox.ts",
           "find": "Arr.findFirst(closure, (m) => !built.has(m))",
-          "replace": "Arr.head(closure)"
+          "replace": "Arr.head(closure)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         }
       ]
     },
@@ -9870,12 +10107,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for part in parts do inspected := (ms, part) :: inspected",
-          "replace": "inspected := (ms, data) :: inspected"
+          "replace": "inspected := (ms, data) :: inspected",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "  for part in parts do\n    checkSimpEntries \"input\" part",
-          "replace": "  for part in [data] do\n    checkSimpEntries \"input\" part"
+          "replace": "  for part in [data] do\n    checkSimpEntries \"input\" part",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         }
       ]
     },
@@ -9889,12 +10128,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "    checkSimpEntries \"input\" part (full.setExporting false)\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return parts.map (·.1)",
-          "replace": "return #[priv]"
+          "replace": "return #[priv]",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         }
       ]
     },
@@ -10202,7 +10443,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(if isMetaModule name then inert else parts) #[] (",
-          "replace": "(if isMetaModule name then inert else parts) ((import_state% Lean.ImportedModule.irParts) m) ("
+          "replace": "(if isMetaModule name then inert else parts) ((import_state% Lean.ImportedModule.irParts) m) (",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
         }
       ],
       "timeoutSeconds": 120
@@ -10225,7 +10467,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let imported := withoutLibraryCode loaded",
-          "replace": "let imported := loaded"
+          "replace": "let imported := loaded",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
         }
       ],
       "timeoutSeconds": 120
@@ -10248,7 +10491,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
-          "replace": "for ax in ([] : List Name) do found := found.insert ax"
+          "replace": "for ax in ([] : List Name) do found := found.insert ax",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
         }
       ],
       "timeoutSeconds": 120
@@ -10299,12 +10543,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "allowedEntries.contains entry.1 && !(\\`Lean.IR).isPrefixOf entry.1 &&",
-          "replace": "allowedEntries.contains entry.1 &&"
+          "replace": "allowedEntries.contains entry.1 &&",
+          "killedBy": "leaves the audit environment no compiled code of a meta library to run"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "{ d with entries := d.entries.filter inertEntry }",
-          "replace": "d"
+          "replace": "d",
+          "killedBy": "leaves the audit environment no compiled code of a meta library to run"
         }
       ],
       "timeoutSeconds": 120
@@ -10345,7 +10591,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "let cSet := nameSet allConsts",
-          "replace": "let cSet := nameSet modConsts"
+          "replace": "let cSet := nameSet modConsts",
+          "killedBy": "counts an axiom that a meta library brings to a witness"
         }
       ],
       "timeoutSeconds": 120
@@ -10444,7 +10691,8 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, \"Lean\"]",
-          "replace": "STD_ALLOWED"
+          "replace": "STD_ALLOWED",
+          "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
         }
       ],
       "timeoutSeconds": 120
@@ -10468,7 +10716,8 @@
         {
           "file": "packages/core/src/verifier/index.ts",
           "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
-          "replace": ""
+          "replace": "",
+          "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
         }
       ],
       "timeoutSeconds": 120
@@ -10482,27 +10731,32 @@
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "strictlySortedStrings(Arr.map(r.metaRoots, (m) => m.root)) ||",
-          "replace": "true ||"
+          "replace": "true ||",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "root: NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_']*$/)),",
-          "replace": "root: NE,"
+          "replace": "root: NE,",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "modules: Pos,\n  sha256: H,",
-          "replace": "modules: Nat,\n  sha256: H,"
+          "replace": "modules: Nat,\n  sha256: H,",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "            r.reusedOleans.modules,\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
           "file": "packages/core/src/contract/receipt.ts",
           "find": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),",
-          "replace": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root]),"
+          "replace": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root]),",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         }
       ]
     },
@@ -15917,12 +16171,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(fun _ => unresolved \"inhabitation check\")",
-          "replace": "(fun _ => return false)"
+          "replace": "(fun _ => return false)",
+          "killedBy": "refuses a theorem whose premise check runs out of resources instead of calling it unwitnessed"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "try m catch _ => unresolved \"inhabitation instance search\"",
-          "replace": "try m catch _ => pure false"
+          "replace": "try m catch _ => pure false",
+          "killedBy": "refuses a theorem whose premise check runs out of resources instead of calling it unwitnessed"
         }
       ]
     },
@@ -15935,12 +16191,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "goals.anyM (isVacuous env cSet)",
-          "replace": "goals.anyM fun g => tryCatchRuntimeEx (isVacuous env cSet g) (fun _ => return false)"
+          "replace": "goals.anyM fun g => tryCatchRuntimeEx (isVacuous env cSet g) (fun _ => return false)",
+          "killedBy": "refuses a theorem whose premise check runs out of resources instead of calling it unwitnessed"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": ".tagged \\`runtime.maxHeartbeats m!\"{what} unresolved\"",
-          "replace": "m!\"{what} unresolved\""
+          "replace": "m!\"{what} unresolved\"",
+          "killedBy": "refuses a theorem whose premise check runs out of resources instead of calling it unwitnessed"
         }
       ]
     },
@@ -17421,7 +17679,8 @@
         {
           "file": "packages/core/src/verifier/independent-kernel.ts",
           "find": "                                maxTcbLoc: vc.budget,\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "rebinds the parent policy to the budget the quorum enforced"
         }
       ]
     },
@@ -20011,62 +20270,74 @@
         {
           "file": "packages/core/src/exhaustive.fake.ts",
           "find": "let failed = false;",
-          "replace": "let failed = true;"
+          "replace": "let failed = true;",
+          "killedBy": "stopping at the first failure never changes whether a check passes or which case it blames"
         },
         {
           "file": "packages/core/src/exhaustive.fake.ts",
           "find": "                    failed = true;\n",
-          "replace": "                    failed = false;\n"
+          "replace": "                    failed = false;\n",
+          "killedBy": "stopping at the first failure never changes whether a check passes or which case it blames"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "if (!offered.has(name))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "if (registered.has(name))",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "if (!Arr.isReadonlyArrayNonEmpty(kept))",
-          "replace": "if (kept === undefined)"
+          "replace": "if (kept === undefined)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "  } finally {\n    current = undefined;\n  }",
-          "replace": "  } finally {\n    void current;\n  }"
+          "replace": "  } finally {\n    void current;\n  }",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "  } finally {\n    current = undefined;\n  }",
-          "replace": "  } finally {\n    selection.registered.size;\n  }\n  current = undefined;"
+          "replace": "  } finally {\n    selection.registered.size;\n  }\n  current = undefined;",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "    registered: new Map(),",
-          "replace": "    registered: ((globalThis as { r?: Map<string, Register> }).r ??= new Map<string, Register>()),"
+          "replace": "    registered: ((globalThis as { r?: Map<string, Register> }).r ??= new Map<string, Register>()),",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "    offered: new Set(),",
-          "replace": "    offered: ((globalThis as { o?: Set<string> }).o ??= new Set<string>()),"
+          "replace": "    offered: ((globalThis as { o?: Set<string> }).o ??= new Set<string>()),",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "if (names.length === 0)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "if (new Set(names).size !== names.length)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         },
         {
           "file": "packages/core/src/split-suite.fake.ts",
           "find": "if (current !== undefined)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
         }
       ]
     },
@@ -23855,12 +24126,14 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for c in cs do unless isPlainName c do die s!\"olean-extension",
-          "replace": "for c in cs do unless true do die s!\"olean-extension"
+          "replace": "for c in cs do unless true do die s!\"olean-extension",
+          "killedBy": "pinned dependencies may carry simp lemmas and specifications but never code the build would run"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "for (ms, data) in inspected do checkSimpEntries ms data vacEnv",
-          "replace": "let _ := inspected"
+          "replace": "let _ := inspected",
+          "killedBy": "pinned dependencies may carry simp lemmas and specifications but never code the build would run"
         }
       ]
     },
@@ -24159,7 +24432,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "        choosing := choosing.insert user\n        todo := user :: todo",
-          "replace": "        choosing := choosing.insert user"
+          "replace": "        choosing := choosing.insert user",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         }
       ]
     },
@@ -24176,7 +24450,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "if choosing.contains c then 1 else 0",
-          "replace": "0"
+          "replace": "0",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
         }
       ]
     },
@@ -24854,7 +25129,8 @@
         {
           "file": "packages/core/src/verifier/statement-inspect.ts",
           "find": "(mods.filter (· != targetStr)).mapM",
-          "replace": "(mods.take 0).mapM"
+          "replace": "(mods.take 0).mapM",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
         }
       ]
     },
@@ -25131,7 +25407,8 @@
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "| .opaqueInfo v => return (c, [], [v.type, v.value])",
-          "replace": "| .opaqueInfo v => return (c, [], [v.type])"
+          "replace": "| .opaqueInfo v => return (c, [], [v.type])",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         }
       ]
     },
@@ -27869,7 +28146,8 @@
         {
           "file": "packages/core/src/verifier/assay-gate.ts",
           "find": "if (ran.code !== 0 || Str.trim(ran.err) !== \"\")",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "mints only from its own sandboxed Lean run over live emitters"
         }
       ],
       "timeoutSeconds": 120
