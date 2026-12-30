@@ -42,7 +42,7 @@ const compound = (t: Tape) => {
   }
   const equalities = n === last ? "2:unwitnessed" : "2:vacuous";
   const expected = kind === 0 ? "0:unconditioned" : equalities;
-  return { statement, proof, expected, branch };
+  return { n, statement, proof, expected, branch };
 };
 
 it.live(
@@ -54,7 +54,7 @@ it.live(
         Arr.map(
           drawn,
           ({ value }, i) =>
-            `theorem nested${String(i)} : ${value.statement} := ${value.proof}`
+            `theorem nested${String(i)} : ${value.statement} := ${value.proof}\ndef narrowed${String(i)} (x : Nat) : Prop := ${String(value.n)} < x → x + 1 > x\ntheorem named${String(i)} (x : Nat) (hx : x = ${String(value.n)}) : x = ${String(value.n)} ∧ narrowed${String(i)} x := ⟨hx, fun _ => Nat.lt_succ_self x⟩`
         ),
         "\n"
       );
@@ -68,6 +68,11 @@ it.live(
             assert.include(
               rows,
               `n:VAC:nested${String(i)}:${expected}`,
+              statement
+            );
+            assert.include(
+              rows,
+              `n:VAC:named${String(i)}:1:unwitnessed`,
               statement
             );
             if (expected === "2:vacuous")
