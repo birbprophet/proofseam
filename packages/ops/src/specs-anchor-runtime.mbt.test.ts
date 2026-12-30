@@ -15,6 +15,7 @@ import {
   closeTriggers,
   deriveRuntimeDependents,
   leanImportClosure,
+  readModules,
   runtimeSuitesForFile,
   rustTargetClosure,
   selectPlan,
@@ -336,6 +337,21 @@ it.effect(
   "matches independent reference model over generated suites, runtime inputs, and changes",
   () =>
     Effect.gen(function* () {
+      const helpers = Arr.makeBy(
+        6,
+        (i) => `packages/ops/src/h-${String(i)}.fake.ts`
+      );
+      const variants = Arr.makeBy(7, (i) =>
+        i === 0
+          ? "export const x = 1;\n"
+          : `import "./h-${String(i - 1)}.fake.ts";\n`
+      );
+      const parsed = readModules(
+        Arr.map(
+          variants,
+          (source, i) => [`variant-${String(i)}.ts`, source] as const
+        )
+      );
       const verdict = yield* checkTape({
         seed: 0x222_0641,
         runs: 120,
@@ -372,7 +388,13 @@ it.effect(
               () => pool[t.int(0, pool.length - 1)] ?? pool[0] ?? ""
             )
           );
+          const imports = Arr.map(suitePaths, () => t.int(0, 6));
+          const transit = Arr.map(helpers, () => t.int(0, 6));
+          const helperChange = helpers[t.int(0, 5)] ?? "";
           return {
+            imports,
+            transit,
+            helperChange,
             suitePaths,
             coversBySuite,
             directEdges,
@@ -382,6 +404,9 @@ it.effect(
           };
         },
         prop: ({
+          imports,
+          transit,
+          helperChange,
           suitePaths,
           coversBySuite,
           directEdges,
@@ -391,7 +416,28 @@ it.effect(
         }) =>
           Effect.sync(() => {
             const fileMap = new Map<string, string>(R.toEntries(BASE_FILES));
-            for (const s of suitePaths) fileMap.set(s, "export const x = 1;\n");
+            const modules = new Map<
+              string,
+              {
+                readonly error: string;
+                readonly specifiers: ReadonlyArray<string>;
+              }
+            >();
+            const edges = new Map<string, string>();
+            const register = (path: string, index: number) => {
+              const source = variants[index];
+              const parsedModule = parsed.get(`variant-${String(index)}.ts`);
+              assert.isDefined(source);
+              assert.isDefined(parsedModule);
+              fileMap.set(path, source);
+              modules.set(path, parsedModule);
+              const target = helpers[index - 1];
+              if (target !== undefined) edges.set(path, target);
+            };
+            for (const [i, path] of suitePaths.entries())
+              register(path, imports[i] ?? 0);
+            for (const [i, path] of helpers.entries())
+              register(path, transit[i] ?? 0);
             for (const e of directEdges) fileMap.set(e.file, "{}\n");
             for (const covers of coversBySuite)
               for (const c of covers) fileMap.set(c, "{}\n");
@@ -410,7 +456,7 @@ it.effect(
             const suites = Arr.map(suitePaths, (path, idx) =>
               makeSuite(path, coversBySuite[idx] ?? [])
             );
-            const closed = closeFormalSuites({ suites, tree });
+            const closed = closeFormalSuites({ suites, tree, modules });
             const baseTriggers = new Set(
               Arr.flatMap(closed, (s) => [...s.inputs])
             );
@@ -435,52 +481,77 @@ it.effect(
               direct: directMap,
               rules: ruleDeps,
             };
-            const basePlan = selectPlan({
-              files: changed,
-              triggers,
-              context: { tree },
-            });
-            const plan = selectPlan({
-              files: changed,
-              triggers,
-              context: { tree, suites: closed, runtimeDependents: runtime },
-            });
-            const expected = referenceAffected({
-              suites: closed,
-              directDeps: directMap,
-              ruleDeps,
-              changed,
-            });
-            if (expected.size > 0) {
-              assert.include(plan.ids, "formal");
-              const out = buildSelectOutput({
-                ...plan,
-                suites: closed,
-                changed,
-              });
-              const formalEntries = Arr.filter(out.matrix, (m) => m.formal);
-              assert.isAbove(formalEntries.length, 0);
-              const targetArg = formalEntries[0]?.formal_targets;
-              const scoped = formalEntries[0]?.formal_scoped === true;
-              if (scoped) {
-                const effectiveTargets =
-                  targetArg !== undefined ? Str.split(targetArg, " ") : changed;
-                const selected = Arr.filter(closed, (s) =>
-                  Arr.some(
-                    effectiveTargets,
-                    (f) => f === s.path || (s.closure ?? s.inputs).has(f)
-                  )
-                );
-                const selectedPaths = new Set(Arr.map(selected, (s) => s.path));
-                for (const wanted of expected)
-                  assert.isTrue(
-                    selectedPaths.has(wanted),
-                    `missing ${wanted} for changed=${JSON.stringify(changed)}`
-                  );
+            for (const changedFiles of [changed, [...changed, helperChange]]) {
+              const imported = new Set<string>();
+              for (const path of suitePaths) {
+                const seen = new Set<string>();
+                let current = edges.get(path);
+                while (current !== undefined && !seen.has(current)) {
+                  seen.add(current);
+                  if (Arr.contains(changedFiles, current)) imported.add(path);
+                  current = edges.get(current);
+                }
               }
+              const basePlan = selectPlan({
+                files: changedFiles,
+                triggers,
+                context: { tree },
+              });
+              const plan = selectPlan({
+                files: changedFiles,
+                triggers,
+                context: { tree, suites: closed, runtimeDependents: runtime },
+              });
+              const expected = referenceAffected({
+                suites: closed,
+                directDeps: directMap,
+                ruleDeps,
+                changed: changedFiles,
+              });
+              if (expected.size > 0 || imported.size > 0) {
+                assert.include(plan.ids, "formal");
+                const out = buildSelectOutput({
+                  ...plan,
+                  suites: closed,
+                  changed: changedFiles,
+                });
+                const formalEntries = Arr.filter(out.matrix, (m) => m.formal);
+                assert.isAbove(formalEntries.length, 0);
+                const targetArg = formalEntries[0]?.formal_targets;
+                const scoped = formalEntries[0]?.formal_scoped === true;
+                if (scoped) {
+                  const effectiveTargets =
+                    targetArg !== undefined
+                      ? Str.split(targetArg, " ")
+                      : changedFiles;
+                  const selected = Arr.filter(closed, (s) =>
+                    Arr.some(
+                      effectiveTargets,
+                      (f) => f === s.path || (s.closure ?? s.inputs).has(f)
+                    )
+                  );
+                  const selectedPaths = new Set(
+                    Arr.map(selected, (s) => s.path)
+                  );
+                  const runnerPool = Arr.filter(closed, (s) =>
+                    Arr.some(effectiveTargets, (target) => s.inputs.has(target))
+                  );
+                  assert.strictEqual(
+                    formalEntries[0]?.formal_total,
+                    runnerPool.length
+                  );
+                  for (const path of imported)
+                    assert.isTrue(Arr.some(runnerPool, (s) => s.path === path));
+                  for (const wanted of expected)
+                    assert.isTrue(
+                      selectedPaths.has(wanted),
+                      `missing ${wanted} for changed=${JSON.stringify(changed)}`
+                    );
+                }
+              }
+              for (const id of basePlan.ids)
+                assert.include(plan.ids, id, `lost shard id ${id}`);
             }
-            for (const id of basePlan.ids)
-              assert.include(plan.ids, id, `lost shard id ${id}`);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
