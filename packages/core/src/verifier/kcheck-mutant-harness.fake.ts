@@ -70,7 +70,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
       targetDir,
       "-p",
       "proofseam-kcheck",
-      "--test",
+      suite === "proofseam-kcheck" ? "--bin" : "--test",
       suite,
       "--no-run",
       "--message-format=json",
@@ -100,7 +100,8 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
     Option.match(decodeArtifact(line), {
       onNone: () => [],
       onSome: ({ executable, target }) =>
-        target.name === suite && Arr.contains(target.kind, "test")
+        target.name === suite &&
+        Arr.contains(target.kind, suite === "proofseam-kcheck" ? "bin" : "test")
           ? [executable]
           : [],
     })
@@ -178,14 +179,17 @@ const executeAsync = async (input: {
   return { passed, output };
 };
 
-export const describeRustSuite = (input: {
-  readonly title: string;
-  readonly behavior: string;
-  readonly suite: string;
-  readonly optLevel: "0" | "1";
-  readonly tests: readonly [string, ...ReadonlyArray<string>];
-  readonly seeded: string;
-}): void => {
+export const describeRustSuite = (
+  input: {
+    readonly title: string;
+    readonly behavior: string;
+    readonly optLevel: "0" | "1";
+    readonly tests: readonly [string, ...ReadonlyArray<string>];
+  } & (
+    | { readonly suite: string; readonly seeded: string }
+    | { readonly suite: "cli" | "proofseam-kcheck"; readonly seeded?: never }
+  )
+): void => {
   const { behavior, optLevel, seeded, suite, tests, title } = input;
   describe(title, () => {
     let binary = "";
@@ -244,6 +248,7 @@ export const describeRustSuite = (input: {
       HOOK_TIMEOUT_MS
     );
 
+    if (seeded === undefined) return;
     it.effect(
       `fails closed for every invalid ${SEEDS_VARIABLE} value`,
       () =>
