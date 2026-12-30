@@ -61,11 +61,12 @@ const project = (dir: string, head: boolean, changes: boolean) => {
       : "theorem auxNew : True := True.intro"
   );
   dependencies.set("auxNew", changed ? "secondAx" : "True.intro");
-  main.push("theorem orphan : True := True.intro");
-  if (changed) {
-    main.push("theorem orphan._proof_1_1 : True := firstAx");
-    dependencies.set("orphan._proof_1_1", "firstAx");
-  }
+  main.push(
+    changed
+      ? "theorem orphan : True := by change (fun _ : True => True) (by as_aux_lemma => exact firstAx); exact True.intro"
+      : "theorem orphan : True := True.intro"
+  );
+  if (changed) dependencies.set("orphan._proof", "firstAx");
   const ctorBody = changed ? "False" : "True";
   library.push(
     `inductive CtorProp : Prop where | mk : ${ctorBody} → CtorProp`,
@@ -168,11 +169,13 @@ describe("Lean witness", () => {
                   Result.isSuccess(full),
                   Result.isFailure(full) ? full.failure.message : ""
                 );
+                const normalize = (s: string) =>
+                  s.replace(/orphan\._proof_[0-9_]+/, "orphan._proof");
                 if (Result.isSuccess(full)) {
                   const actual = Arr.flatMap(full.success.findings, (f) =>
                     f.declKind === "axiom" ||
                     Str.startsWith("axiom dependency:")(f.detail)
-                      ? [`${f.kind} ${f.name}: ${f.detail}`]
+                      ? [normalize(`${f.kind} ${f.name}: ${f.detail}`)]
                       : []
                   );
                   assert.deepStrictEqual(
@@ -183,7 +186,10 @@ describe("Lean witness", () => {
                 assert.strictEqual(Result.isFailure(hashes), changes);
                 if (Result.isFailure(hashes))
                   assert.deepStrictEqual(
-                    Str.split("\n")(hashes.failure.message).sort(),
+                    Arr.map(
+                      Str.split("\n")(hashes.failure.message),
+                      normalize
+                    ).sort(),
                     Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
                   );
                 else assert.isTrue(hashes.success.immutable);
