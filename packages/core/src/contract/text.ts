@@ -727,6 +727,7 @@ export const RepairRecipe = St({
 });
 export type RepairRecipe = typeof RepairRecipe.Type;
 export interface DiagnosticFinding {
+  readonly refusal?: true;
   readonly code: ProofseamDiagnosticCode;
   readonly severity: "error" | "warning";
   readonly file: string;
@@ -837,8 +838,13 @@ export const formatObligationBudgetMessage = (
   detail: ObligationBudgetDetail
 ): string =>
   `Unresolved proof obligation: work-limit budget exhausted (${String(detail.steps)} steps used, limit ${String(detail.workLimit)}). Split the file or simplify the obligation so analysis finishes within budget.`;
-export const isBaselinable = (code: ProofseamDiagnosticCode): boolean =>
-  code !== "PROOFSEAM_ANALYZER_REFUSAL";
+export const isBaselinable = (
+  finding: ProofseamDiagnosticCode | DiagnosticFinding
+): boolean => {
+  if (typeof finding !== "string" && finding.refusal === true) return false;
+  const code = typeof finding === "string" ? finding : finding.code;
+  return code !== "PROOFSEAM_ANALYZER_REFUSAL";
+};
 const Entry = St({
   file: NE,
   codes: A(
@@ -911,8 +917,9 @@ export const ratchetBaseline = (i: {
     addCodes(foundMap, f.file, [f.code]);
     const allowed = baseMap.get(f.file);
     if (!allowed) added.add(f.file);
-    if (!isBaselinable(f.code)) refused.add(f.file);
-    if (!isBaselinable(f.code) || !allowed?.has(f.code)) regressions.push(f);
+    const refusal = !isBaselinable(f);
+    if (refusal) refused.add(f.file);
+    if (refusal || !allowed?.has(f.code)) regressions.push(f);
   }
   const resolved: Array<string> = [];
   const remaining: Array<BaselineEntry> = [];

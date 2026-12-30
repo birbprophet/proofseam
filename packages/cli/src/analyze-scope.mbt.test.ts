@@ -3,6 +3,7 @@ import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -682,6 +683,70 @@ it.live(
           "Passed",
           JSON.stringify(modeVerdict)
         );
+      })
+    ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.live(
+  "both analyzers refuse exhausted obligations without creating or updating a matching baseline",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const file = "budget.mbt.test.ts";
+        const code = "PROOFSEAM_UNRESOLVED_OBLIGATION";
+        const source =
+          'import { assert } from "vitest";\ncheckTape({ gen: () => 1, prop: (x) => assert(x === x) });\n' +
+          Str.repeat(6500)("void {};") +
+          Str.repeat(6500)("false && 0;");
+        const baseline = JSON.stringify(
+          yield* Effect.fromResult(
+            C.makeBaselineManifest([
+              { file, codes: [code, "PROOFSEAM_VACUOUS_OBLIGATION"] },
+            ])
+          )
+        );
+        const verdict = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            action: ["init", "check", "update"] as const,
+          },
+          prop: ({ tool, action }) =>
+            Effect.gen(function* () {
+              const cwd = plant(dir, { [file]: source });
+              const target = path.join(cwd, BASELINE);
+              if (action !== "init") putFile(cwd)(BASELINE, baseline);
+              const baselineMode = action === "check" ? undefined : action;
+              const result =
+                tool === "cli"
+                  ? yield* runAnalyzeReport({ cwd, baselineMode })
+                  : yield* W.runAnalyze({ cwd, baselineMode });
+              assert.strictEqual(result.exitCode, 2);
+              const report =
+                "report" in result ? result.report : result.analysis;
+              assert.isFalse(report.ok);
+              assert.deepStrictEqual(
+                Arr.map(report.findings, (f) => f.code),
+                [code, "PROOFSEAM_VACUOUS_OBLIGATION"]
+              );
+              assert.isTrue(report.findings[0]?.refusal);
+              assert.include(
+                report.findings[0].message,
+                "work-limit budget exhausted"
+              );
+              if ("report" in result) {
+                assert.isFalse(result.report.baseline.wrote);
+                assert.deepStrictEqual(
+                  result.report.regressions,
+                  Arr.take(result.report.findings, 1)
+                );
+              }
+              if (action === "init") assert.isFalse(fs.existsSync(target));
+              else
+                assert.strictEqual(fs.readFileSync(target, "utf8"), baseline);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT

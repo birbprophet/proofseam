@@ -13023,6 +13023,18 @@
           "find": "A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`)",
           "replace": "[]",
           "killedBy": "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "!C.isBaselinable(f)",
+          "replace": "!C.isBaselinable(f.code)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "!C.isBaselinable(f)",
+          "replace": "!C.isBaselinable(f.code)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
         }
       ]
     },
@@ -13321,6 +13333,36 @@
           "file": "packages/core/src/contract/text.ts",
           "find": "`Unresolved proof obligation: work-limit budget exhausted (${String(detail.steps)} steps used, limit ${String(detail.workLimit)}). Split the file or simplify the obligation so analysis finishes within budget.`",
           "replace": "\"Unresolved proof obligation\"",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "if (typeof finding !== \"string\" && finding.refusal === true) return false;",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const refusal = !isBaselinable(f);",
+          "replace": "const refusal = !isBaselinable(f.code);",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "[...preflight, ...failures, ...findings.values(), ...unresolved.values()]",
+          "replace": "failures.length > 0 ? failures : [...preflight, ...findings.values(), ...unresolved.values()]",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "    run();\n    return [];\n  } catch {",
+          "replace": "    run();\n    return [];\n  } catch (error) { if (!(error instanceof ObligationBudgetError)) throw error;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };",
+          "replace": "budgetState.hit = { steps: workLimit + 1, workLimit };",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],

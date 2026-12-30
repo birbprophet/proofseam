@@ -613,7 +613,7 @@ export const collectDiagnostics = (
       });
       if (obligations.length > 0) {
         const starts = startsOf();
-        for (const { kind, offset, budget } of obligations) {
+        for (const { kind, offset, budget, refusal } of obligations) {
           if (budget !== undefined) {
             const line = lineForOffset(starts, offset);
             const code = OBLIGATION_CODES[kind];
@@ -625,7 +625,16 @@ export const collectDiagnostics = (
               severity: "error",
               file: i.filename,
               line,
+              refusal: true,
               message: C.formatObligationBudgetMessage(budget),
+            });
+            continue;
+          }
+          if (refusal === true) {
+            const line = lineForOffset(starts, offset);
+            out.push({
+              ...makeFinding(i.filename, line, OBLIGATION_CODES[kind]),
+              refusal,
             });
             continue;
           }
@@ -792,6 +801,7 @@ export const AnalysisReport = S.Struct({
       severity: S.Literals(["error", "warning"]),
       file: S.String,
       line: S.optionalKey(S.Int),
+      refusal: S.optionalKey(S.Literal(true)),
       message: S.String,
     })
   ),
@@ -917,7 +927,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       analysis,
     };
   };
-  const refusals = A.filter(fs0, (f) => !C.isBaselinable(f.code));
+  const refusals = A.filter(fs0, (f) => !C.isBaselinable(f));
   const hasB = yield* analyzeIo(
     () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
   );

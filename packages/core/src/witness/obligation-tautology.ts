@@ -56,6 +56,7 @@ export interface ObligationBudgetExhaustion {
   readonly workLimit: number;
 }
 export interface ObligationFinding {
+  readonly refusal?: true;
   readonly kind: ObligationFindingKind;
   readonly offset: number;
   readonly budget?: ObligationBudgetExhaustion | undefined;
@@ -274,8 +275,10 @@ const runProgram = (
   source: string,
   workLimit: number,
   copiesEagerly: boolean,
-  budgetState: BudgetState
-): ReadonlyArray<ObligationFinding> => {
+  budgetState: BudgetState,
+  findings: Map<AstNode, ObligationFinding>,
+  unresolved: Map<AstNode, ObligationFinding>
+): void => {
   const values = makeValues((work) => charge(work));
   const { fresh, lit } = values;
   const undef = lit(undefined);
@@ -285,8 +288,6 @@ const runProgram = (
   const mayHook = hasCallableCoercionHook(index);
   const forwardedParams = new Map<Val, AstNode>();
   let activeExportedFn: AstNode | null = null;
-  const findings = new Map<AstNode, ObligationFinding>();
-  const unresolved = new Map<AstNode, ObligationFinding>();
   const globals = new Map<string, Val>();
   const chosen = new Map<string, Val>();
   const operands = new Map<AstNode, readonly [Val, Val]>();
@@ -3330,55 +3331,23 @@ const runProgram = (
   };
   for (const name of X.hoistedVars(program))
     st.vars.set(declare(scope, name), undef);
-  try {
-    block(st, env, X.nodesOf(program, "body"));
-    for (const fn of frame.created) if (!executed.has(fn)) runDeferred(st, fn);
-  } catch {
-    return [{ kind: "unresolved", offset: 0 }];
-  }
-  return A.sort(
-    [...findings.values(), ...unresolved.values()],
-    Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
-  );
+  block(st, env, X.nodesOf(program, "body"));
+  for (const fn of frame.created) if (!executed.has(fn)) runDeferred(st, fn);
 };
 
-const evaluateProgram = (
-  program: AstNode,
-  source: string,
-  workLimit: number,
-  copiesEagerly: boolean
-): ReadonlyArray<ObligationFinding> => {
-  if (Number.isNaN(workLimit)) return [{ kind: "unresolved", offset: 0 }];
-  const budgetState: BudgetState = { hit: undefined, offset: 0 };
-  const out = runProgram(
-    program,
-    source,
-    workLimit,
-    copiesEagerly,
-    budgetState
-  );
-  if (
-    out.length === 1 &&
-    out[0]?.kind === "unresolved" &&
-    out[0].offset === 0 &&
-    budgetState.hit !== undefined
-  )
-    return [
-      {
-        kind: "unresolved",
-        offset: budgetState.offset,
-        budget: budgetState.hit,
-      },
-    ];
-  return out;
-};
-
-export const analyzeObligations = (input: {
+interface AnalysisInput {
   readonly parsed: ReturnType<typeof parseJsSync>;
   readonly source: string;
   readonly workLimit?: number | undefined;
   readonly copiesEagerly?: boolean | undefined;
-}): ReadonlyArray<ObligationFinding> => {
+}
+
+const analyzeProgram = (
+  input: AnalysisInput,
+  budgetState: BudgetState,
+  findings: Map<AstNode, ObligationFinding>,
+  unresolved: Map<AstNode, ObligationFinding>
+): ReadonlyArray<ObligationFinding> => {
   const {
     parsed,
     source,
@@ -3396,9 +3365,48 @@ export const analyzeObligations = (input: {
       })),
       Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
     );
-  return canTriggerObligation(program)
-    ? evaluateProgram(program, source, workLimit, copiesEagerly)
-    : [];
+  if (!canTriggerObligation(program)) return [];
+  if (Number.isNaN(workLimit)) return [{ kind: "unresolved", offset: 0 }];
+  runProgram(
+    program,
+    source,
+    workLimit,
+    copiesEagerly,
+    budgetState,
+    findings,
+    unresolved
+  );
+  return [];
+};
+
+const captureFailure = (run: () => void): ReadonlyArray<ObligationFinding> => {
+  try {
+    run();
+    return [];
+  } catch {
+    return [{ kind: "unresolved", offset: 0 }];
+  }
+};
+
+export const analyzeObligations = (
+  input: AnalysisInput
+): ReadonlyArray<ObligationFinding> => {
+  const findings = new Map<AstNode, ObligationFinding>();
+  const unresolved = new Map<AstNode, ObligationFinding>();
+  const budgetState: BudgetState = { hit: undefined, offset: 0 };
+  let preflight: ReadonlyArray<ObligationFinding> = [];
+  const aborted = captureFailure(() => {
+    preflight = analyzeProgram(input, budgetState, findings, unresolved);
+  });
+  const failures = A.map(aborted, (failure): ObligationFinding =>
+    budgetState.hit !== undefined
+      ? { ...failure, offset: budgetState.offset, budget: budgetState.hit }
+      : { ...failure, refusal: true }
+  );
+  return A.sort(
+    [...preflight, ...failures, ...findings.values(), ...unresolved.values()],
+    Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
+  );
 };
 export const detectTautologicalObligations = (input: {
   readonly filename: string;
