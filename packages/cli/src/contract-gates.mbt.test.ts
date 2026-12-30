@@ -1138,6 +1138,7 @@ it.effect(
           }
         });
       yield* verifyRecovery;
+      yield* runCase("delContextThrowOnUnsat");
       const seen = new Set<RecoveryCase>();
       const verdict = yield* checkTape({
         seed: 0xc11_0416,

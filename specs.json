@@ -6230,6 +6230,7 @@
     },
     "packages/cli/src/contract-gates.mbt.test.ts": {
       "covers": [
+        "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/cli-commands.ts"
       ],
@@ -6281,6 +6282,12 @@
           "find": "if (assayRequested && baseReceiptPath !== undefined)",
           "replace": "if (false)",
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  session.cleanupError ??= error;\n",
+          "replace": "",
+          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
         }
       ]
     },
@@ -9647,6 +9654,84 @@
           "find": "entry.isSymbolicLink() && !RUNTIME_FILE_RE.test(entry.name)",
           "replace": "false",
           "killedBy": "refuses a symlink at every cache and library directory component"
+        }
+      ]
+    },
+    "packages/cli/src/runtime-loading.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/compile-native.ts",
+        "packages/cli/src/runtime.ts",
+        "packages/cli/package.json",
+        "packages/cli/vite.config.ts",
+        "packages/cli/tsconfig.json",
+        "tsconfig.json",
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/witness-cli.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/tui.ts",
+        "packages/cli/src/tui-host.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/driver.lean",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui-host.ts",
+          "find": "  Tui.prepareTerminal();\n",
+          "replace": "",
+          "killedBy": "terminal preflight rejects each failed binding before host startup"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "  loader.filename = file;\n",
+          "replace": "",
+          "killedBy": "terminal modules resolve synchronously from the component"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "const delegateLock = Semaphore.makeUnsafe(1);",
+          "replace": "const delegateLock = Semaphore.makeUnsafe(2);",
+          "killedBy": "formal delegates restore the caller status across generated interleavings"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "if (found !== supported[name])",
+          "replace": "if (false)",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    flags[\"Z3_L_FALSE\"] !== -1 ||\n",
+          "replace": "",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "if (status !== Z3_lbool.Z3_L_TRUE)\n          return yield* E.fail(fail(\"Z3 unknown\"));",
+          "replace": "if (status !== Z3_lbool.Z3_L_TRUE) return null;",
+          "killedBy": "only explicit Z3 false establishes unsatisfiability"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
+          "replace": "false",
+          "killedBy": "formal help selection agrees with the installed parser across flag combinations"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "const version = Sh.isRec(versions) ? versions[name] : undefined;",
+          "replace": "const version = Sh.isRec(versions) ? versions[name] ?? supported[name] : undefined;",
+          "killedBy": "native runtime records require each supported version"
         }
       ]
     },
