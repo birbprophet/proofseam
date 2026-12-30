@@ -1572,6 +1572,12 @@
           "find": "flags.fullDogfood = true;\n      flags.fullCore = true;",
           "replace": "flags.fullCore = true;",
           "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "workers: new Array<number>(0, 0, 0),",
+          "replace": "workers: new Array<number>(0, 0),",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },
@@ -28108,6 +28114,203 @@
           "find": "base1.canonicalVerdict !== base2.canonicalVerdict ||\n      pert1.canonicalVerdict !== pert2.canonicalVerdict",
           "replace": "false",
           "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
+        }
+      ]
+    },
+    "packages/ops/src/lean-check.mbt.test.ts": {
+      "covers": ["packages/ops/src/lean-check.ts"],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "process.stdout.write(await capture(pbt, [], undefined, 60_000));",
+          "replace": "void pbt;",
+          "killedBy": "lean:check propagates property program failures after normal and prebuilt builds"
+        }
+      ]
+    },
+    "packages/ops/src/workflow-hygiene.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/workflow-hygiene-guard.ts",
+        "packages/ops/src/workflow-hygiene-guard/audit.ts",
+        "packages/ops/src/workflow-hygiene-guard/check.ts",
+        "packages/ops/src/workflow-hygiene-guard/shell.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  if (!hasKey(input.job, \"runs-on\")) {\n    pushDisallowed(\"missing runs-on (only ubuntu-latest is allowed)\");\n  } else {",
+          "replace": "  if (!hasKey(input.job, \"runs-on\")) {\n    void findings;\n  } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "      } else if (runsOn !== ALLOWED_UBUNTU_RUNNER) {\n        pushDisallowed(\n          `disallowed runner \"${runsOn}\" in runs-on (only ubuntu-latest is allowed, except ${ALLOWED_MACOS_TARGET} on ${ALLOWED_MACOS_RUNNER} in tag-only ${ALLOWED_MACOS_WORKFLOW})`\n        );\n      }",
+          "replace": "      } else if (false && runsOn !== ALLOWED_UBUNTU_RUNNER) {\n        pushDisallowed(\n          `disallowed runner \"${runsOn}\" in runs-on (only ubuntu-latest is allowed, except ${ALLOWED_MACOS_TARGET} on ${ALLOWED_MACOS_RUNNER} in tag-only ${ALLOWED_MACOS_WORKFLOW})`\n        );\n      }",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "      pushDisallowed(\"array runs-on is not allowed (use ubuntu-latest)\");",
+          "replace": "      if (false) pushDisallowed(\"array runs-on is not allowed (use ubuntu-latest)\");",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "    } else if (isRecord(runsOn)) {\n      pushDisallowed(\n        \"runner group or label object runs-on is not allowed (use ubuntu-latest)\"\n      );\n    } else {",
+          "replace": "    } else if (isRecord(runsOn)) {\n      void runsOn;\n    } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "      pushDisallowed(\"non-string runs-on is not allowed (use ubuntu-latest)\");",
+          "replace": "      if (false) pushDisallowed(\"non-string runs-on is not allowed (use ubuntu-latest)\");",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "        if (match === null || matrix === undefined) {\n          pushDisallowed(\n            `unresolved dynamic runs-on \"${runsOn}\" (only ubuntu-latest is allowed)`\n          );\n        } else {",
+          "replace": "        if (match === null || matrix === undefined) {\n          void runsOn;\n        } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "            if (otherAxes.length > 0 || !hasInclude) {\n              pushDisallowed(\n                `unresolvable matrix runs-on \"${runsOn}\" (only ubuntu-latest is allowed)`\n              );\n            } else {",
+          "replace": "            if (otherAxes.length > 0 || !hasInclude) {\n              void runsOn;\n            } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "              if (!Arr.isArray(inc) || inc.length === 0) {\n                pushDisallowed(\n                  `unresolvable matrix include for \"${runsOn}\" (only ubuntu-latest is allowed)`\n                );\n              } else {",
+          "replace": "              if (!Arr.isArray(inc) || inc.length === 0) {\n                void runsOn;\n              } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "                  if (!isRecord(entry) || !hasKey(entry, key)) {\n                    pushDisallowed(\n                      `unresolvable matrix include[${String(idx)}] for \"${runsOn}\" (only ubuntu-latest is allowed)`\n                    );\n                    continue;\n                  }",
+          "replace": "                  if (!isRecord(entry) || !hasKey(entry, key)) {\n                    continue;\n                  }",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "            if (!Arr.isArray(direct) || direct.length === 0) {\n              pushDisallowed(\n                `unresolvable matrix axis \"${key}\" for \"${runsOn}\" (only ubuntu-latest is allowed)`\n              );\n            } else {",
+          "replace": "            if (!Arr.isArray(direct) || direct.length === 0) {\n              void runsOn;\n            } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "                if (!Arr.isArray(inc)) {\n                  pushDisallowed(\n                    `unresolvable matrix include for \"${runsOn}\" (only ubuntu-latest is allowed)`\n                  );\n                } else {",
+          "replace": "                if (!Arr.isArray(inc)) {\n                  void runsOn;\n                } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "                    if (!isRecord(entry)) {\n                      pushDisallowed(\n                        `unresolvable matrix include[${String(idx)}] for \"${runsOn}\" (only ubuntu-latest is allowed)`\n                      );\n                      continue;\n                    }",
+          "replace": "                    if (!isRecord(entry)) {\n                      continue;\n                    }",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "      if (Arr.isArray(ctx.value)) {\n        pushDisallowed(\n          `disallowed runner list in ${ctx.where} (only ubuntu-latest is allowed)`\n        );\n      } else if (isRecord(ctx.value)) {",
+          "replace": "      if (Arr.isArray(ctx.value)) {\n        return;\n      } else if (isRecord(ctx.value)) {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "      } else if (isRecord(ctx.value)) {\n        pushDisallowed(\n          `disallowed runner object in ${ctx.where} (only ubuntu-latest is allowed)`\n        );\n      } else {",
+          "replace": "      } else if (isRecord(ctx.value)) {\n        return;\n      } else {",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "        pushDisallowed(\n          `invalid runner value in ${ctx.where} (only ubuntu-latest is allowed)`\n        );",
+          "replace": "        return;",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "    if (Str.includes(\"${{\")(ctx.value)) {\n      pushDisallowed(\n        `unresolvable runner expression \"${ctx.value}\" in ${ctx.where} (only ubuntu-latest is allowed)`\n      );\n      return;\n    }",
+          "replace": "    if (Str.includes(\"${{\")(ctx.value)) {\n      return;\n    }",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "    pushDisallowed(\n      `disallowed matrix runner \"${ctx.value}\" in ${ctx.where} (only ubuntu-latest is allowed, except ${ALLOWED_MACOS_TARGET} on ${ALLOWED_MACOS_RUNNER} in tag-only ${ALLOWED_MACOS_WORKFLOW})`\n    );",
+          "replace": "    return;",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  if (file !== ALLOWED_MACOS_WORKFLOW) return false;",
+          "replace": "  if (false && file !== ALLOWED_MACOS_WORKFLOW) return false;",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  const allowKcheckMacosJob =\n    input.allowKcheckMacosWorkflow && input.jobId === ALLOWED_MACOS_JOB;",
+          "replace": "  const allowKcheckMacosJob = input.allowKcheckMacosWorkflow;",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "    hasKey(push, \"branches\") ||\n    hasKey(push, \"branches-ignore\") ||\n    hasKey(push, \"tags-ignore\")",
+          "replace": "    false ||\n    hasKey(push, \"branches-ignore\") ||\n    hasKey(push, \"tags-ignore\")",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  if (\n    hasKey(push, \"branches\") ||\n    hasKey(push, \"branches-ignore\") ||\n    hasKey(push, \"tags-ignore\")\n  ) {",
+          "replace": "  if (\n    hasKey(push, \"branches\") ||\n    false ||\n    hasKey(push, \"tags-ignore\")\n  ) {",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  return hasKey(push, \"tags\") && isNonEmptyStringArray(push[\"tags\"]);",
+          "replace": "  return true;",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  return Arr.every(Rec.keys(triggers), (key) =>\n    KCHECK_ALLOWED_TRIGGERS.has(key)\n  );",
+          "replace": "  return true;",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "                  checkResolvedMatrixValue({\n                    value: entry[key],\n                    where: `strategy.matrix.include[${String(idx)}].${key}`,\n                    allowMacosEntry:\n                      allowKcheckMacosJob &&\n                      entry[\"target\"] === ALLOWED_MACOS_TARGET,\n                  });",
+          "replace": "                  checkResolvedMatrixValue({\n                    value: entry[key],\n                    where: `strategy.matrix.include[${String(idx)}].${key}`,\n                    allowMacosEntry: allowKcheckMacosJob,\n                  });",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "    if (ctx.allowMacosEntry && ctx.value === ALLOWED_MACOS_RUNNER) return;",
+          "replace": "    if (ctx.allowMacosEntry) return;",
+          "killedBy": "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "  const allowKcheckMacosWorkflow = isKcheckReleaseTagOnlyWorkflow(\n    input.file,\n    root\n  );",
+          "replace": "  const allowKcheckMacosWorkflow = true;",
+          "killedBy": "wires into toolchain guard, passes real workflows including kcheck-release.yml, and fails closed on mutant and unreadable inputs"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "const folded = Str.toLowerCase(key);",
+          "replace": "const folded = key;",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "!Arr.some(originals ?? [], (row) =>",
+          "replace": "false && !Arr.some(originals ?? [], (row) =>",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        },
+        {
+          "file": "packages/ops/src/workflow-hygiene-guard/audit.ts",
+          "find": "if (!hasKey(matrix, \"exclude\")) return rows;",
+          "replace": "if (true) return rows;",
+          "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
         }
       ]
     },
