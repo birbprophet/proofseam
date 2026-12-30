@@ -1535,6 +1535,19 @@ export const allLeanModules = (tree: SourceTree): ReadonlyArray<string> =>
     })
     .sort();
 
+const leanImports = (tree: SourceTree, file: string): ReadonlyArray<string> =>
+  tree
+    .read(file)
+    .split("\n")
+    .flatMap((line) => {
+      if (!/\bimport\b/u.test(line)) return [];
+      const names = /^\s*(?:public\s+)?import\s+([\w. \t]+)$/u
+        .exec(line)?.[1]
+        ?.trim();
+      if (!names) throw new Error(`unresolved Lean import in ${file}`);
+      return names.split(/\s+/u);
+    });
+
 export const leanReverseClosure = ({
   tree,
   changedLean,
@@ -1550,9 +1563,7 @@ export const leanReverseClosure = ({
   for (const file of allFiles) {
     const mod = leanPathToModule(file);
     if (mod === undefined) continue;
-    const source = tree.read(file);
-    for (const match of source.matchAll(/^import (proofseam\.\S+)$/gmu)) {
-      const dep = match[1] ?? "";
+    for (const dep of leanImports(tree, file)) {
       const set = reverse.get(dep) ?? new Set<string>();
       set.add(mod);
       reverse.set(dep, set);
@@ -1636,6 +1647,480 @@ export const packDogfoodShards = ({
   }));
 };
 
+export interface RuntimeRule {
+  readonly label: string;
+  readonly match: (file: string) => boolean;
+  readonly suites: ReadonlySet<string>;
+}
+
+export interface RuntimeDependents {
+  readonly direct: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly rules: ReadonlyArray<RuntimeRule>;
+}
+
+const TCB_MANIFEST_PATH =
+  "packages/ops/src/tcb-manifest-guard/tcb.manifest.json";
+const CONTRACT_LOCK_PATH = ".github/contract-lock.json";
+const BUG_REPLAY_MANIFEST_PATH = "packages/ops/src/bug-replay.manifest.json";
+const SPECS_PATH = "specs.json";
+
+const cargoRoots = (tree: SourceTree, roots: ReadonlyArray<string>) => {
+  const dirs = new Set(roots);
+  if (
+    tree.files.has("rust/Cargo.toml") &&
+    /\b(?:path|build)\b|\\/u.test(tree.read("rust/Cargo.toml"))
+  )
+    throw new Error("opaque Cargo workspace");
+  for (const root of dirs) {
+    const dir = posix.dirname(root);
+    const file = dir + "/Cargo.toml";
+    if (
+      tree.files.has(dir + "/build.rs") ||
+      tree.symlinks.has(dir + "/build.rs")
+    )
+      throw new Error(`Cargo build script in ${dir}`);
+    if (tree.symlinks.has(file))
+      throw new Error(`symlinked Cargo manifest ${file}`);
+    if (!tree.files.has(file)) continue;
+    for (const line of tree.read(file).split("\n")) {
+      if (/\bbuild\b|\\/u.test(line))
+        throw new Error(`opaque Cargo build: ${file}`);
+      if (!/\bpath\b/u.test(line)) continue;
+      const dep = /^[\w-]+\s*=\s*\{\s*path\s*=\s*"([\w./-]+)"\s*\}$/u.exec(
+        line
+      )?.[1];
+      if (!dep || !tree.files.has(posix.join(dir, dep, "Cargo.toml")))
+        throw new Error(`opaque Cargo path: ${file}`);
+      dirs.add(posix.join(dir, dep, "src"));
+    }
+  }
+  return [...dirs];
+};
+
+const rustTokens = (text: string, file: string): string => {
+  const tokens =
+    /\/\/[^\n]*|\/\*|\b[bc]?r(#*)"|"|'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)|[^'\\])'|[{}]|\bmod\b/gu;
+  const quoted = /(?:[^"\\]|\\[\s\S])*"/uy;
+  const blocks = /\/\*|\*\//gu;
+  const parts: Array<string> = [];
+  let start = 0;
+  let depth = 0;
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    parts.push(text.slice(start, token.index));
+    const word = token[0];
+    let value = " ";
+    if (word === "/*") {
+      blocks.lastIndex = tokens.lastIndex;
+      let nesting = 1;
+      while (nesting > 0) {
+        const next = blocks.exec(text);
+        if (!next) throw new Error(`unterminated Rust comment in ${file}`);
+        nesting += next[0] === "/*" ? 1 : -1;
+      }
+      tokens.lastIndex = blocks.lastIndex;
+    } else if (word === '"' || token[1] !== undefined) {
+      const offset = tokens.lastIndex;
+      const hashes = token[1];
+      if (hashes === undefined) {
+        quoted.lastIndex = offset;
+        if (!quoted.test(text))
+          throw new Error(`unterminated Rust string in ${file}`);
+        tokens.lastIndex = quoted.lastIndex;
+      } else {
+        const end = text.indexOf('"' + hashes, offset);
+        if (end < 0) throw new Error(`unterminated Rust raw string in ${file}`);
+        tokens.lastIndex = end + 1 + hashes.length;
+      }
+      const literal = text.slice(
+        offset,
+        tokens.lastIndex - 1 - (hashes?.length ?? 0)
+      );
+      value = /^[\w./-]+$/u.test(literal) ? `"${literal}"` : '""';
+    } else if (word === "{" || word === "}") {
+      depth += word === "{" ? 1 : -1;
+      value = word;
+    } else if (word === "mod") {
+      value = depth === 0 ? word : "nested_mod";
+    }
+    parts.push(value);
+    start = tokens.lastIndex;
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+};
+
+export const rustTargetClosure = ({
+  tree,
+  targetFile,
+  crateSrcRoots = [],
+}: {
+  readonly tree: SourceTree;
+  readonly targetFile: string;
+  readonly crateSrcRoots?: ReadonlyArray<string>;
+}): ReadonlySet<string> => {
+  const found = new Set<string>();
+  const queue: Array<string> = [];
+  const bases = new Map<string, string | undefined>();
+  const enqueue = (file: string, base?: string): void => {
+    if (bases.has(file)) {
+      if (bases.get(file) !== base)
+        throw new Error(`conflicting Rust module bases in ${file}`);
+      return;
+    }
+    bases.set(file, base);
+    queue.push(file);
+  };
+  const roots = cargoRoots(tree, crateSrcRoots);
+  for (const file of tree.files)
+    if (
+      file.endsWith(".rs") &&
+      roots.some((root) => file.startsWith(root + "/"))
+    )
+      queue.push(file);
+  for (const root of roots)
+    for (const name of ["lib.rs", "main.rs"]) {
+      const file = posix.join(root, name);
+      if (tree.files.has(file)) enqueue(file, root);
+    }
+  enqueue(targetFile, posix.dirname(targetFile));
+  const scanned = new Set<string>();
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (file === undefined || scanned.has(file)) continue;
+    scanned.add(file);
+    const source = rustTokens(tree.read(file), file);
+    const dir = posix.dirname(file);
+    const resolveInput = (name: string): string => {
+      const path = posix.join(dir, name);
+      if (!tree.files.has(path))
+        throw new Error(`missing Rust input ${name} in ${file}`);
+      return path;
+    };
+    found.add(file);
+    const includePattern =
+      /\binclude(_str|_bytes)?\s*!\s*\(\s*"([\w./-]+)"\s*,?\s*\)/gu;
+    const modPattern =
+      /(?:#\s*\[\s*path\s*=\s*"([\w./-]+)"\s*\]\s*)?(?:pub(?:\s*\([^)]*\))?\s+)?\bmod\s+(?:r#)?(\w+)\s*;/gu;
+    const rest = source
+      .replace(includePattern, " ")
+      .replace(modPattern, " ")
+      .replace(/"[^"]*"/gu, " ")
+      .replace(/\b(?:nested_)?mod\s+(?:r#)?\w+\s*\{/gu, "{")
+      .replace(/\blet\s+path\s*=/gu, " ")
+      .replace(/\bpath\b(?=\s*(?:[),.:{]|==|in\b))/gu, " ");
+    if (/\binclude(?:_str|_bytes)?\b/u.test(rest))
+      throw new Error(`unresolved include macro in ${file}`);
+    if (/\b(?:mod|nested_mod|path)\b|\bfs\s*::\s*read\w*\b/u.test(rest))
+      throw new Error(`opaque Rust input in ${file}`);
+    for (const match of source.matchAll(includePattern)) {
+      const path = resolveInput(match[2] ?? "");
+      found.add(path);
+      if (match[1] === undefined) enqueue(path);
+    }
+    for (const match of source.matchAll(modPattern)) {
+      if (match[1] !== undefined) {
+        enqueue(resolveInput(match[1]));
+        continue;
+      }
+      const base = bases.get(file);
+      if (base === undefined)
+        throw new Error(`ambiguous Rust module base in ${file}`);
+      const stem = posix.join(base, match[2] ?? "");
+      const hits = [stem + ".rs", stem + "/mod.rs"].filter((path) =>
+        tree.files.has(path)
+      );
+      if (hits.length !== 1 || hits[0] === undefined)
+        throw new Error(`unresolved Rust module ${stem}`);
+      enqueue(hits[0], stem);
+    }
+  }
+  return found;
+};
+
+export const leanImportClosure = ({
+  tree,
+  rootFile,
+}: {
+  readonly tree: SourceTree;
+  readonly rootFile: string;
+}): ReadonlySet<string> => {
+  const found = new Set<string>();
+  if (!tree.files.has(rootFile))
+    throw new Error(`missing Lean root ${rootFile}`);
+  found.add(rootFile);
+  for (const file of found) {
+    for (const dep of leanImports(tree, file)) {
+      const depFile = `lean/${dep.replaceAll(".", "/")}.lean`;
+      if (!tree.files.has(depFile))
+        throw new Error(`missing Lean import ${dep} in ${file}`);
+      found.add(depFile);
+    }
+  }
+  return found;
+};
+
+const readJsonObjectPaths = (
+  tree: SourceTree,
+  file: string,
+  field: string,
+  key = "path"
+): ReadonlyArray<string> => {
+  if (!tree.files.has(file)) return [];
+  const parsed = parseStrictJson(tree.read(file));
+  if (!isRecord(parsed)) throw new Error(`${file} must be a JSON object`);
+  const list = parsed[field];
+  if (list === undefined) return [];
+  if (!Array.isArray(list))
+    throw new Error(`${file}.${field} must be an array`);
+  return list.map((item) => {
+    if (
+      !isRecord(item) ||
+      typeof item[key] !== "string" ||
+      isUnsafePath(item[key])
+    )
+      throw new Error(`invalid ${file}.${field} entry`);
+    return item[key];
+  });
+};
+
+const kcheckTargets = {
+  arena_boundary: ["arena"],
+  conformance: ["conformance", "rules"],
+  session_boundary: ["session"],
+  whnf_boundary: ["whnf"],
+  cli: ["stream"],
+};
+export const deriveRuntimeDependents = ({
+  tree,
+  suites,
+}: {
+  readonly tree: SourceTree;
+  readonly suites: ReadonlyArray<FormalSuite>;
+}): RuntimeDependents => {
+  const suitePaths = new Set(suites.map((suite) => suite.path));
+  const present = (candidates: ReadonlyArray<string>): Set<string> =>
+    new Set(candidates.filter((candidate) => suitePaths.has(candidate)));
+  const direct = new Map<string, Set<string>>();
+  const addDirect = (file: string, consumers: ReadonlySet<string>): void => {
+    if (consumers.size === 0) return;
+    const set = direct.get(file) ?? new Set<string>();
+    for (const suite of consumers) set.add(suite);
+    direct.set(file, set);
+  };
+  const rules: Array<RuntimeRule> = [];
+  const addRule = (
+    label: string,
+    match: (file: string) => boolean,
+    candidates: ReadonlyArray<string>
+  ): void => {
+    const consumers = present(candidates);
+    if (consumers.size > 0) rules.push({ label, match, suites: consumers });
+  };
+
+  const native = (
+    targetFile: string,
+    crateSrcRoots: ReadonlyArray<string>,
+    consumers: Set<string>
+  ) => {
+    if (consumers.size === 0) return;
+    for (const file of rustTargetClosure({ tree, targetFile, crateSrcRoots }))
+      addDirect(file, consumers);
+  };
+  const mutants = [...suitePaths].filter((path) =>
+    /^packages\/core\/src\/verifier\/kcheck-.*-mutants\.mbt\.test\.ts$/u.test(
+      path
+    )
+  );
+  const sdf = "packages/core/src/realize/sdf-equiv.mbt.test.ts";
+  const arithmetic =
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts";
+  native(
+    "rust/proofseam-core/src/lib.rs",
+    ["rust/proofseam-core/src"],
+    present([arithmetic])
+  );
+
+  for (const [target, families] of Object.entries(kcheckTargets)) {
+    const consumers = new Set(
+      mutants.filter((path) =>
+        [...families, "harness"].some((name) =>
+          splitOriginal(path).endsWith(`/kcheck-${name}-mutants.mbt.test.ts`)
+        )
+      )
+    );
+    native(
+      `rust/proofseam-kcheck/tests/${target}.rs`,
+      ["rust/proofseam-kcheck-core/src", "rust/proofseam-kcheck/src"],
+      consumers
+    );
+  }
+  native(
+    "rust/proofseam-core/examples/sdf_eval.rs",
+    ["rust/proofseam-core/src"],
+    present([sdf])
+  );
+  addRule(
+    "rust-kcheck-core-src",
+    (file) =>
+      file.startsWith("rust/proofseam-kcheck-core/src/") &&
+      file.endsWith(".rs"),
+    mutants
+  );
+  addRule(
+    "rust-kcheck-bin-src",
+    (file) =>
+      file.startsWith("rust/proofseam-kcheck/src/") && file.endsWith(".rs"),
+    mutants
+  );
+  addRule(
+    "rust-core-src",
+    (file) =>
+      file.startsWith("rust/proofseam-core/src/") && file.endsWith(".rs"),
+    [sdf, arithmetic]
+  );
+
+  addRule(
+    "native-cli-build",
+    (file) =>
+      /^packages\/(?:cli|core)\/src\//u.test(file) &&
+      CODE_FILE.test(file) &&
+      !file.endsWith(".test.ts") &&
+      !file.endsWith(".fake.ts"),
+    ["packages/cli/src/runtime-loading.mbt.test.ts"]
+  );
+  addRule("cargo-config", (file) => file.startsWith("rust/.cargo/"), [
+    ...mutants,
+    arithmetic,
+    sdf,
+  ]);
+
+  const sdfSuites = present([
+    "packages/core/src/realize/sdf-equiv.mbt.test.ts",
+  ]);
+  if (sdfSuites.size > 0)
+    for (const file of leanImportClosure({
+      tree,
+      rootFile: "lean/proofseam/sdf.lean",
+    }))
+      addDirect(file, sdfSuites);
+
+  const tcbSuites = present([
+    "packages/ops/src/tcb-manifest-guard.mbt.test.ts",
+  ]);
+  if (tcbSuites.size > 0) {
+    addDirect("packages/core/src/verifier/lean-driver.ts", tcbSuites);
+    for (const file of readJsonObjectPaths(tree, TCB_MANIFEST_PATH, "files"))
+      addDirect(file, tcbSuites);
+    addRule(
+      "tcb-trust-roots",
+      (file) =>
+        (file.startsWith("lean/") &&
+          file.endsWith(".lean") &&
+          !file.startsWith("lean/.lake/") &&
+          !file.startsWith("lean/pbt/")) ||
+        (file.startsWith("rust/proofseam-kcheck-core/src/") &&
+          file.endsWith(".rs")) ||
+        (file.startsWith("packages/core/src/verifier/") &&
+          file.endsWith(".ts") &&
+          !file.endsWith(".test.ts") &&
+          !file.endsWith(".fake.ts")),
+      ["packages/ops/src/tcb-manifest-guard.mbt.test.ts"]
+    );
+  }
+
+  addRule(
+    "eager-import-guard",
+    (file) =>
+      file.startsWith("packages/core/src/") &&
+      CODE_FILE.test(file) &&
+      !file.endsWith(".test.ts") &&
+      !file.endsWith(".fake.ts"),
+    ["packages/ops/src/eager-import-guard.mbt.test.ts"]
+  );
+
+  const lockSelfSuites = present([
+    "packages/ops/src/contract-lock-self.mbt.test.ts",
+    "packages/ops/src/contract-lock-self-2.mbt.test.ts",
+    "packages/ops/src/protocols.mbt.test.ts",
+  ]);
+  if (lockSelfSuites.size > 0) {
+    for (const file of readJsonObjectPaths(
+      tree,
+      CONTRACT_LOCK_PATH,
+      "governanceFiles"
+    ))
+      addDirect(file, lockSelfSuites);
+    addDirect(CONTRACT_LOCK_PATH, lockSelfSuites);
+  }
+
+  const bugReplaySuites = present(["packages/ops/src/bug-replay.mbt.test.ts"]);
+  if (bugReplaySuites.size > 0) {
+    addDirect(BUG_REPLAY_MANIFEST_PATH, bugReplaySuites);
+    for (const file of readJsonObjectPaths(
+      tree,
+      BUG_REPLAY_MANIFEST_PATH,
+      "mutations",
+      "file"
+    ))
+      addDirect(file, bugReplaySuites);
+  }
+
+  addDirect(
+    SPECS_PATH,
+    present([
+      "packages/core/src/contract/coverage-drop.mbt.test.ts",
+      "packages/core/src/contract/fault-strength-diff.mbt.test.ts",
+      "packages/ops/src/select-shards.mbt.test.ts",
+      "packages/ops/src/select-shards-imports.mbt.test.ts",
+    ])
+  );
+
+  const selectShardsSuites = present([
+    "packages/ops/src/select-shards.mbt.test.ts",
+  ]);
+  if (selectShardsSuites.size > 0)
+    for (const suitePath of suitePaths)
+      addDirect(suitePath, selectShardsSuites);
+
+  addRule(
+    "select-shards-walk",
+    (file) =>
+      (PKG_CODE.test(file) &&
+        CODE_FILE.test(file) &&
+        !file.startsWith("packages/ops/src/fixtures/")) ||
+      (file.startsWith("lean/proofseam/") && file.endsWith(".lean")) ||
+      file.startsWith(".github/workflows/"),
+    ["packages/ops/src/select-shards.mbt.test.ts"]
+  );
+  addRule(
+    "select-shards-imports-walk",
+    (file) =>
+      CODE_FILE.test(file) &&
+      (!file.includes("/") || /^(?:\.github|apps|packages)\//u.test(file)) &&
+      !file.includes("/node_modules/") &&
+      !file.includes("/dist/"),
+    ["packages/ops/src/select-shards-imports.mbt.test.ts"]
+  );
+
+  return { direct, rules };
+};
+
+export const runtimeSuitesForFile = ({
+  file,
+  runtime,
+}: {
+  readonly file: string;
+  readonly runtime: RuntimeDependents;
+}): ReadonlySet<string> => {
+  const matched = new Set<string>();
+  const directHit = runtime.direct.get(file);
+  if (directHit !== undefined)
+    for (const suite of directHit) matched.add(suite);
+  for (const rule of runtime.rules)
+    if (rule.match(file)) for (const suite of rule.suites) matched.add(suite);
+  return matched;
+};
+
 const under = (f: string, prefix: string): boolean =>
   f === prefix || f.startsWith(`${prefix}/`);
 const below = (f: string, prefix: string): boolean =>
@@ -1647,6 +2132,8 @@ export interface ScopeContext {
   readonly leanModules?: ReadonlyArray<string>;
   readonly specsAffected?: ReadonlyArray<string>;
   readonly tree?: SourceTree;
+  readonly suites?: ReadonlyArray<FormalSuite>;
+  readonly runtimeDependents?: RuntimeDependents;
 }
 
 const isDogfoodFullTrigger = (f: string): boolean =>
@@ -1692,6 +2179,23 @@ const routeFiles = (
     fullCore,
     fullDogfood,
     usedSpecsDiff,
+    usedDerivedTargets: false,
+  };
+  const runtime =
+    context?.runtimeDependents ??
+    (context !== undefined &&
+    context.tree !== undefined &&
+    context.suites !== undefined
+      ? deriveRuntimeDependents({ tree: context.tree, suites: context.suites })
+      : undefined);
+  const runtimeTargets = new Set<string>();
+  let reverseOnly = false;
+  const addRuntimeTargets = (f: string): void => {
+    if (runtime === undefined) return;
+    const hit = runtimeSuitesForFile({ file: f, runtime });
+    if (hit.size === 0) return;
+    flags.usedDerivedTargets = true;
+    for (const suite of hit) runtimeTargets.add(suite);
   };
   const routeSingle = (f: string, fromClosure: boolean): boolean => {
     const lower = f.toLowerCase();
@@ -1912,6 +2416,7 @@ const routeFiles = (
       add("formal");
       flags.usedSpecsDiff = true;
       for (const suite of context.specsAffected) formalTargets.add(suite);
+      addRuntimeTargets(f);
       continue;
     }
     if (under(f, "packages/core/src/contract")) {
@@ -1930,6 +2435,7 @@ const routeFiles = (
         )
           continue;
         if (triggers.has(dep)) {
+          if (!triggers.has(f)) reverseOnly = true;
           add("formal");
           formalTargets.add(dep);
         }
@@ -1940,9 +2446,11 @@ const routeFiles = (
         add("formal");
         formalTargets.add(f);
       }
+      addRuntimeTargets(f);
       continue;
     }
     if (!routeSingle(f, false)) return fallback(`unrouted path ${f}`);
+    addRuntimeTargets(f);
   }
 
   let coreFiles: ReadonlyArray<string> | undefined;
@@ -1971,9 +2479,43 @@ const routeFiles = (
     if (!flags.fullDogfood) dogfoodModules = [...collected].sort();
   }
 
+  const replay = formalTargets.has(KCHECK_REPLAY);
+  if (flags.usedDerivedTargets) {
+    if (selected.has("formal") && !flags.fullFormal) {
+      const original = flags.usedSpecsDiff
+        ? formalTargets
+        : new Set(replay ? [...files, KCHECK_REPLAY] : files);
+      const reached = context?.suites?.filter((suite) =>
+        [...original].some(
+          (file) =>
+            typeof file === "string" &&
+            (suite.closure ?? suite.inputs).has(file)
+        )
+      );
+      if (
+        (reverseOnly && !flags.usedSpecsDiff) ||
+        reached === undefined ||
+        reached.length === 0 ||
+        reached.some((suite) =>
+          [...original].some(
+            (input) =>
+              typeof input === "string" &&
+              suite.closure?.has(input) === true &&
+              !suite.inputs.has(input)
+          )
+        )
+      ) {
+        flags.fullFormal = true;
+        reason = "runtime targets cannot replace a full fallback";
+      }
+    }
+    add("formal");
+    if (!flags.usedSpecsDiff && !replay) formalTargets.clear();
+    for (const suite of runtimeTargets) formalTargets.add(suite);
+  }
   const ids = ALL_SHARDS.filter((id) => selected.has(id));
   const includeFormalTargets =
-    (flags.usedSpecsDiff || formalTargets.has(KCHECK_REPLAY)) &&
+    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&
     !flags.fullFormal;
   return {
     ids,
@@ -2005,6 +2547,12 @@ export interface SelectPlan {
   readonly formalTargets?: ReadonlyArray<string>;
 }
 
+const fullRun = (cause: unknown): SelectPlan => ({
+  ids: [...ALL_SHARDS],
+  fullFormal: true,
+  reason: String(cause),
+});
+
 export const selectPlan = (input: {
   readonly files: ReadonlyArray<unknown>;
   readonly triggers: ReadonlySet<string>;
@@ -2013,7 +2561,11 @@ export const selectPlan = (input: {
   const { files, triggers, context } = input;
   if (!Array.isArray(files) || files.length === 0)
     return { ids: [...ALL_SHARDS], fullFormal: true, reason: "empty diff" };
-  return routeFiles(files, triggers, context);
+  try {
+    return routeFiles(files, triggers, context);
+  } catch (cause) {
+    return fullRun(cause);
+  }
 };
 
 export interface SelectMatrixEntry {
@@ -2266,8 +2818,13 @@ const loadHeadTree = (fetchBlobs = true): SourceTree => {
       (path) =>
         path === "tsconfig.json" ||
         path === "specs.json" ||
+        path.endsWith("/Cargo.toml") ||
+        path === TCB_MANIFEST_PATH ||
+        path === CONTRACT_LOCK_PATH ||
+        path === BUG_REPLAY_MANIFEST_PATH ||
         CODE_FILE.test(path) ||
-        (path.startsWith("lean/proofseam/") && path.endsWith(".lean"))
+        (path.startsWith("lean/") && path.endsWith(".lean")) ||
+        (path.startsWith("rust/") && path.endsWith(".rs"))
     );
     const request = paths.map((path) => `${blobs.get(path) ?? ""}\n`).join("");
     const partial = git(["config", "--default", "", "--get", PROMISOR_KEY]);
@@ -2396,6 +2953,10 @@ export const runCli = (
             process.stderr.write(`specs diff fallback: ${String(cause)}\n`);
           }
         }
+        const runtimeDependents = deriveRuntimeDependents({
+          tree,
+          suites: closed,
+        });
         plan = selectPlan({
           files: changed,
           triggers: closeTriggers({
@@ -2404,6 +2965,8 @@ export const runCli = (
           }),
           context: {
             tree,
+            suites: closed,
+            runtimeDependents,
             coreCandidates,
             leanModules,
             ...(dependents === undefined ? {} : { dependents }),
@@ -2415,7 +2978,7 @@ export const runCli = (
     }
   } catch (cause) {
     process.stderr.write(`selecting every shard: ${String(cause)}\n`);
-    plan = { ids: [...ALL_SHARDS], fullFormal: true, reason: String(cause) };
+    plan = fullRun(cause);
   }
   const { payload, summary } = buildSelectOutput({
     ...plan,
