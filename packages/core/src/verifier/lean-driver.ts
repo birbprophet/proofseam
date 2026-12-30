@@ -1214,7 +1214,7 @@ def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Ex
       ambient := ambient.push x
   fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
 partial def conclusionTypes (type : Expr) (branch : String := "") (xs : Array Expr := #[]) (places : Array String := #[]) : Meta.MetaM (List (Expr × String × Array String)) := do
-  let t ← premiseHead type (branch == "." || !branch.startsWith ".")
+  let t ← premiseHead type (!branch.startsWith ".")
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => conclusionTypes (b.instantiate1 x) branch (xs.push x) (places.push s!"{branch}{xs.size}")
   | _ =>
