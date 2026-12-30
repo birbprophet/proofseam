@@ -1,6 +1,128 @@
 {
   "critical": ["packages/core/src/contract/trajectory.ts"],
   "specs": {
+    "packages/core/src/realize/trace-declared.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\"",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "if (names.has(item.name))",
+          "replace": "if (false)",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.epsilon < 1",
+          "replace": "true",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "BigInt.asUintN(64, n) === n",
+          "replace": "true",
+          "killedBy": "trace wire integers have canonical spelling and exact boundaries"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "BigInt.asIntN(64, n) === n",
+          "replace": "true",
+          "killedBy": "trace wire integers have canonical spelling and exact boundaries"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "scope: \"examples\" as const",
+          "replace": "scope: \"forall\" as const",
+          "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (delta <= (f.epsilon ?? 0))",
+          "replace": "if (true)",
+          "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "delta / Math.max(Math.abs(a), Math.abs(b))",
+          "replace": "0",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Math.min(minus, plus)",
+          "replace": "0",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "Math.abs(Math.hypot(...v) - 1) <= normTolerance",
+          "replace": "true",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.exitCode !== 0 ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "trailer.success[\"end\"] !== lines.length",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "row[\"tick\"] !== tick",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (r._tag === \"None\" || p._tag === \"None\")\n        return yield* R.fail(\n          `must_hit ${hit.name} missing on ${r._tag === \"None\" ? \"reference\" : \"candidate\"}`\n        );",
+          "replace": "if (r._tag === \"None\" || p._tag === \"None\") continue;",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (seen.has(bytes))",
+          "replace": "if (false)",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (encodeTraceJson(row) === encodeTraceJson(changed))",
+          "replace": "if (false)",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!row || !expected) return yield* R.fail(`unreached fault ${name}`);",
+          "replace": "if (!row || !expected) continue;",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "const div = compare(d, [expected], [changed]).divergence;",
+          "replace": "const div = {phase: \"state\", tick, fieldPath: `state.${field}`};",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        }
+      ]
+    },
     "formal/seam-run.spock": {
       "covers": ["packages/core/src/contract/trajectory.ts"],
       "mode": "gate",

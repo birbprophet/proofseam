@@ -227,7 +227,8 @@ export const compareDeclaredTrace = (input: {
         if (
           div?.phase !== "state" ||
           div.tick !== tick ||
-          div.fieldPath !== `state.${field}`
+          (div.fieldPath !== `state.${field}` &&
+            !S.startsWith(`state.${field}[`)(div.fieldPath))
         )
           return yield* R.fail(`undetected fault ${name} at ${field}`);
         killed.push({ name, tick, field });
