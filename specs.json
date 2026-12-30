@@ -21935,6 +21935,12 @@
           "find": "  a.expectCompileError === b.expectCompileError;",
           "replace": "  a.expectCompileError === b.expectCompileError &&\n  a.killedBy === b.killedBy;",
           "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "if (!tracked.has(cover)) {",
+          "replace": "if (false) {",
+          "killedBy": "runs in toolchain guard and exits with the verdict"
         }
       ],
       "timeoutSeconds": 120
@@ -29354,64 +29360,25 @@
         }
       ]
     },
-    "packages/ops/src/specs-anchor-runtime.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/specs-anchor-runtime.ts",
-        "packages/ops/src/select-shards.ts"
-      ],
+    "packages/ops/src/select-shards-runtime.mbt.test.ts": {
+      "covers": ["packages/ops/src/select-shards.ts"],
       "breaks": [
         {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "if (isUnsafePath(cover) || !tree.files.has(cover)) {",
-          "replace": "if (false) {",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "if (isDeclaredForSuite({ target: use.rel, suite, runtime })) continue;",
-          "replace": "continue;",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "      for (const use of uses.unresolved) {",
-          "replace": "      for (const use of []) {",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "      for (const rt of uses.rustTargets) {",
-          "replace": "      for (const rt of []) {",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "      if (Str.endsWith(\".lean\")(input) && tree.files.has(input)) {",
-          "replace": "      if (false) {",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "        if (\n          isDirCoveredForSuite({",
-          "replace": "        if (true ||\n          isDirCoveredForSuite({",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "    for (const match of scanned.matchAll(includePattern)) {",
+          "find": "    for (const match of source.matchAll(includePattern)) {",
           "replace": "    for (const match of []) {",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "    for (const match of scanned.matchAll(modPattern)) {",
+          "find": "    for (const match of source.matchAll(modPattern)) {",
           "replace": "    for (const match of []) {",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "    for (const match of source.matchAll(/^import (proofseam\\.\\S+)$/gmu)) {\n      const dep = match[1] ?? \"\";\n      const depFile = `lean/${dep.replaceAll(\".\", \"/\")}.lean`;",
-          "replace": "    for (const match of []) {\n      const dep = match[1] ?? \"\";\n      const depFile = `lean/${dep.replaceAll(\".\", \"/\")}.lean`;",
+          "find": "return names.split(/\\s+/u);",
+          "replace": "return names.split(/\\s+/u).slice(0,1);",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
@@ -29446,14 +29413,14 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "      file.startsWith(\"packages/ops/src/\") ||",
-          "replace": "      false ||",
+          "find": "(PKG_CODE.test(file) &&",
+          "replace": "(false &&",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "        file.startsWith(\"apps/\") ||",
-          "replace": "        false ||",
+          "find": "!file.includes(\"/\") || /^(?:\\.github|apps|packages)\\//u.test(file)",
+          "replace": "!file.includes(\"/\") || /^(?:\\.github|packages)\\//u.test(file)",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
@@ -29463,22 +29430,10 @@
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "if (relative !== undefined) {",
-          "replace": "if (false) {",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-runtime.ts",
-          "find": "            (environmentPath(args[0]) ||",
-          "replace": "            (false ||",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
-        },
-        {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "if (!literals.has(macro.index))",
+          "find": "if (/\\binclude(?:_str|_bytes)?\\s*!/u.test(rest))",
           "replace": "if (false)",
-          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -29514,6 +29469,54 @@
           "file": "packages/ops/src/select-shards.ts",
           "find": "!suite.inputs.has(input)",
           "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!/\\bimport\\b/u.test(line)) return [];",
+          "replace": "if (!/^import\\b/u.test(line)) return [];",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "path\\b|cfg_attr\\b",
+          "replace": "unknown\\b|cfg_attr\\b",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (match[1] === undefined) queue.add(path);",
+          "replace": "if (false) queue.add(path);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "tree.files.has(dir + \"/build.rs\") ||",
+          "replace": "false ||",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "dirs.add(posix.join(dir, dep, \"src\"));",
+          "replace": "dirs.add(root);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!/\\bpath\\b/u.test(line)) continue;",
+          "replace": "continue;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (/\\bbuild\\b|\\\\/u.test(line))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    \"select-shards-imports-walk\",\n    (file) =>\n      CODE_FILE.test(file) &&",
+          "replace": "    \"select-shards-imports-walk\",\n    (file) =>",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         }
       ]
