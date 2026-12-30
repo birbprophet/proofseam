@@ -736,21 +736,6 @@ it.effect(
         JSON.stringify(globVerdict)
       );
 
-      const changed = ["examples/quickstart/src/risky.ts"];
-      const plan = selectPlan({
-        files: changed,
-        triggers: loadSpecsTriggers(),
-      });
-      const { matrix } = buildSelectOutput({
-        ...plan,
-        changed,
-        suites: SUITES,
-      });
-      assert.isTrue(Arr.some(matrix, (job) => job.core_mbt));
-      assert.isTrue(
-        Arr.some(matrix, (job) => job.dogfood && job.dogfood_extras === true)
-      );
-
       const routeVerdict = yield* exhaustive({
         axes: {
           route: EXACT_ROUTES,
@@ -785,6 +770,18 @@ it.effect(
       );
       const triggers = loadSpecsTriggers(path.join(REPO_ROOT, "specs.json"));
       assert.isTrue(triggers.size > 0);
+      const changed = ["examples/quickstart/src/risky.ts"];
+      const quickstart = selectPlan({ files: changed, triggers });
+      const { matrix } = buildSelectOutput({
+        ...quickstart,
+        changed,
+        suites: SUITES,
+      });
+      assert.isTrue(Arr.some(matrix, (job) => job.core_mbt));
+      assert.isTrue(
+        Arr.some(matrix, (job) => job.dogfood && job.dogfood_extras === true)
+      );
+
       for (const trig of triggers) {
         const res = selectShards({ files: [trig], triggers });
         assert.include(res, "formal", trig);
