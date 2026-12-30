@@ -59,7 +59,7 @@ const BREAKS = Arr.makeBy(40, () => ({
 }));
 const TEST_TIMEOUT_MS = 60_000;
 const SPLIT_SUITES = {
-  "packages/ops/src/contract-lock-self.mbt.test.ts": { suites: 2, breaks: 54 },
+  "packages/ops/src/contract-lock-self.mbt.test.ts": { suites: 2, breaks: 56 },
   "packages/ops/src/dogfood-mint.mbt.test.ts": { suites: 2, breaks: 10 },
   "packages/ops/src/dogfood-statements.mbt.test.ts": { suites: 2, breaks: 32 },
   "packages/cli/src/base-statements.mbt.test.ts": { suites: 2, breaks: 2 },
