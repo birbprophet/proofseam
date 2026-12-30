@@ -9,6 +9,7 @@ import {
   encodeTraceJson,
   parseStrictJson,
   sha256Digest,
+  type TraceDivergence,
 } from "../contract/index.ts";
 import { refusal, type DeclarationError } from "./declared-file.ts";
 import { isRec } from "./proc.ts";
@@ -229,6 +230,19 @@ const compare = (
   };
 };
 
+export const boundDivergence = ({
+  div,
+  field,
+  tick,
+}: {
+  readonly field: string;
+  readonly tick: number;
+  readonly div: Pick<TraceDivergence, "phase" | "tick" | "fieldPath"> | null;
+}) =>
+  div?.phase === "state" &&
+  div.tick === tick &&
+  (div.fieldPath === `state.${field}` ||
+    S.startsWith(`state.${field}[`)(div.fieldPath));
 export const compareDeclaredTrace = (input: {
   readonly source: string;
   readonly name: string;
@@ -298,12 +312,7 @@ export const compareDeclaredTrace = (input: {
         if (seen.has(bytes)) return yield* reject(`duplicate fault ${name}`);
         seen.add(bytes);
         const div = compare(d, [expected], [changed]).divergence;
-        if (
-          div?.phase !== "state" ||
-          div.tick !== tick ||
-          (div.fieldPath !== `state.${field}` &&
-            !S.startsWith(`state.${field}[`)(div.fieldPath))
-        )
+        if (!boundDivergence({ div, tick, field }))
           return yield* reject(`undetected fault ${name} at ${field}`);
         const f = fields.get(field);
         killed.push({

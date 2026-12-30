@@ -153,6 +153,114 @@
     }
   },
   "mbt": {
+    "packages/core/src/realize/trace-reader.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (c === '\"' || c === \"'\")",
+          "replace": "if (c === \"'\")",
+          "killedBy": "both TOML string forms survive ten million characters inside Result"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (A.isArray(table[key]))",
+          "replace": "if (true)",
+          "killedBy": "TOML roots keep nested declarations and locate legacy settings"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "Rec.keys(parse(S.slice(0, j)(line) + \"=0\"))[0] ?? \"\"",
+          "replace": "S.slice(0, j)(line)",
+          "killedBy": "TOML roots keep nested declarations and locate legacy settings"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "walk(a[key], b[key], [...path, key])",
+          "replace": "walk(a[key], b[key], path.length > 1 ? path : [...path, key])",
+          "killedBy": "numeric token paths match parser tables arrays and quoted segments"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return f !== undefined && domainWide({ f, hit });",
+          "replace": "return false;",
+          "killedBy": "domain-wide predicates cannot establish coverage alone"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "{ domainWide: true }",
+          "replace": "{ domainWide: false }",
+          "killedBy": "domain-wide predicates cannot establish coverage alone"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "measure({ f: item, a: min, b: max }).equal",
+          "replace": "false",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return n >= numeric(f.range.min) && n <= numeric(f.range.max);",
+          "replace": "return true;",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "a: expected.state[field],",
+          "replace": "a: row.state[field],",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!first.has(value))",
+          "replace": "if (true)",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "candidateHit(hit)",
+          "replace": "referenceHit(hit)",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (cached) return cached(hit);",
+          "replace": "if (cached) return O.none();",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "square(scale - tolerance) <= n &&",
+          "replace": "true &&",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "equal: withinAngle(q, epsilon)",
+          "replace": "equal: epsilon > 3 ? angle(q) <= epsilon : withinAngle(q, epsilon)",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "div.fieldPath === `state.${field}`",
+          "replace": "true",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        }
+      ]
+    },
     "packages/core/src/realize/trace-declared.mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/trace-declaration.ts",
