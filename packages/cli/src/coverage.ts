@@ -347,8 +347,27 @@ export const runCoverageReport = E.fn("Proofseam.runCoverageReport")(function* (
   }
   const configRes = decodeCoverageConfigFromRaw(cfgFile.rel, cfgFile.raw);
   if (R.isFailure(configRes)) return yield* configRes.failure;
-  const config = configRes.success;
-
+  return yield* runCoverageSnapshot({
+    root,
+    rawCwd,
+    opts,
+    config: configRes.success,
+    configPath: cfgFile.rel,
+  });
+});
+export const runCoverageSnapshot = E.fnUntraced(function* ({
+  root,
+  rawCwd,
+  opts,
+  config,
+  configPath,
+}: {
+  root: string;
+  rawCwd: string;
+  opts: CoverageOptions;
+  config: W.CoverageConfig;
+  configPath: string;
+}) {
   const seams: Array<W.CoverageSeamRef> = [];
   const specsFile = yield* readConfinedOptional({
     cwd: root,
@@ -389,7 +408,7 @@ export const runCoverageReport = E.fn("Proofseam.runCoverageReport")(function* (
   const files = yield* collectMatchedSources(root, config);
   const report = W.evaluateCoverage({
     config,
-    configPath: cfgFile.rel,
+    configPath,
     specsPath: specsFile?.rel ?? null,
     seamManifestPath: manifestRel,
     files,

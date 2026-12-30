@@ -26,6 +26,8 @@ const comparisonBase = (input: {
   readonly before: string | undefined;
 }): Result.Result<string, string> => {
   const { root, before } = input;
+  if (git({ root, args: ["rev-parse", "--is-shallow-repository"] }) !== "false")
+    return Result.fail("cannot verify the merge base without full history");
   const head = git({ root, args: ["rev-parse", "HEAD"] });
   const merged = git({ root, args: ["merge-base", "origin/main", "HEAD"] });
   if (head === undefined || merged === undefined)
@@ -57,7 +59,25 @@ export const readAtBase = (input: {
     });
     if (listed === undefined)
       return Result.fail(`cannot list ${file} at ${base}`);
-    if (listed === "") return Result.succeed(undefined);
+    if (listed === "") {
+      const main = git({
+        root,
+        args: [
+          "ls-tree",
+          "--name-only",
+          "refs/remotes/origin/main",
+          "--",
+          file,
+        ],
+      });
+      if (main === undefined)
+        return Result.fail(`cannot list ${file} at origin/main`);
+      return main === ""
+        ? Result.succeed(undefined)
+        : Result.fail(
+            `${file} is missing at ${base} but present on origin/main. Update the branch from main.`
+          );
+    }
     const text = git({ root, args: ["show", `${base}:${file}`] });
     return text === undefined
       ? Result.fail(`cannot read ${file} at ${base}`)

@@ -55,6 +55,7 @@ import {
   type StagePlan,
   splitAliased,
 } from "../staged-exec.ts";
+import { toolDirs } from "../tool-path.ts";
 
 export const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
@@ -370,7 +371,7 @@ const isRunnable = (path: string) =>
 const locateCommand = (i: ProcInput, env: NodeJS.ProcessEnv) => {
   const cwd = resolve(i.cwd);
   if (Str.includes("/")(i.cmd)) return resolve(cwd, i.cmd);
-  const dirs = Str.split(delimiter)(env["PATH"] ?? "/usr/bin:/bin");
+  const dirs = toolDirs({ ...env, PATH: env["PATH"] ?? "/usr/bin:/bin" });
   return Option.getOrElse(
     A.findFirst(
       A.map(dirs, (d) => resolve(cwd, d, i.cmd)),

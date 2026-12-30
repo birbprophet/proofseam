@@ -41,11 +41,13 @@ import {
   type LeancheckerReplayModuleReport,
   listLeanFiles,
   modToFile,
+  parseCrateAuditOutput,
   parseExpNorms,
   renderCrateAuditScript,
   type ReplayRunResult,
   runLeanAsync,
   runReplayAsync,
+  STRICT_LEAN_FLAGS,
   summarizeReplayReport,
   topoLeanModuleOrder,
   topoWaves,
@@ -247,39 +249,21 @@ const checkAudit = (
   extractionDigest: C.Sha256Digest
 ) => {
   const x = { coverage: p.coverage, extractionDigest };
-  if (exp.code !== 0 || !S.includes(`EXP_DONE:${nonce}`)(exp.stdout))
-    return rej(
-      "lean-proof",
-      `Expected statement audit failed: ${trimOut(exp)}`,
-      x
-    );
-  const em = parseExpNorms({
-    lines: S.split("\n")(S.trim(exp.stdout)),
-    nonce,
-    count: sigs.length,
-  });
+  const em = parseExpNorms({ result: exp, nonce, count: sigs.length });
   if (!em)
     return rej(
       "lean-proof",
-      "Expected statement audit failed: missing or duplicate expected row",
+      `Expected statement audit failed: invalid or incomplete report: ${trimOut(exp)}`,
       x
     );
-  if (A.some([...em.values()], (v) => v === "" || S.includes("?")(v)))
-    return rej(
-      "lean-proof",
-      "Expected statement audit failed: invalid expected statement",
-      x
-    );
-  const out = `${aud.stdout}\n${aud.stderr}`;
-  if (aud.code !== 0 || !S.includes(`DONE:${nonce}`)(out))
-    return rej("lean-proof", `Kernel audit failed: ${S.trim(out)}`, x);
-  const ls = S.split("\n")(out);
-  if (!A.some(ls, S.startsWith(`THM:${nonce}:`)))
-    return rej("lean-proof", "Kernel audit missing theorem row", x);
-  const nl = A.findFirst(ls, S.startsWith(`NORM:${nonce}:`));
-  if (nl._tag === "None")
-    return rej("lean-proof", "Kernel audit missing NORM row", x);
-  const norm = S.slice(`NORM:${nonce}:`.length)(nl.value);
+  const parsed = parseCrateAuditOutput({
+    nonce,
+    theoremName: p.req.crateManifest.leanBundle.theoremName,
+    allowedAxioms: p.allowedAxioms,
+    result: aud,
+  });
+  if (parsed._tag === "Err") return rej("lean-proof", parsed.reason, x);
+  const { norm } = parsed;
   const unb = A.filter(sigs, (_, i) => (em.get(String(i)) ?? "") !== norm);
   if (
     norm === "" ||
@@ -549,7 +533,12 @@ const checkKernelVectors = (
     const [replayed, audited] = yield* E.all(
       [
         replay,
-        runLeanAsync({ lean: t.lean, args: [audit], cwd: leanOut, leanPath }),
+        runLeanAsync({
+          lean: t.lean,
+          args: [...STRICT_LEAN_FLAGS, audit],
+          cwd: leanOut,
+          leanPath,
+        }),
       ],
       { concurrency: 2 }
     );
@@ -790,7 +779,7 @@ const executeStaged = (
       const expF = yield* E.forkScoped(
         runLeanAsync({
           lean: t.lean,
-          args: [expP],
+          args: [...STRICT_LEAN_FLAGS, expP],
           cwd: leanOut,
           leanPath: fLp,
         })
@@ -822,7 +811,7 @@ const executeStaged = (
       const audF = yield* E.forkScoped(
         runLeanAsync({
           lean: t.lean,
-          args: [audP],
+          args: [...STRICT_LEAN_FLAGS, audP],
           cwd: leanOut,
           leanPath: fLp,
         })

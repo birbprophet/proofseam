@@ -672,9 +672,15 @@ const ProofseamConfigRaw = St({
   ),
   traceChecks: Opt(TraceChecksConfig),
 });
-export const ProofseamConfig = S.Unknown.check(
-  F((v: unknown) => configPrecheckError(v))
-).pipe(S.decodeTo(ProofseamConfigRaw));
+export const ProofseamConfig = Object.assign(
+  S.Unknown.check(F((v: unknown) => configPrecheckError(v))).pipe(
+    S.decodeTo(ProofseamConfigRaw)
+  ),
+  {
+    fields: ProofseamConfigRaw.fields,
+    mapFields: ProofseamConfigRaw.mapFields.bind(ProofseamConfigRaw),
+  }
+);
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
 export const decodeProofseamConfig = (raw: string) =>

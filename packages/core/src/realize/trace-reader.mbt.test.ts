@@ -336,3 +336,74 @@ it.live(
       }
     })
 );
+
+it.live("bare numeric TOML keys never become numeric value markers", () =>
+  cases(["123", "2nd", "0", "007", "4_5", "6-7"], (key) => {
+    const sections = new Map([
+      [key, (section: Section) => R.succeed(section)],
+      ["s", (section: Section) => R.succeed(section)],
+    ]);
+    for (const [root, source] of [
+      ["s", "[[s]]\na={abc=1,2nd=42}\n"],
+      ["s", "[[s]]\n123=42\n"],
+      [key, `${key}=42`],
+      [key, `[${key}]\n${key} = 42`],
+      [key, `[[${key}]]\n${key} . ${key}=42`],
+      ["s", `[s.${key}]\n${key}.k.${key}=42`],
+      [
+        "s",
+        `[[s.${key}]]\na={${key}=42, b=[1,{c=2, ${key}=3},4], ${key}x.${key}=5}`,
+      ],
+      [
+        "s",
+        `[[s]]\na=[\n  { b=1,\n ${key}=[2,\n 3] },\n 4, # next value\n 5]\n`,
+      ],
+    ] as const) {
+      const expected = Toml.parse(source);
+      const result = readDeclaredFile({ source, sections });
+      assert.isTrue(R.isSuccess(result), source);
+      if (R.isSuccess(result))
+        assert.deepEqual(result.success.get(root)?.entries, expected[root]);
+    }
+  })
+);
+
+const date = "2001-01-01";
+const times = ["12:34", "12:34:56", "12:34:56.123456789"];
+const temporal = [
+  date,
+  ...times,
+  ...A.flatMap([" ", "T", "t"], (separator) =>
+    A.flatMap(times, (time) =>
+      A.map(
+        ["", "Z", "z", "+05:30", "-07:00"],
+        (zone) => date + separator + time + zone
+      )
+    )
+  ),
+];
+
+it.live("TOML diagnostics quote complete original values without markers", () =>
+  cases([...temporal, "+1_000e-400", "-9_007_199_254_740_993"], (literal) => {
+    const source = S.replace("rows=1", `rows=${literal}`)(base);
+    for (const text of [
+      source,
+      S.replace(
+        "rows=",
+        "rows= "
+      )(S.replace("timeout_ms=100", "timeout_ms=997")(source)),
+    ]) {
+      const r = readTraceDeclarations(text);
+      assert.isTrue(R.isFailure(r), text);
+      if (R.isFailure(r)) {
+        const column = text === source ? 6 : 7;
+        assert.strictEqual(r.failure.code, "number");
+        assert.deepEqual(r.failure.position, { line: 5, column });
+        assert.strictEqual(
+          r.failure.message,
+          `proofseam.toml:5:${String(column)}: rows: expected a finite, round-tripping decimal number, got ${literal}`
+        );
+      }
+    }
+  })
+);

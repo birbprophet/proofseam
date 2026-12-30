@@ -52,6 +52,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
   encoding: "utf8",
 });
+const replaySuite = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = Arr.map(
   loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
@@ -191,7 +192,10 @@ const EXACT_ROUTES = [
   ["rust/proofseam-core/src/sdf.rs", ["lean", "rust", "packages", "core-mbt"]],
   ["rust/proofseam-core/tests/basic.rs", ["lean", "rust", "packages"]],
   ["rust/proofseam-kcheck/src/main.rs", ["lean", "rust", "core-mbt"]],
-  ["rust/proofseam-kcheck-core/src/lib.rs", ["lean", "rust", "core-mbt"]],
+  [
+    "rust/proofseam-kcheck-core/src/lib.rs",
+    ["formal", "lean", "rust", "core-mbt"],
+  ],
   ["rust/proofseam-kcheck/tests/suite.rs", ["rust"]],
   ["rust/proofseam-kcheck/tests/conformance/rules.rs", ["rust"]],
   [
@@ -437,8 +441,15 @@ const assertScopedFormalShards = (
   changed: ReadonlyArray<string>,
   label: string
 ): void => {
-  const affected = Arr.filter(SUITES, ({ inputs }) =>
-    Arr.some(changed, (file) => inputs.has(file))
+  const affected = Arr.filter(SUITES, ({ inputs, path: suite }) =>
+    Arr.some(
+      changed,
+      (file) =>
+        inputs.has(file) ||
+        (suite === replaySuite &&
+          (Str.startsWith("rust/proofseam-kcheck-core/")(file) ||
+            Str.startsWith("rust/.cargo/")(file)))
+    )
   );
   assertFormalShards({
     out,
@@ -1897,8 +1908,16 @@ it.effect(
       assert.deepStrictEqual([...contractIndexPlan.ids], [...ALL_SHARDS]);
       assert.isTrue(contractIndexPlan.fullFormal);
 
-      const narrowLeaf = selectPlan({
+      const auditLeaf = selectPlan({
         files: ["packages/core/src/contract/solana-tx-envelope.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.isFalse(auditLeaf.fullFormal);
+      assert.notInclude(auditLeaf.ids, "rust");
+      assert.include(auditLeaf.ids, "lean");
+      const narrowLeaf = selectPlan({
+        files: ["packages/core/src/contract/solana-tx-envelope.mbt.test.ts"],
         triggers,
         context: ctx,
       });
@@ -1906,6 +1925,33 @@ it.effect(
       assert.notInclude(narrowLeaf.ids, "rust");
       assert.notInclude(narrowLeaf.ids, "lean");
 
+      const auditPath =
+        "packages/core/src/realize/strict-lean-audit.mbt.test.ts";
+      const auditSuite = Option.getOrUndefined(
+        Arr.findFirst(SUITES, (suite) => suite.path === auditPath)
+      );
+      assert.isDefined(auditSuite);
+      assert.isTrue(auditSuite.inputs.has(auditPath));
+      for (const target of auditSuite.inputs) {
+        for (const source of [
+          "packages/core/src/contract/input.ts",
+          "packages/core/src/realize/input.ts",
+        ]) {
+          const middle = "packages/core/src/realize/helper.ts";
+          const edges = new Map([
+            [source, new Set([middle])],
+            [middle, new Set([target])],
+          ]);
+          const plan = selectPlan({
+            files: [source],
+            triggers,
+            context: { ...ctx, dependents: edges },
+          });
+          assert.include(plan.ids, "lean", target);
+          assert.include(plan.ids, "packages", target);
+          assert.isFalse(plan.fullFormal);
+        }
+      }
       const opsTestPlan = selectPlan({
         files: ["packages/ops/src/select-shards.mbt.test.ts"],
         triggers,
@@ -1961,7 +2007,10 @@ it.effect(
         triggers,
         context: ctx,
       });
-      assert.deepStrictEqual([...bugReplayManifestPlan.ids], ["packages"]);
+      assert.deepStrictEqual(
+        [...bugReplayManifestPlan.ids],
+        ["formal", "packages"]
+      );
       assert.isFalse(bugReplayManifestPlan.fullFormal);
       assert.isUndefined(bugReplayManifestPlan.coreFiles);
       assert.deepStrictEqual(bugReplayManifestPlan.dogfoodModules, []);
@@ -1995,6 +2044,7 @@ it.effect(
       assert.isFalse(mixedLevelPlan.fullFormal);
       assert.deepStrictEqual(mixedLevelPlan.formalTargets, [
         deploySuite,
+        replaySuite,
         "rust/proofseam-kcheck-core/src/level.rs",
       ]);
       const expectedLevelSuites = Arr.sort(
@@ -2003,13 +2053,14 @@ it.effect(
             SUITES,
             (s) =>
               s.path === deploySuite ||
+              s.path === replaySuite ||
               s.inputs.has("rust/proofseam-kcheck-core/src/level.rs")
           ),
           (s) => s.path
         ),
         Order.String
       );
-      assert.strictEqual(expectedLevelSuites.length, 9);
+      assert.strictEqual(expectedLevelSuites.length, 19);
       const assertFormalMatrixCovers = (
         plan: SelectPlan,
         changedFiles: ReadonlyArray<string>,
@@ -2293,6 +2344,16 @@ it.effect(
         mixedClosureSuites.length
       );
 
+      for (const input of [
+        "rust/proofseam-kcheck-core/src/nbe/value.rs",
+        "rust/proofseam-kcheck-core/src/nbe/infer.rs",
+        "rust/proofseam-kcheck-core/src/nbe/model/text.tape",
+        "rust/.cargo/config.toml",
+      ]) {
+        const plan = selectPlan({ files: [input], triggers, context: ctx });
+        assert.include(plan.coreFiles ?? [], replaySuite, input);
+        assertFormalMatrixCovers(plan, [input], [replaySuite], input);
+      }
       const kcheckCorePlan = selectPlan({
         files: ["rust/proofseam-kcheck-core/src/nbe/natural.rs"],
         triggers,
@@ -2300,9 +2361,10 @@ it.effect(
       });
       assert.deepStrictEqual(
         [...kcheckCorePlan.ids],
-        ["lean", "rust", "core-mbt"]
+        ["formal", "lean", "rust", "core-mbt"]
       );
       assert.deepStrictEqual(kcheckCorePlan.coreFiles, [
+        replaySuite,
         "packages/ops/src/kcheck-realize.mbt.test.ts",
       ]);
       const expectedKcheckMods = Arr.sort(
@@ -2364,6 +2426,7 @@ it.effect(
       assert.deepStrictEqual([...tcbPlusRustPlan.ids], [...ALL_SHARDS]);
       assert.isFalse(tcbPlusRustPlan.fullFormal);
       assert.deepStrictEqual(tcbPlusRustPlan.coreFiles, [
+        replaySuite,
         "packages/ops/src/kcheck-realize.mbt.test.ts",
       ]);
       assert.deepStrictEqual(
