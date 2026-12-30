@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -41,6 +42,21 @@ const REFUSALS = [
 ] as const;
 const REFUSAL_PARTS = ["immutability", "assay-leaky", "assay-fact"] as const;
 const KEPT_PARTS = casesOf(REFUSAL_PARTS);
+const ASSAY_MODULES = {
+  "assay-leaky": "Leaky",
+  "assay-fact": "Fact",
+} as const satisfies Record<
+  Exclude<(typeof REFUSAL_PARTS)[number], "immutability">,
+  "Leaky" | "Fact"
+>;
+const REFUSAL_SUITE_PARTS = {
+  "verify-refusal.mbt.test.ts": ["immutability", "assay-leaky", "assay-fact"],
+  "verify-refusal-3.mbt.test.ts": ["assay-leaky", "assay-fact"],
+  "verify-refusal-4.mbt.test.ts": ["assay-fact"],
+} as const satisfies Record<
+  string,
+  Arr.NonEmptyReadonlyArray<(typeof REFUSAL_PARTS)[number]>
+>;
 
 it.live(
   "every verify refusal is one JSON document under --json and text otherwise",
@@ -118,6 +134,8 @@ it.live(
           ],
           { concurrency: 2 }
         );
+        const completedRefusals: Array<string> = [];
+        const completedRoots: Array<string> = [];
         const refusalMap = new Map(refusalEntries);
         const rootMap = new Map(rootEntries);
         const verdict = yield* exhaustive({
@@ -130,17 +148,32 @@ it.live(
               if (!json) {
                 assert.match(result.output, /^verify: /u, refusal.why);
                 assert.include(result.output, refusal.says, refusal.why);
-                return;
+              } else {
+                const report = yield* S.decodeEffect(
+                  S.fromJsonString(VerifyRefusal)
+                )(result.output, { onExcessProperty: "error" });
+                assert.strictEqual(report.moduleName, refusal.args[0]);
+                assert.include(report.error.message, refusal.says, refusal.why);
               }
-              const report = yield* S.decodeEffect(
-                S.fromJsonString(VerifyRefusal)
-              )(result.output, { onExcessProperty: "error" });
-              assert.strictEqual(report.moduleName, refusal.args[0]);
-              assert.include(report.error.message, refusal.says, refusal.why);
+              completedRefusals.push(`${refusal.why}:${String(json)}`);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
+        assert.sameMembers(
+          completedRefusals,
+          Arr.flatMap(
+            [
+              "absent module",
+              "absent module shown",
+              "absent module under Assay",
+              "malformed pin",
+              "wrong pin",
+              "empty module",
+            ],
+            (why) => [`${why}:false`, `${why}:true`]
+          )
+        );
         const roots = yield* exhaustive({
           axes: { second: secondKinds },
           prop: ({ second }) =>
@@ -158,9 +191,11 @@ it.live(
                 assert.include(tier?.summary, "Fact: 1 theorems");
                 assert.include(tier?.summary, "More: 1 theorems");
               }
+              completedRoots.push(second);
             }),
         });
         assert.strictEqual(roots._tag, "Passed", JSON.stringify(roots));
+        assert.sameMembers(completedRoots, ["none", "good", "bad"]);
       })
     ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
@@ -184,9 +219,24 @@ const Contract = S.fromJsonString(
 
 it.live(
   "a refusal that carries a verdict or an Assay report still states ok false and why",
-  () =>
+  ({ task }) =>
     withConsumer((dir) =>
       Effect.gen(function* () {
+        const part = path.basename(task.file.filepath);
+        const scheduled = new Map<
+          string,
+          Arr.NonEmptyReadonlyArray<(typeof REFUSAL_PARTS)[number]>
+        >(Rec.toEntries(REFUSAL_SUITE_PARTS)).get(part);
+        assert.isDefined(scheduled, part);
+        assert.isNotEmpty(scheduled, part);
+        assert.deepStrictEqual(KEPT_PARTS, scheduled, part);
+        const expectedAssays = Arr.flatMap(scheduled, (key) =>
+          key === "immutability" ? [] : [ASSAY_MODULES[key]]
+        );
+        assert.isNotEmpty(expectedAssays, part);
+        const expectImmutability = Arr.contains(scheduled, "immutability");
+        let completedImmutability = false;
+        const completedAssays = new Set<"Leaky" | "Fact">();
         const put = putFile(dir);
         put(
           "lean/Leaky.lean",
@@ -211,7 +261,7 @@ it.live(
             ["assay-leaky", "Leaky"],
             ["assay-fact", "Fact"],
           ] as const,
-          ([part, mod]) => (Arr.contains(KEPT_PARTS, part) ? [mod] : [])
+          ([key, mod]) => (Arr.contains(KEPT_PARTS, key) ? [mod] : [])
         );
         const immutability = runImmutability
           ? Effect.gen(function* () {
@@ -288,6 +338,7 @@ it.live(
                         [drift, { result, says }] as const
                     )
                   );
+                  const completedDrifts: Array<string> = [];
                   const drifts = yield* exhaustive({
                     axes: { drift: DRIFTS },
                     prop: ({ drift }) =>
@@ -301,6 +352,7 @@ it.live(
                           S.fromJsonString(VerifyImmutabilityRefusal)
                         )(result.output, { onExcessProperty: "error" });
                         assert.isAbove(verdict.violations.length, 0, drift);
+                        completedDrifts.push(drift);
                       }),
                   });
                   assert.strictEqual(
@@ -308,12 +360,19 @@ it.live(
                     "Passed",
                     JSON.stringify(drifts)
                   );
+                  assert.sameMembers(completedDrifts, [
+                    "deleted",
+                    "missing receipt",
+                    "missing statements",
+                    "malformed pin",
+                  ]);
+                  completedImmutability = true;
                 })
               );
             })
           : Effect.void;
         const assays = Effect.gen(function* () {
-          if (!Arr.isReadonlyArrayNonEmpty(assayModules)) return;
+          assert.isTrue(Arr.isReadonlyArrayNonEmpty(assayModules), part);
           const assayEntries = yield* Effect.forEach(
             assayModules,
             (moduleName) =>
@@ -344,18 +403,23 @@ it.live(
                 report.assay.length,
                 moduleName === "Leaky" ? 1 : 0
               );
+              completedAssays.add(moduleName);
             });
           if (assayModules.length === 1) {
-            yield* checkAssay(assayModules[0]);
-            return;
+            const only = assayModules[0];
+            assert.isDefined(only, part);
+            yield* checkAssay(only);
+          } else {
+            const verdict = yield* exhaustive({
+              axes: { moduleName: assayModules },
+              prop: ({ moduleName }) => checkAssay(moduleName),
+            });
+            assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
           }
-          const verdict = yield* exhaustive({
-            axes: { moduleName: assayModules },
-            prop: ({ moduleName }) => checkAssay(moduleName),
-          });
-          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         });
         yield* Effect.all([immutability, assays], { concurrency: 2 });
+        assert.strictEqual(completedImmutability, expectImmutability, part);
+        assert.sameMembers([...completedAssays], expectedAssays, part);
       })
     ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT

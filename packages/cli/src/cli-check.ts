@@ -23,6 +23,10 @@ import { evaluateSeamManifestOnDisk } from "./contract-gates.ts";
 import { formalWithProver } from "./formal-runner.ts";
 import * as Lk from "./lock-command.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
+import {
+  inspectStrictZeroEnvironment,
+  verifyStrictZeroAnalysisResult,
+} from "./strict-zero.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
@@ -113,7 +117,12 @@ const runFormal = (cwd: string, hasRoot: boolean) => {
     (c) => out("formal", c === 0, c, A.join(lines, "\n"))
   );
 };
-const runWitness = (cwd: string, file: string, cfg: C.ProofseamConfig) => {
+const runWitness = (
+  cwd: string,
+  file: string,
+  cfg: C.ProofseamConfig,
+  strictZero = false
+) => {
   const b = cfg.witness?.baseline;
   if (b !== undefined && path.posix.normalize(b) !== BASE)
     return E.succeed(
@@ -123,18 +132,18 @@ const runWitness = (cwd: string, file: string, cfg: C.ProofseamConfig) => {
     ...A.map(cfg.witness?.include ?? [], (glob) => `--include=${glob}`),
     ...A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`),
   ];
+  const runMathReport = () =>
+    strictZero
+      ? runAnalyzeReport({ cwd, config: file, strictZero: true })
+      : runAnalyzeReport({ cwd, config: file });
+  const mathEffect =
+    cfg.witness?.mathPaths === undefined ? E.undefined : runMathReport();
   return runTier(
     "witness",
     1,
-    E.all(
-      [
-        W.runCli(["analyze", "--cwd", cwd, ...scope]),
-        cfg.witness?.mathPaths === undefined
-          ? E.undefined
-          : runAnalyzeReport({ cwd, config: file }),
-      ],
-      { concurrency: 1 }
-    ),
+    E.all([W.runCli(["analyze", "--cwd", cwd, ...scope]), mathEffect], {
+      concurrency: 1,
+    }),
     ([v, math]) => {
       const [note] =
         v.analysis === undefined ? [] : C.describeSourceScan(v.analysis);
@@ -146,6 +155,24 @@ const runWitness = (cwd: string, file: string, cfg: C.ProofseamConfig) => {
           renderAnalyzeReport(math.report),
           math.report
         );
+      if (strictZero) {
+        const refusals = [
+          ...verifyStrictZeroAnalysisResult(v.analysis),
+          ...(math === undefined
+            ? []
+            : verifyStrictZeroAnalysisResult(math.report)),
+        ];
+        if (refusals.length > 0) {
+          const base = out(
+            "witness",
+            false,
+            2,
+            A.join(refusals, "\n"),
+            v.analysis
+          );
+          return note === undefined ? base : { ...base, note };
+        }
+      }
       return {
         ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
         ...(note === undefined ? {} : { note }),
@@ -1211,6 +1238,7 @@ const refused = (report: unknown): ReadonlyArray<C.ObligationVerdict> => {
 
 export interface RunCheckInput {
   readonly strict?: boolean;
+  readonly strictZero?: boolean;
   readonly cwd: string;
   readonly config?: string | undefined;
   readonly checkEmitters?: boolean | undefined;
@@ -1229,6 +1257,25 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
       Sh.requireUnlinkedPath({ targetPath: rawCwd, kind: "directory" }),
     catch: (e) => cf("io", Sh.causeMsg(e)),
   });
+  if (input.strictZero === true) {
+    const pre = inspectStrictZeroEnvironment({
+      root: cwd,
+      configPath: input.config,
+    });
+    if (pre.usageError !== undefined)
+      return yield* cf("config", pre.usageError);
+    if (pre.refusals.length > 0)
+      return {
+        tool: "proofseam" as const,
+        command: "check" as const,
+        mode: "gate" as const,
+        config: input.config ?? null,
+        ok: false,
+        ran: [],
+        skipped: [...Sh.TIERS],
+        tiers: [out("witness", false, 2, A.join(pre.refusals, "\n"))],
+      };
+  }
   const loaded = yield* loadConfig(cwd, input.config, rawCwd);
   const cfg = loaded?.config;
   const rootSpecs = yield* Sh.regularFile({ cwd, rel: "specs.json" });
@@ -1292,7 +1339,10 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     });
   if (plan.formal) yield* execTier("formal", runFormal(cwd, rootSpecs));
   if (loaded?.config.witness !== undefined)
-    yield* execTier("witness", runWitness(cwd, loaded.file, loaded.config));
+    yield* execTier(
+      "witness",
+      runWitness(cwd, loaded.file, loaded.config, input.strictZero === true)
+    );
   const effectiveAuditTimeoutMs = input.auditTimeoutMs;
   if (loaded?.config.realize !== undefined)
     yield* execTier(

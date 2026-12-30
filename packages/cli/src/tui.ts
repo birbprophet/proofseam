@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
+import { Module } from "node:module";
 import * as path from "node:path";
 
-import * as OpenTui from "@effect/ui-opentui/OpenTui";
-import * as OpenTuiCommand from "@effect/ui-opentui/OpenTuiCommand";
-import * as OpenTuiSubscription from "@effect/ui-opentui/OpenTuiSubscription";
+import type * as OpenTui from "@effect/ui-opentui/OpenTui";
+import type * as OpenTuiCommand from "@effect/ui-opentui/OpenTuiCommand";
+import type * as OpenTuiSubscription from "@effect/ui-opentui/OpenTuiSubscription";
 import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as Context from "effect/Context";
@@ -17,6 +18,7 @@ import * as S from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 import * as Command from "effect/ui/Command";
+import * as Component from "effect/ui/Component";
 import * as Head from "effect/ui/Head";
 import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
@@ -26,7 +28,8 @@ import {
   getCachedReceipt,
   readHmacOption,
 } from "./cache.ts";
-import type * as Sh from "./cli-shared.ts";
+import * as Sh from "./cli-shared.ts";
+import * as Runtime from "./runtime.ts";
 
 const THEME = {
   canvas: "#070d1b",
@@ -455,7 +458,101 @@ export const buildCheckSnapshot = (i: {
   });
 };
 
-export const ProofseamWatchTui = OpenTui.component({
+const decodeVocabulary = S.decodeUnknownSync(
+  S.declare(
+    (value): value is Pick<typeof OpenTui, "vocabulary"> =>
+      Sh.isRec(value) &&
+      Sh.isRec(value["vocabulary"]) &&
+      value["vocabulary"]["name"] === "opentui" &&
+      Runtime.functions(value["vocabulary"]["tags"])([
+        "box",
+        "scrollbox",
+        "text",
+        "span",
+        "b",
+      ]) &&
+      Sh.isRec(value["vocabulary"]["tags"]) &&
+      Runtime.functions(value["vocabulary"]["tags"]["select"])(["prop"]) &&
+      Runtime.functions(value["vocabulary"]["tags"]["diff"])(["prop"]) &&
+      S.is(S.Array(S.String))(value["vocabulary"]["textParents"])
+  )
+);
+const decodeCommands = S.decodeUnknownSync(
+  S.declare(
+    (
+      value
+    ): value is Pick<typeof OpenTuiCommand, "quit" | "writeClipboardText"> =>
+      Sh.isRec(value) &&
+      typeof value["quit"] === "function" &&
+      typeof value["writeClipboardText"] === "function"
+  )
+);
+const decodeSubscriptions = S.decodeUnknownSync(
+  S.declare(
+    (value): value is Pick<typeof OpenTuiSubscription, "shortcuts"> =>
+      Sh.isRec(value) && typeof value["shortcuts"] === "function"
+  )
+);
+const terminalModule = (request: string) => {
+  const { file } = Runtime.resolveRuntime("@effect/ui-opentui")(request);
+  const loader = new Module(file);
+  loader.filename = file;
+  return loader;
+};
+
+const loadBindings = () => {
+  const view = terminalModule("@effect/ui-opentui/OpenTui");
+  const command = terminalModule("@effect/ui-opentui/OpenTuiCommand");
+  const subscription = terminalModule("@effect/ui-opentui/OpenTuiSubscription");
+  return {
+    vocabulary: decodeVocabulary(
+      typeof Bun === "undefined"
+        ? view.require("@effect/ui-opentui/OpenTui")
+        : require("@effect/ui-opentui/OpenTui")
+    ).vocabulary,
+    commands: decodeCommands(
+      typeof Bun === "undefined"
+        ? command.require("@effect/ui-opentui/OpenTuiCommand")
+        : require("@effect/ui-opentui/OpenTuiCommand")
+    ),
+    subscriptions: decodeSubscriptions(
+      typeof Bun === "undefined"
+        ? subscription.require("@effect/ui-opentui/OpenTuiSubscription")
+        : require("@effect/ui-opentui/OpenTuiSubscription")
+    ),
+  };
+};
+let terminal: ReturnType<typeof loadBindings> | undefined;
+export const prepareTerminal = () => {
+  try {
+    const bindings = loadBindings();
+    const quit = bindings.commands.quit();
+    const shortcuts = bindings.subscriptions.shortcuts([
+      { key: "q", message: WatchMsg.RequestedQuit() },
+    ]);
+    if (!Sh.isRec(quit) || !Sh.isRec(shortcuts))
+      throw Runtime.failure("@effect/ui-opentui")("invalid terminal bindings");
+    terminal = bindings;
+    return bindings;
+  } catch (cause) {
+    throw Runtime.failure("@effect/ui-opentui")(cause);
+  }
+};
+const vocabulary = () => (terminal ?? prepareTerminal()).vocabulary;
+const commands = () => (terminal ?? prepareTerminal()).commands;
+const subscriptions = () => (terminal ?? prepareTerminal()).subscriptions;
+
+export const ProofseamWatchTui = Component.withElements<OpenTui.Elements>({
+  get name() {
+    return vocabulary().name;
+  },
+  get tags() {
+    return vocabulary().tags;
+  },
+  get textParents() {
+    return vocabulary().textParents;
+  },
+})({
   name: "ProofseamWatchTui",
   props: S.Struct({
     cwd: S.String,
@@ -604,7 +701,7 @@ export const ProofseamWatchTui = OpenTui.component({
     RequestedCopy: ($) => {
       const verdict = verdictOf(false, $.model.snapshot);
       return $.run(
-        OpenTuiCommand.writeClipboardText(
+        commands().writeClipboardText(
           $.model.snapshot.witnesses[$.model.selectedWitness]?.diff ??
             `proofseam ${verdict.label}`,
           ({ status }) => WatchMsg.CompletedCopy({ status })
@@ -612,10 +709,10 @@ export const ProofseamWatchTui = OpenTui.component({
       );
     },
     CompletedCopy: ($, { status }) => $.evolve({ copyStatus: O.some(status) }),
-    RequestedQuit: ($) => $.run(OpenTuiCommand.quit()),
+    RequestedQuit: ($) => $.run(commands().quit()),
   },
   subscriptions: ({ model }) => [
-    OpenTuiSubscription.shortcuts([
+    subscriptions().shortcuts([
       { key: "q", message: WatchMsg.RequestedQuit() },
       { key: "escape", message: WatchMsg.RequestedQuit() },
       { key: "r", message: WatchMsg.RequestedRun() },
