@@ -21,14 +21,12 @@ export default class WitnessRunner extends TestRunner {
     Config.String("FORMAL_MUTANT_PLAN").pipe(Config.withDefault(""))
   );
 
-  override cancel(reason: Parameters<TestRunner["cancel"]>[0]) {
-    if (this.plan && reason === "test-failure") return;
-    super.cancel(reason);
-  }
-
   override async onBeforeRunSuite(suite: Suite) {
     await super.onBeforeRunSuite(suite);
-    if (suite === suite.file) this.witnesses = selected(suite);
+    if (suite === suite.file) {
+      if (this.plan) this.config.bail = 0;
+      this.witnesses = selected(suite);
+    }
   }
 
   override async onAfterRunSuite(suite: Suite) {
