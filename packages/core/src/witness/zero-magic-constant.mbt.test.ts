@@ -305,16 +305,16 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         ] as const;
         const tsExts = [".ts", ".mts", ".js", ".mjs"] as const;
         const checkedExts = new Set<string>();
+        const samples = Arr.flatMap(tsExts, (ext) => {
+          const snippets =
+            ext === ".js" || ext === ".mjs" ? jsAllowed : tsAllowed;
+          return Arr.map(snippets, (snippet) => ({ ext, snippet }));
+        });
         const vTs = yield* exhaustive({
-          axes: {
-            sample: Arr.flatMap(tsExts, (ext) => {
-              const snippets =
-                ext === ".js" || ext === ".mjs" ? jsAllowed : tsAllowed;
-              return Arr.map(snippets, (snippet) => ({ ext, snippet }));
-            }),
-          },
-          prop: ({ sample: { ext, snippet } }) =>
+          axes: { sample: samples },
+          prop: ({ sample }) =>
             Effect.sync(() => {
+              const { ext, snippet } = sample;
               checkedExts.add(ext);
               const verdict = runGate([
                 { path: `src/math/ok${ext}`, source: `${snippet}\n` },
