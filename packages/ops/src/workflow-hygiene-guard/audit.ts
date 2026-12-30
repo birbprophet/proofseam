@@ -2226,11 +2226,53 @@ const auditRunners = (input: {
           }
           const hasDirect = hasKey(matrix, key);
           const hasInclude = hasKey(matrix, "include");
-          if (!hasDirect) {
-            const otherAxes = Arr.filter(
-              Rec.keys(matrix),
-              (k) => k !== "include" && k !== "exclude"
-            );
+          const otherAxes = Arr.filter(
+            Rec.keys(matrix),
+            (k) => k !== "include" && k !== "exclude"
+          );
+          const entries = matrix["include"];
+          if (
+            !hasDirect &&
+            otherAxes.length > 0 &&
+            originals !== undefined &&
+            Arr.isArray(entries) &&
+            entries.length > 0
+          ) {
+            const rows = [...originals];
+            for (const entry of entries) {
+              if (!isRecord(entry)) {
+                pushDisallowed("invalid matrix include");
+                continue;
+              }
+              let matched = false;
+              for (const [i, original] of originals.entries()) {
+                if (
+                  !Arr.every(
+                    Rec.keys(original),
+                    (axis) =>
+                      !hasKey(entry, axis) || entry[axis] === original[axis]
+                  )
+                )
+                  continue;
+                matched = true;
+                rows[i] = { ...rows[i], ...entry };
+              }
+              if (!matched || hasKey(entry, key)) {
+                checkResolvedMatrixValue({
+                  value: entry[key],
+                  where: `strategy.matrix.include.${key}`,
+                  allowMacosEntry: false,
+                });
+              }
+            }
+            for (const row of rows) {
+              checkResolvedMatrixValue({
+                value: row[key],
+                where: `expanded strategy.matrix.${key}`,
+                allowMacosEntry: false,
+              });
+            }
+          } else if (!hasDirect) {
             if (otherAxes.length > 0 || !hasInclude) {
               pushDisallowed(
                 `unresolvable matrix runs-on "${runsOn}" (only ubuntu-latest is allowed)`

@@ -59,6 +59,10 @@ proofseam trace-diff --ref-cmd ./ref --port-cmd ./candidate --min-ticks 100 --ma
 
 See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes and full flag details.
 
+### Obligation analysis limits
+
+The witness API accepts a step limit through `workLimit` on obligation analysis or `obligationWorkLimit` on diagnostic collection. Omitting it uses the default budget. Positive infinity disables the cap. Zero and negative limits, including negative infinity, exhaust on the first step. NaN causes an analyzer refusal. Baselines can accept ordinary syntax errors, but cannot accept internal failures or exhaustion.
+
 ## Exit codes
 
 - `0`: passed (or completed in non-gating mode such as `analyze --preview` or `witness` without `--gate`); `gate stateful-drift --known-violations` exits `0` when every finding is pinned, including a pinned `IMPL_VIOLATION` or `BOUNDARY_CHANGE`.
