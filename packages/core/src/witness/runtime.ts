@@ -392,7 +392,20 @@ export const bindReadable = (i: {
       bind: () => "--ro-bind",
     })
   );
-const gitMasks = (roots: SArr, sysroot: string) => {
+const searchDirs = (env: Env) =>
+  A.filter(Str.split(p.delimiter)(env["LEAN_PATH"] ?? ""), (x) => x !== "");
+const gitMasks = (roots: SArr, sysroot: string, search: SArr) => {
+  for (const entry of search) {
+    const check = Result.try(() => fs.readdirSync(entry));
+    if (Result.isFailure(check)) {
+      const cause = check.failure;
+      if (
+        isRec(cause) &&
+        (cause["code"] === "EACCES" || cause["code"] === "EPERM")
+      )
+        throw cause;
+    }
+  }
   const pending = A.filter(roots, isD);
   const masks: Array<string> = [];
   while (pending.length > 0) {
@@ -405,7 +418,8 @@ const gitMasks = (roots: SArr, sysroot: string) => {
       const cause = entries.failure;
       if (
         !isRec(cause) ||
-        (cause["code"] !== "EACCES" && cause["code"] !== "EPERM")
+        (cause["code"] !== "EACCES" && cause["code"] !== "EPERM") ||
+        A.some(search, (entry) => inPath({ root: dir, x: entry }))
       )
         throw cause;
       masks.push("--tmpfs", dir, "--remount-ro", dir);
@@ -458,6 +472,8 @@ export const buildSb = ({
   driver,
   r,
   ro,
+  platform = process.platform,
+  sandboxBin,
 }: {
   readonly exe: StagedExec;
   readonly args: SArr;
@@ -467,6 +483,8 @@ export const buildSb = ({
   readonly driver?: StagedExec | undefined;
   readonly r?: string | undefined;
   readonly ro?: SArr | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+  readonly sandboxBin?: string | undefined;
 }): SbCall | null => {
   const [cmd, rSt, rR] = [exe.path, rp(st), r ? rp(r) : ""];
   const innerEnv = witnessEnv(env, rSt);
@@ -482,7 +500,8 @@ export const buildSb = ({
       return [g, rp(g)];
     })
   );
-  if (process.platform === "darwin" && ex("/usr/bin/sandbox-exec")) {
+  const macBin = sandboxBin ?? "/usr/bin/sandbox-exec";
+  if (platform === "darwin" && (sandboxBin !== undefined || ex(macBin))) {
     const fm = (k: string) => (x: string) => `(${k} "${q(x)}")`;
     const sb = (xs: readonly string[], k = "subpath") =>
       A.join(A.map(xs, fm(k)), " ");
@@ -502,9 +521,10 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
 (allow file-write* (subpath "${q(rSt)}"))
 (deny file-map-executable (subpath "${q(rSt)}"))`;
     const a = ["-p", pf, "--", cmd, ...args];
-    return { call: ["/usr/bin/sandbox-exec", a], env: innerEnv, stage: rSt };
+    return { call: [macBin, a], env: innerEnv, stage: rSt };
   }
-  if (process.platform === "linux" && ex("/usr/bin/bwrap")) {
+  const bwrapBin = sandboxBin ?? "/usr/bin/bwrap";
+  if (platform === "linux" && (sandboxBin !== undefined || ex(bwrapBin))) {
     const bwR = A.flatMap(BW_RO, (x) => ["--ro-bind-try", x, x]);
     const bwRo0 = dedupeP(A.filter(A.map(rdR, rp), ex));
     const bwRo = A.filter(
@@ -512,7 +532,7 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
       (x) => !A.some(bwRo0, (anc) => anc !== x && inPath({ root: anc, x }))
     );
     const m = bindReadable({ roots: bwRo, command: cmd });
-    const gm = gitMasks(bwRo, rt.sr);
+    const gm = gitMasks(bwRo, rt.sr, searchDirs(innerEnv));
     const data =
       driver === undefined
         ? []
@@ -539,7 +559,7 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
     ];
     const a = [...inner, ...BW_FLAGS, ...bwR, ...m, ...tl];
     return {
-      call: ["/usr/bin/bwrap", a],
+      call: [bwrapBin, a],
       env: MIN_ENV,
       stage: rSt,
       staged: { executable: exe.bytes, driver: driver?.bytes },
@@ -942,16 +962,12 @@ export const resolveDeps = ({
     };
     const own0 = li.own;
     const pr = own0?.pkgs ?? [];
-    const ro = A.dedupe([
-      ...(inCache ? [drvPath] : []),
-      ...(own0
-        ? [
-            ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
-            ...lakeRo(own0.root, own0.root),
-          ]
-        : []),
-    ]);
-    if (driver && !ro.includes(drvPath)) return fallback;
+    const ro = own0
+      ? A.dedupe([
+          ...A.flatMap(pr, (x) => [x.root, ...lakeRo(x.root, own0.root)]),
+          ...lakeRo(own0.root, own0.root),
+        ])
+      : [];
     const lpO = yield* runStagedSb({
       ctx,
       ca: lc,

@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -591,13 +593,45 @@ it.live(
                 sandboxBin: "/usr/bin/sandbox-exec",
                 tmpDir: stage,
               });
+              const lakeExe = yield* Effect.fromResult(
+                resolveStagedExec(rt.q("lake"))
+              );
+              const macWitness = W.buildSb({
+                exe,
+                args: [dir],
+                st: stage,
+                rt,
+                env,
+                platform: "darwin",
+                sandboxBin: "/usr/bin/sandbox-exec",
+              });
+              const macWithDriver = W.buildSb({
+                exe,
+                args: [dir],
+                st: stage,
+                rt,
+                env,
+                driver: lakeExe,
+                platform: "darwin",
+                sandboxBin: "/usr/bin/sandbox-exec",
+              });
+              const macProfile = macWitness?.call[1][1] ?? "";
+              const macDriverProfile = macWithDriver?.call[1][1] ?? "";
+              assert.include(
+                macProfile,
+                `(allow process-exec (literal "${cmd}"))`
+              );
+              assert.include(
+                macDriverProfile,
+                `(allow process-exec (literal "${cmd}") (literal "${lakeExe.path}"))`
+              );
+              assert.include(
+                macProfile,
+                '(deny file-read* (regex #"/[.]git(/|$)"))'
+              );
               assert.include(
                 mac.args[1] ?? "",
                 `(allow process-exec ${W.macExecutables([cmd])})`
-              );
-              assert.strictEqual(
-                W.macExecutables([cmd, rt.q("lake")]),
-                `(literal "${cmd}") (literal "${rt.q("lake")}")`
               );
               if (process.platform !== "linux") return;
               yield* Effect.fromResult(
@@ -844,4 +878,218 @@ it.live(
       });
       assert.strictEqual(result.runs, 4);
     })
+);
+
+it.live(
+  "refuses unlistable module search paths and parents while hiding unrelated directories",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: {
+          target: ["entry", "parent", "unrelated"] as const,
+          mode: [0o000, 0o111, 0o755] as const,
+        },
+        prop: ({ target, mode }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              if (process.platform !== "linux") return;
+              const ready = yield* setup(root);
+              const p1 = path.join(ready.stage, "p1");
+              const p1Lib = path.join(p1, "lib");
+              const p1Private = path.join(p1, "private");
+              const p2Lib = path.join(ready.stage, "p2", "lib");
+              write(path.join(p1Lib, "Mod.olean"), "first");
+              write(path.join(p2Lib, "Mod.olean"), "second");
+              write(path.join(p1Private, "secret"), "secret");
+              const cmd = path.join(ready.bin, "lookup");
+              write(
+                cmd,
+                `#!/bin/sh
+if [ -r "${p1Private}/secret" ]; then echo leaked; fi
+OLDIFS=$IFS
+IFS=:
+for d in $LEAN_PATH; do
+  if [ -f "$d/Mod.olean" ]; then
+    cat "$d/Mod.olean"
+    exit 0
+  fi
+done
+IFS=$OLDIFS
+exit 3
+`
+              );
+              yield* Effect.fromResult(resolveStagedExec(cmd));
+              const env0 = {
+                ...ready.rt.env,
+                LEAN_PATH: `${p1Lib}${path.delimiter}${p2Lib}`,
+              };
+              const locked =
+                target === "entry"
+                  ? p1Lib
+                  : target === "parent"
+                    ? p1
+                    : p1Private;
+              fs.chmodSync(locked, mode);
+              try {
+                const out = yield* Effect.result(
+                  W.runSb({
+                    ctx: [ready.rt, cmd, undefined, 20_000, LAKE],
+                    ca: [cmd, []],
+                    wD: ready.stage,
+                    env0,
+                    phase: "probe",
+                  })
+                );
+                if (target !== "unrelated" && mode !== 0o755) {
+                  assert.isTrue(
+                    Result.isFailure(out),
+                    `${target} ${mode.toString(8)}`
+                  );
+                } else {
+                  assert.isTrue(
+                    Result.isSuccess(out),
+                    Result.isFailure(out) ? out.failure.message : ""
+                  );
+                  if (Result.isSuccess(out)) {
+                    const text = Str.trim(out.success);
+                    assert.include(text, "first");
+                    assert.notInclude(text, "second");
+                    if (target === "unrelated" && mode !== 0o755)
+                      assert.notInclude(text, "leaked");
+                  }
+                }
+              } finally {
+                fs.chmodSync(locked, 0o755);
+              }
+            })
+          ),
+      });
+      assert.strictEqual(result.runs, 9);
+    }),
+  60_000
+);
+
+it.live(
+  "refuses unsupported Git metadata entries and control characters in sandbox environment",
+  () =>
+    Effect.gen(function* () {
+      const symlinkVerdict = yield* exhaustive({
+        axes: {
+          folder: ["", "one/two"] as const,
+          target: ["file", "dir", "missing"] as const,
+        },
+        prop: ({ folder, target }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              const { rt, stage, bin } = yield* setup(root);
+              const exe = yield* Effect.fromResult(
+                resolveStagedExec(path.join(bin, "lean"))
+              );
+              const dir = path.join(stage, folder);
+              fs.mkdirSync(dir, { recursive: true });
+              const targetPath = path.join(root, `git-${target}`);
+              if (target === "file") write(targetPath, "data");
+              else if (target === "dir") fs.mkdirSync(targetPath);
+              fs.symlinkSync(targetPath, path.join(dir, ".git"));
+              const out = Result.try(() =>
+                W.buildSb({
+                  exe,
+                  args: [],
+                  st: stage,
+                  rt,
+                  env: rt.env,
+                  platform: "linux",
+                  sandboxBin: "/usr/bin/bwrap",
+                })
+              );
+              assert.isTrue(Result.isFailure(out), `${folder} ${target}`);
+              if (Result.isFailure(out))
+                assert.match(
+                  String(out.failure),
+                  /Unsupported Git metadata entry/u
+                );
+            })
+          ),
+      });
+      assert.strictEqual(symlinkVerdict.runs, 6);
+      const envVerdict = yield* exhaustive({
+        axes: {
+          key: ["LEAN_PATH", "ELAN_TOOLCHAIN"] as const,
+          bad: ["\0", "\r", "\n"] as const,
+        },
+        prop: ({ key, bad }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              const { rt, stage, bin } = yield* setup(root);
+              const exe = yield* Effect.fromResult(
+                resolveStagedExec(path.join(bin, "lean"))
+              );
+              const out = Result.try(() =>
+                W.buildSb({
+                  exe,
+                  args: [],
+                  st: stage,
+                  rt,
+                  env: { ...rt.env, [key]: `val${bad}ue` },
+                  platform: "linux",
+                  sandboxBin: "/usr/bin/bwrap",
+                })
+              );
+              assert.isTrue(Result.isFailure(out), key);
+              if (Result.isFailure(out))
+                assert.match(String(out.failure), /Invalid environment value/u);
+            })
+          ),
+      });
+      assert.strictEqual(envVerdict.runs, 6);
+    }),
+  60_000
+);
+
+it.live(
+  "compiles the hashed driver source from a private staging copy",
+  () =>
+    Effect.gen(function* () {
+      const driverSource = fs.readFileSync(
+        fileURLToPath(new URL("./driver.lean", import.meta.url)),
+        "utf8"
+      );
+      const result = yield* exhaustive({
+        axes: { jobs: [1, 2] as const },
+        prop: ({ jobs }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              const ready = yield* setup(root);
+              const compiledPath = path.join(root, "compiled-path");
+              const compiledSource = path.join(root, "compiled-source");
+              write(
+                path.join(ready.bin, "lean"),
+                `#!/bin/sh
+for arg in "$@"; do last="$arg"; done
+printf '%s' "$last" > "${compiledPath}"
+cat "$last" > "${compiledSource}"
+`
+              );
+              const rt: W.Rt = { ...ready.rt, jobs };
+              const driver = yield* W.ensureBin(rt);
+              const usedPath = fs.readFileSync(compiledPath, "utf8");
+              const usedSource = fs.readFileSync(compiledSource, "utf8");
+              assert.isTrue(
+                Str.startsWith(`${rt.bC}${path.sep}`)(usedPath),
+                usedPath
+              );
+              assert.strictEqual(path.basename(usedPath), "driver.lean");
+              assert.strictEqual(usedSource, driverSource);
+              const digest = Str.slice(0, 16)(
+                createHash("sha256")
+                  .update(`${rt.sr}\0${usedSource}`)
+                  .digest("hex")
+              );
+              assert.strictEqual(path.basename(driver), `drv-${digest}`);
+            })
+          ),
+      });
+      assert.strictEqual(result.runs, 2);
+    }),
+  60_000
 );

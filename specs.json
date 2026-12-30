@@ -9132,8 +9132,8 @@
         },
         {
           "file": "packages/core/src/witness/runtime.ts",
-          "find": "...(inCache ? [drvPath] : []),",
-          "replace": "",
+          "find": "      phase: \"resolve-deps\",\n      driver,",
+          "replace": "      phase: \"resolve-deps\",",
           "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
         },
         {
@@ -9207,6 +9207,36 @@
           "find": "fs.openSync(path, \"wx\", 0o500)",
           "replace": "fs.openSync(path, \"w\", 0o500)",
           "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "A.some(search, (entry) => inPath({ root: dir, x: entry }))",
+          "replace": "false",
+          "killedBy": "refuses unlistable module search paths and parents while hiding unrelated directories"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "(deny file-read* (regex #\"/[.]git(/|$)\"))",
+          "replace": "",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "else throw new Error(\"Unsupported Git metadata entry\");",
+          "replace": "",
+          "killedBy": "refuses unsupported Git metadata entries and control characters in sandbox environment"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "if (/[\\0\\r\\n]/u.test(value))\n          throw new Error(\"Invalid environment value\");",
+          "replace": "",
+          "killedBy": "refuses unsupported Git metadata entries and control characters in sandbox environment"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "const df = j(st, \"driver.lean\");\n    yield* wr({ f: df, c: src });",
+          "replace": "const df = DRIVER;",
+          "killedBy": "compiles the hashed driver source from a private staging copy"
         }
       ]
     },
