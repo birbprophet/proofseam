@@ -1450,6 +1450,12 @@
           "find": "f === \"packages/ops/src/kcheck-bench.ts\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "flags.fullDogfood = true;\n      flags.fullCore = true;",
+          "replace": "flags.fullCore = true;",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
         }
       ]
     },
@@ -6329,6 +6335,59 @@
         }
       ]
     },
+    "packages/ops/src/dogfood-seam.mbt.test.ts": {
+      "covers": ["packages/ops/src/dogfood-self.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "yield* seamControl(root, risky);",
+          "replace": "yield* Effect.void;",
+          "killedBy": "checks the excluded demo and its siblings with the witness CLI"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "findings.length === 1 &&",
+          "replace": "findings.length >= 1 &&",
+          "killedBy": "checks the excluded demo and its siblings with the witness CLI"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "offsets.length === 1 &&",
+          "replace": "offsets.length >= 1 &&",
+          "killedBy": "counts raw nondeterministic sources and requires Date.now"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "Str.startsWith(source, \"Date.now()\", offsets[0])",
+          "replace": "true",
+          "killedBy": "counts raw nondeterministic sources and requires Date.now"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "exclude?.length !== 1 ||",
+          "replace": "exclude === undefined ||",
+          "killedBy": "refuses extra or substituted witness exclusions"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "exclude[0] !== risky",
+          "replace": "false",
+          "killedBy": "refuses extra or substituted witness exclusions"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "witness?.baseline === undefined &&",
+          "replace": "true &&",
+          "killedBy": "refuses configured baselines and root aliases including dangling links"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "Str.toLowerCase(name) === baseline",
+          "replace": "name === baseline",
+          "killedBy": "refuses configured baselines and root aliases including dangling links"
+        }
+      ]
+    },
     "packages/ops/src/dogfood-lake.mbt.test.ts": {
       "covers": [
         "packages/ops/src/dogfood-lake.ts",
@@ -6730,6 +6789,18 @@
           "find": "relock({ ...(yield* load(root)), add, replace })",
           "replace": "relock({ ...(yield* load(root)), add, replace: [] })",
           "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "else if (current.sha256 !== entry.sha256)",
+          "replace": "else if (false)",
+          "killedBy": "only explicit governance replacements change the repository lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "governanceFiles.push({ ...entry, sha256: current.sha256 });",
+          "replace": "governanceFiles.push(entry);",
+          "killedBy": "only explicit governance replacements change the repository lock"
         }
       ],
       "timeoutSeconds": 120
@@ -11200,6 +11271,12 @@
           "find": "cfg.governance.length +",
           "replace": "",
           "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "governanceEdit && !replaced &&",
+          "replace": "false &&",
+          "killedBy": "governance edits preserve every unrelated workflow and invariant"
         }
       ]
     },
