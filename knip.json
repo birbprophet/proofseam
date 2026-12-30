@@ -15,12 +15,7 @@
     },
     "packages/cli": {
       "project": ["src/**/*.ts!", "!src/**/*.fake.ts!"],
-      "ignoreDependencies": [
-        "@babel/parser",
-        "smol-toml",
-        "tree-sitter-rust",
-        "web-tree-sitter"
-      ]
+      "ignoreDependencies": ["smol-toml", "tree-sitter-rust", "web-tree-sitter"]
     },
     "apps/web": {
       "ignoreBinaries": ["convert", "google-chrome"],
