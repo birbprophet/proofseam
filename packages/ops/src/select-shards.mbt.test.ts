@@ -1972,7 +1972,10 @@ it.effect(
         triggers,
         context: ctx,
       });
-      assert.deepStrictEqual([...bugReplayManifestPlan.ids], ["packages"]);
+      assert.deepStrictEqual(
+        [...bugReplayManifestPlan.ids],
+        ["formal", "packages"]
+      );
       assert.isFalse(bugReplayManifestPlan.fullFormal);
       assert.isUndefined(bugReplayManifestPlan.coreFiles);
       assert.deepStrictEqual(bugReplayManifestPlan.dogfoodModules, []);
@@ -2022,7 +2025,7 @@ it.effect(
         ),
         Order.String
       );
-      assert.strictEqual(expectedLevelSuites.length, 10);
+      assert.strictEqual(expectedLevelSuites.length, 19);
       const assertFormalMatrixCovers = (
         plan: SelectPlan,
         changedFiles: ReadonlyArray<string>,
