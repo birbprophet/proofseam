@@ -1362,10 +1362,10 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(SUITES.length, 304);
+      assert.strictEqual(SUITES.length, 306);
       assert.strictEqual(
         Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4134
+        4164
       );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
       assert.deepStrictEqual(
