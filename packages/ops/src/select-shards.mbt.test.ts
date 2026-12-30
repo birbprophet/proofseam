@@ -52,6 +52,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
   encoding: "utf8",
 });
+const replaySuite = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = Arr.map(
   loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
@@ -191,7 +192,10 @@ const EXACT_ROUTES = [
   ["rust/proofseam-core/src/sdf.rs", ["lean", "rust", "packages", "core-mbt"]],
   ["rust/proofseam-core/tests/basic.rs", ["lean", "rust", "packages"]],
   ["rust/proofseam-kcheck/src/main.rs", ["lean", "rust", "core-mbt"]],
-  ["rust/proofseam-kcheck-core/src/lib.rs", ["lean", "rust", "core-mbt"]],
+  [
+    "rust/proofseam-kcheck-core/src/lib.rs",
+    ["formal", "lean", "rust", "core-mbt"],
+  ],
   ["rust/proofseam-kcheck/tests/suite.rs", ["rust"]],
   ["rust/proofseam-kcheck/tests/conformance/rules.rs", ["rust"]],
   [
@@ -437,8 +441,15 @@ const assertScopedFormalShards = (
   changed: ReadonlyArray<string>,
   label: string
 ): void => {
-  const affected = Arr.filter(SUITES, ({ inputs }) =>
-    Arr.some(changed, (file) => inputs.has(file))
+  const affected = Arr.filter(SUITES, ({ inputs, path: suite }) =>
+    Arr.some(
+      changed,
+      (file) =>
+        inputs.has(file) ||
+        (suite === replaySuite &&
+          (Str.startsWith("rust/proofseam-kcheck-core/")(file) ||
+            Str.startsWith("rust/.cargo/")(file)))
+    )
   );
   assertFormalShards({
     out,
@@ -1995,6 +2006,7 @@ it.effect(
       assert.isFalse(mixedLevelPlan.fullFormal);
       assert.deepStrictEqual(mixedLevelPlan.formalTargets, [
         deploySuite,
+        replaySuite,
         "rust/proofseam-kcheck-core/src/level.rs",
       ]);
       const expectedLevelSuites = Arr.sort(
@@ -2003,13 +2015,14 @@ it.effect(
             SUITES,
             (s) =>
               s.path === deploySuite ||
+              s.path === replaySuite ||
               s.inputs.has("rust/proofseam-kcheck-core/src/level.rs")
           ),
           (s) => s.path
         ),
         Order.String
       );
-      assert.strictEqual(expectedLevelSuites.length, 9);
+      assert.strictEqual(expectedLevelSuites.length, 10);
       const assertFormalMatrixCovers = (
         plan: SelectPlan,
         changedFiles: ReadonlyArray<string>,
@@ -2293,6 +2306,16 @@ it.effect(
         mixedClosureSuites.length
       );
 
+      for (const input of [
+        "rust/proofseam-kcheck-core/src/nbe/value.rs",
+        "rust/proofseam-kcheck-core/src/nbe/infer.rs",
+        "rust/proofseam-kcheck-core/src/nbe/model/text.tape",
+        "rust/.cargo/config.toml",
+      ]) {
+        const plan = selectPlan({ files: [input], triggers, context: ctx });
+        assert.include(plan.coreFiles ?? [], replaySuite, input);
+        assertFormalMatrixCovers(plan, [input], [replaySuite], input);
+      }
       const kcheckCorePlan = selectPlan({
         files: ["rust/proofseam-kcheck-core/src/nbe/natural.rs"],
         triggers,
@@ -2300,9 +2323,10 @@ it.effect(
       });
       assert.deepStrictEqual(
         [...kcheckCorePlan.ids],
-        ["lean", "rust", "core-mbt"]
+        ["formal", "lean", "rust", "core-mbt"]
       );
       assert.deepStrictEqual(kcheckCorePlan.coreFiles, [
+        replaySuite,
         "packages/ops/src/kcheck-realize.mbt.test.ts",
       ]);
       const expectedKcheckMods = Arr.sort(
@@ -2364,6 +2388,7 @@ it.effect(
       assert.deepStrictEqual([...tcbPlusRustPlan.ids], [...ALL_SHARDS]);
       assert.isFalse(tcbPlusRustPlan.fullFormal);
       assert.deepStrictEqual(tcbPlusRustPlan.coreFiles, [
+        replaySuite,
         "packages/ops/src/kcheck-realize.mbt.test.ts",
       ]);
       assert.deepStrictEqual(

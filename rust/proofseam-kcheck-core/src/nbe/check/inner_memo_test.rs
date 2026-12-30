@@ -1516,6 +1516,7 @@ fn stitch_d29e00d5_all_vs_none_equivalence_and_tamper_rejection() -> Res<()> {
 fn replay_invariant_used_binder_is_fresh_for_its_evaluated_domain() -> Res<()> {
     let lib = Library::new(Vec::new());
     let mut wider = 0;
+    let mut farther = 0;
     for depth in 126..=130 {
         let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
         let zero = tables.push_level(Level::Zero).ok_or(Fail::Nodes)?;
@@ -1527,6 +1528,10 @@ fn replay_invariant_used_binder_is_fresh_for_its_evaluated_domain() -> Res<()> {
         let domain = push_node(&mut tables, ExportNode::Let(ty, prop, pi))?;
         let body = push_node(&mut tables, ExportNode::BVar(0))?;
         let lam = push_node(&mut tables, ExportNode::Lam(domain, body))?;
+        let previous = push_node(&mut tables, ExportNode::BVar(1))?;
+        let both = push_node(&mut tables, ExportNode::Let(prop, previous, previous))?;
+        let nested = push_node(&mut tables, ExportNode::Lam(previous, both))?;
+        let pair = push_node(&mut tables, ExportNode::Lam(prop, nested))?;
         let resolve = |id| {
             tables
                 .resolve_export(id)
@@ -1540,28 +1545,50 @@ fn replay_invariant_used_binder_is_fresh_for_its_evaluated_domain() -> Res<()> {
             let local = core.heap.local(level, sort)?;
             scope = core.heap.deepen(&scope, local)?;
         }
-        let term = resolve(lam)?;
-        let reach = core.heap.reach(term, &scope)?;
-        let mut newest = Val::NONE;
-        let (_, entered) = super::enter_binder(
-            &mut core,
-            term,
-            &scope,
-            &mut newest,
-            resolve(domain)?,
-            resolve(body)?,
-        )?;
-        let local = core.heap.lookup(&entered, 0)?;
-        let super::Cell::Local { level, ty } = core.heap.cell(local) else {
-            return Err(Fail::Invalid.into());
-        };
-        let captured = core.heap.level(ty);
-        wider += usize::from(captured > reach);
-        assert!(
-            level >= reach && level >= captured,
-            "depth {depth}, local {level}, reach {reach}, domain {captured}"
-        );
+        for (binder, dom, inner) in [(lam, domain, body), (pair, prop, nested)] {
+            let term = resolve(binder)?;
+            let reach = core.heap.reach(term, &scope)?;
+            let mut newest = Val::NONE;
+            let (_, entered) = super::enter_binder(
+                &mut core,
+                term,
+                &scope,
+                &mut newest,
+                resolve(dom)?,
+                resolve(inner)?,
+            )?;
+            let local = core.heap.lookup(&entered, 0)?;
+            let super::Cell::Local { level, ty } = core.heap.cell(local) else {
+                return Err(Fail::Invalid.into());
+            };
+            let captured = core.heap.level(ty);
+            assert_eq!(newest, local);
+            farther += usize::from(reach > captured);
+            wider += usize::from(captured > reach);
+            assert!(
+                level >= reach && level >= captured,
+                "depth {depth}, local {level}, reach {reach}, domain {captured}"
+            );
+            if binder == pair {
+                let next = resolve(nested)?;
+                let exact = core.heap.reach(next, &entered)?;
+                let (_, deeper) = super::enter_binder(
+                    &mut core,
+                    next,
+                    &entered,
+                    &mut newest,
+                    resolve(previous)?,
+                    resolve(both)?,
+                )?;
+                assert_eq!(core.heap.lookup(&deeper, 0)?, newest);
+                let super::Cell::Local { level, ty } = core.heap.cell(newest) else {
+                    return Err(Fail::Invalid.into());
+                };
+                assert_eq!(level, exact.max(core.heap.level(ty)));
+            }
+        }
     }
+    assert!(farther > 0);
     assert!(wider > 0);
     Ok(())
 }
