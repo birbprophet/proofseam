@@ -583,11 +583,14 @@ const DATE_RE = /\bDate\b/u;
 const MATH_RE = /\bMath\b/u;
 const RANDOM_RE = /\brandom\b/u;
 const PERF_RE = /\b(?:performance|perf_hooks)\b/u;
-const NOW_RE = /\bnow\b/u;
+const NOW_RE = /\b(?:now|timeOrigin)\b/u;
 const PROCESS_RE = /\bprocess\b/u;
 const HRTIME_RE = /\bhrtime\b/u;
 const CRYPTO_RE = /\bcrypto\b/u;
-const CRYPTO_RNG_RE = /\b(?:randomUUID|getRandomValues)\b/u;
+const CRYPTO_RNG_RE =
+  /\b(?:randomUUID|getRandomValues|randomInt|randomFillSync|randomFill|generateKeySync)\b/u;
+const GLOBAL_ND_RE = /\b(?:globalThis|window|self|global)\b/u;
+const REFLECT_RE = /\bReflect\b/u;
 const DIRECT_OBL_RE =
   /\b(?:Verify|exploreModel|checkTape|checkTapeProof|FastCheck|fast-check)\b/u;
 const FC_RE = /\bfc\b/u;
@@ -598,10 +601,12 @@ const EFFECT_RUN_RE =
   /\b(?:runSync|runPromise|runFork|runSyncExit|runPromiseExit|runCallback)(?:With)?\b/u;
 const mayHaveNdText = (s: string): boolean =>
   DATE_RE.test(s) ||
-  (MATH_RE.test(s) && RANDOM_RE.test(s)) ||
-  (PERF_RE.test(s) && NOW_RE.test(s)) ||
-  (PROCESS_RE.test(s) && HRTIME_RE.test(s)) ||
-  (CRYPTO_RE.test(s) && CRYPTO_RNG_RE.test(s)) ||
+  REFLECT_RE.test(s) ||
+  (MATH_RE.test(s) && (RANDOM_RE.test(s) || Str.includes("[")(s))) ||
+  (PERF_RE.test(s) && (NOW_RE.test(s) || Str.includes("[")(s))) ||
+  (PROCESS_RE.test(s) && (HRTIME_RE.test(s) || Str.includes("[")(s))) ||
+  (CRYPTO_RE.test(s) && (CRYPTO_RNG_RE.test(s) || Str.includes("[")(s))) ||
+  (Str.includes("[")(s) && GLOBAL_ND_RE.test(s)) ||
   EFFECT_RUN_RE.test(s);
 const mayHaveOblText = (s: string): boolean =>
   DIRECT_OBL_RE.test(s) ||
@@ -619,7 +624,9 @@ const DX_SCAN_CLASSIFICATION = classifyWithPreset({
     "ImportNamespaceSpecifier",
     "ImportSpecifier",
     "Literal",
+    "MemberExpression",
     "NewExpression",
+    "Property",
     "TSExternalModuleReference",
     "TSImportEqualsDeclaration",
     "TSQualifiedName",
@@ -642,6 +649,7 @@ const scanProgram = (
   unsafeOffsets: Array<number>
 ): JsProgramScanResult => {
   const seen = new Set<string>();
+  let hasComputed = false;
 
   if (!isRec(root) || A.isArray(root))
     return { hasNd: false, unsafeOffsets, unhandled: [] };
@@ -666,6 +674,9 @@ const scanProgram = (
       Literal: (node) => {
         if (typeof node["value"] === "string") seen.add(node["value"]);
       },
+      MemberExpression: (node) => {
+        if (node["computed"] === true) hasComputed = true;
+      },
       NewExpression: (node) => {
         const raw = memberChain(node["callee"]);
         const chain = raw ? stripGlobal(raw) : null;
@@ -673,6 +684,9 @@ const scanProgram = (
           unsafeOffsets.push(
             typeof node["start"] === "number" ? node["start"] : 0
           );
+      },
+      Property: (node) => {
+        if (node["computed"] === true) hasComputed = true;
       },
       TemplateElement: (node) => {
         const val = node["value"];
@@ -683,7 +697,7 @@ const scanProgram = (
     root,
   });
   return {
-    hasNd: hasNondeterminismPotential(seen),
+    hasNd: hasNondeterminismPotential(seen, hasComputed),
     unsafeOffsets,
     unhandled: result.unhandled,
   };
