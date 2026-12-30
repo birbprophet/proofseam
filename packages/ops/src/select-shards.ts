@@ -1672,7 +1672,8 @@ const routeFiles = (
       return true;
     }
     if (under(f, "examples/quickstart")) {
-      add("core-mbt");
+      add("packages", "core-mbt");
+      flags.fullDogfood = true;
       flags.fullCore = true;
       return true;
     }
