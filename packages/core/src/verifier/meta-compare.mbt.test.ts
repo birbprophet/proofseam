@@ -273,7 +273,21 @@ it.live(
                 args: forbid
                   ? ["forbid", "n", "1", "Sample.fact", "Sample", "Main"]
                   : ["n", "Main", "2", "Sample", "Main", "--imports"],
-              }),
+              }).pipe(
+                Effect.tapError(({ cause }) =>
+                  Effect.sync(() => {
+                    if (
+                      cause instanceof Error &&
+                      "stderr" in cause &&
+                      typeof cause.stderr === "string"
+                    )
+                      assert.notInclude(
+                        cause.stderr,
+                        "opaque declaration forbidden: Sample.hidden"
+                      );
+                  })
+                )
+              ),
               (out) => [mode, out] as const
             );
           },

@@ -3679,7 +3679,7 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "isKnownInhabited env cSet q (strict := true)",
           "replace": "isKnownInhabited env cSet q",
-          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+          "killedBy": "separates refuted claims from contradictory premises"
         }
       ]
     },
@@ -12062,7 +12062,7 @@
           "file": "packages/cli/src/lock-command.ts",
           "find": "const governanceIds = Arr.map(\n      before?.governanceFiles ?? [],\n      (g) => `${GOVERNANCE_PREFIX}${g.path}`\n    );",
           "replace": "const governanceIds: ReadonlyArray<string> = [];",
-          "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+          "killedBy": "governance edits preserve every unrelated workflow and invariant"
         },
         {
           "file": "packages/cli/src/contract-gates.ts",
