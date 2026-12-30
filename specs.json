@@ -104,8 +104,8 @@
         "packages/core/src/contract/adversarial-seam-harness.ts": "fc77f97a7ea453198697d8b9b6de8ba7bc516c899559507596019a01a1e73124"
       },
       "timeoutSeconds": 6,
-      "minStates": 36,
-      "minStatesReason": "Exact unreduced exploration of recovery reaches 36 states. Reject any loss of coverage.",
+      "minStates": 44,
+      "minStatesReason": "Exact unreduced exploration of recovery reaches 44 states. Reject any loss of coverage.",
       "conform": {
         "model": "recovery",
         "trace": "formal/seam-resume-recovery.jsonl",
@@ -126,6 +126,10 @@
         "switches": [
           {
             "const": "ATTRIBUTE",
+            "violates": "State::attributed"
+          },
+          {
+            "const": "REQUIRE_WRITE",
             "violates": "State::attributed"
           },
           {
@@ -157,12 +161,37 @@
         "formal/seam-resume-recovery.spock",
         "formal/seam-run.jsonl",
         "formal/seam-run.spock",
+        "packages/ops/src/merge-base.ts",
         "packages/ops/src/specs-anchor-spock.ts",
         "packages/ops/src/workflow-lock.ts",
         "packages/core/src/contract/trajectory.ts",
         "packages/core/src/contract/adversarial-seam-harness.ts"
       ],
       "breaks": [
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 2)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lost: a.wrote",
+          "replace": "lost: false",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (merged !== head) return Result.succeed(\"origin/main\");",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "last === 1",
+          "replace": "(last === 1 || (last === 2 && t.initialCandidates === 4 && rs.length === 2))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
         {
           "file": "packages/ops/src/specs-anchor-spock.ts",
           "find": "if (own === undefined) return [name];",

@@ -1228,10 +1228,15 @@ it.effect(
   "packs every generated manifest into balanced shards that run each slot once",
   () =>
     Effect.gen(function* () {
-      assert.strictEqual(SUITES.length, 308);
+      const manifest = yield* loadSpecsManifest(
+        path.join(REPO_ROOT, "specs.json")
+      );
+      assert.deepStrictEqual([...manifest.problems], []);
+      const entries = R.values(manifest.file.mbt ?? {});
+      assert.strictEqual(SUITES.length, entries.length);
       assert.strictEqual(
         Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4195
+        Arr.reduce(entries, 0, (sum, entry) => sum + entry.breaks.length)
       );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
       assertBalanced(SUITES);
@@ -1309,7 +1314,7 @@ it.effect(
           LONGEST_SLOT_SECONDS,
           suite.path
         );
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
   TEST_TIMEOUT_MS
 );
 

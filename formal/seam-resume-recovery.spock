@@ -1,4 +1,5 @@
 const ATTRIBUTE: Bool;
+const REQUIRE_WRITE: Bool;
 const DEDUP: Bool;
 const GATE: Bool;
 const DEADLINE: Bool;
@@ -8,6 +9,8 @@ struct State {
     halted: Bool,
     running: Bool,
     interrupted: Bool,
+    wrote: Bool,
+    eligible: Bool,
     recovering: Bool,
     record: Bool,
     replies: 0..=2,
@@ -21,6 +24,8 @@ impl State {
             halted: false,
             running: false,
             interrupted: false,
+            wrote: false,
+            eligible: false,
             recovering: false,
             record: false,
             replies: 0,
@@ -59,6 +64,8 @@ impl State {
             ..self,
             running: false,
             interrupted: true,
+            wrote: written,
+            eligible: !self.halted,
             recovering: true,
             record: self.record || written,
             success: !SETTLE,
@@ -79,7 +86,7 @@ impl State {
             ..self,
             running: false,
             record: true,
-            replies: if DEDUP && self.record { self.replies } else { self.replies + 1 },
+            replies: if DEDUP && self.replies > 0 { self.replies } else { self.replies + 1 },
         }
     }
 
@@ -101,6 +108,19 @@ impl State {
         }
     }
 
+    action fabricate(self) -> State {
+        require !REQUIRE_WRITE
+        && self.interrupted
+        && !self.record
+        && !self.recovering
+        && !self.running;
+        Self {
+            ..self,
+            record: true,
+            success: true,
+        }
+    }
+
     action next(self) -> State {
         require !self.success && !self.timed_out;
         any {
@@ -114,11 +134,12 @@ impl State {
             self.reply(),
             self.timeout(),
             self.finish(),
+            self.fabricate(),
         }
     }
 
     fn attributed(self) -> Bool {
-        !self.record || self.interrupted || self.replies > 0
+        !self.record || (self.interrupted && self.wrote && self.eligible) || self.replies > 0
     }
 
     fn single_reply(self) -> Bool {
@@ -147,6 +168,7 @@ fn recovery_contract() -> Temporal {
 
 model recovery {
     const ATTRIBUTE = true;
+    const REQUIRE_WRITE = true;
     const DEDUP = true;
     const GATE = true;
     const DEADLINE = true;
@@ -198,4 +220,10 @@ model fault_settle {
     ..recovery;
     const SETTLE = false;
     expect = invariant(State::settled);
+}
+
+model fault_fabricate {
+    ..recovery;
+    const REQUIRE_WRITE = false;
+    expect = invariant(State::attributed);
 }
