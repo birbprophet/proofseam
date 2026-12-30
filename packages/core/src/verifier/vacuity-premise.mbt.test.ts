@@ -419,6 +419,10 @@ const SHAPES = {
   refutedIff: open(
     (id, c) => `theorem ${id} : ¬ (${c} = ${c} ↔ ${c} = ${c + 1}) := by omega`
   ),
+  universalRefutedIff: open(
+    (id, c) =>
+      `theorem ${id} (x : Nat) : ¬ (x = x ↔ x = x + ${c + 1}) := by omega`
+  ),
   indexedClaim: open(
     (id, c) =>
       `inductive ${id}_claim : Nat → Prop\n  | mk (x : Nat) (a : x < 0) (b : x = ${c}) : ${id}_claim (x + 1)\ntheorem ${id} (x : Nat) : ¬ ${id}_claim x := fun h => by cases h; omega`
@@ -508,6 +512,7 @@ const KEYS = [
   "idleFamily",
   "emptyType",
   "refutedIff",
+  "universalRefutedIff",
   "indexedClaim",
   "recursiveClaim",
   "fieldlessField",
