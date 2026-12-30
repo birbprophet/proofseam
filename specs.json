@@ -4,19 +4,280 @@
     "formal/seam-run.spock": {
       "covers": ["packages/core/src/contract/trajectory.ts"],
       "mode": "gate",
-      "minStates": 10,
-      "minStatesReason": "bounded model has only 15 reachable distinct states in exact exploration; floor 10 preserves at least two thirds of the exact state space",
-      "designOnly": "bounded design model of the CEGIS narrowing and receipt sealing lifecycle enforced by trajectory/1",
+      "minStates": 15,
+      "minStatesReason": "Exact unreduced exploration of seam_run reaches 15 states. Reject any loss of coverage.",
       "twinTestRef": {
         "path": "packages/core/src/contract/contract.mbt.test.ts",
         "test": "accepts exactly the legal seam-run traces as trajectory/1"
       },
       "synced": {
         "packages/core/src/contract/trajectory.ts": "3d9f9883b49453141cba52f45076dde49d613c6e8272ed794909c507cfe14d86"
+      },
+      "timeoutSeconds": 6,
+      "conform": {
+        "model": "seam_run",
+        "trace": "formal/seam-run.jsonl",
+        "maxHidden": 0,
+        "requireAllFields": true,
+        "requireAllActions": true
+      },
+      "mutations": {
+        "model": "seam_run",
+        "switches": [
+          {
+            "const": "NONEMPTY",
+            "violates": "State::started_positive"
+          },
+          {
+            "const": "UNIQUE",
+            "violates": "State::sealed_unique"
+          },
+          {
+            "const": "FORWARD",
+            "violates": "State::rounds_non_negative"
+          },
+          {
+            "const": "CAP",
+            "violates": "State::rounds_within_cap"
+          },
+          {
+            "const": "PERMANENT",
+            "violates": "State::sealed_permanent"
+          },
+          {
+            "const": "SHRINK",
+            "violates": "State::monotone_candidates"
+          }
+        ]
+      }
+    },
+    "formal/contract-lock-approval.spock": {
+      "mode": "gate",
+      "covers": [
+        "packages/ops/src/workflow-lock.ts",
+        "packages/ops/src/merge-base.ts"
+      ],
+      "synced": {
+        "packages/ops/src/workflow-lock.ts": "f8449c61ba5a869a62c9d1e2da102fc547a7678dce2a6acc47ea38e1b91e042c",
+        "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
+      },
+      "timeoutSeconds": 6,
+      "minStates": 80,
+      "minStatesReason": "Exact unreduced exploration of approval reaches 80 states. Reject any loss of coverage.",
+      "conform": {
+        "model": "approval",
+        "trace": "formal/contract-lock-approval.jsonl",
+        "maxHidden": 0,
+        "requireAllFields": true,
+        "requireAllActions": true
+      },
+      "mutations": {
+        "model": "approval",
+        "switches": [
+          {
+            "const": "ISOLATE",
+            "violates": "State::no_reuse"
+          },
+          {
+            "const": "CHECK_BASE",
+            "violates": "State::exact_base"
+          },
+          {
+            "const": "CHECK_HEAD",
+            "violates": "State::exact_head"
+          },
+          {
+            "const": "READ_BASE",
+            "violates": "State::readable"
+          },
+          {
+            "const": "CHECK_DISK",
+            "violates": "State::observed"
+          }
+        ]
+      }
+    },
+    "formal/seam-resume-recovery.spock": {
+      "mode": "gate",
+      "covers": ["packages/core/src/contract/adversarial-seam-harness.ts"],
+      "synced": {
+        "packages/core/src/contract/adversarial-seam-harness.ts": "fc77f97a7ea453198697d8b9b6de8ba7bc516c899559507596019a01a1e73124"
+      },
+      "timeoutSeconds": 6,
+      "minStates": 44,
+      "minStatesReason": "Exact unreduced exploration of recovery reaches 44 states. Reject any loss of coverage.",
+      "conform": {
+        "model": "recovery",
+        "trace": "formal/seam-resume-recovery.jsonl",
+        "maxHidden": 0,
+        "requireAllFields": true,
+        "requireActions": [
+          "halt",
+          "resume",
+          "spend",
+          "crash",
+          "recover",
+          "reply",
+          "finish"
+        ]
+      },
+      "mutations": {
+        "model": "recovery",
+        "switches": [
+          {
+            "const": "ATTRIBUTE",
+            "violates": "State::attributed"
+          },
+          {
+            "const": "REQUIRE_WRITE",
+            "violates": "State::attributed"
+          },
+          {
+            "const": "DEDUP",
+            "violates": "State::single_reply"
+          },
+          {
+            "const": "GATE",
+            "violates": "State::no_halted_start"
+          },
+          {
+            "const": "DEADLINE",
+            "violates": "State::within_budget"
+          },
+          {
+            "const": "SETTLE",
+            "violates": "State::settled"
+          }
+        ]
       }
     }
   },
   "mbt": {
+    "packages/ops/src/protocols.mbt.test.ts": {
+      "covers": [
+        "formal/contract-lock-approval.jsonl",
+        "formal/contract-lock-approval.spock",
+        "formal/seam-resume-recovery.jsonl",
+        "formal/seam-resume-recovery.spock",
+        "formal/seam-run.jsonl",
+        "formal/seam-run.spock",
+        "packages/ops/src/merge-base.ts",
+        "packages/ops/src/specs-anchor-spock.ts",
+        "packages/ops/src/workflow-lock.ts",
+        "packages/core/src/contract/trajectory.ts",
+        "packages/core/src/contract/adversarial-seam-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "Result.succeed(text)",
+          "replace": "Result.succeed(text || undefined)",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.wrote || idOf(step.durable) !== idOf(node.durable)",
+          "replace": "idOf(step.durable) !== idOf(node.durable)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.outcome === \"accepted\" && matches(request)",
+          "replace": "attempt.outcome !== null && matches(request)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(n))",
+          "replace": "S.Number.check(S.isGreaterThanOrEqualTo(n))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 1 && now.governance.epoch !== 0)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if ((gate.exitCode !== 0 || !verdict.accepted) && !(relocked && (loaded.manifest.governanceFiles?.length ?? 0) > 0))",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "[\"rev-parse\", \"HEAD^\"]",
+          "replace": "[\"rev-parse\", \"HEAD\"]",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "r.candidatesBefore <= cap(i)",
+          "replace": "(cap(i) === 1 || r.candidatesBefore <= cap(i))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (declarations.length > 1) return [name];",
+          "replace": "if (declarations.length > 2) return [name];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 2)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lost: a.wrote",
+          "replace": "lost: false",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (merged !== head) return Result.succeed(\"origin/main\");",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "last === 1",
+          "replace": "(last === 1 || (last === 2 && t.initialCandidates === 4 && rs.length === 2))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (own === undefined) return [name];",
+          "replace": "if (own === undefined) return [];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "!passing.has(parent)",
+          "replace": "!bodies.has(parent)",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "base.success.manifestDigest === input.approved.base",
+          "replace": "input.base !== undefined",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "(t.outcome === \"sealed\") === (t.sealedSpecHash !== null)",
+          "replace": "(t.outcome !== \"sealed\" || t.sealedSpecHash === null)",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "observationKey(after.success) === observationKey(seen.success)",
+          "replace": "observationKey(after.success) === observationKey(after.success)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        }
+      ]
+    },
     "apps/web/src/deploy-preflight.mbt.test.ts": {
       "covers": [
         "apps/web/src/deploy-checks.ts",

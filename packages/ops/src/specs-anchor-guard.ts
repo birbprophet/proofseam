@@ -1,11 +1,16 @@
-import { realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
+import * as S from "effect/Schema";
 
 import { checkSpecs, configuredRefs } from "./specs-anchors.ts";
 
@@ -37,3 +42,59 @@ process.stdout.write(
   )
 );
 process.exitCode = Result.isSuccess(verdict) ? 0 : 1;
+
+const twins = S.Struct({
+  specs: S.optionalKey(
+    S.Record(
+      S.String,
+      S.Struct({
+        twinTestRef: S.optionalKey(
+          S.Struct({ path: S.NonEmptyString, test: S.NonEmptyString })
+        ),
+      })
+    )
+  ),
+});
+const report = S.Struct({
+  testResults: S.Array(
+    S.Struct({
+      name: S.String,
+      assertionResults: S.Array(
+        S.Struct({ title: S.String, status: S.String })
+      ),
+    })
+  ),
+});
+if (Result.isSuccess(verdict)) {
+  const manifest = S.decodeSync(S.fromJsonString(twins))(
+    readFileSync(join(root, "specs.json"), "utf8")
+  );
+  for (const { twinTestRef: twin } of Rec.values(manifest.specs ?? {})) {
+    if (twin === undefined) continue;
+    const dir = mkdtempSync(join(tmpdir(), "spock-twin-"));
+    try {
+      const file = join(dir, "report.json");
+      execFileSync(
+        "vp",
+        ["test", "run", twin.path, "--reporter=json", "--outputFile=" + file],
+        { cwd: root, timeout: 60000 }
+      );
+      const results = S.decodeSync(S.fromJsonString(report))(
+        readFileSync(file, "utf8")
+      );
+      const matches = Arr.flatMap(results.testResults, (suite) =>
+        suite.name === resolve(root, twin.path)
+          ? Arr.filter(suite.assertionResults, (a) => a.title === twin.test)
+          : []
+      );
+      if (matches.length !== 1 || matches[0]?.status !== "passed") {
+        process.stderr.write(
+          `Expected one passing twin in ${twin.path} for ${twin.test}\n`
+        );
+        process.exitCode = 1;
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+}
