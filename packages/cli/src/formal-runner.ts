@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import * as path from "node:path";
+import { parseArgs } from "node:util";
 
 import type { formal, runFormalCli } from "@milkenjoyer/formal/cli";
 import * as A from "effect/Array";
@@ -7,6 +8,7 @@ import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as E from "effect/Effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as R from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
@@ -91,6 +93,28 @@ const delegateFormalCli = (
 
 const refuse = (message: string) => Sh.fail({ code: "usage", message });
 
+export const isFormalHelp = (argv: ReadonlyArray<string>): boolean => {
+  if (argv[0] === "doctor")
+    return A.some(argv, (arg) => arg === "-h" || arg === "--help");
+  const parsed = R.try(() =>
+    parseArgs({
+      args: [...argv],
+      options: {
+        help: { type: "boolean", short: "h" },
+        gpu: { type: "boolean" },
+        mutate: { type: "boolean" },
+        spec: { type: "string", multiple: true },
+        changed: { type: "string", multiple: true },
+        since: { type: "string" },
+        shard: { type: "string", multiple: true },
+      },
+      strict: true,
+      allowPositionals: false,
+    })
+  );
+  return R.isSuccess(parsed) && parsed.success.values.help === true;
+};
+
 export const runFormalCommand = ({
   argv,
   cwd,
@@ -99,10 +123,7 @@ export const runFormalCommand = ({
   readonly cwd: string;
 }): E.Effect<number, never, Sh.CliServices> =>
   E.gen(function* () {
-    if (
-      (argv.length === 1 || (argv.length === 2 && argv[0] === "doctor")) &&
-      (argv[argv.length - 1] === "--help" || argv[argv.length - 1] === "-h")
-    ) {
+    if (isFormalHelp(argv)) {
       process.stdout.write(
         "usage: formal [doctor] [-h] [--gpu] [--mutate] [--spec <p>] [--changed <p>] [--since <ref>] [--shard <i/n>]\n"
       );

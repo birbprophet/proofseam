@@ -126,7 +126,15 @@ const watchStream = (cwd: string): Stream.Stream<Tui.WatchMsg> =>
   );
 
 export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
-  const OpenTuiHost = await import("@effect/ui-opentui/OpenTuiHost");
+  const OpenTuiHost = await import("@effect/ui-opentui/OpenTuiHost").catch(
+    (cause: unknown) => {
+      process.stderr.write(
+        `tui: @effect/ui-opentui 4.2.1 unavailable (npm install @effect/ui-opentui@4.2.1): ${Sh.causeMsg(cause)}\n`
+      );
+      return undefined;
+    }
+  );
+  if (OpenTuiHost === undefined) return 1;
   const cwd = path.resolve(input.cwd);
   let lastExitCode = 0;
   const runLayer = Layer.unwrap(

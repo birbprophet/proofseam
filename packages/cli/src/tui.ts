@@ -3,6 +3,8 @@ import { createRequire } from "node:module";
 import * as path from "node:path";
 
 import type * as OpenTui from "@effect/ui-opentui/OpenTui";
+import type * as OpenTuiCommand from "@effect/ui-opentui/OpenTuiCommand";
+import type * as OpenTuiSubscription from "@effect/ui-opentui/OpenTuiSubscription";
 import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as Context from "effect/Context";
@@ -470,10 +472,7 @@ const decodeCommands = S.decodeUnknownSync(
   S.declare(
     (
       value
-    ): value is Pick<
-      typeof import("@effect/ui-opentui/OpenTuiCommand"),
-      "quit" | "writeClipboardText"
-    > =>
+    ): value is Pick<typeof OpenTuiCommand, "quit" | "writeClipboardText"> =>
       Sh.isRec(value) &&
       typeof value["quit"] === "function" &&
       typeof value["writeClipboardText"] === "function"
@@ -481,12 +480,8 @@ const decodeCommands = S.decodeUnknownSync(
 );
 const decodeSubscriptions = S.decodeUnknownSync(
   S.declare(
-    (
-      value
-    ): value is Pick<
-      typeof import("@effect/ui-opentui/OpenTuiSubscription"),
-      "shortcuts"
-    > => Sh.isRec(value) && typeof value["shortcuts"] === "function"
+    (value): value is Pick<typeof OpenTuiSubscription, "shortcuts"> =>
+      Sh.isRec(value) && typeof value["shortcuts"] === "function"
   )
 );
 const vocabulary = () =>

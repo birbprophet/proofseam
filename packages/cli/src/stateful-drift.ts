@@ -13,6 +13,7 @@ import * as D from "effect/Record";
 import * as S from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as T from "effect/String";
+import type * as Solver from "z3-solver";
 import type { Z3_context, Z3_optimize, Z3LowLevel } from "z3-solver";
 
 import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
@@ -56,7 +57,7 @@ const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
   return init(wasmBinary === undefined ? {} : { wasmBinary });
 };
 interface Z3Session<E> {
-  readonly runtime: typeof import("z3-solver");
+  readonly runtime: typeof Solver;
   readonly api: Z3LowLevel;
   readonly ctx: Z3_context;
   opt: Z3_optimize | undefined;

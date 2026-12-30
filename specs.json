@@ -8855,6 +8855,40 @@
         }
       ]
     },
+    "packages/cli/src/runtime-loading.mbt.test.ts": {
+      "covers": [
+        "packages/cli/package.json",
+        "packages/cli/vite.config.ts",
+        "packages/cli/tsconfig.json",
+        "tsconfig.json",
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/witness-cli.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/tui.ts",
+        "packages/cli/src/tui-host.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/driver.lean",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
+          "replace": "false",
+          "killedBy": "formal help selection agrees with the installed parser across flag combinations"
+        }
+      ]
+    },
     "packages/cli/src/formal-runner.mbt.test.ts": {
       "covers": [
         "packages/cli/src/formal-runner.ts",
