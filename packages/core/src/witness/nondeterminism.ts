@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import { dual } from "effect/Function";
 
 import {
   type AstWalkControl,
@@ -1599,7 +1600,7 @@ const analyzeEffectRunners = (
   return offsets;
 };
 
-export const hasNondeterminismPotential = (
+const hasNondeterminismPotentialImpl = (
   nodes: ReadonlySet<string>,
   hasComputed = false
 ): boolean =>
@@ -1626,6 +1627,14 @@ export const hasNondeterminismPotential = (
       nodes.has("randomFill") ||
       nodes.has("generateKeySync"))) ||
   A.some(EFFECT_RUNNER_NAMES, (runner) => nodes.has(runner));
+
+export const hasNondeterminismPotential: {
+  (hasComputed: boolean): (nodes: ReadonlySet<string>) => boolean;
+  (nodes: ReadonlySet<string>, hasComputed?: boolean): boolean;
+} = dual(
+  (args) => typeof args[0] !== "boolean",
+  hasNondeterminismPotentialImpl
+);
 
 export interface NondeterminismAnalysis {
   readonly offsets: ReadonlyArray<number>;

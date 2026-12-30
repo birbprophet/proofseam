@@ -822,14 +822,14 @@ it.effect(
           Effect.sync(() => {
             const bSplit = Math.min(cutBase, base.length - 1);
             const kSplit = Math.min(cutKey, key.length - 1);
-            const bA = base.slice(0, bSplit);
-            const bB = base.slice(bSplit);
-            const kA = key.slice(0, kSplit);
-            const kB = key.slice(kSplit);
+            const bA = Str.slice(0, bSplit)(base);
+            const bB = Str.slice(bSplit)(base);
+            const kA = Str.slice(0, kSplit)(key);
+            const kB = Str.slice(kSplit)(key);
             if (form === 0) {
               assertMarked(`@${base}["${kA}" + "${kB}"]();`);
             } else if (form === 1) {
-              assertMarked(`@${base}[\`${"${"}"${kA}"}${"${"}"${kB}"}\`]();`);
+              assertMarked(`@${base}[\`\${"${kA}"}\${"${kB}"}\`]();`);
             } else if (form === 2) {
               assertMarked(`const k = "${key}";\n@${base}[k]();`);
             } else if (form === 3) {
@@ -906,7 +906,7 @@ it.effect(
             } else if (form === 1) {
               const split = 2;
               assertMarked(
-                `${prefix}@${date}["${helper.slice(0, split)}" + "${helper.slice(split)}"](null);`
+                `${prefix}@${date}["${Str.slice(0, split)(helper)}" + "${Str.slice(split)(helper)}"](null);`
               );
             } else if (form === 2) {
               assertMarked(`${prefix}@Reflect.construct(${date}, []);`);
