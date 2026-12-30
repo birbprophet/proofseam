@@ -1789,8 +1789,8 @@ def main (args : List String) : IO Unit := do
         if k == "theorem" && isPub then
           let (hCount, vStatus, wName) ← runMeta vacEnv (checkVacuity vacEnv cSet c ci)
           let premises ← runMeta vacEnv (survivingPremises vacEnv cSet ci.type)
-          let univ ← if isAuxThm then pure false else
-            runMeta univEnv (hasGenuineUniversal univEnv ownSet derivedSet opaqueVal opaqueAll ci.type)
+          let (hCount, vStatus, wName) := match premises with | .arr rs => if hCount == 0 && vStatus == "unconditioned" && !rs.isEmpty then (rs.size, "unwitnessed", "") else (hCount, vStatus, wName) | _ => (hCount, vStatus, wName)
+          let univ ← if isAuxThm then pure false else runMeta univEnv (hasGenuineUniversal univEnv ownSet derivedSet opaqueVal opaqueAll ci.type)
           IO.println s!"{n}:PREM:{c}:{premises.compress}"
           IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}:{if derivedSet.contains c then 1 else 0}"
         else if isDefLike then
