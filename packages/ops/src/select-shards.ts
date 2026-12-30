@@ -1697,6 +1697,58 @@ const cargoRoots = (tree: SourceTree, roots: ReadonlyArray<string>) => {
   return [...dirs];
 };
 
+const rustTokens = (text: string, file: string): string => {
+  const tokens =
+    /\/\/[^\n]*|\/\*|\b[bc]?r(#*)"|"|'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)|[^'\\])'|[{}]|\bmod\b/gu;
+  const quoted = /(?:[^"\\]|\\[\s\S])*"/uy;
+  const blocks = /\/\*|\*\//gu;
+  const parts: Array<string> = [];
+  let start = 0;
+  let depth = 0;
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    parts.push(text.slice(start, token.index));
+    const word = token[0];
+    let value = " ";
+    if (word === "/*") {
+      blocks.lastIndex = tokens.lastIndex;
+      let nesting = 1;
+      while (nesting > 0) {
+        const next = blocks.exec(text);
+        if (!next) throw new Error(`unterminated Rust comment in ${file}`);
+        nesting += next[0] === "/*" ? 1 : -1;
+      }
+      tokens.lastIndex = blocks.lastIndex;
+    } else if (word === '"' || token[1] !== undefined) {
+      const offset = tokens.lastIndex;
+      const hashes = token[1];
+      if (hashes === undefined) {
+        quoted.lastIndex = offset;
+        if (!quoted.test(text))
+          throw new Error(`unterminated Rust string in ${file}`);
+        tokens.lastIndex = quoted.lastIndex;
+      } else {
+        const end = text.indexOf('"' + hashes, offset);
+        if (end < 0) throw new Error(`unterminated Rust raw string in ${file}`);
+        tokens.lastIndex = end + 1 + hashes.length;
+      }
+      const literal = text.slice(
+        offset,
+        tokens.lastIndex - 1 - (hashes?.length ?? 0)
+      );
+      value = /^[\w./-]+$/u.test(literal) ? `"${literal}"` : '""';
+    } else if (word === "{" || word === "}") {
+      depth += word === "{" ? 1 : -1;
+      value = word;
+    } else if (word === "mod") {
+      value = depth === 0 ? word : "nested_mod";
+    }
+    parts.push(value);
+    start = tokens.lastIndex;
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+};
+
 export const rustTargetClosure = ({
   tree,
   targetFile,
@@ -1708,6 +1760,8 @@ export const rustTargetClosure = ({
 }): ReadonlySet<string> => {
   const found = new Set<string>();
   const queue = new Set([targetFile]);
+  const relocated = new Set<string>();
+  const ordinary = new Set<string>();
   const roots = cargoRoots(tree, crateSrcRoots);
   for (const file of tree.files)
     if (
@@ -1716,7 +1770,7 @@ export const rustTargetClosure = ({
     )
       queue.add(file);
   for (const file of queue) {
-    const source = tree.read(file);
+    const source = rustTokens(tree.read(file), file);
     const dir = posix.dirname(file);
     const resolveInput = (name: string): string => {
       const path = posix.join(dir, name);
@@ -1728,26 +1782,34 @@ export const rustTargetClosure = ({
     const includePattern =
       /\binclude(_str|_bytes)?\s*!\s*\(\s*"([\w./-]+)"\s*,?\s*\)/gu;
     const modPattern =
-      /(?:#\s*\[\s*path\s*=\s*"([\w./-]+)"\s*\]\s*)?(?:pub(?:\s*\([^)]*\))?\s+)?\bmod\s+(\w+)\s*;/gu;
-    const rest = source.replace(includePattern, "").replace(modPattern, "");
-    if (/\binclude(?:_str|_bytes)?\s*!/u.test(rest))
+      /(?:#\s*\[\s*path\s*=\s*"([\w./-]+)"\s*\]\s*)?(?:pub(?:\s*\([^)]*\))?\s+)?\bmod\s+(?:r#)?(\w+)\s*;/gu;
+    const rest = source
+      .replace(includePattern, " ")
+      .replace(modPattern, " ")
+      .replace(/"[^"]*"/gu, " ")
+      .replace(/\b(?:nested_)?mod\s+(?:r#)?\w+\s*\{/gu, "{")
+      .replace(/\blet\s+path\s*=/gu, " ")
+      .replace(/\bpath\b(?=\s*(?:[),.:{]|==|in\b))/gu, " ");
+    if (/\binclude(?:_str|_bytes)?\b/u.test(rest))
       throw new Error(`unresolved include macro in ${file}`);
-    if (
-      /#\s*!?\s*\[\s*(?:path\b|cfg_attr\b[^\]]*\bpath\b)|\bfs\s*::\s*read\w*\b|\/\*/u.test(
-        rest
-      )
-    )
+    if (/\b(?:mod|nested_mod|path)\b|\bfs\s*::\s*read\w*\b/u.test(rest))
       throw new Error(`opaque Rust input in ${file}`);
     for (const match of source.matchAll(includePattern)) {
       const path = resolveInput(match[2] ?? "");
       found.add(path);
-      if (match[1] === undefined) queue.add(path);
+      if (match[1] === undefined) {
+        relocated.add(path);
+        queue.add(path);
+      }
     }
     for (const match of source.matchAll(modPattern)) {
       if (match[1] !== undefined) {
-        queue.add(resolveInput(match[1]));
+        const child = resolveInput(match[1]);
+        relocated.add(child);
+        queue.add(child);
         continue;
       }
+      ordinary.add(file);
       const base =
         file === targetFile || /\/(?:main|lib|mod)\.rs$/u.test(file)
           ? dir
@@ -1761,6 +1823,9 @@ export const rustTargetClosure = ({
       queue.add(hits[0]);
     }
   }
+  for (const file of ordinary)
+    if (relocated.has(file))
+      throw new Error(`ambiguous Rust module base in ${file}`);
   return found;
 };
 
@@ -1859,6 +1924,13 @@ export const deriveRuntimeDependents = ({
     )
   );
   const sdf = "packages/core/src/realize/sdf-equiv.mbt.test.ts";
+  const arithmetic =
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts";
+  native(
+    "rust/proofseam-core/src/lib.rs",
+    ["rust/proofseam-core/src"],
+    present([arithmetic])
+  );
 
   for (const [target, families] of Object.entries(kcheckTargets)) {
     const consumers = new Set(
@@ -1896,7 +1968,7 @@ export const deriveRuntimeDependents = ({
     "rust-core-src",
     (file) =>
       file.startsWith("rust/proofseam-core/src/") && file.endsWith(".rs"),
-    ["packages/core/src/realize/sdf-equiv.mbt.test.ts"]
+    [sdf, arithmetic]
   );
 
   addRule(
@@ -1910,6 +1982,7 @@ export const deriveRuntimeDependents = ({
   );
   addRule("cargo-config", (file) => file.startsWith("rust/.cargo/"), [
     ...mutants,
+    arithmetic,
     sdf,
   ]);
 
@@ -2466,6 +2539,12 @@ export interface SelectPlan {
   readonly formalTargets?: ReadonlyArray<string>;
 }
 
+const fullRun = (cause: unknown): SelectPlan => ({
+  ids: [...ALL_SHARDS],
+  fullFormal: true,
+  reason: String(cause),
+});
+
 export const selectPlan = (input: {
   readonly files: ReadonlyArray<unknown>;
   readonly triggers: ReadonlySet<string>;
@@ -2474,7 +2553,11 @@ export const selectPlan = (input: {
   const { files, triggers, context } = input;
   if (!Array.isArray(files) || files.length === 0)
     return { ids: [...ALL_SHARDS], fullFormal: true, reason: "empty diff" };
-  return routeFiles(files, triggers, context);
+  try {
+    return routeFiles(files, triggers, context);
+  } catch (cause) {
+    return fullRun(cause);
+  }
 };
 
 export interface SelectMatrixEntry {
@@ -2887,7 +2970,7 @@ export const runCli = (
     }
   } catch (cause) {
     process.stderr.write(`selecting every shard: ${String(cause)}\n`);
-    plan = { ids: [...ALL_SHARDS], fullFormal: true, reason: String(cause) };
+    plan = fullRun(cause);
   }
   const { payload, summary } = buildSelectOutput({
     ...plan,

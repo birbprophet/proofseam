@@ -30262,7 +30262,7 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "if (/\\binclude(?:_str|_bytes)?\\s*!/u.test(rest))",
+          "find": "if (/\\binclude(?:_str|_bytes)?\\b/u.test(rest))",
           "replace": "if (false)",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
@@ -30310,14 +30310,14 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "path\\b|cfg_attr\\b",
-          "replace": "unknown\\b|cfg_attr\\b",
+          "find": "mod|nested_mod|path)",
+          "replace": "mod|nested_mod)",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "if (match[1] === undefined) queue.add(path);",
-          "replace": "if (false) queue.add(path);",
+          "find": "if (match[1] === undefined) {\n        relocated.add(path);",
+          "replace": "if (false) {\n        relocated.add(path);",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         },
         {
@@ -30361,6 +30361,66 @@
           "find": "file.startsWith(\"rust/.cargo/\")",
           "replace": "false",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`missing Lean import ${dep} in ${file}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`missing Lean root ${rootFile}`);",
+          "replace": "return found;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`unresolved Lean import in ${file}`);",
+          "replace": "return [];",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "throw new Error(`unresolved Rust module ${stem}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (tree.symlinks.has(file))\n      throw new Error(`symlinked Cargo manifest ${file}`);",
+          "replace": "if (tree.symlinks.has(file)) continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(?:mod|nested_mod|path)",
+          "replace": "(?:nested_mod|path)",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (relocated.has(file))",
+          "replace": "if (false)",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "\\bmod\\s+(?:r#)?(\\w+)\\s*;",
+          "replace": "\\bmod\\s+(\\w+)\\s*;",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const source = rustTokens(tree.read(file), file);",
+          "replace": "const source = tree.read(file);",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "present([arithmetic])",
+          "replace": "present([])",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
         }
       ]
     }
