@@ -235,8 +235,7 @@ const collectFiles = E.fnUntraced(function* (
   root: string,
   scope: C.SourceScope,
   mathPaths: ReadonlyArray<string> | undefined,
-  lang: W.AnalyzeLang,
-  strictZero: boolean
+  lang: W.AnalyzeLang
 ) {
   const SRC_RE = W.sourceReForLang(lang);
   const skipDirs = W.skipDirsForLang(lang);
@@ -249,7 +248,6 @@ const collectFiles = E.fnUntraced(function* (
   const candidates: Array<string> = [];
   const matchesAnyMath = (rel: string) =>
     mathPaths !== undefined &&
-    (!strictZero || JS_RE.test(rel) || T.endsWith(".rs")(rel)) &&
     C.isMathPathMatch({ mathPaths, file: toPosix(rel) });
   const isCandidate = (name: string, next: string) =>
     SRC_RE.test(name) || matchesAnyMath(next);
@@ -569,8 +567,7 @@ const runAnalysis = E.fn("Proofseam.runAnalyzeReport")(function* (
     root,
     scope,
     math.mathPaths,
-    lang,
-    strictZero
+    lang
   );
   if (
     W.needsRustAnalyzer({
