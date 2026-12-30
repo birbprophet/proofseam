@@ -120,6 +120,13 @@ it.effect(
           );
           return { base };
         });
+        write(LOCK_PATH, "");
+        git("commit", "-qam", "empty lock");
+        git("update-ref", main, "HEAD");
+        write(LOCK_PATH, JSON.stringify(lock(4)));
+        git("commit", "-qam", "clean head");
+        const emptyBase = value(read());
+        assert.strictEqual(emptyBase, "");
         const { enforceLock } = yield* Effect.promise(
           () => import("./workflow-lock.ts")
         );
@@ -146,6 +153,12 @@ it.effect(
           fixtures.set(key, dir);
           return dir;
         };
+        const emptyVerdict = yield* Effect.result(
+          enforceLock({ root: diskRoot(lock(4), true), base: emptyBase })
+        );
+        if (Result.isSuccess(emptyVerdict))
+          assert.fail("accepted empty base lock");
+        else assert.include(emptyVerdict.failure.message, "[invalid-manifest]");
         const verify = Effect.fnUntraced(function* (input: {
           base: string | undefined;
           head: C.ContractLockManifest;
@@ -340,10 +353,15 @@ it.effect("replays narrowing and sealing against trajectory", () =>
     const visit = (start: number, path: typeof rounds, count: number) => {
       check(snapshot(start, path, "sealed"), count === 1);
       check(snapshot(start, path, "exhausted"), count > 1);
-      check(snapshot(start, path, "rejected"), true);
+      const rejected = snapshot(start, path, "rejected");
+      check(rejected, true);
+      check({ ...rejected, sealedSpecHash: "s" }, false);
       for (const [index, original] of path.entries()) {
         const limit = path[index - 1]?.candidatesAfter ?? start;
         for (const wrong of [
+          { ...original, round: original.round + 0.5 },
+          { ...original, candidatesBefore: original.candidatesBefore - 0.5 },
+          { ...original, candidatesAfter: original.candidatesAfter + 0.5 },
           { ...original, round: original.round - 1 },
           { ...original, round: original.round + 1 },
           { ...original, candidatesBefore: limit + 1 },
@@ -379,6 +397,7 @@ it.effect("replays narrowing and sealing against trajectory", () =>
         }
       }
     };
+    check(snapshot(1.5, [], "exhausted"), false);
     check(snapshot(0, [], "rejected"), false);
     for (let start = 1; start <= 5; start += 1) visit(start, [], start);
   })
@@ -443,9 +462,11 @@ const adapter = (
       });
     if (local === null || fault === "timeout")
       return Effect.succeed({ _tag: "advance", durable, local: true });
+    if (fault === "duplicate")
+      return Effect.succeed({ _tag: "done", durable, outcome: "duplicate" });
     return Effect.succeed({
       _tag: "done",
-      durable: { ...durable, paid: true },
+      durable: fault === "never" ? durable : { ...durable, paid: true },
       outcome: "accepted",
     });
   },
@@ -592,6 +613,25 @@ it.effect("replays crash recovery and rejects incomplete witnesses", () =>
         [["duplicate-acceptance", "2 accepted replies"]]
       );
     }
+    for (const timing of ["persist", "normal", "never"]) {
+      for (const ending of ["reply", "lost", "crash"] as const) {
+        const last =
+          ending === "lost" ? move("crash-before-reply", 2) : move("step", 2);
+        const result = yield* replay(
+          [move("start", 2), ending === "crash" ? crash : last],
+          timing
+        );
+        const paid =
+          timing === "persist" || (timing === "normal" && ending !== "crash");
+        const missing = ending === "reply" && !paid;
+        assert.deepStrictEqual(
+          Arr.map(result.findings, (f) => f.code),
+          missing ? ["lost-write"] : [],
+          JSON.stringify({ timing, ending })
+        );
+        assert.strictEqual(result.observed.at(-1), paid);
+      }
+    }
     const halt = move("start", 0);
     const resume = move("start", 1);
     const endings = ["reply", "lost", "written", "unwritten"] as const;
@@ -644,12 +684,18 @@ it.effect("replays crash recovery and rejects incomplete witnesses", () =>
           assert.strictEqual(first.observed.at(-1), writes);
           if (forbidden) continue;
           for (const next of endings) {
+            const pair = [...witness, ...attempt(3, next)];
             const second = yield* replay(
-              [...witness, ...attempt(3, next)],
+              pair,
               fault,
               next === "written" ? "persist" : "normal"
             );
             const duplicate = end === "reply" && next === "reply";
+            if (duplicate) {
+              const repeated = yield* replay(pair, fault, "duplicate");
+              assert.deepStrictEqual(repeated.findings, []);
+              assert.isTrue(repeated.observed.at(-1));
+            }
             const illegal = blocked && next !== "unwritten";
             const expected: Array<string> = [];
             if (duplicate) expected.push("duplicate-acceptance");

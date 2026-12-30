@@ -169,6 +169,30 @@
       ],
       "breaks": [
         {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "Result.succeed(text)",
+          "replace": "Result.succeed(text || undefined)",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.wrote || idOf(step.durable) !== idOf(node.durable)",
+          "replace": "idOf(step.durable) !== idOf(node.durable)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.outcome === \"accepted\" && matches(request)",
+          "replace": "attempt.outcome !== null && matches(request)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(n))",
+          "replace": "S.Number.check(S.isGreaterThanOrEqualTo(n))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (replies > 1)",
           "replace": "if (replies > 1 && now.governance.epoch !== 0)",
