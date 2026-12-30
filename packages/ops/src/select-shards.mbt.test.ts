@@ -1908,8 +1908,16 @@ it.effect(
       assert.deepStrictEqual([...contractIndexPlan.ids], [...ALL_SHARDS]);
       assert.isTrue(contractIndexPlan.fullFormal);
 
-      const narrowLeaf = selectPlan({
+      const auditLeaf = selectPlan({
         files: ["packages/core/src/contract/solana-tx-envelope.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.isFalse(auditLeaf.fullFormal);
+      assert.notInclude(auditLeaf.ids, "rust");
+      assert.include(auditLeaf.ids, "lean");
+      const narrowLeaf = selectPlan({
+        files: ["packages/core/src/contract/solana-tx-envelope.mbt.test.ts"],
         triggers,
         context: ctx,
       });
@@ -1917,6 +1925,33 @@ it.effect(
       assert.notInclude(narrowLeaf.ids, "rust");
       assert.notInclude(narrowLeaf.ids, "lean");
 
+      const auditPath =
+        "packages/core/src/realize/strict-lean-audit.mbt.test.ts";
+      const auditSuite = Option.getOrUndefined(
+        Arr.findFirst(SUITES, (suite) => suite.path === auditPath)
+      );
+      assert.isDefined(auditSuite);
+      assert.isTrue(auditSuite.inputs.has(auditPath));
+      for (const target of auditSuite.inputs) {
+        for (const source of [
+          "packages/core/src/contract/input.ts",
+          "packages/core/src/realize/input.ts",
+        ]) {
+          const middle = "packages/core/src/realize/helper.ts";
+          const edges = new Map([
+            [source, new Set([middle])],
+            [middle, new Set([target])],
+          ]);
+          const plan = selectPlan({
+            files: [source],
+            triggers,
+            context: { ...ctx, dependents: edges },
+          });
+          assert.include(plan.ids, "lean", target);
+          assert.include(plan.ids, "packages", target);
+          assert.isFalse(plan.fullFormal);
+        }
+      }
       const opsTestPlan = selectPlan({
         files: ["packages/ops/src/select-shards.mbt.test.ts"],
         triggers,
@@ -1972,7 +2007,10 @@ it.effect(
         triggers,
         context: ctx,
       });
-      assert.deepStrictEqual([...bugReplayManifestPlan.ids], ["packages"]);
+      assert.deepStrictEqual(
+        [...bugReplayManifestPlan.ids],
+        ["formal", "packages"]
+      );
       assert.isFalse(bugReplayManifestPlan.fullFormal);
       assert.isUndefined(bugReplayManifestPlan.coreFiles);
       assert.deepStrictEqual(bugReplayManifestPlan.dogfoodModules, []);
@@ -2022,7 +2060,7 @@ it.effect(
         ),
         Order.String
       );
-      assert.strictEqual(expectedLevelSuites.length, 10);
+      assert.strictEqual(expectedLevelSuites.length, 19);
       const assertFormalMatrixCovers = (
         plan: SelectPlan,
         changedFiles: ReadonlyArray<string>,

@@ -14,7 +14,14 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
-import { enforceLock, parseLockArgs, writeLock } from "./workflow-lock.ts";
+import { readAtBase } from "./merge-base.ts";
+import { git, inTempRoot, write } from "./specs-anchors-harness.fake.ts";
+import {
+  enforceLock,
+  lockResult,
+  parseLockArgs,
+  writeLock,
+} from "./workflow-lock.ts";
 import {
   LOCK_PATH,
   LOCK_SOURCES,
@@ -1329,6 +1336,119 @@ it.effect(
               Effect.sync(() =>
                 fs.rmSync(root, { recursive: true, force: true })
               )
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.effect(
+  "admits only first locks or real base comparisons across branch and push histories",
+  () =>
+    Effect.gen(function* () {
+      const pins = MANIFEST.governanceFiles ?? [];
+      const equal = remake({ governanceFiles: Arr.take(pins, 2) });
+      const heads = {
+        weaker: remake({ governanceFiles: Arr.take(pins, 1) }),
+        equal,
+        stronger: MANIFEST,
+      };
+      const verdict = yield* exhaustive({
+        axes: {
+          base: [false, true],
+          main: [false, true],
+          head: Rec.keys(heads),
+          history: ["branch", "parent", "before"] as const,
+        },
+        prop: ({ base, main, head, history }) =>
+          inTempRoot((root) =>
+            Effect.gen(function* () {
+              const run = (...args: ReadonlyArray<string>) =>
+                Str.trim(git({ root, args }));
+              run("init", "-q", "-b", "main");
+              const put = (manifest: C.ContractLockManifest) =>
+                write({
+                  root,
+                  file: LOCK_PATH,
+                  text: JSON.stringify(manifest),
+                });
+              const commit = (
+                name: string,
+                manifest: C.ContractLockManifest | undefined
+              ) => {
+                if (manifest === undefined)
+                  fs.rmSync(path.join(root, LOCK_PATH), { force: true });
+                else put(manifest);
+                run("add", "-A");
+                run(
+                  "-c",
+                  "user.name=t",
+                  "-c",
+                  "user.email=t@example.com",
+                  "commit",
+                  "--allow-empty",
+                  "-qm",
+                  name
+                );
+                return run("rev-parse", "HEAD");
+              };
+              const old = commit("base", base ? equal : undefined);
+              const chosen = heads[head];
+              if (history === "branch") {
+                const tip = commit("tip", main ? equal : undefined);
+                run("update-ref", "refs/remotes/origin/main", tip);
+                run("checkout", "-q", "--detach", old);
+                commit("topic", chosen);
+              } else {
+                if (history === "before") commit("intermediate", MANIFEST);
+                const tip = commit("push", main ? chosen : undefined);
+                run("update-ref", "refs/remotes/origin/main", tip);
+              }
+              put(chosen);
+              for (const file of Rec.values(LOCK_SOURCES))
+                write({ root, file, text: read(file) });
+              for (const entry of pins) {
+                const target = path.join(root, entry.path);
+                fs.mkdirSync(path.dirname(target), { recursive: true });
+                fs.copyFileSync(path.join(ROOT, entry.path), target);
+              }
+              const comparison = readAtBase({
+                root,
+                file: LOCK_PATH,
+                before: history === "before" ? old : undefined,
+              });
+              for (const matching of [false, true]) {
+                const label = JSON.stringify({
+                  base,
+                  main,
+                  head,
+                  history,
+                  matching,
+                });
+                const approved = {
+                  base: equal.manifestDigest,
+                  head: matching
+                    ? chosen.manifestDigest
+                    : C.sha256Digest("other"),
+                };
+                const previous = !base || head !== "weaker" || matching;
+                const expected = previous && (base || !main);
+                const result = yield* Effect.result(
+                  Effect.gen(function* () {
+                    const raw = yield* lockResult(comparison);
+                    return yield* enforceLock({ root, base: raw, approved });
+                  })
+                );
+                assert.strictEqual(Result.isSuccess(result), expected, label);
+                if (Result.isSuccess(result))
+                  assert.strictEqual(
+                    result.success.relocked,
+                    base && matching,
+                    label
+                  );
+              }
+            })
           ),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

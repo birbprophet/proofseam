@@ -106,7 +106,10 @@ it.effect(
             "main"
           );
         git("update-ref", main, fork(0));
-        assert.isUndefined(value(read()));
+        const missing = read();
+        assert.isTrue(Result.isFailure(missing));
+        if (Result.isFailure(missing))
+          assert.include(missing.failure, "Update the branch from main");
         git("update-ref", main, fork(2));
         assert.strictEqual(value(read()), JSON.stringify(lock(2)));
         const comparisons = Arr.map(bases, (commit, id) => {
