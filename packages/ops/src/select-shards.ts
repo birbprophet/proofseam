@@ -38,7 +38,7 @@ export const FORMAL_SHARD_TARGET_SECONDS = 320;
 export const SCOPED_FORMAL_SHARD_TARGET_SECONDS = 100;
 export const MAX_FORMAL_SHARDS = 25;
 export const MAX_CONCURRENT_JOBS = 40;
-const FIXED_NON_SHARD_JOBS = 8;
+const FIXED_NON_SHARD_JOBS = 7;
 export const CORE_SHARD_COUNT = 5;
 export const CORE_SHARD_TARGET_SECONDS = 80;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -1243,6 +1243,9 @@ export const closeTriggers = ({
     ...suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)]),
   ]);
 
+export const splitOriginal = (path: string): string =>
+  path.replace(SPLIT_SUFFIX, "");
+
 export const formalSuiteSeconds = ({
   path,
   breaks,
@@ -1250,7 +1253,7 @@ export const formalSuiteSeconds = ({
   SUITE_START_SECONDS +
   (breaks + 1) *
     (RUN_SECONDS.get(path) ??
-      RUN_SECONDS.get(path.replace(SPLIT_SUFFIX, "")) ??
+      RUN_SECONDS.get(splitOriginal(path)) ??
       DEFAULT_RUN_SECONDS);
 
 export interface FormalShard {
@@ -1662,6 +1665,7 @@ const routeFiles = (
 ): SelectPlan => {
   const selected = new Set<string>();
   let fullFormal = false;
+  let reason = "";
   let fullCore = false;
   let fullDogfood = false;
   let usedSpecsDiff = false;
@@ -1672,7 +1676,8 @@ const routeFiles = (
   const add = (...ids: ReadonlyArray<string>): void => {
     for (const id of ids) selected.add(id);
   };
-  const fallback = (): SelectPlan => ({
+  const fallback = (cause: string): SelectPlan => ({
+    reason: cause,
     ids: [...ALL_SHARDS],
     fullFormal: true,
   });
@@ -1695,9 +1700,10 @@ const routeFiles = (
         lower.endsWith(".spec.json")
       ) {
         add("formal");
-        if (lower.endsWith(".spock") || lower.endsWith(".spec.json"))
+        if (lower.endsWith(".spock") || lower.endsWith(".spec.json")) {
           flags.fullFormal = true;
-        else formalTargets.add(f);
+          reason = `formal input ${f}`;
+        } else formalTargets.add(f);
       }
     }
     if (
@@ -1822,6 +1828,7 @@ const routeFiles = (
     if (under(f, "formal")) {
       add("formal");
       flags.fullFormal = true;
+      reason = `formal input ${f}`;
     } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
@@ -1879,25 +1886,28 @@ const routeFiles = (
       typeof f !== "string" ||
       isUnsafePath(f) ||
       BAD_GLOB.test(f) ||
-      FAIL.has(f) ||
       FAIL_BASENAME.test(f) ||
       under(f, ".github/workflows") ||
       under(f, ".semguard")
     )
-      return fallback();
+      return fallback(`unsafe or global path ${JSON.stringify(f)}`);
+    if (FAIL.has(f)) return fallback(`FAIL path ${f}`);
     if (f === "specs.json") {
       if (
         context?.specsAffected === undefined ||
         context.specsAffected.length === 0
       )
-        return fallback();
+        return fallback("specs.json diff unavailable or empty");
       add("formal");
       flags.usedSpecsDiff = true;
       for (const suite of context.specsAffected) formalTargets.add(suite);
       continue;
     }
     if (under(f, "packages/core/src/contract")) {
-      if (dependents === undefined || !CODE_FILE.test(f)) return fallback();
+      if (dependents === undefined || !CODE_FILE.test(f))
+        return fallback(
+          `contract dependencies unavailable or non-code path ${f}`
+        );
       add("packages");
       const reached = reverseClosureOf([f], dependents);
       for (const dep of reached) {
@@ -1921,7 +1931,7 @@ const routeFiles = (
       }
       continue;
     }
-    if (!routeSingle(f, false)) return fallback();
+    if (!routeSingle(f, false)) return fallback(`unrouted path ${f}`);
   }
 
   let coreFiles: ReadonlyArray<string> | undefined;
@@ -1955,6 +1965,7 @@ const routeFiles = (
   return {
     ids,
     fullFormal: flags.fullFormal,
+    reason,
     ...(coreFiles === undefined ? {} : { coreFiles }),
     ...(dogfoodModules === undefined ? {} : { dogfoodModules }),
     ...(includeFormalTargets && formalTargets.size > 0
@@ -1973,6 +1984,7 @@ export const selectShards = (input: {
 };
 
 export interface SelectPlan {
+  readonly reason?: string;
   readonly ids: ReadonlyArray<string>;
   readonly fullFormal: boolean;
   readonly coreFiles?: ReadonlyArray<string>;
@@ -1987,7 +1999,7 @@ export const selectPlan = (input: {
 }): SelectPlan => {
   const { files, triggers, context } = input;
   if (!Array.isArray(files) || files.length === 0)
-    return { ids: [...ALL_SHARDS], fullFormal: true };
+    return { ids: [...ALL_SHARDS], fullFormal: true, reason: "empty diff" };
   return routeFiles(files, triggers, context);
 };
 
@@ -2017,10 +2029,12 @@ export interface SelectOutput {
   readonly packages: boolean;
   readonly rust: boolean;
   readonly payload: string;
+  readonly summary: string;
 }
 
 export const buildSelectOutput = ({
   ids,
+  reason,
   fullFormal,
   coreFiles,
   dogfoodModules,
@@ -2117,6 +2131,7 @@ export const buildSelectOutput = ({
         });
     }
   }
+  let summary = "formal skipped";
   if (selected.has("formal")) {
     const hasTargets = formalTargets !== undefined && formalTargets.length > 0;
     const matchesSuite = (
@@ -2153,21 +2168,40 @@ export const buildSelectOutput = ({
           !target.startsWith("/") &&
           !target.includes("..")
       );
-    const effectiveFull =
-      fullFormal ||
-      (hasTargets &&
-        (!allTargetsSafe ||
-          reached.length !== declared.length ||
-          reached.length === 0));
-    const scoped = !effectiveFull && reached.length === declared.length;
-    const affected = effectiveFull ? suites : reached;
+    const fallbackReason = (): string | undefined => {
+      if (fullFormal) return reason ?? "full plan";
+      if (!allTargetsSafe) return "unsafe target";
+      if (reached.length === 0) return "no reached suites";
+      if (formalTargets?.length === 0) return "empty targets";
+      if (new Set(suites.map((suite) => suite.path)).size !== suites.length)
+        return "ambiguous suite paths";
+      const missing = formalTargets?.find(
+        (file) => !reached.some((suite) => matchesSuite(suite, file, true))
+      );
+      if (missing !== undefined) return `unmatched target ${missing}`;
+      if (
+        suites.some(
+          ({ inputs, closure, path }) =>
+            closure === undefined ||
+            !closure.has(path) ||
+            [...inputs].some((input) => !closure.has(input))
+        )
+      )
+        return "incomplete import closure";
+      if (reached.length !== declared.length) return "undeclared dependency";
+      return undefined;
+    };
+    const fallback = fallbackReason();
+    const scoped = fallback === undefined;
+    const affected = reached;
     const numbered = scoped ? affected : suites;
+    summary = `formal ${fallback === undefined ? "declared" : `full (${fallback})`}: declared=${declared.length} reached=${reached.length} selected=${numbered.length}/${suites.length}`;
     const headroom =
       MAX_CONCURRENT_JOBS - FIXED_NON_SHARD_JOBS - otherMatrix.length;
     const ceiling = headroom < MAX_FORMAL_SHARDS ? headroom : MAX_FORMAL_SHARDS;
     const maxShards = ceiling > 1 ? ceiling : 1;
     const shards = packSlots({
-      suites: affected,
+      suites: numbered,
       numbered,
       targetSeconds: scoped
         ? SCOPED_FORMAL_SHARD_TARGET_SECONDS
@@ -2191,7 +2225,7 @@ export const buildSelectOutput = ({
   const packages = selected.has("packages");
   const rust = selected.has("rust");
   const payload = `matrix=${JSON.stringify(matrix)}\nhas_shards=${has_shards ? "true" : "false"}\npackages=${packages ? "true" : "false"}\nrust=${rust ? "true" : "false"}\n`;
-  return { matrix, has_shards, packages, rust, payload };
+  return { matrix, has_shards, packages, rust, payload, summary };
 };
 
 const PROMISOR_KEY = "remote.origin.promisor";
@@ -2268,8 +2302,10 @@ export const runCli = (
 ): void => {
   const event = env["EVENT_NAME"] ?? "";
   const base = env["BASE"] ?? "";
+  const mainPush = event === "push" && env["GITHUB_REF"] === "refs/heads/main";
   const canDiff =
     (event === "pull_request" || event === "push") &&
+    !mainPush &&
     /^[0-9a-f]{40,64}$/iu.test(base) &&
     !/^0+$/u.test(base);
   const git = (args: ReadonlyArray<string>, trim = true): string => {
@@ -2284,7 +2320,17 @@ export const runCli = (
   let changed: ReadonlyArray<string> = [];
   let coreCandidates: ReadonlyArray<string> | undefined;
   let leanModules: ReadonlyArray<string> | undefined;
-  let plan: SelectPlan = { ids: [...ALL_SHARDS], fullFormal: true };
+  const defaultReason = (): string => {
+    if (canDiff) return "sidecar or missing merge base";
+    if (mainPush) return "main push";
+    if (event === "pull_request" || event === "push") return "invalid base";
+    return event;
+  };
+  let plan: SelectPlan = {
+    ids: [...ALL_SHARDS],
+    fullFormal: true,
+    reason: defaultReason(),
+  };
   try {
     const tree = loadHeadTree(canDiff);
     coreCandidates = coreMbtFiles(tree);
@@ -2299,12 +2345,15 @@ export const runCli = (
         f.toLowerCase().endsWith(".spec.json")
       );
       if (mb.length > 0 && !sidecars) {
-        changed = git(
-          ["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"],
+        const diff = git(
+          ["diff", "--name-status", "--no-renames", "-z", mb, "HEAD"],
           false
         )
           .split("\0")
           .filter((f) => f.length > 0);
+        if (diff.some((field, index) => index % 2 === 0 && field === "D"))
+          throw new Error("deletion or rename");
+        changed = diff.filter((_, index) => index % 2 === 1);
         const closed = closeFormalSuites({ suites, tree });
         let dependents: ReadonlyMap<string, ReadonlySet<string>> | undefined;
         try {
@@ -2353,15 +2402,16 @@ export const runCli = (
     }
   } catch (cause) {
     process.stderr.write(`selecting every shard: ${String(cause)}\n`);
-    plan = { ids: [...ALL_SHARDS], fullFormal: true };
+    plan = { ids: [...ALL_SHARDS], fullFormal: true, reason: String(cause) };
   }
-  const { payload } = buildSelectOutput({
+  const { payload, summary } = buildSelectOutput({
     ...plan,
     suites,
     changed,
     ...(coreCandidates === undefined ? {} : { coreCandidates }),
     ...(leanModules === undefined ? {} : { leanModules }),
   });
+  process.stderr.write(`${JSON.stringify(summary)}\n`);
   const out = env["GITHUB_OUTPUT"];
   if (out !== undefined && out !== "") appendFileSync(out, payload, "utf8");
   else process.stdout.write(payload);
