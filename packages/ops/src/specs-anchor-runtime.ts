@@ -442,6 +442,7 @@ const extractObjArrayFields = (
 };
 
 interface ModuleExports {
+  readonly initializers: ReadonlyMap<string, AstNode>;
   readonly strs: ReadonlyMap<string, string>;
   readonly objFields: ReadonlyMap<string, ReadonlyMap<string, string>>;
   readonly objNestedArrFields: ReadonlyMap<
@@ -455,6 +456,7 @@ const extractModuleExports = (
   source: string,
   tree?: SourceTree
 ): ModuleExports => {
+  const initializers = new Map<string, AstNode>();
   const strs = new Map<string, string>();
   const objFields = new Map<string, Map<string, string>>();
   const objNestedArrFields = new Map<
@@ -475,6 +477,7 @@ const extractModuleExports = (
       )
         return;
       const name = id["name"];
+      if (exported) initializers.set(name, init);
       const lit = strLiteral(init);
       if (lit !== undefined) {
         localStrs.set(name, lit);
@@ -513,9 +516,9 @@ const extractModuleExports = (
       }
     }
   } catch {
-    return { strs, objFields, objNestedArrFields };
+    return { initializers, strs, objFields, objNestedArrFields };
   }
-  return { strs, objFields, objNestedArrFields };
+  return { initializers, strs, objFields, objNestedArrFields };
 };
 
 const isUnknownRecord = (
@@ -947,6 +950,19 @@ export const extractSourceRuntimeUses = ({
     readonly reason: string;
   }> = [];
 
+  const environmentPath = (expr: AstNode): boolean => {
+    if (
+      expr.type !== "MemberExpression" &&
+      expr.type !== "LogicalExpression" &&
+      expr.type !== "TemplateLiteral" &&
+      expr.type !== "CallExpression"
+    )
+      return false;
+    const refs = new Set<string>();
+    collectIdentifierRefs(expr, refs);
+    return refs.has("process");
+  };
+  const builtPaths = new Set<string>();
   const rootScope = makeScope();
   const fsAliases = new Set<string>(["fs"]);
   const readAliases = new Set<string>();
@@ -1019,6 +1035,7 @@ export const extractSourceRuntimeUses = ({
       const callee = calleeName(asNode(cur["callee"]));
       const args = asNodes(cur["arguments"]);
       if (callee === undefined) return undefined;
+      if (builtPaths.has(callee.name)) return { kind: "external" };
       if (TEMP_CALLS.has(callee.name)) return { kind: "external" };
       if (callee.name === "fileURLToPath" || fileUrlAliases.has(callee.name))
         return evalPath(args[0], scope);
@@ -1434,7 +1451,12 @@ export const extractSourceRuntimeUses = ({
       const src = strLiteral(asNode(stmt["source"]));
       if (src === undefined) continue;
       const specs = asNodes(stmt["specifiers"]);
-      if (src === "node:fs" || src === "fs") {
+      if (
+        src === "node:fs" ||
+        src === "fs" ||
+        src === "node:fs/promises" ||
+        src === "fs/promises"
+      ) {
         for (const s of specs) {
           const name = asNode(s["local"])?.["name"];
           if (typeof name !== "string") continue;
@@ -1524,6 +1546,39 @@ export const extractSourceRuntimeUses = ({
               typeof imp?.["name"] === "string" ? imp["name"] : strLiteral(imp);
             if (typeof localName !== "string" || impName === undefined)
               continue;
+            const init = ex.initializers.get(impName);
+            if (init !== undefined) {
+              const values = extractStringArray(init, makeScope(), tree);
+              if (values !== undefined) rootScope.arrs.set(localName, values);
+              const call = calleeName(asNode(init["callee"]));
+              const args = asNodes(init["arguments"]);
+              const url = call?.name === "fileURLToPath" ? args[0] : init;
+              const parts = asNodes(url?.["arguments"]);
+              const first = strLiteral(parts[0]);
+              if (
+                url?.type === "NewExpression" &&
+                first !== undefined &&
+                isImportMetaProp(parts[1], "url")
+              )
+                rootScope.paths.set(
+                  localName,
+                  resolveRelativeToFile(resolvedMod, first)
+                );
+              if (
+                (call?.name === "resolve" || call?.name === "join") &&
+                isImportMetaProp(args[0], "dirname")
+              ) {
+                const tail = Arr.flatMap(args.slice(1), (a) => {
+                  const value = strLiteral(a);
+                  return value === undefined ? [] : [value];
+                });
+                if (tail.length === args.length - 1)
+                  rootScope.paths.set(
+                    localName,
+                    combineRepoPath(posix.dirname(resolvedMod), tail)
+                  );
+              }
+            }
             const strVal = ex.strs.get(impName);
             if (strVal !== undefined) rootScope.strs.set(localName, strVal);
             const objVal = ex.objFields.get(impName);
@@ -1648,6 +1703,12 @@ export const extractSourceRuntimeUses = ({
     return true;
   };
 
+  const bindPattern = (scope: Scope, pattern: AstNode): void => {
+    for (const prop of asNodes(pattern["properties"])) {
+      const name = asNode(prop["value"])?.["name"];
+      if (typeof name === "string") shadowName(scope, name);
+    }
+  };
   const walk = (node: unknown, scope: Scope): void => {
     if (Arr.isArray(node)) {
       for (const item of node) walk(item, scope);
@@ -1664,6 +1725,7 @@ export const extractSourceRuntimeUses = ({
       for (const p of asNodes(node["params"])) {
         if (p.type === "Identifier" && typeof p["name"] === "string")
           shadowName(fnScope, p["name"]);
+        else if (p.type === "ObjectPattern") bindPattern(fnScope, p);
         else if (p.type === "AssignmentPattern") {
           const left = asNode(p["left"]);
           if (left?.type === "Identifier" && typeof left["name"] === "string")
@@ -1703,9 +1765,29 @@ export const extractSourceRuntimeUses = ({
         const name = id["name"];
         shadowName(scope, name);
         if (init !== undefined) {
+          if (init.type === "ArrowFunctionExpression") {
+            const body = asNode(init["body"]);
+            if (
+              body?.type === "CallExpression" &&
+              calleeName(asNode(body["callee"]))?.name === "join" &&
+              Arr.some(asNodes(body["arguments"]), (a) =>
+                Str.includes(".lake/")(strLiteral(a) ?? "")
+              )
+            )
+              builtPaths.add(name);
+          }
           const pVal = evalPath(init, scope);
           if (pVal !== undefined && pVal.kind !== "unresolved")
             scope.paths.set(name, pVal);
+          if (
+            pVal?.kind === "unresolved" ||
+            (pVal === undefined && environmentPath(init))
+          ) {
+            scope.paths.set(name, {
+              kind: "unresolved",
+              reason: "dynamic filesystem path",
+            });
+          }
           const sVal = strLiteral(init);
           if (sVal !== undefined) scope.strs.set(name, sVal);
           const aVal = extractStringArray(init, scope, tree);
@@ -1756,6 +1838,7 @@ export const extractSourceRuntimeUses = ({
             return;
         }
       } else if (id?.type === "ObjectPattern" && init !== undefined) {
+        bindPattern(scope, id);
         if (init.type === "Identifier" && typeof init["name"] === "string") {
           const srcName = init["name"];
           const mRef = lookupManifestRef(scope, srcName);
@@ -1798,6 +1881,32 @@ export const extractSourceRuntimeUses = ({
           (callee.obj === undefined && readdirAliases.has(callee.name));
         if ((isRead || isDir) && args[0] !== undefined) {
           const val = evalPath(args[0], scope);
+          const call = callee.name;
+          const kind = isDir ? "dir" : "file";
+          const relative = resolveStrings(args[0], scope, tree);
+          if (relative !== undefined) {
+            for (const path of relative) {
+              const rel = normalizeRepoRel(path);
+              if (
+                rel !== undefined &&
+                (val?.kind !== "exact" || val.rel !== rel)
+              )
+                recordPath(kind, { kind: "exact", rel }, nodeLine(node), call);
+            }
+          }
+          if (
+            val === undefined &&
+            relative === undefined &&
+            (environmentPath(args[0]) ||
+              args[0].type === "CallExpression" ||
+              args[0].type === "TemplateLiteral")
+          ) {
+            unresolved.push({
+              line: nodeLine(node),
+              call,
+              reason: "unknown filesystem expression",
+            });
+          }
           if (val !== undefined) {
             const optsNode = args[1];
             const isRecursive =
@@ -2307,7 +2416,18 @@ export const auditRuntimeInputs = ({
         });
       }
       for (const rt of uses.rustTargets) {
-        if (!tree.files.has(rt.target)) continue;
+        if (!tree.files.has(rt.target)) {
+          pushProblem({
+            suite: suite.path,
+            file: item.file,
+            line: rt.line,
+            kind: "unresolved",
+            target: rt.target,
+            detail: `missing target for ${rt.call}`,
+            suggest: `restore ${rt.target} and declare it in mbt["${suite.path}"].covers`,
+          });
+          continue;
+        }
         for (const dep of rustTargetClosure({
           tree,
           targetFile: rt.target,

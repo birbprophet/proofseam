@@ -105,6 +105,9 @@ it.effect(
         "dir-undeclared",
         "dir-declared",
         "unresolved-path",
+        "relative-read",
+        "dynamic-read",
+        "computed-include",
         "stale-cover",
       ] as const;
 
@@ -289,6 +292,41 @@ it.effect(
                 assert.strictEqual(problems[0]?.kind, "undeclared");
                 assert.strictEqual(problems[0]?.target, "fixtures");
               }
+              return;
+            }
+            if (kind === "relative-read" || kind === "dynamic-read") {
+              const arg =
+                kind === "relative-read"
+                  ? '"data/golden.jsonl"'
+                  : 'process.env["SOURCE"]';
+              const tree = makeTree({
+                ...BASE_FILES,
+                "data/golden.jsonl": "{}",
+                [directSuitePath]: `import {readFile as load} from "node:fs/promises"; await load(${arg});`,
+              });
+              const problems = auditRuntimeInputs({
+                suites: [makeSuite(directSuitePath)],
+                tree,
+                runtime: { direct: new Map(), rules: [] },
+              });
+              assert.strictEqual(problems.length, 1);
+              assert.strictEqual(
+                problems[0]?.kind,
+                kind === "relative-read" ? "undeclared" : "unresolved"
+              );
+              assert.strictEqual(problems[0]?.file, directSuitePath);
+              return;
+            }
+            if (kind === "computed-include") {
+              const targetFile =
+                "rust/proofseam-kcheck/tests/arena_boundary.rs";
+              const tree = makeTree({
+                [targetFile]: 'const V: &str = include_str!(env!("VECTOR"));',
+              });
+              assert.throws(
+                () => rustTargetClosure({ tree, targetFile }),
+                /unresolved include_str!/u
+              );
               return;
             }
             if (kind === "unresolved-path") {
@@ -649,6 +687,9 @@ it.effect(
       check("rust/proofseam-kcheck/vectors/arena-boundary.ndjson", kcheckArena);
       check("rust/proofseam-kcheck/tests/support/xorshift.rs", kcheckArena);
       check("rust/proofseam-kcheck/vectors/scaling.ndjson", kcheckStream);
+      check("rust/proofseam-kcheck/src/new-module.rs", kcheckArena);
+      check("rust/proofseam-kcheck-core/src/new-module.rs", kcheckArena);
+      check("rust/proofseam-core/src/new-module.rs", sdf);
       check("lean/proofseam/extra.lean", sdf);
       check("packages/core/src/verifier/sample.ts", tcb);
       check("packages/core/src/verifier/brand-new.ts", tcb);
@@ -675,6 +716,17 @@ it.effect(
       assert.include(specsPlan.formalTargets ?? [], selectShards);
       assert.include(specsPlan.formalTargets ?? [], selectImports);
 
+      const helper = "packages/ops/src/deep.fake.ts";
+      const fallbackSuite = {
+        ...makeSuite(selectShards),
+        closure: new Set([helper, selectShards]),
+      };
+      const protectedPlan = selectPlan({
+        files: [helper],
+        triggers: new Set([helper]),
+        context: { tree, suites: [fallbackSuite], runtimeDependents: runtime },
+      });
+      assert.isTrue(protectedPlan.fullFormal);
       const appsPlan = selectPlan({
         files: ["apps/web/src/site.css"],
         triggers: new Set(),

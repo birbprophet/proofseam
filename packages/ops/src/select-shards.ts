@@ -1801,6 +1801,14 @@ export const rustTargetClosure = ({
     if (current === undefined) break;
     const raw = tree.read(current.file);
     const scanned = stripRustForScan(raw);
+    const literals = new Set(
+      [...scanned.matchAll(includePattern)].map((match) => match.index)
+    );
+    for (const macro of scanned.matchAll(/\binclude_(?:str|bytes)\s*!/gu))
+      if (!literals.has(macro.index))
+        throw new Error(
+          `unresolved ${macro[0]} in ${current.file} for ${targetFile}, use a literal and declare it in covers`
+        );
     for (const match of scanned.matchAll(includePattern)) {
       const lit = unquoteRustString(match[1] ?? "");
       if (lit === undefined)
@@ -2033,10 +2041,7 @@ export const deriveRuntimeDependents = ({
     "rust-kcheck-bin-src",
     (file) =>
       file.startsWith("rust/proofseam-kcheck/src/") && file.endsWith(".rs"),
-    [
-      "packages/core/src/verifier/kcheck-stream-mutants.mbt.test.ts",
-      "packages/core/src/verifier/kcheck-harness-mutants.mbt.test.ts",
-    ]
+    ALL_KCHECK_MUTANT_SUITES
   );
   addRule(
     "rust-core-src",
@@ -2242,13 +2247,13 @@ const routeFiles = (
     context.suites !== undefined
       ? deriveRuntimeDependents({ tree: context.tree, suites: context.suites })
       : undefined);
+  const runtimeTargets = new Set<string>();
   const addRuntimeTargets = (f: string): void => {
     if (runtime === undefined) return;
     const hit = runtimeSuitesForFile({ file: f, runtime });
     if (hit.size === 0) return;
-    add("formal");
     flags.usedDerivedTargets = true;
-    for (const suite of hit) formalTargets.add(suite);
+    for (const suite of hit) runtimeTargets.add(suite);
   };
   const routeSingle = (f: string, fromClosure: boolean): boolean => {
     const lower = f.toLowerCase();
@@ -2524,6 +2529,31 @@ const routeFiles = (
     if (!flags.fullDogfood) dogfoodModules = [...collected].sort();
   }
 
+  if (flags.usedDerivedTargets) {
+    if (selected.has("formal") && !flags.fullFormal) {
+      const original = flags.usedSpecsDiff ? formalTargets : new Set(files);
+      const reached = context?.suites?.filter((suite) =>
+        [...original].some(
+          (file) =>
+            typeof file === "string" &&
+            (suite.closure ?? suite.inputs).has(file)
+        )
+      );
+      if (
+        reached === undefined ||
+        reached.length === 0 ||
+        reached.some(
+          (suite) => ![...suite.inputs].some((input) => original.has(input))
+        )
+      ) {
+        flags.fullFormal = true;
+        reason = "runtime targets cannot replace a full fallback";
+      }
+    }
+    add("formal");
+    if (!flags.usedSpecsDiff) formalTargets.clear();
+    for (const suite of runtimeTargets) formalTargets.add(suite);
+  }
   const ids = ALL_SHARDS.filter((id) => selected.has(id));
   const includeFormalTargets =
     (flags.usedSpecsDiff || flags.usedDerivedTargets) && !flags.fullFormal;

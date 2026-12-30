@@ -1760,7 +1760,7 @@
       ]
     },
     "packages/ops/src/select-shards.mbt.test.ts": {
-      "covers": ["packages/ops/src/select-shards.ts"],
+      "covers": ["packages/ops/src/select-shards.ts", "specs.json"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -1969,7 +1969,7 @@
       ]
     },
     "packages/ops/src/select-shards-imports.mbt.test.ts": {
-      "covers": ["packages/ops/src/select-shards.ts"],
+      "covers": ["packages/ops/src/select-shards.ts", "specs.json"],
       "breaks": [
         {
           "file": "packages/ops/src/select-shards.ts",
@@ -15642,7 +15642,8 @@
     "packages/core/src/contract/coverage-drop.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/coverage-drop.ts",
-        "packages/core/src/tape-replay.fake.ts"
+        "packages/core/src/tape-replay.fake.ts",
+        "specs.json"
       ],
       "breaks": [
         {
@@ -18266,7 +18267,10 @@
       ]
     },
     "packages/core/src/contract/fault-strength-diff.mbt.test.ts": {
-      "covers": ["packages/core/src/contract/fault-strength-diff.ts"],
+      "covers": [
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "specs.json"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/contract/fault-strength-diff.ts",
@@ -29352,6 +29356,48 @@
           "file": "packages/ops/src/select-shards.ts",
           "find": "  const includeFormalTargets =\n    (flags.usedSpecsDiff || flags.usedDerivedTargets) && !flags.fullFormal;",
           "replace": "  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-runtime.ts",
+          "find": "if (relative !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-runtime.ts",
+          "find": "            (environmentPath(args[0]) ||",
+          "replace": "            (false ||",
+          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!literals.has(macro.index))",
+          "replace": "if (false)",
+          "killedBy": "refuses undeclared direct, helper, compiled, listed-dir, unresolved, and stale runtime inputs while accepting declared ones"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"rust/proofseam-kcheck/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-kcheck/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"rust/proofseam-kcheck-core/src/\") &&",
+          "replace": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"unrelated/proofseam-kcheck-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "      file.startsWith(\"rust/proofseam-core/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (selected.has(\"formal\") && !flags.fullFormal) {",
+          "replace": "if (false) {",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         }
       ]
