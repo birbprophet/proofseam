@@ -69,7 +69,8 @@ const scan = (source: string) =>
     const locations = new Map<string, Array<Map<string, Position>>>();
     const roots = new Map<string, Position>();
     let current = new Map<string, Position>();
-    let depth = 0;
+    const containers: Array<"[" | "{"> = [];
+    let expectValue = false;
     const marked: Array<string> = [];
     for (const [i, line] of S.split(source, /\r?\n/u).entries()) {
       const start = /\S/u.exec(line)?.index ?? -1;
@@ -78,7 +79,7 @@ const scan = (source: string) =>
         continue;
       }
       const position = { line: i + 1, column: start + 1 };
-      const header = depth === 0 && line[start] === "[";
+      const header = containers.length === 0 && line[start] === "[";
       let from = 0;
       let text = "";
       for (let j = start; j < line.length;) {
@@ -93,6 +94,7 @@ const scan = (source: string) =>
                 reason: "expected a single-line string",
               })
             );
+          expectValue = false;
           j += 1;
           while (j < line.length && line[j] !== c)
             j += c === '"' && line[j] === "\\" ? 2 : 1;
@@ -103,7 +105,7 @@ const scan = (source: string) =>
           j += 1;
           continue;
         }
-        if (c === "=" && depth === 0) {
+        if (c === "=" && containers.length === 0) {
           const key = Rec.keys(parse(S.slice(0, j)(line) + "=0"))[0] ?? "";
           if (settings.has(key))
             return yield* R.fail(
@@ -117,26 +119,24 @@ const scan = (source: string) =>
           if (!roots.has(key)) roots.set(key, position);
           current.set(key, position);
         }
-        if (c === "[" || c === "{") depth += 1;
-        if (c === "]" || c === "}") depth -= 1;
-        if (c === "=" || c === "[" || c === "," || j === start) {
-          let k = c === "=" || c === "[" || c === "," ? j + 1 : j;
-          while (line[k] === " " || line[k] === "\t") k += 1;
-          if (/^[+\-\d]|^(?:nan|inf)\b/u.test(S.slice(k)(line))) {
-            let end = k + 1;
-            while (end < line.length && !/[\s,\]}#=]/u.test(line[end] ?? ""))
+        if (c === "[" || c === "{") containers.push(c);
+        if (c === "]" || c === "}") containers.pop();
+        if (expectValue && !/\s/u.test(c ?? "")) {
+          expectValue = false;
+          if (/^[+\-\d]|^(?:nan|inf)\b/u.test(S.slice(j)(line))) {
+            let end = j + 1;
+            while (end < line.length && !/[,\]}#]/u.test(line[end] ?? ""))
               end += 1;
-            const literal = S.replace(
-              /^\+/u,
-              ""
-            )(S.replaceAll("_", "")(S.slice(k, end)(line)));
-            text += S.slice(from, k)(line) + String(raw.length);
-            raw.push({ literal, position: { line: i + 1, column: k + 1 } });
+            const literal = S.trimEnd(S.slice(j, end)(line));
+            text += S.slice(from, j)(line) + String(raw.length);
+            raw.push({ literal, position: { line: i + 1, column: j + 1 } });
             from = end;
             j = end;
             continue;
           }
         }
+        if (c === "=" || c === "[" || (c === "," && containers.at(-1) === "["))
+          expectValue = true;
         j += 1;
       }
       if (header) {
@@ -157,7 +157,17 @@ const scan = (source: string) =>
 
 const inspect = (source: string) =>
   R.gen(function* () {
-    const parsed = parse(source);
+    const parsed = yield* R.try({
+      try: () => parse(source),
+      catch: (e) =>
+        refusal({
+          code: "syntax",
+          reason: errMsg(e),
+          ...(e instanceof Toml.TomlError
+            ? { position: { line: e.line, column: e.column } }
+            : {}),
+        }),
+    });
     const { tree, raw, locations, roots } = yield* scan(source);
     const numbers = new Map<string, Array<NumberToken>>();
     const mismatch = refusal({
@@ -192,7 +202,11 @@ const inspect = (source: string) =>
         const token = raw[b];
         if (!token) return mismatch;
         seen.add(b);
-        const value = parseStrictJson(token.literal);
+        const literal = S.replace(
+          /^\+/u,
+          ""
+        )(S.replaceAll("_", "")(token.literal));
+        const value = parseStrictJson(literal);
         const field = String(path.at(-1));
         if (R.isFailure(value) || !Object.is(value.success, a))
           return refusal({
@@ -203,7 +217,7 @@ const inspect = (source: string) =>
           });
         const key = String(path[0]);
         const list = numbers.get(key) ?? [];
-        list.push({ ...token, path });
+        list.push({ ...token, literal, path });
         numbers.set(key, list);
       } else if (a !== b) return mismatch;
       return undefined;
@@ -226,13 +240,10 @@ export const readDeclaredFile = <T>({
   R.gen(function* () {
     const inspected = yield* R.try({
       try: () => inspect(source),
-      catch: (e) =>
+      catch: () =>
         refusal({
           code: "syntax",
-          reason: errMsg(e),
-          ...(e instanceof Toml.TomlError
-            ? { position: { line: e.line, column: e.column } }
-            : {}),
+          reason: "could not verify TOML token paths",
         }),
     });
     const { parsed, numbers, locations, roots } = yield* inspected;

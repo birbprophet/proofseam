@@ -258,6 +258,18 @@
           "find": "div.fieldPath === `state.${field}`",
           "replace": "true",
           "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "c === \",\" && containers.at(-1) === \"[\"",
+          "replace": "c === \",\"",
+          "killedBy": "bare numeric TOML keys never become numeric value markers"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "!/[,\\]}#]/u.test(line[end] ?? \"\")",
+          "replace": "!/[\\s,\\]}#]/u.test(line[end] ?? \"\")",
+          "killedBy": "TOML diagnostics quote complete original values without markers"
         }
       ]
     },
