@@ -28,6 +28,12 @@ import * as Str from "effect/String";
 
 import {
   DEFAULT_TIMEOUT_MS,
+  EquivalenceFields,
+  type EquivalenceSummary,
+  equivalenceSummary,
+  formatEquivalence,
+  validEquivalence,
+  reviewedEquivalentId,
   ExpectedOutcomeSchema,
   type MutateRunnerDeps,
   type MutationManifest,
@@ -41,6 +47,9 @@ import {
   runMutationReplay,
   validateSafeRelativePath,
 } from "./kcheck-bench.ts";
+
+const recordedEquivalentIds = new Set([reviewedEquivalentId]);
+const recordedEquivalentCount = 1;
 
 const recordedOutcomes: ReadonlyMap<string, typeof ExpectedOutcomeSchema.Type> =
   new Map(
@@ -156,6 +165,7 @@ export type HoldoutEntry = typeof HoldoutEntrySchema.Type;
 
 export const BugReplayEntrySchema = S.Struct({
   ...BugReplayEntryCoreFields,
+  ...EquivalenceFields,
   split: BugSplitSchema,
 });
 export type BugReplayEntry = typeof BugReplayEntrySchema.Type;
@@ -229,7 +239,7 @@ export const BugReplayCommandSchema = S.Union([
 ]);
 export type BugReplayCommand = typeof BugReplayCommandSchema.Type;
 
-export interface EscalationSummary {
+export interface EscalationSummary extends EquivalenceSummary {
   readonly total: number;
   readonly devCount: number;
   readonly evalCount: number;
@@ -541,6 +551,22 @@ export const parseBugReplayManifest = (
       ({ message }) => `invalid bug-replay manifest schema: ${message}`
     );
     const ids = yield* validateEntryCore(manifest.mutations, { redact: false });
+    const { equivalent, equivalents } = equivalenceSummary(manifest.mutations);
+    if (equivalent > 0 || Arr.some(ids, (id) => recordedOutcomes.has(id))) {
+      if (
+        equivalent !== recordedEquivalentCount ||
+        recordedEquivalentIds.size !== recordedEquivalentCount ||
+        !Arr.every(
+          equivalents,
+          (e) =>
+            recordedEquivalentIds.has(e.id) &&
+            recordedOutcomes.get(e.id) === "survived"
+        )
+      )
+        return yield* Result.fail("equivalent mutation IDs differ from record");
+    }
+    if (!Arr.every(manifest.mutations, validEquivalence))
+      return yield* Result.fail("invalid equivalence evidence");
     const expectedSplits = yield* assignEvalSplits({
       ids,
       seed: manifest.evalSeed,
@@ -777,7 +803,12 @@ const projectEntriesToKcheckBenchManifest = (input: {
     expectedOutcome,
     ladder,
     oracle,
-  }: HoldoutEntry) => ({
+    label,
+    reason,
+    review,
+  }: HoldoutEntry &
+    Partial<Pick<BugReplayEntry, "label" | "reason" | "review">>) => ({
+    ...(label === undefined ? {} : { label, reason, review }),
     id,
     file,
     find,
@@ -850,6 +881,7 @@ export const computeEscalationSummary = (
 
   const total = manifest.mutations.length;
   return {
+    ...equivalenceSummary(manifest.mutations),
     total,
     devCount,
     evalCount,
@@ -1042,7 +1074,7 @@ const computeLadderTotals = (input: {
   let holdKilled = 0;
   for (const row of input.results) {
     const entry = input.entriesById.get(row.id);
-    if (entry === undefined) continue;
+    if (entry === undefined || recordedEquivalentIds.has(row.id)) continue;
     const killed = row.actualOutcome === "killed" ? 1 : 0;
     if (entry.ladder === "WontCompile") {
       compileTotal += 1;
@@ -1104,6 +1136,20 @@ const replayProjectedEntries = (input: {
     return { replay, byLadder };
   });
 
+export const matchesScoredOutcomes = ({
+  replay,
+  changedOutcomes,
+  compareRecorded,
+}: {
+  readonly replay: Pick<MutationReplayReport, "killed" | "total">;
+  readonly changedOutcomes: ReadonlyArray<string>;
+  readonly compareRecorded: boolean;
+}): boolean =>
+  replay.killed <= replay.total &&
+  (compareRecorded
+    ? changedOutcomes.length === 0
+    : replay.killed === replay.total);
+
 export const publicReplayVerdict = ({
   prepared,
   replay,
@@ -1134,9 +1180,19 @@ export const publicReplayVerdict = ({
               Arr.map(prepared.projected.mutations, (e) => [e.id, e] as const)
             ),
       }) &&
-      (options.compareRecorded
-        ? changedOutcomes.length === 0
-        : replay.killed === replay.total),
+      Arr.every(
+        replay.results,
+        (row) =>
+          !recordedEquivalentIds.has(row.id) || row.actualOutcome === "survived"
+      ) &&
+      matchesScoredOutcomes({
+        replay: {
+          killed: replay.killed,
+          total: replay.total - replay.equivalent,
+        },
+        changedOutcomes,
+        compareRecorded: options.compareRecorded === true,
+      }),
   };
 };
 
@@ -1185,6 +1241,17 @@ export const runBugReplay = (input: {
         if (options.compareRecorded && !matchesRecordedProjection(projected))
           return yield* Result.fail(
             "projected mutation IDs differ from recorded IDs"
+          );
+        const required = equivalenceSummary(
+          filterEntriesBySplit({ manifest, split: options.split })
+        );
+        if (
+          !Arr.every(projected.mutations, validEquivalence) ||
+          equivalenceSummary(projected.mutations).equivalent !==
+            required.equivalent
+        )
+          return yield* Result.fail(
+            "projected equivalence differs from record"
           );
         const entriesById = new Map<string, BugReplayEntry>();
         for (const entry of manifest.mutations) {
@@ -1493,6 +1560,7 @@ export const formatEscalationSummary = (summary: EscalationSummary): string =>
   `${Arr.join(
     [
       `total=${String(summary.total)} dev=${String(summary.devCount)} eval=${String(summary.evalCount)} ratio=${summary.evalRatio.toFixed(2)} known_bad_soundness=${String(summary.knownBadSoundnessCount)}`,
+      formatEquivalence(summary),
       `ladder: WontCompile=${String(summary.byLadder.WontCompile)} WontLint=${String(summary.byLadder.WontLint)} WontHold=${String(summary.byLadder.WontHold)}`,
       `provenance: pr-590-named=${String(summary.byProvenance["pr-590-named"])} pr-590-reconstructed=${String(summary.byProvenance["pr-590-reconstructed"])} commit-fix=${String(summary.byProvenance["commit-fix"])} soundness-fixture=${String(summary.byProvenance["soundness-fixture"])}`,
       `subsystems: kcheck=${String(summary.bySubsystem.kcheck)} witness=${String(summary.bySubsystem.witness)} verifier=${String(summary.bySubsystem.verifier)} contract=${String(summary.bySubsystem.contract)} ops=${String(summary.bySubsystem.ops)} core=${String(summary.bySubsystem.core)}`,
@@ -1566,7 +1634,8 @@ Ordinary public replay requires every selected bug to be caught.
 Export produces a version 2 mutation manifest with stage and oracle.
 Regenerate old exports before using kcheck-bench mutate.
 Use --split all --compare-recorded to check the independent public ID and outcome record
-for changes in either direction. The nested replay still reports all misses.
+for changes in either direction. Reviewed equivalent-mutant entries still run.
+They count separately. A catch invalidates the equivalence and fails replay.
 The unmodified baseline must pass. stdout and stderr are ignored.
 Private JSON: {"version":1,"mutations":[...]} with at least one entry.
 Entry fields: id, sourceRef, provenance, subsystem, ladder, oracle,
@@ -1652,11 +1721,17 @@ export const runBugReplayCli = (input: {
         yield* rejectPathTraversal(command.manifestPath);
         const raw = yield* readUtf8File(command.manifestPath);
         const manifest = yield* parseBugReplayManifest(raw);
-        return yield* verifyBugReplayTargets({
+        const verified = yield* verifyBugReplayTargets({
           manifest,
           sourceRoot: command.sourceRoot,
           split: command.split,
         });
+        return {
+          ...verified,
+          ...equivalenceSummary(
+            filterEntriesBySplit({ manifest, split: command.split })
+          ),
+        };
       });
       if (Result.isFailure(outcome)) {
         return {
@@ -1667,7 +1742,9 @@ export const runBugReplayCli = (input: {
       }
       const stdout = command.json
         ? `${encodeJsonPretty(outcome.success)}\n`
-        : formatTargetVerification(outcome.success);
+        : formatTargetVerification(outcome.success) +
+          formatEquivalence(outcome.success) +
+          "\n";
       return { exitCode: outcome.success.ok ? 0 : 1, stdout, stderr: "" };
     }
     if (command.mode === "export-manifest") {

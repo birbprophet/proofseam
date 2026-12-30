@@ -281,8 +281,23 @@ const GIT_STATES = {
     head: "added",
     main: "bare",
   },
+  "main added specs after divergence": {
+    accepted: false,
+    head: "added",
+    main: "parallel",
+  },
+  "push added specs after a bare parent": {
+    accepted: false,
+    head: "added",
+    main: "added",
+  },
   "corrupt ref": { accepted: false, harm: setMain("garbage") },
   "zero ref": { accepted: false, harm: setMain(ZERO) },
+  "shallow with a visible base": {
+    accepted: false,
+    harm: ({ root, sha }) =>
+      write({ root, file: ".git/shallow", text: `${sha("base")}\n` }),
+  },
   "unrelated history": { accepted: false, main: "bare" },
   "unborn HEAD": {
     accepted: false,
@@ -349,6 +364,7 @@ it.effect(
             cut: { parent: "base", specs: cut },
             bare: {},
             added: { parent: "bare", specs: next },
+            parallel: { parent: "bare", specs: cut },
           },
         });
         return exhaustive({
@@ -433,6 +449,12 @@ const Manifest = S.fromJsonString(
   S.Struct({ guard: S.Struct({ steps: S.Array(S.Unknown) }) })
 );
 const RUNS = {
+  "untracked cover": {
+    base: "",
+    specs: { one: FIRST },
+    status: 1,
+    text: "3 triples",
+  },
   "no base": { base: "", specs: { one: FIRST }, status: 0, text: "3 triples" },
   kept: {
     base: "HEAD",
@@ -502,6 +524,7 @@ it.effect(
         });
         place({ root, head: sha("base"), main: undefined });
         fixture(root);
+        git({ root, args: ["add", "src/a.ts"] });
         return exhaustive({
           axes: { run: R.keys(RUNS) },
           prop: ({ run }) =>
@@ -543,6 +566,16 @@ it.effect(
                 }));
               });
               writeSpecs({ root, suites });
+              if (run === "untracked cover")
+                write({
+                  root,
+                  file: "specs.json",
+                  text: Str.replace(
+                    specsText(suites),
+                    '"covers":["src/a.ts"]',
+                    '"covers":["src/b.ts"]'
+                  ),
+                });
               const child = spawnSync("bun", ["run", SCRIPT, root], {
                 cwd: ROOT,
                 encoding: "utf8",

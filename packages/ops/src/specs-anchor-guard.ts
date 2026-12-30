@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 
 import { checkSpecs, configuredRefs } from "./specs-anchors.ts";
 
@@ -44,6 +45,7 @@ process.stdout.write(
 process.exitCode = Result.isSuccess(verdict) ? 0 : 1;
 
 const twins = S.Struct({
+  mbt: S.Record(S.String, S.Struct({ covers: S.Array(S.String) })),
   specs: S.optionalKey(
     S.Record(
       S.String,
@@ -69,6 +71,24 @@ if (Result.isSuccess(verdict)) {
   const manifest = S.decodeSync(S.fromJsonString(twins))(
     readFileSync(join(root, "specs.json"), "utf8")
   );
+  const index = execFileSync("git", ["ls-files", "--stage", "-z"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  const tracked = new Set(
+    Arr.map(
+      Str.split(index, "\0"),
+      (entry) => /^100(?:644|755) [a-f0-9]+ 0\t(.+)$/su.exec(entry)?.[1]
+    )
+  );
+  for (const [suite, entry] of Rec.toEntries(manifest.mbt))
+    for (const cover of entry.covers)
+      if (!tracked.has(cover)) {
+        process.stderr.write(
+          `${suite}: cover is not a tracked regular file: ${cover}\n`
+        );
+        process.exitCode = 1;
+      }
   for (const { twinTestRef: twin } of Rec.values(manifest.specs ?? {})) {
     if (twin === undefined) continue;
     const dir = mkdtempSync(join(tmpdir(), "spock-twin-"));

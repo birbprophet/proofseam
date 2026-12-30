@@ -723,6 +723,13 @@ const baseCommits = (input: {
   Result.gen(function* () {
     const { root, refs } = input;
     if (refs.length === 0) return [];
+    if (
+      (yield* gitLine(root, ["rev-parse", "--is-shallow-repository"])) !==
+      "false"
+    )
+      return yield* Result.fail(
+        "cannot verify the merge base without full history"
+      );
     const head = yield* gitLine(root, ["rev-parse", "--verify", "HEAD"]);
     const merged = yield* Result.all(
       Arr.map(refs, (ref) =>
@@ -983,10 +990,19 @@ const check = (
       origin: "in the working tree",
     });
     const { suites } = manifest;
-    const commits = yield* baseCommits({ root, refs: yield* baseRefs(input) });
+    const refs = yield* baseRefs(input);
+    const commits = yield* baseCommits({ root, refs });
     const problems = [...auditAnchors({ root, suites })];
     for (const commit of commits) {
       const baseBytes = yield* specsAt(root, commit);
+      if (
+        baseBytes === undefined &&
+        Arr.contains(refs, MAIN_REF) &&
+        (yield* specsAt(root, MAIN_REF)) !== undefined
+      )
+        return yield* Result.fail(
+          `specs.json is missing at ${commit} but present on origin/main. Update the branch from main.`
+        );
       if (baseBytes === undefined || baseBytes.equals(bytes)) continue;
       const { suites: base } = yield* parseSuites({
         bytes: baseBytes,

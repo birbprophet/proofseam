@@ -8,9 +8,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
-  readdirSync,
   readFileSync,
-  readlinkSync,
   readSync,
   realpathSync,
   rmSync,
@@ -23,10 +21,9 @@ import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Order from "effect/Order";
 import { ChildProcess } from "effect/process";
-import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -43,6 +40,10 @@ import {
   type MemGuard,
   watchTree,
 } from "../mem.ts";
+import { explainProbe, type ProbeFailure } from "../sandbox-diagnostics.ts";
+import { MIN_ENV, sandboxEnvironment } from "../sandbox-env.ts";
+import { bindAround } from "../staged-exec.ts";
+import { hostSearchPath } from "../tool-path.ts";
 import {
   type ActiveSandbox,
   type Args,
@@ -163,7 +164,6 @@ export const getProcessBinCache = (): InternalDriverCache => {
   return processBinCache;
 };
 
-const MIN_ENV = { PATH: "/usr/bin:/bin" };
 const LIN_SYS = sp("/usr /lib /lib64 /bin /sbin");
 const BW_F = sp(
   "--unshare-all --unshare-user --disable-userns --cap-drop ALL --die-with-parent --new-session --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr"
@@ -188,27 +188,10 @@ interface PinnedExec {
 const EXEC_PINS = new Map<string, C.Sha256Digest>();
 const STAGED_EXECS = new WeakMap<Args, PinnedExec>();
 const STAGED_FD = 3;
-const bindEntry = (p: string) => {
-  const st = lstatSync(p, { throwIfNoEntry: false });
-  if (st?.isSymbolicLink()) return ["--symlink", readlinkSync(p), p];
-  return st?.isDirectory() || st?.isFile() ? ["--ro-bind-try", p, p] : [];
-};
 const bindRoot = (i: { readonly root: string; readonly command: string }) => {
   if (i.root === i.command || !under({ r: i.root, t: i.command }))
     return ["--ro-bind", i.root, i.root];
-  const out: Array<string> = [];
-  const chain = Str.split(P.sep)(P.relative(i.root, i.command));
-  let dir = i.root;
-  for (const next of chain) {
-    const names = Result.try(() => readdirSync(dir));
-    for (const name of Result.isSuccess(names) ? names.success : []) {
-      if (name === next) continue;
-      const entry = Result.try(() => bindEntry(P.join(dir, name)));
-      if (Result.isSuccess(entry)) out.push(...entry.success);
-    }
-    dir = P.join(dir, next);
-  }
-  return out;
+  return bindAround({ ...i, target: i.root, bind: () => "--ro-bind" });
 };
 const bindRoots = (i: {
   readonly roots: ReadonlyArray<string>;
@@ -309,12 +292,17 @@ export const buildSandboxInvocation = (s: SandboxSpec) => {
   if (s.platform === "linux") {
     const ds = [...roPaths(s, true), ...d0, ...xLp];
     const a = [...BW_HEAD, ...bindRoots({ roots: ds, command })];
-    a.push(rw ? "--bind" : "--ro-bind", stg, stg, "--chdir", stg, "--clearenv");
-    const em = Rec.toEntries(
-      mkSbEnv({ e: e0, s: stg, t: "/tmp", extraLeanPaths: xLp })
+    a.push(rw ? "--bind" : "--ro-bind", stg, stg, "--chdir", stg);
+    const env = mkSbEnv({ e: e0, s: stg, t: "/tmp", extraLeanPaths: xLp });
+    a.push(
+      ...sandboxEnvironment({
+        env,
+        validate: (k, v) => {
+          safeKey(k);
+          safe({ v });
+        },
+      })
     );
-    for (const [k, v] of Arr.sortWith(em, ([x]) => x, Order.String))
-      a.push("--setenv", safeKey(k), safe({ v }));
     const args = stageExec({ head: a, command, args: s.args, shared: stg });
     return { command: cmd, args, env: MIN_ENV };
   }
@@ -518,40 +506,25 @@ export const resolveExecutableIdentity = (i: {
   readonly searchPath?: string | undefined;
 }): Result.Result<ExecutableIdentity, VerifierError> => {
   const raw = i.command;
+  const reject = (msg: string, code: "invalid-input" | "process-failed") =>
+    Result.fail(mkErr({ m: "", msg, code }));
   if (raw === "" || raw === "." || raw === ".." || /[\0\r\n]/.test(raw))
-    return Result.fail(
-      mkErr({ m: "", msg: "Invalid executable command", code: "invalid-input" })
-    );
+    return reject("Invalid executable command", "invalid-input");
   if (P.isAbsolute(raw)) return verifyExecCandidate(raw);
   if (Str.includes("/")(raw) || Str.includes("\\")(raw))
-    return Result.fail(
-      mkErr({
-        m: "",
-        msg: `Executable path must be absolute: ${raw}`,
-        code: "invalid-input",
-      })
-    );
+    return reject(`Executable path must be absolute: ${raw}`, "invalid-input");
   const spVal = i.searchPath;
   if (spVal === undefined || spVal === "")
-    return Result.fail(
-      mkErr({
-        m: "",
-        msg: `Missing searchPath for executable: ${raw}`,
-        code: "process-failed",
-      })
+    return reject(
+      `Missing searchPath for executable: ${raw}`,
+      "process-failed"
     );
   for (const dir of Str.split(P.delimiter)(spVal)) {
     if (dir === "" || !P.isAbsolute(dir) || /[\0\r\n]/.test(dir)) continue;
     const hit = verifyExecCandidate(P.join(dir, raw));
     if (Result.isSuccess(hit)) return hit;
   }
-  return Result.fail(
-    mkErr({
-      m: "",
-      msg: `Executable unavailable: ${raw}`,
-      code: "process-failed",
-    })
-  );
+  return reject(`Executable unavailable: ${raw}`, "process-failed");
 };
 
 const pinExec = (command: string) =>
@@ -575,12 +548,14 @@ export const resolveSb = ({
     if (cmd !== undefined && !P.isAbsolute(cmd))
       return yield* iv("sandboxCommand must be absolute");
     if (mode === "off") return [false] as const;
-    const orA = (msg: string) =>
-      mode === "strict"
+    const orA = (failure: ProbeFailure) => {
+      const msg = explainProbe(failure);
+      return mode === "strict"
         ? Effect.fail(mkErr({ m: "", msg, code: "sandbox-unavailable" }))
         : Effect.logWarning(
             `[proofseam/verifier] OS sandbox degraded in auto mode: ${msg}`
           ).pipe(Effect.as([false] as const));
+    };
     const p = process.platform;
     if (p !== "linux" && p !== "darwin")
       return yield* orA(`OS sandbox unsupported on platform ${p}`);
@@ -590,8 +565,7 @@ export const resolveSb = ({
       command: cmd ?? nm,
       ...(cmd === undefined ? { searchPath: search } : {}),
     });
-    if (Result.isFailure(ident))
-      return yield* orA(`OS sandbox binary unavailable: ${cmd ?? nm}`);
+    if (Result.isFailure(ident)) return yield* orA({ command: cmd ?? nm });
     const raw = ident.success.path;
     const okPrimary = resolveExecutableIdentity({ command: "/usr/bin/true" });
     const okIdent = Result.isSuccess(okPrimary)
@@ -608,13 +582,20 @@ export const resolveSb = ({
             args: [],
           })
         : ["-p", MAC_PRE, "--", ok];
+    const warning = yield* Effect.forkChild(
+      Effect.delay(
+        Effect.logWarning(`OS sandbox preflight still waiting for ${raw}`),
+        800
+      )
+    );
     const pr = yield* execP({ s, c0: raw, a0: pA, o: { env: MIN_ENV } }).pipe(
+      Effect.ensuring(Fiber.interrupt(warning)),
       Effect.timeout(Duration.seconds(5)),
       Effect.mapError(errStr),
       Effect.result
     );
     if (pr._tag === "Success") return [true, raw, p] as const;
-    return yield* orA(`OS sandbox preflight failed (strict): ${pr.failure}`);
+    return yield* orA({ command: raw, detail: pr.failure });
   });
 
 export const resolveBins = ({
@@ -638,7 +619,10 @@ export const resolveBins = ({
       if (Result.isSuccess(hit)) return hit.success.path;
     }
     if (lc) fail({ msg: `Missing ${b} in ${dirs[0]}` });
-    const hit = resolveExecutableIdentity({ command: f, searchPath: ep });
+    const hit = resolveExecutableIdentity({
+      command: f,
+      searchPath: hostSearchPath(ep),
+    });
     if (Result.isFailure(hit)) fail({ msg: `Missing executable ${b}` });
     return hit.success.path;
   };
