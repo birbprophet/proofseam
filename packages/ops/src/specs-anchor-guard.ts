@@ -97,4 +97,16 @@ if (Result.isSuccess(verdict)) {
       rmSync(dir, { recursive: true, force: true });
     }
   }
+  const runtimeScript = fileURLToPath(
+    new URL("./specs-anchor-runtime.ts", import.meta.url)
+  );
+  try {
+    execFileSync("node", [runtimeScript, root], {
+      cwd: root,
+      stdio: "inherit",
+      timeout: 60000,
+    });
+  } catch {
+    process.exitCode = 1;
+  }
 }
