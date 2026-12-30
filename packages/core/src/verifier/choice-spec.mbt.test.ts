@@ -124,9 +124,12 @@ it.live(
         );
       }
       if (byCase.has("specs")) {
-        const rows = yield* Effect.fromResult(
-          byCase.get("specs") ?? Result.fail("missing specification outcome")
+        const specs = byCase.get("specs");
+        assert(
+          specs !== undefined && Result.isSuccess(specs),
+          JSON.stringify(specs)
         );
+        const rows = specs.success;
         const choice = new Map(
           Arr.map(
             Arr.fromIterable(

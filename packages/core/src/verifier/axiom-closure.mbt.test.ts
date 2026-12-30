@@ -199,7 +199,22 @@ const followsReference = Effect.scoped(
         ["-o", "Hidden.olean", "Hidden.lean"],
       ],
     });
-    const { stdout } = yield* lean(["Probe.lean"]);
+    const probe = yield* Effect.result(lean(["Probe.lean"]));
+    if (Result.isFailure(probe)) {
+      const { cause } = probe.failure;
+      if (
+        cause instanceof Error &&
+        "stdout" in cause &&
+        typeof cause.stdout === "string"
+      )
+        assert.notMatch(
+          cause.stdout,
+          /Probe\.lean:\d+:\d+: error: mismatch /u,
+          cause.stdout
+        );
+      return yield* Effect.fail(probe.failure);
+    }
+    const { stdout } = probe.success;
     assert.sameMembers(Str.split("\n")(Str.trim(stdout)), [
       "hidden: [inValue]",
       "typed: [inType]",

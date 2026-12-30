@@ -8460,13 +8460,13 @@
           "file": "packages/core/src/staged-exec.ts",
           "find": "    \"0500\",\n    FILL_DONE,\n",
           "replace": "    \"0500\",\n    FILL_DIR,\n",
-          "killedBy": "plans the same private view on every host without starting a process"
+          "killedBy": "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount"
         },
         {
           "file": "packages/core/src/staged-exec.ts",
           "find": "    ...seal.slice(at),\n",
           "replace": "    ...seal.slice(at + 2),\n",
-          "killedBy": "plans the same private view on every host without starting a process"
+          "killedBy": "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount"
         },
         {
           "file": "packages/core/src/realize/proc.ts",
@@ -8478,7 +8478,7 @@
           "file": "packages/core/src/realize/proc.ts",
           "find": "links: i.links })",
           "replace": "links: [] })",
-          "killedBy": "preserves argv, streams, exit codes, and workspace access in crowded and small directories"
+          "killedBy": "runs the verified bytes in one sealed view beside more siblings than bwrap accepts arguments for"
         },
         {
           "file": "packages/core/src/realize/proc.ts",
@@ -22354,6 +22354,72 @@
           "find": "if (this.plan) this.config.bail = 0;",
           "replace": "if (this.plan) this.config.bail = 1;",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (!filtered) return \"diagnostic retry\";",
+          "replace": "if (false) return \"diagnostic retry\";",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "selectedTests.length !== 1",
+          "replace": "selectedTests.length < 1",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "!pattern.test(task.fullName)",
+          "replace": "false",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "task.result?.state === \"fail\" &&",
+          "replace": "task.result !== undefined &&",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "errors.length > 0 &&",
+          "replace": "errors.length >= 0 &&",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "Arr.every(\n      errors,",
+          "replace": "Arr.some(\n      errors,",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "e.name === \"AssertionError\"",
+          "replace": "e.name === \"AssertionError\" || e.name === \"Error\"",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (eligible(task))",
+          "replace": "if (task.result?.state === \"pass\" || eligible(task))",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "e.name === \"ExhaustiveViolation\"",
+          "replace": "e.name === \"ExhaustiveViolation\" || e.name === \"TestTimeoutError\"",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (job?.edit) {",
+          "replace": "if (job?.edit && !job.killedBy) {",
+          "killedBy": "rejects a nested Formal mutant whose named test skips before a sibling failure"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "filtered: this.config.testNamePattern !== undefined",
+          "replace": "filtered: true",
+          "killedBy": "rejects a nested Formal mutant whose named test skips before a sibling failure"
         }
       ],
       "timeoutSeconds": 120

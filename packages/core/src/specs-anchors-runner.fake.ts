@@ -50,7 +50,9 @@ interface Outcome {
   readonly result?:
     | {
         readonly state: string;
-        readonly errors?: ReadonlyArray<{ readonly name: string }> | undefined;
+        readonly errors?:
+          | ReadonlyArray<{ readonly name?: string | undefined }>
+          | undefined;
       }
     | undefined;
 }
@@ -66,11 +68,15 @@ const eligible = (task: Outcome) => {
   );
 };
 
-export const probeProblem = (
-  name: string,
-  filtered: boolean,
-  selectedTests: ReadonlyArray<Outcome>
-) => {
+export const probeProblem = ({
+  name,
+  filtered,
+  selectedTests,
+}: {
+  readonly name: string;
+  readonly filtered: boolean;
+  readonly selectedTests: ReadonlyArray<Outcome>;
+}) => {
   if (!filtered) return "diagnostic retry";
   const literal = Str.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")(name);
   const pattern = new RegExp(
@@ -116,11 +122,11 @@ export default class WitnessRunner extends TestRunner {
     );
     if (job?.edit) {
       const name = job.killedBy ?? "";
-      const problem = probeProblem(
+      const problem = probeProblem({
         name,
-        this.config.testNamePattern !== undefined,
-        this.witnesses
-      );
+        filtered: this.config.testNamePattern !== undefined,
+        selectedTests: this.witnesses,
+      });
       if (problem !== undefined) {
         const failed = Arr.map(
           Arr.filter(this.witnesses, eligible),
@@ -142,7 +148,7 @@ export default class WitnessRunner extends TestRunner {
       suite.result.state = "fail";
       suite.result.errors ??= [];
       suite.result.errors.push({
-        name: "RuntimeSkip",
+        name: job?.edit ? "InvalidWitness" : "RuntimeSkip",
         message: Arr.join(messages, "\n"),
       });
     }
