@@ -28431,6 +28431,66 @@
         }
       ]
     },
+    "packages/core/src/verifier/kcheck-harness-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": ["packages/core/src/verifier/kcheck-mutant-harness.fake.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return optLevel === \"0\" ? TARGET_DIR : join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return optLevel === \"1\" ? join(TARGET_DIR, \"opt1\") : join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return join(TARGET_DIR, \"kcheck-mutants\", suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "if (!SUITE_NAME.test(suite))",
+          "replace": "if (false && !SUITE_NAME.test(suite))",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"0\" ? TARGET_DIR : join(TARGET_DIR, \"opt1\");",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" && suite === \"conformance\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "CARGO_BUILD_BUILD_DIR: targetDir,",
+          "replace": "",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        }
+      ]
+    },
     "packages/ops/src/bug-replay.mbt.test.ts": {
       "covers": ["packages/ops/src/bug-replay.ts"],
       "breaks": [
