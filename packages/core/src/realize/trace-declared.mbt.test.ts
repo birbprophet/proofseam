@@ -73,6 +73,11 @@ it.live("trace declarations reject incomplete or ambiguous contracts", () =>
   cases(
     [
       config + config,
+      S.replace(/must_hit=.*/u, "must_hit=[]")(config),
+      S.replace(
+        "value=true}",
+        'value=true},{name="finish",field="hit",value=false}'
+      )(S.replace("rows=3", "rows=1")(config)),
       config + "unknown=1",
       config + "rows=2",
       S.replace('["ref"]', '"ref"')(config),
@@ -92,6 +97,11 @@ it.live("trace declarations reject incomplete or ambiguous contracts", () =>
     (s) => {
       const result = readTraceDeclarations(s);
       assert.isTrue(R.isFailure(result), s);
+      const located = readTraceDeclarations(
+        S.replace("timeout_ms=100", "timeout_ms=0")(config)
+      );
+      if (R.isFailure(located))
+        assert.include(located.failure, "proofseam.toml:6:");
       if (R.isFailure(result)) assert.include(result.failure, "proofseam.toml");
       assert.isTrue(
         R.isSuccess(
@@ -247,6 +257,20 @@ it.live("trace framing refuses every prefix and failed producer", () =>
     assert.strictEqual(report(run(source, text)).verdict, "equivalent");
     for (let i = 0; i < text.length; i += 1)
       assert.isTrue(R.isFailure(run(source, S.slice(0, i)(text))), String(i));
+    assert.isTrue(R.isFailure(run(source, text + "partial")));
+    assert.isTrue(R.isFailure(run(S.replace("4096", "20")(source), text)));
+    const two = S.replace(
+      "value=true}",
+      'value=true},{name="small",field="x",value=0.1}'
+    )(source);
+    const early = S.replace('"x":0', '"x":0.1')(text);
+    const late = S.replace(row(1), row(1, { x: 0.1 }))(text);
+    assert.isTrue(R.isFailure(run(two, early, text)));
+    assert.deepEqual(report(run(two, early, late)).witnesses[1], {
+      name: "small",
+      reference: 0,
+      candidate: 1,
+    });
     for (const bad of [
       row(1) + row(0) + row(2),
       row(0) + row(0) + row(2),
@@ -320,4 +344,33 @@ it.live(
         if (R.isFailure(result)) assert.include(result.failure, reason);
       }
     )
+);
+
+it.live("trace decisions agree with an independent numeric reference", () =>
+  E.gen(function* () {
+    const result = yield* checkTape({
+      runs: 128,
+      seed: 1662,
+      gen: (t) => [t.next(), t.next(), t.next()] as const,
+      prop: ([x, y, z]) =>
+        E.sync(() => {
+          const a = (1 + ((x >>> 0) % 1000)) / 64;
+          const b = a + (((y >>> 0) % 257) - 128) / 512;
+          const theta = ((z >>> 0) % 257) / 1024;
+          const q = [Math.cos(theta / 2), Math.sin(theta / 2), 0, 0];
+          const relative =
+            Math.abs(a - b) <= 0.125 * Math.max(Math.abs(a), Math.abs(b));
+          const absolute = Math.abs(a - b) <= 0.125;
+          const rotation = 2 * Math.acos(Math.abs(q[0] ?? 0)) <= 0.125;
+          const ref = row(0, { x: a, y: a }) + row(1) + row(2);
+          const port = row(0, { x: b, y: b, q }) + row(1) + row(2);
+          const diff = report(run(config, ref, port));
+          assert.strictEqual(
+            diff.verdict === "equivalent",
+            absolute && relative && rotation
+          );
+        }),
+    });
+    assert.strictEqual(result._tag, "Passed", encodeTraceJson(result));
+  })
 );

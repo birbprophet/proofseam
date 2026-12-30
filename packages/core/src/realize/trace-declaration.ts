@@ -2,11 +2,18 @@ import * as A from "effect/Array";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as T from "effect/Schema";
+import * as Issue from "effect/SchemaIssue";
 import * as S from "effect/String";
 import * as Toml from "smol-toml";
 
+import { encodeTraceJson } from "../contract/index.ts";
 import { errMsg } from "./proc.ts";
 
+const wireFloat = (x: unknown): x is number =>
+  typeof x === "number" &&
+  Number.isFinite(x) &&
+  !Object.is(x, -0) &&
+  (!Number.isInteger(x) || Number.isSafeInteger(x));
 const name = T.String.check(T.isPattern(/^[a-zA-Z][a-zA-Z0-9_]*$/u));
 const positive = T.Int.check(T.isBetween({ minimum: 1, maximum: 2147483647 }));
 const argv = T.NonEmptyArray(T.String.check(T.isPattern(/^[^\0]*$/u))).check(
@@ -68,14 +75,11 @@ export const validValue = ({
       return (
         A.isArray(v) &&
         v.length === 4 &&
-        A.every(
-          v,
-          (x): x is number => typeof x === "number" && Number.isFinite(x)
-        ) &&
+        A.every(v, wireFloat) &&
         Math.abs(Math.hypot(...v) - 1) <= normTolerance
       );
     case "float":
-      return typeof v === "number" && Number.isFinite(v);
+      return wireFloat(v);
     case "boolean":
     case "string":
       return typeof v === f.type;
@@ -93,6 +97,14 @@ const problem = (d: Declaration) => {
   if (typeof d.rows !== "number" && d.rows.min > d.rows.max)
     return "rows: min exceeds max";
   const max = typeof d.rows === "number" ? d.rows : d.rows.max;
+  const targets = new Map<string, Set<string>>();
+  for (const hit of d.must_hit) {
+    const values = targets.get(hit.field) ?? new Set<string>();
+    values.add(encodeTraceJson(hit.value));
+    if (values.size > max)
+      return `must_hit: too many distinct targets for ${hit.field}`;
+    targets.set(hit.field, values);
+  }
   for (const key of ["fields", "must_hit", "faults"] as const) {
     const names = new Set<string>();
     for (const item of d[key] ?? []) {
@@ -129,6 +141,7 @@ export const readTraceDeclarations = (source: string) =>
     });
     const lines = S.split(source, "\n");
     const headers: Array<number> = [];
+    const positions = new Map<string, number>();
     for (const [i, line] of lines.entries()) {
       const s = S.trim(line);
       if (S.startsWith("#")(s) || s === "") continue;
@@ -142,6 +155,9 @@ export const readTraceDeclarations = (source: string) =>
         return yield* R.fail(
           `proofseam.toml:${String(i + 1)}: expected [[trace-diff]] or a declaration assignment`
         );
+      const key = /^([a-zA-Z0-9_-]+)\s*=/u.exec(s)?.[1];
+      if (key !== undefined)
+        positions.set(`${String(headers.length - 1)}.${key}`, i + 1);
     }
     const raw = parsed["trace-diff"];
     if (
@@ -155,17 +171,25 @@ export const readTraceDeclarations = (source: string) =>
       );
     const out: Array<Declaration> = [];
     for (const [i, entry] of raw.entries()) {
-      const at = `proofseam.toml:${String(headers[i])}: trace-diff[${String(i)}]`;
+      const at = (key: unknown) => {
+        const line =
+          typeof key === "string"
+            ? positions.get(`${String(i)}.${key}`)
+            : undefined;
+        return `proofseam.toml:${String(line ?? headers[i])}: trace-diff[${String(i)}]`;
+      };
       const d = yield* R.mapError(
         T.decodeUnknownResult(declaration)(entry, {
           onExcessProperty: "error",
         }),
-        (e) => `${at}: ${e.message}`
+        (e) =>
+          `${at(Issue.makeFormatterStandardSchemaV1()(e.issue).issues[0]?.path?.[0])}: ${e.message}`
       );
       if (A.some(out, (x) => x.name === d.name))
-        return yield* R.fail(`${at}: duplicate ${d.name}`);
+        return yield* R.fail(`${at("name")}: duplicate ${d.name}`);
       const issue = problem(d);
-      if (issue !== undefined) return yield* R.fail(`${at}: ${issue}`);
+      if (issue !== undefined)
+        return yield* R.fail(`${at(S.split(issue, ":")[0])}: ${issue}`);
       out.push(d);
     }
     return out;

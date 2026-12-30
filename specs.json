@@ -272,6 +272,54 @@
           "find": "const div = compare(d, [expected], [changed]).divergence;",
           "replace": "const div = {phase: \"state\", tick, fieldPath: `state.${field}`};",
           "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "must_hit: T.NonEmptyArray",
+          "replace": "must_hit: T.Array",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!S.endsWith(\"\\n\")(text))",
+          "replace": "if (false)",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.stdout.byteLength > d.max_bytes",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.timedOut !== false ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.truncated !== false ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "!N.between(lines.length, { minimum: bounds.min, maximum: bounds.max })",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "candidate: p.value.tick",
+          "replace": "candidate: r.value.tick",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f._tag === \"None\" || !validValue({ f: f.value, v: item.value })",
+          "replace": "f._tag === \"Some\" && !validValue({ f: f.value, v: item.value })",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
         }
       ]
     },
