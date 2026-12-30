@@ -4663,7 +4663,8 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "exitCode: ok ? 0 : 2,",
-          "replace": "exitCode: 0,"
+          "replace": "exitCode: 0,",
+          "killedBy": "exercises real Lean + real sandbox Assay verify acceptance, refusal, unioned targets, and backward-compatible JSON"
         }
       ]
     },
@@ -4679,17 +4680,20 @@
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "A.every(results, (r) => r.ok) && V.assayGatePassed(allAssayReports);",
-          "replace": "true;"
+          "replace": "true;",
+          "killedBy": "enforces real sandboxed Assay gates across imported modules in proofseam check"
         },
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "return [...rootResults, ...importedResults];",
-          "replace": "return rootResults;"
+          "replace": "return rootResults;",
+          "killedBy": "enforces real sandboxed Assay gates across imported modules in proofseam check"
         },
         {
           "file": "packages/cli/src/index.ts",
           "find": "st.result = { output, exitCode: check.ok ? 0 : 2, check };",
-          "replace": "st.result = { output, exitCode: 0, check };"
+          "replace": "st.result = { output, exitCode: 0, check };",
+          "killedBy": "enforces real sandboxed Assay gates across imported modules in proofseam check"
         }
       ]
     },
@@ -6066,17 +6070,20 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty",
-          "replace": "false"
+          "replace": "false",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty",
-          "replace": "V.authoredTheoremCount(audit) === 0"
+          "replace": "V.authoredTheoremCount(audit) === 0",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "if (refusesEmpty(audit)) return empty;",
-          "replace": ""
+          "replace": "",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
         }
       ]
     },
@@ -6092,12 +6099,14 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "(t) => !t.isDerived).length",
-          "replace": "() => true).length"
+          "replace": "() => true).length",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
         },
         {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "{if derivedSet.contains c then 1 else 0}\"\n        else if isDefLike",
-          "replace": "0\"\n        else if isDefLike"
+          "replace": "0\"\n        else if isDefLike",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
         }
       ]
     },
@@ -8123,12 +8132,14 @@
         {
           "file": "packages/cli/src/tui.ts",
           "find": "        ...hmac.value,\n",
-          "replace": ""
+          "replace": "",
+          "killedBy": "shows a cached hit only for an entry that lookup accepts under the active key"
         },
         {
           "file": "packages/cli/src/tui.ts",
           "find": "if (R.isFailure(found) || found.success._tag !== \"Hit\") continue;",
-          "replace": "if (R.isFailure(found)) continue;"
+          "replace": "if (R.isFailure(found)) continue;",
+          "killedBy": "shows a cached hit only for an entry that lookup accepts under the active key"
         }
       ]
     },
@@ -8725,7 +8736,8 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "              ? { includeImports: true }\n",
-          "replace": "              ? {}\n"
+          "replace": "              ? {}\n",
+          "killedBy": "diffs a module and its project imports against base statements and refuses every weakening"
         }
       ],
       "timeoutSeconds": 120
@@ -8873,7 +8885,8 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(ok\n          ? {}\n          : {",
-          "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
+          "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
         }
       ],
       "timeoutSeconds": 120
@@ -8893,7 +8906,8 @@
         {
           "file": "packages/cli/src/cli-shared.ts",
           "find": "i.reports.length === 0\n    ? `${i.moduleName} has",
-          "replace": "i.reports.length < 0\n    ? `${i.moduleName} has"
+          "replace": "i.reports.length < 0\n    ? `${i.moduleName} has",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
         }
       ],
       "timeoutSeconds": 120
@@ -8913,17 +8927,20 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "json: cfg.json,\n        moduleName: mod,",
-          "replace": "json: false,\n        moduleName: mod,"
+          "replace": "json: false,\n        moduleName: mod,",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
         },
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "const projectDir = path.join(cwd, root);",
-          "replace": "const projectDir = path.join(cwd, \"lean\");"
+          "replace": "const projectDir = path.join(cwd, \"lean\");",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
         },
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "A.every(results, (r) => r.ok),\n        A.every(results, (r) => r.ok) ? 0 : 2,",
-          "replace": "true,\n        0,"
+          "replace": "true,\n        0,",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
         }
       ],
       "timeoutSeconds": 120
@@ -17307,7 +17324,8 @@
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "        sandboxMode: cfg.sandboxMode ?? \"strict\",\n        allowAxioms",
-          "replace": "        sandboxMode: \"strict\",\n        allowAxioms"
+          "replace": "        sandboxMode: \"strict\",\n        allowAxioms",
+          "killedBy": "diffs a module over pinned reused oleans and names every raised budget and weakened policy"
         }
       ],
       "timeoutSeconds": 120
@@ -17324,7 +17342,8 @@
         {
           "file": "packages/cli/src/anti-theater.ts",
           "find": "        specHash: i.specHash,\n        sourcePath",
-          "replace": "        specHash: undefined,\n        sourcePath"
+          "replace": "        specHash: undefined,\n        sourcePath",
+          "killedBy": "mints a sealed anti-theater receipt from verify only against the pinned spec"
         }
       ],
       "timeoutSeconds": 120
@@ -17342,7 +17361,8 @@
         {
           "file": "packages/cli/src/cli-check.ts",
           "find": "...verified,\n                ok: false,",
-          "replace": "...verified,"
+          "replace": "...verified,",
+          "killedBy": "fails check when a configured anti-theater binding cannot be minted"
         }
       ],
       "timeoutSeconds": 120
@@ -17360,7 +17380,8 @@
         {
           "file": "packages/cli/src/anti-theater.ts",
           "find": "if (!verdict.accepted)",
-          "replace": "if (false)"
+          "replace": "if (false)",
+          "killedBy": "fails check when a configured anti-theater binding cannot be minted"
         }
       ],
       "timeoutSeconds": 120
@@ -19660,52 +19681,62 @@
         {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "content: R.getOrElse(readConfinedFile({ cwd, file }), () => null),",
-          "replace": "content: R.getOrElse(readRegularFile(path.join(cwd, file)), () => \"\"),"
+          "replace": "content: R.getOrElse(readRegularFile(path.join(cwd, file)), () => \"\"),",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\"]),",
-          "replace": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\", \"manifest\"]),"
+          "replace": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\", \"manifest\"]),",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "\"seam-manifest\": new Set([\"baseManifest\", \"cwd\"]),",
-          "replace": "\"seam-manifest\": new Set([\"cwd\"]),"
+          "replace": "\"seam-manifest\": new Set([\"cwd\"]),",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "baseManifestPath: g(cfg.baseManifest),\n        cwd: path.resolve(g(cfg.cwd) ?? \".\"),",
-          "replace": "baseManifestPath: g(cfg.baseManifest),\n        cwd: path.resolve(\".\"),"
+          "replace": "baseManifestPath: g(cfg.baseManifest),\n        cwd: path.resolve(\".\"),",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "baseManifestPath: g(cfg.baseManifest),\n        cwd:",
-          "replace": "baseManifestPath: undefined,\n        cwd:"
+          "replace": "baseManifestPath: undefined,\n        cwd:",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "anchor._tag !== \"baseManifest\" ||\n      C.computeSeamManifestDigest(anchor.manifest) !==\n        C.computeSeamManifestDigest(base.success)",
-          "replace": "anchor._tag !== \"baseManifest\""
+          "replace": "anchor._tag !== \"baseManifest\"",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "        cwd: mode.cwd,\n        baseManifestPath: mode.baseManifestPath,\n        raw: raw.success,\n      });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));",
-          "replace": "        cwd: mode.cwd,\n        baseManifestPath: mode.baseManifestPath,\n        raw: raw.success,\n      });\n      return yield* finishGate(gateRep(name, true, verdict));"
+          "replace": "        cwd: mode.cwd,\n        baseManifestPath: mode.baseManifestPath,\n        raw: raw.success,\n      });\n      return yield* finishGate(gateRep(name, true, verdict));",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "readUnlinkedFile(baseManifestPath),",
-          "replace": "readRegularFile(baseManifestPath),"
+          "replace": "readRegularFile(baseManifestPath),",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "? readRegularFile(abs)\n    : R.fail(`Parent",
-          "replace": "? R.try({\n        try: () => fs.readFileSync(abs, \"utf8\"),\n        catch: () => \"Unable to read file\",\n      })\n    : R.fail(`Parent"
+          "replace": "? R.try({\n        try: () => fs.readFileSync(abs, \"utf8\"),\n        catch: () => \"Unable to read file\",\n      })\n    : R.fail(`Parent",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         },
         {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "if (baseManifestPath !== undefined) {\n    const base = R.flatMap(",
-          "replace": "if (false) {\n    const base = R.flatMap("
+          "replace": "if (false) {\n    const base = R.flatMap(",
+          "killedBy": "gates a seam manifest against the sources on disk and never against supplied text"
         }
       ],
       "timeoutSeconds": 120
@@ -23808,7 +23839,8 @@
         {
           "file": "packages/cli/src/cli-commands.ts",
           "find": "              includeImports: true,\n            },",
-          "replace": "            },"
+          "replace": "            },",
+          "killedBy": "diffs a module and its project imports against base statements and refuses every weakening"
         }
       ]
     },
