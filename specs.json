@@ -7079,6 +7079,24 @@
           "find": "? Result.fail(\"cannot find the parent of HEAD\")",
           "replace": "? Result.succeed(\"HEAD\")",
           "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return main === \"\"",
+          "replace": "return main !== undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at origin/main`);",
+          "replace": "return Result.succeed(undefined);",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "[\"rev-parse\", \"HEAD^\"]",
+          "replace": "[\"rev-parse\", \"HEAD\"]",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
         }
       ]
     },
@@ -21349,6 +21367,12 @@
           "find": "  a.expectCompileError === b.expectCompileError;",
           "replace": "  a.expectCompileError === b.expectCompileError &&\n  a.killedBy === b.killedBy;",
           "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "Arr.contains(refs, MAIN_REF) &&",
+          "replace": "!Arr.contains(refs, MAIN_REF) &&",
+          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
         }
       ],
       "timeoutSeconds": 120

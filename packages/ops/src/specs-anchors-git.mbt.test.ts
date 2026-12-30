@@ -264,8 +264,23 @@ const GIT_STATES = {
     head: "added",
     main: "bare",
   },
+  "main added specs after divergence": {
+    accepted: false,
+    head: "added",
+    main: "parallel",
+  },
+  "push added specs after a bare parent": {
+    accepted: false,
+    head: "added",
+    main: "added",
+  },
   "corrupt ref": { accepted: false, harm: setMain("garbage") },
   "zero ref": { accepted: false, harm: setMain(ZERO) },
+  "shallow with a visible base": {
+    accepted: false,
+    harm: ({ root, sha }) =>
+      write({ root, file: ".git/shallow", text: `${sha("base")}\n` }),
+  },
   "unrelated history": { accepted: false, main: "bare" },
   "unborn HEAD": {
     accepted: false,
@@ -332,6 +347,7 @@ it.effect(
             cut: { parent: "base", specs: cut },
             bare: {},
             added: { parent: "bare", specs: next },
+            parallel: { parent: "bare", specs: cut },
           },
         });
         return exhaustive({
