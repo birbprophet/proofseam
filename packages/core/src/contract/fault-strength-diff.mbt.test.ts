@@ -1763,7 +1763,10 @@ describe("fault-strength-diff MBT", () => {
                 Order.mapInput(Order.String, keyOf)
               );
               const first = ordered[0];
-              if (first === undefined) return;
+              assert.isDefined(
+                first,
+                "Expected a rival distinct from the base fault"
+              );
               const against = (breaks: ReadonlyArray<Fault>) =>
                 evaluateBoth(makeInput(single([base]), single(breaks)));
               const wanted = against([first]);

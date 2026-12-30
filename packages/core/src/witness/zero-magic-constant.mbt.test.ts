@@ -300,6 +300,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         ] as const;
 
         const tsExts = [".ts", ".mts", ".js", ".mjs"] as const;
+        const checkedExts = new Set<string>();
         const vTs = yield* exhaustive({
           axes: {
             ext: tsExts,
@@ -313,6 +314,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                   Str.includes("export type")(snippet))
               )
                 return;
+              checkedExts.add(ext);
               const verdict = runGate([
                 { path: `src/math/ok${ext}`, source: `${snippet}\n` },
                 {
@@ -334,6 +336,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
             }),
         });
         assert.strictEqual(vTs._tag, "Passed", JSON.stringify(vTs));
+        assert.sameMembers([...checkedExts], [...tsExts]);
 
         const vRs = yield* exhaustive({
           axes: { snippet: rustAllowed },
@@ -2285,6 +2288,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         ] as const;
         const ops = ["+", "-", "*"] as const;
         let sawAccepted = 0;
+        const checkedLanguages = new Set<string>();
         let sawRejected = 0;
 
         const verdict = yield* checkTape({
@@ -2372,11 +2376,13 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 assertValidVerdict(res);
                 assert.strictEqual(res.accepted, expectedPass, source);
               }
+              checkedLanguages.add(lang);
               if (expectedPass) sawAccepted += 1;
               else sawRejected += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.sameMembers([...checkedLanguages], ["ts", "rust"]);
         assert.isAbove(sawAccepted, 20);
         assert.isAbove(sawRejected, 100);
       }),

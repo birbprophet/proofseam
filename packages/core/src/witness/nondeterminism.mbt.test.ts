@@ -127,7 +127,14 @@ it.effect(
             const loader: Load = LOADS[load];
             for (const path of MODULES[module]) {
               const built = loader(`${prefix}${module}`, path);
-              if (built === undefined) continue;
+              if (
+                module === "perf_hooks" &&
+                (load === "stringNamed" || load === "reexported")
+              ) {
+                assert.isUndefined(built);
+                continue;
+              }
+              assert.isDefined(built, load);
               assertMarked(breakLines(built, [broken]));
               const unrelated = loader(`./${module}.ts`, path);
               if (module !== "perf_hooks" || unrelated === undefined) {
