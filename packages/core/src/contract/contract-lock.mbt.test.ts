@@ -1356,8 +1356,7 @@ it.effect(
         "utf8"
       );
       const decoded = C.decodeContractLockManifestJson(raw);
-      assert.isTrue(Result.isSuccess(decoded));
-      if (Result.isFailure(decoded)) return;
+      assert(Result.isSuccess(decoded));
       assert.isDefined(decoded.success.governanceFiles);
       const legacyJson = JSON.stringify({
         schemaVersion: decoded.success.schemaVersion,
@@ -1370,8 +1369,7 @@ it.effect(
         }),
       });
       const legacyDecoded = C.decodeContractLockManifestJson(legacyJson);
-      assert.isTrue(Result.isSuccess(legacyDecoded));
-      if (Result.isFailure(legacyDecoded)) return;
+      assert(Result.isSuccess(legacyDecoded));
       assert.isUndefined(legacyDecoded.success.governanceFiles);
       assert.strictEqual(
         C.computeContractLockDigest({
@@ -1503,8 +1501,7 @@ it.effect(
                 const only = C.makeContractLockManifest({
                   governanceFiles: [{ path: "AGENTS.md", sha256: agentsSha }],
                 });
-                assert.isTrue(Result.isSuccess(only));
-                if (Result.isFailure(only)) return;
+                assert(Result.isSuccess(only));
                 res = C.evaluateContractLock({
                   manifest: only.success,
                   governanceFileContents: { "AGENTS.md": agentsText },
@@ -1711,8 +1708,7 @@ it.effect(
                 const parsed = C.parseStrictJson(
                   JSON.stringify({ ...baseManifest, constructor: { bad: 1 } })
                 );
-                assert.isTrue(Result.isSuccess(parsed));
-                if (Result.isFailure(parsed)) return;
+                assert(Result.isSuccess(parsed));
                 assert.isTrue(
                   Result.isFailure(C.decodeContractLockManifest(parsed.success))
                 );
@@ -2228,8 +2224,7 @@ it.effect(
       const govEntryProtoRes = C.parseStrictJson(
         `{"__proto__":{"polluted":true},"path":"AGENTS.md","sha256":"${agentsSha}"}`
       );
-      assert.isTrue(Result.isSuccess(govEntryProtoRes));
-      if (Result.isFailure(govEntryProtoRes)) return;
+      assert(Result.isSuccess(govEntryProtoRes));
       const protoInGov = {
         ...m1,
         governanceFiles: [govEntryProtoRes.success],

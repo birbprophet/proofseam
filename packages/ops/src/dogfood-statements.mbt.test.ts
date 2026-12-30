@@ -568,8 +568,15 @@ it.effect(
                 improved
               ),
             };
-            if (fault === "theorem" && full.preservedTheorems.length === 0)
-              return;
+            const omitted =
+              full.preservedTheorems.length > 0
+                ? { preservedTheorems: Arr.drop(full.preservedTheorems, 1) }
+                : {
+                    strengthenedTheorems: Arr.drop(
+                      full.strengthenedTheorems,
+                      1
+                    ),
+                  };
             const result = judgeStatements({
               head: pair.headReceipt,
               verdict: {
@@ -577,9 +584,7 @@ it.effect(
                 ...(fault === "module"
                   ? { modulesCompared: Arr.drop(full.modulesCompared, 1) }
                   : {}),
-                ...(fault === "theorem"
-                  ? { preservedTheorems: Arr.drop(full.preservedTheorems, 1) }
-                  : {}),
+                ...(fault === "theorem" ? omitted : {}),
               },
             });
             if (fault === "none") {
