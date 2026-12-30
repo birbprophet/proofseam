@@ -28869,6 +28869,167 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/realize/strict-lean-audit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/exhaustive.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "Str.endsWith(\"sorryAx\")(name)",
+          "replace": "false",
+          "killedBy": "isForbiddenCrateAxiom and renderCrateAuditScript refuse every sorryAx suffix and compiler-trusting axiom even if allowed"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (seen.has(ax))\n        return err(`Kernel audit reported duplicate axiom: ${ax}`);",
+          "replace": "if (false)\n        return err(`Kernel audit reported duplicate axiom: ${ax}`);",
+          "killedBy": "parseCrateAuditOutput fails closed on every missing, repeated, extra, warning, forbidden, or malformed axiom report"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (lines.length !== 5)",
+          "replace": "if (lines.length < 4)",
+          "killedBy": "parseCrateAuditOutput fails closed on every missing, repeated, extra, warning, forbidden, or malformed axiom report"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (isForbiddenCrateAxiom(ax))\n        return err(`Kernel audit reported forbidden axiom: ${ax}`);",
+          "replace": "if (false)\n        return err(`Kernel audit reported forbidden axiom: ${ax}`);",
+          "killedBy": "isForbiddenCrateAxiom and renderCrateAuditScript refuse every sorryAx suffix and compiler-trusting axiom even if allowed"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!allowed.has(ax))\n        return err(`Kernel audit reported unexpected axiom: ${ax}`);",
+          "replace": "if (false)\n        return err(`Kernel audit reported unexpected axiom: ${ax}`);",
+          "killedBy": "parseCrateAuditOutput fails closed on every missing, repeated, extra, warning, forbidden, or malformed axiom report"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (/\\bwarning:/iu.test(r.stdout))",
+          "replace": "if (false)",
+          "killedBy": "parseCrateAuditOutput fails closed on every missing, repeated, extra, warning, forbidden, or malformed axiom report"
+        }
+      ]
+    },
+    "packages/core/src/realize/arith-parity.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/arith-parity.ts",
+        "packages/core/src/exhaustive.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/arith-parity.ts",
+          "find": "if (i.cases.length < d.minCases)",
+          "replace": "if (false)",
+          "killedBy": "refuses too few cases, unreached limits, incomplete exhaustive coverage, and malformed outputs"
+        },
+        {
+          "file": "packages/core/src/realize/arith-parity.ts",
+          "find": "if (missingLimits.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "refuses too few cases, unreached limits, incomplete exhaustive coverage, and malformed outputs"
+        },
+        {
+          "file": "packages/core/src/realize/arith-parity.ts",
+          "find": "if (!pairs.has(`${a.toString()}:${b.toString()}`))",
+          "replace": "if (false)",
+          "killedBy": "refuses too few cases, unreached limits, incomplete exhaustive coverage, and malformed outputs"
+        },
+        {
+          "file": "packages/core/src/realize/arith-parity.ts",
+          "find": "if (!DECIMAL_RE.test(raw)) return undefined;",
+          "replace": "if (false) return undefined;",
+          "killedBy": "refuses too few cases, unreached limits, incomplete exhaustive coverage, and malformed outputs"
+        },
+        {
+          "file": "packages/core/src/realize/arith-parity.ts",
+          "find": "compareBigintArgs(c.args, smallest.args) < 0",
+          "replace": "compareBigintArgs(c.args, smallest.args) > 0",
+          "killedBy": "preserves exact u64 integer precision beyond 2^53 and reports the smallest failing input"
+        }
+      ]
+    },
+    "packages/core/src/verifier/lake-manifest.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lake-manifest.ts",
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "packages/core/src/strict-utf8.ts",
+        "packages/core/src/exhaustive.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lake-manifest.ts",
+          "find": "if (typeof rev !== \"string\" || !FULL_SHA_RE.test(rev))",
+          "replace": "if (typeof rev !== \"string\" || rev === \"\")",
+          "killedBy": "records Aeneas and transitive dependencies from lake-manifest.json and refuses every malformed or unpinned lockfile"
+        },
+        {
+          "file": "packages/core/src/verifier/lake-manifest.ts",
+          "find": "if (seen.has(pkg.name))",
+          "replace": "if (false)",
+          "killedBy": "records Aeneas and transitive dependencies from lake-manifest.json and refuses every malformed or unpinned lockfile"
+        },
+        {
+          "file": "packages/core/src/verifier/lake-manifest.ts",
+          "find": "if (hasForbiddenKey(root))",
+          "replace": "if (false)",
+          "killedBy": "records Aeneas and transitive dependencies from lake-manifest.json and refuses every malformed or unpinned lockfile"
+        },
+        {
+          "file": "packages/core/src/verifier/lake-manifest.ts",
+          "find": "const refused = sForb.length > 0 || sCust.length > 0;",
+          "replace": "const refused = sForb.length > 0;",
+          "killedBy": "classifies imported Aeneas axioms and refuses every custom, sorryAx-suffix, and compiler-trusting axiom by default"
+        },
+        {
+          "file": "packages/core/src/verifier/verdict-axioms.ts",
+          "find": ": Str.endsWith(\"sorryAx\")(name);",
+          "replace": ": false;",
+          "killedBy": "classifies imported Aeneas axioms and refuses every custom, sorryAx-suffix, and compiler-trusting axiom by default"
+        }
+      ]
+    },
+    "packages/core/src/realize/fixed-point-tolerance.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/fixed-point-tolerance.ts",
+        "packages/core/src/exhaustive.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/fixed-point-tolerance.ts",
+          "find": "if ((expected.value < 0n) !== (actual.value < 0n))",
+          "replace": "if (false)",
+          "killedBy": "refuses wrong sign, wrap-around, and overflow even when tolerance is 1 unit"
+        },
+        {
+          "file": "packages/core/src/realize/fixed-point-tolerance.ts",
+          "find": "if (\n      (expected.value === min && actual.value === max) ||\n      (expected.value === max && actual.value === min)\n    )",
+          "replace": "if (false)",
+          "killedBy": "refuses wrong sign, wrap-around, and overflow even when tolerance is 1 unit"
+        },
+        {
+          "file": "packages/core/src/realize/fixed-point-tolerance.ts",
+          "find": "if (maxUnits !== 0 && maxUnits !== 1)",
+          "replace": "if (maxUnits < 0)",
+          "killedBy": "enforces exact default and evaluates fixed-point deltas of 0, 1, and 2 units accurately beyond 2^53"
+        },
+        {
+          "file": "packages/core/src/realize/fixed-point-tolerance.ts",
+          "find": "if (delta <= limit)",
+          "replace": "if (delta <= limit + 1n)",
+          "killedBy": "enforces exact default and evaluates fixed-point deltas of 0, 1, and 2 units accurately beyond 2^53"
+        },
+        {
+          "file": "packages/core/src/realize/fixed-point-tolerance.ts",
+          "find": "if (present.length < 2)",
+          "replace": "if (present.length < 1)",
+          "killedBy": "compares the same fixed-point inputs across lean, rust, wasm, and ts targets with bound recorded in the report"
+        }
+      ]
     }
   }
 }
