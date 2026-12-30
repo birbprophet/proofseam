@@ -1652,7 +1652,11 @@ const isPidAlive = (pid: number): boolean => {
       }
       return true;
     } catch (error) {
-      if (!P.hasProperty(error, "code") || error.code !== "ENOENT") throw error;
+      if (
+        !P.hasProperty(error, "code") ||
+        (error.code !== "ENOENT" && error.code !== "ESRCH")
+      )
+        throw error;
       return false;
     }
   }

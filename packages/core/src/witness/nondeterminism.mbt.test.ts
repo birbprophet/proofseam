@@ -125,6 +125,7 @@ it.effect(
         prop: ({ module, prefix, load, broken }) =>
           Effect.sync(() => {
             const loader: Load = LOADS[load];
+            assert.isNotEmpty(MODULES[module], module);
             for (const path of MODULES[module]) {
               const built = loader(`${prefix}${module}`, path);
               if (

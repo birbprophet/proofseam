@@ -1725,24 +1725,30 @@ describe("fault-strength-diff MBT", () => {
           seed: 0x0285_1006,
           runs: 400,
           gen: (t) => {
+            const used = new Set<string>();
             const fault = (): Fault => {
               const lead = t.pick(["", "\n", "\t", '"', "\\", "!", "é"]) ?? "";
-              const body =
-                t.pick(["x <= y", "x", "x y", "0+", "false", "y < x"]) ?? "x";
               const tail = t.pick(["", " ", "!", '"', "\\", "\n"]) ?? "";
+              const available = Arr.filter(
+                ["x <= y", "x", "x y", "0+", "false", "y < x"],
+                (body) => !used.has(`${lead}${body}${tail}`)
+              );
+              const body = Arr.getUnsafe(
+                available,
+                t.int(0, available.length - 1)
+              );
+              const replace = `${lead}${body}${tail}`;
+              used.add(replace);
               return {
                 file,
                 find,
-                replace: `${lead}${body}${tail}`,
+                replace,
                 ...(t.int(0, 2) === 0 ? { expectCompileError: true } : {}),
               };
             };
             return {
               base: fault(),
-              heads: Arr.dedupeWith(
-                Arr.makeBy(t.int(2, 5), fault),
-                (a, b) => a.replace === b.replace
-              ),
+              heads: Arr.makeBy(t.int(2, 5), fault),
             };
           },
           prop: ({ base, heads }) =>
@@ -1750,6 +1756,10 @@ describe("fault-strength-diff MBT", () => {
               const rivals = Arr.filter(
                 heads,
                 (h) => h.replace !== base.replace
+              );
+              assert.isAtLeast(
+                new Set(Arr.map(rivals, (r) => r.replace)).size,
+                2
               );
               const keyOf = (f: Fault) =>
                 JSON.stringify([

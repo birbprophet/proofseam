@@ -305,6 +305,7 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         ] as const;
         const tsExts = [".ts", ".mts", ".js", ".mjs"] as const;
         const checkedExts = new Set<string>();
+        let completed = 0;
         const samples = Arr.flatMap(tsExts, (ext) => {
           const snippets =
             ext === ".js" || ext === ".mjs" ? jsAllowed : tsAllowed;
@@ -315,7 +316,6 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
           prop: ({ sample }) =>
             Effect.sync(() => {
               const { ext, snippet } = sample;
-              checkedExts.add(ext);
               const verdict = runGate([
                 { path: `src/math/ok${ext}`, source: `${snippet}\n` },
                 {
@@ -334,9 +334,15 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
               assert.deepStrictEqual(verdict.skippedFiles, [
                 "src/non-math/ignore.ts",
               ]);
+              checkedExts.add(ext);
+              completed += 1;
             }),
         });
         assert.strictEqual(vTs._tag, "Passed", JSON.stringify(vTs));
+        assert.strictEqual(
+          completed,
+          2 * tsAllowed.length + 2 * jsAllowed.length
+        );
         assert.sameMembers([...checkedExts], [...tsExts]);
 
         const vRs = yield* exhaustive({
