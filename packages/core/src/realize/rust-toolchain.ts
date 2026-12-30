@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
@@ -12,6 +12,7 @@ import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
 import { readUtf8Strict } from "../strict-utf8.ts";
+import { toolDirs } from "../tool-path.ts";
 import { ProcExecError, runProcAsync, runProcSafe } from "./proc.ts";
 import {
   elanBin,
@@ -297,9 +298,7 @@ export const findAeneasTools = (cfg: Cfg) => {
       pushPkgs(join(cache, d, "lake-packages"), roots);
     }
   }
-  dirs.push(
-    ...A.filter(Str.split(delimiter)(sanitizedEnv()["PATH"] ?? ""), Boolean)
-  );
+  dirs.push(...A.filter(toolDirs(sanitizedEnv()), Boolean));
   let ch = cfg.charonBinary ? resBin(cfg.charonBinary) : undefined;
   let ae = cfg.aeneasBinary ? resBin(cfg.aeneasBinary) : undefined;
   if ((cfg.charonBinary && !ch) || (cfg.aeneasBinary && !ae)) return undefined;
