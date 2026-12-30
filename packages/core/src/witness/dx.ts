@@ -26,6 +26,7 @@ import {
   parseSourceSync,
   resolveJsxFallback,
 } from "./js-parse.ts";
+import { leanBindings } from "./lean-bindings.ts";
 import {
   hasNondeterminismPotential,
   nondeterminismOffsets,
@@ -580,11 +581,13 @@ export const collectDiagnostics = (
     const scan = tokenizeLean(i.source, true);
     const tacticAdmits = leanAdmitTacticLines(scan.tokens);
     const starts = lineOffsets(i.source);
+    const bound = leanBindings(scan.tokens);
     for (const tok of scan.tokens) {
       if (tok.kind !== "id") continue;
       const lineOffset = starts[tok.line - 1] ?? 0;
       if (
         forbiddenLean(tok.text) &&
+        !bound.has(tok) &&
         (tok.text === "sorry" ||
           tok.text === "debug.skipKernelTC" ||
           (i.source[lineOffset + tok.col - 1] !== "`" &&

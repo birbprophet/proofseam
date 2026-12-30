@@ -128,7 +128,8 @@ const scanSource = (filename: string, src: string) => {
       for (const nm of values) {
         if (t === "CallExpression" || nw) {
           const args = n["arguments"];
-          if (nm === "Function") add(off, U, "Unsafe Function");
+          if (nm === "require") add(off, U, "Unsafe require");
+          else if (nm === "Function") add(off, U, "Unsafe Function");
           else if (nm === "unknown constructor")
             add(off, UNV, "Unresolved constructor");
           else if (

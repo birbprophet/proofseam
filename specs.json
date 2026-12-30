@@ -296,11 +296,74 @@
           "find": "module.require module.createRequire",
           "replace": "module.require",
           "killedBy": "boundary verdicts follow the origin of a value through generated bindings and scopes"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(arg[\"argument\"], scope, nonempty)",
+          "replace": "stable(arg[\"value\"], scope, nonempty)",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(item[\"argument\"], scope, nonempty, seen)",
+          "replace": "stable(item[\"value\"], scope, nonempty, seen)",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(v[\"alternate\"], scope, test, seen)",
+          "replace": "stable(v[\"test\"], scope, test, seen)",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "text(node, \"value\").length > 0",
+          "replace": "text(node, \"value\").length > 10",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"object method\"",
+          "replace": "base === \"object field\"",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "kind(node) !== \"ObjectExpression\"",
+          "replace": "kind(node) !== \"ObjectPattern\"",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"crypto parameter\"",
+          "replace": "base === \"crypto argument\"",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"require parameter\"",
+          "replace": "base === \"require argument\"",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-gate.ts",
+          "find": "if (nm === \"require\") add(off, U, \"Unsafe require\");",
+          "replace": "if (nm === \"require\") add(off, UNV, \"Unresolved loader\");",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (name(v[\"id\"]) === \"require\") emit(v, value);",
+          "replace": "if (name(v[\"id\"]) === \"require\") emit(v, () => [\"unresolved member\"]);",
+          "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
         }
       ]
     },
     "packages/core/src/witness/dx.mbt.test.ts": {
-      "covers": ["packages/core/src/witness/dx.ts"],
+      "covers": [
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/lean-bindings.ts"
+      ],
       "breaks": [
         {
           "file": "packages/core/src/witness/dx.ts",
@@ -391,6 +454,78 @@
           "find": "if (expressions) push(\"\", \"str\", line, col);",
           "replace": "if (expressions) literal = false;",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "words(\"fun λ ∀ forall ∃\")",
+          "replace": "words(\"lambda λ ∀ forall ∃\")",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "def theorem lemma example abbrev",
+          "replace": "def proof lemma example abbrev",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "def theorem lemma example abbrev",
+          "replace": "definition theorem lemma example abbrev",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "words(\"let have\")",
+          "replace": "words(\"bind have\")",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "words(\"let have\")",
+          "replace": "words(\"let assume\")",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "w === \"|\" && pattern(j)",
+          "replace": "w === \";\" && pattern(j)",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "w === \"=\" || w === \"←\"",
+          "replace": "w === \"=\" || w === \"→\"",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "words(\"( { [\")",
+          "replace": "words(\"( { ⟨\")",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "w === \"universe\" || w === \"universes\"",
+          "replace": "w === \"level\" || w === \"universes\"",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "w === \"variable\" || w === \"variables\"",
+          "replace": "w === \"parameter\" || w === \"variables\"",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "w === \"Type\" || w === \"Sort\"",
+          "replace": "w === \"Prop\" || w === \"Sort\"",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "const id = bare(t.text);",
+          "replace": "const id = bare(t.text + \" \");",
+          "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
         }
       ]
     },

@@ -250,3 +250,128 @@ it.live(
       })
     )
 );
+
+it.live(
+  "boundary decisions distinguish stable literals from injected and mutable values",
+  () =>
+    withConsumer((cwd) =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x170_003,
+          runs: 200,
+          gen: (t) => ({
+            id: t.int(0, 100),
+            value: t.int(0, 2024),
+            depth: t.int(0, 3),
+          }),
+          prop: ({ id, value, depth }) =>
+            Effect.sync(() => {
+              const x = `item${id}`;
+              const check = (
+                body: string,
+                expected:
+                  | typeof unsafe
+                  | typeof ambient
+                  | typeof unresolved
+                  | ""
+              ) => {
+                const source = `${Str.repeat(depth)("{")}${body}${Str.repeat(depth)("}")}`;
+                putFile(cwd)("sample.ts", source);
+                const result = evaluateBoundaryGate({
+                  cwd,
+                  roots: ["sample.ts"],
+                  seamDependencies: { ["require"]: true, allow },
+                });
+                assert.isTrue(Result.isSuccess(result), source);
+                if (Result.isSuccess(result)) {
+                  assert.strictEqual(
+                    result.success.accepted,
+                    expected === "",
+                    source
+                  );
+                  assert.deepStrictEqual(
+                    A.map(result.success.diagnostics, (d) => [d.line, d.code]),
+                    expected ? [[1, expected]] : [],
+                    source
+                  );
+                }
+              };
+              check(
+                `const ${x}=()=>0; const o={constructor:${x}};o.constructor()`,
+                ""
+              );
+              check(
+                `const o={constructor(){return ${value}}};const {constructor:method}=o;method()`,
+                ""
+              );
+              check(
+                `const ${x}={constructor:()=>0};${x}.constructor=external;${x}.constructor()`,
+                unresolved
+              );
+              check(`new Date(...[...[...${x}],0] as const)`, "");
+              check(`new Date(..."epoch")`, "");
+              const tuple = `const ${x}: [number] = [${value}];`;
+              check(`new Date(...[${value}])`, "");
+              check(`${tuple}new Date(...${x})`, "");
+              check(`${tuple}const a=${x};new Date(...xs,...[...a])`, "");
+              check(`new Date(...(flag ? [${value}] : [2024,0,1]))`, "");
+              check(`new Date(...(flag ? [${value}] : []))`, ambient);
+              check(`new Date(...[],...xs)`, ambient);
+              check(`${tuple}const a=${x};{a.pop()}new Date(...${x})`, ambient);
+              check(`${tuple}{const ${x}=xs;new Date(...${x})}`, ambient);
+              check(
+                `const ${x}={constructor:()=>${value}};${x}.constructor()`,
+                ""
+              );
+              check(
+                `const ${x}={constructor(){return ${value}}};${x}["constructor"]()`,
+                ""
+              );
+              check(
+                `const ${x}={constructor:()=>${value}, ...extra};${x}.constructor()`,
+                unresolved
+              );
+              check(
+                `function make<T>(${x}:{constructor:new()=>T}){return new ${x}.constructor()}`,
+                unresolved
+              );
+              check(
+                `class C {constructor(){} name(){return this.constructor.name}}`,
+                ""
+              );
+              check(
+                `function f(crypto: Crypto){crypto.getRandomValues(new Uint8Array(${value}))}`,
+                ambient
+              );
+              check(
+                'function f(require){return require.resolve("pkg")}',
+                unsafe
+              );
+              const imported =
+                'import {createRequire as make} from "node:module";\n';
+              putFile(cwd)(
+                "loader.ts",
+                `${imported}const require=make(import.meta.url);\nrequire("node:http");`
+              );
+              const loader = evaluateBoundaryGate({
+                cwd,
+                roots: ["loader.ts"],
+                seamDependencies: { ["require"]: true, allow },
+              });
+              assert.isTrue(Result.isSuccess(loader));
+              if (Result.isSuccess(loader)) {
+                assert.deepStrictEqual(
+                  A.map(loader.success.diagnostics, (d) => d.line ?? 0),
+                  [1, 2, 3]
+                );
+                assert.deepStrictEqual(
+                  A.map(loader.success.diagnostics, (d) => d.code),
+                  [unsafe, unsafe, unsafe]
+                );
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    )
+);
