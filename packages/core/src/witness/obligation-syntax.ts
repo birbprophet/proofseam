@@ -706,7 +706,7 @@ const collectMutations = (program: AstNode): MutationIndex => {
     adapter: OBLIGATION_RUNTIME_ADAPTER,
     classification: MUTATION_CLASSIFICATION,
     onVisit: (n, _role, ctx) => {
-      const parent = ctx.ancestors.at(-1);
+      const parent = ctx.parent;
       const fnNode =
         parent === undefined ? null : (enclosingFn.get(parent) ?? null);
       const loops =
