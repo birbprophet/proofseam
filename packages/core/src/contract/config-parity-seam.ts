@@ -510,7 +510,9 @@ const collectSchemaIssues = (
   }
 };
 
-const canonicalSchemaFailureMessage = (issue: SchemaIssue.Issue): string => {
+export const canonicalSchemaFailureMessage = (
+  issue: SchemaIssue.Issue
+): string => {
   const issues: Array<string> = [];
   collectSchemaIssues(issue, [], issues);
   if (issues.length === 0) return "Schema validation failed";
@@ -637,7 +639,8 @@ const parseExactIntBigInt = (
   return Result.succeed(sign * BigInt(clean));
 };
 
-const formatBigInt = (n: bigint): string => (n === 0n ? "0" : n.toString(10));
+export const formatBigInt = (n: bigint): string =>
+  n === 0n ? "0" : n.toString(10);
 
 const parseExactIntValue = (
   rawInput: string,
@@ -648,7 +651,7 @@ const parseExactIntValue = (
     value: formatBigInt(n),
   }));
 
-const parseExactDecimalValue = (
+export const parseExactDecimalValue = (
   rawInput: string
 ): Result.Result<ParityDecimalValue, string> => {
   const trimmed = Str.trim(rawInput);
@@ -984,7 +987,7 @@ type ExtractionErrorCode =
   | "unparseable-expression"
   | "invalid-selector";
 
-type ExtractionError = {
+export type ExtractionError = {
   readonly code: ExtractionErrorCode;
   readonly message: string;
 };
@@ -1051,7 +1054,9 @@ const decodeCommonEscape = (
   return Result.fail(`unsupported escape \\${ch ?? ""}`);
 };
 
-const validateDecodedString = (s: string): Result.Result<string, string> => {
+export const validateDecodedString = (
+  s: string
+): Result.Result<string, string> => {
   if (!s.isWellFormed() || Str.includes("\0")(s))
     return Result.fail("string contains NUL or ill-formed UTF-16");
   if (s.length > MAX_CONFIG_PARITY_STRING_LENGTH)
@@ -1329,7 +1334,7 @@ const unwrapLeanParens = (
   return slice;
 };
 
-const isDecimalLike = (raw: string): boolean =>
+export const isDecimalLike = (raw: string): boolean =>
   !sStarts(raw, "0x") &&
   !sStarts(raw, "0X") &&
   !sStarts(raw, "0b") &&
@@ -1522,7 +1527,7 @@ const LEAN_INT_BOUNDS: ReadonlyMap<
   ["Int64", [-9223372036854775808n, 9223372036854775807n]],
 ]);
 
-const validateExactFloatDecimal = (
+export const validateExactFloatDecimal = (
   canonicalDecimal: string
 ): Result.Result<string, string> => {
   const num = Number(canonicalDecimal);
@@ -1979,8 +1984,8 @@ interface RustToken {
   readonly text: string;
 }
 
-const RUST_FLOAT_SUFFIXES = ["f32", "f64"] as const;
-const RUST_INT_SUFFIXES = [
+export const RUST_FLOAT_SUFFIXES = ["f32", "f64"] as const;
+export const RUST_INT_SUFFIXES = [
   "u128",
   "i128",
   "usize",
@@ -2235,8 +2240,8 @@ interface ParsedRustScalar {
   readonly suffix: string | undefined;
 }
 
-const RUST_INT_BOUNDS: ReadonlyMap<string, readonly [bigint, bigint]> = new Map(
-  [
+export const RUST_INT_BOUNDS: ReadonlyMap<string, readonly [bigint, bigint]> =
+  new Map([
     ["u8", [0n, 255n]],
     ["u16", [0n, 65535n]],
     ["u32", [0n, 4294967295n]],
@@ -2255,10 +2260,9 @@ const RUST_INT_BOUNDS: ReadonlyMap<string, readonly [bigint, bigint]> = new Map(
       ],
     ],
     ["isize", [-2147483648n, 2147483647n]],
-  ]
-);
+  ]);
 
-const validateExactF32Decimal = (
+export const validateExactF32Decimal = (
   canonicalDecimal: string
 ): Result.Result<string, string> => {
   const f64Checked = validateExactFloatDecimal(canonicalDecimal);
@@ -4168,7 +4172,7 @@ const extractTsExport = (
   return firstHit();
 };
 
-type ExactJsonNode =
+export type ExactJsonNode =
   | { readonly kind: "null" }
   | { readonly kind: "bool"; readonly value: boolean }
   | { readonly kind: "string"; readonly value: string }
@@ -4180,7 +4184,7 @@ type ExactJsonNode =
       readonly entries: ReadonlyArray<readonly [string, ExactJsonNode]>;
     };
 
-const parseExactJsonDocument = (
+export const parseExactJsonDocument = (
   raw: string
 ): Result.Result<ExactJsonNode, ExtractionError> => {
   if (!raw.isWellFormed() || Str.includes("\0")(raw))
@@ -4432,11 +4436,11 @@ const parseExactJsonDocument = (
   return root;
 };
 
-type PathSegment =
+export type PathSegment =
   | { readonly kind: "key"; readonly key: string }
   | { readonly kind: "index"; readonly index: number };
 
-const parseJsonPathSelector = (
+export const parseJsonPathSelector = (
   selector: string
 ): Result.Result<ReadonlyArray<PathSegment>, ExtractionError> => {
   if (
@@ -5260,3 +5264,15 @@ export const evaluateConfigParitySeamJson = (
     return refuseConfigParitySeam(parsed.failure.message);
   return evaluateConfigParitySeam(parsed.success);
 };
+
+export const parseExactIntBigIntWith = (input: {
+  readonly rawInput: string;
+  readonly allowLeadingZeroDecimal: boolean;
+}): Result.Result<bigint, string> =>
+  parseExactIntBigInt(input.rawInput, input.allowLeadingZeroDecimal);
+
+export const decodeCommonEscapeAt = (input: {
+  readonly src: string;
+  readonly pos: number;
+}): Result.Result<readonly [string, number], string> =>
+  decodeCommonEscape(input.src, input.pos);

@@ -29130,6 +29130,100 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/contract/cross-language-schema-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/cross-language-schema-seam.ts",
+        "packages/core/src/contract/config-parity-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (YAML_11_BOOL_RE.test(text))",
+          "replace": "if (false)",
+          "killedBy": "refuses strict YAML and JSON violations including duplicate keys, aliases, implicit booleans, unknown tags, and int-vs-float drift"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (YAML_HEX_OCT_RE.test(text) || YAML_LEADING_ZERO_INT_RE.test(text))",
+          "replace": "if (false)",
+          "killedBy": "refuses strict YAML and JSON violations including duplicate keys, aliases, implicit booleans, unknown tags, and int-vs-float drift"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (!YAML_STANDARD_TAGS.has(tag))",
+          "replace": "if (false)",
+          "killedBy": "refuses strict YAML and JSON violations including duplicate keys, aliases, implicit booleans, unknown tags, and int-vs-float drift"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (input.items.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses empty declarations, zero checked items, unreadable sources, and missing, duplicate, no-op, unnoticed, or wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (input.items.length > 0 && checkedItems.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses empty declarations, zero checked items, unreadable sources, and missing, duplicate, no-op, unnoticed, or wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (!hasChange) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses empty declarations, zero checked items, unreadable sources, and missing, duplicate, no-op, unnoticed, or wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (otherCodes.length > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses empty declarations, zero checked items, unreadable sources, and missing, duplicate, no-op, unnoticed, or wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (seenMutations.has(mutationKey)) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses empty declarations, zero checked items, unreadable sources, and missing, duplicate, no-op, unnoticed, or wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (ref.value.kind !== cand.value.kind) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses strict YAML and JSON violations including duplicate keys, aliases, implicit booleans, unknown tags, and int-vs-float drift"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (!taggingsEqual(ref.tagging, cand.tagging)) {",
+          "replace": "if (false) {",
+          "killedBy": "accepts matching Rust, TypeScript, Effect Schema, JSON, and YAML declarations with all planted controls and permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (rf.optional !== cf.optional || rf.nullable !== cf.nullable) {",
+          "replace": "if (false) {",
+          "killedBy": "generated abstract schemas agree across Rust, TypeScript, JSON, and YAML and each single mutation matches the reference oracle finding"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (ordered && commonRefOrder.length === commonCandOrder.length) {",
+          "replace": "if (false) {",
+          "killedBy": "accepts matching Rust, TypeScript, Effect Schema, JSON, and YAML declarations with all planted controls and permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (cur.type !== \"identifier\" && cur.type !== \"default\")",
+          "replace": "if (cur.type !== \"identifier\")",
+          "killedBy": "accepts matching Rust, TypeScript, Effect Schema, JSON, and YAML declarations with all planted controls and permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/cross-language-schema-seam.ts",
+          "find": "if (attrName === \"cfg\" || attrName === \"cfg_attr\")",
+          "replace": "if (false)",
+          "killedBy": "refuses unevaluable Rust and TypeScript constructs with file and reason instead of reporting a match"
+        }
+      ]
     }
   }
 }
