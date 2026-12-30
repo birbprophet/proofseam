@@ -161,7 +161,12 @@ it.effect(
         prop: ({ dep, importer, imported }) =>
           withRoot((root) =>
             Effect.gen(function* () {
-              if (dep === "absent") return;
+              if (dep === "absent") {
+                const policy = policyOf(dep, "plain");
+                assert.isFalse(policy.roots.has("Dep"));
+                assert.isFalse(policy.metaRoots.has("Dep"));
+                return;
+              }
               const label = `${dep} ${importer} ${imported}`;
               for (const m of IMPORTERS)
                 write(path.join(root, "ext", `${m}.olean`), m);

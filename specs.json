@@ -26529,6 +26529,12 @@
           "find": "  const sortedWrappers = kit.sortBy(input.deployWrappers, (w) =>\n    canonicalJson([w.wrapperId, canonicalJson(canonicalWrapper(w))])\n  );",
           "replace": "  const sortedWrappers = input.deployWrappers;",
           "killedBy": "accepts arbitrary valid 4-layer matrices and preserves order-invariant digests and totals"
+        },
+        {
+          "file": "packages/core/src/contract/env-binding-seam.ts",
+          "find": "return match[1] === bindingName;",
+          "replace": "return true;",
+          "killedBy": "classifies truthy default-on expressions and safe default-off expressions exhaustively"
         }
       ]
     },

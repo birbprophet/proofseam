@@ -1,6 +1,9 @@
+import * as path from "node:path";
+
 import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
@@ -60,25 +63,58 @@ const HOSTILE_KEYS = [
   "moduleSystem",
 ] as const satisfies ReadonlyArray<keyof typeof HOSTILE>;
 const ALL_CASES = ["specs", "moduleSpec", ...HOSTILE_KEYS] as const;
-const KEPT_CASES = casesOf(ALL_CASES);
+const SELECTED = casesOf(ALL_CASES);
+type Case = (typeof ALL_CASES)[number];
+const PARTS = {
+  "choice-spec.mbt.test.ts": [
+    "specs",
+    "moduleSpec",
+    "hypothesis",
+    "inline",
+    "abbreviation",
+    "recursive",
+    "undetermined",
+    "moduleSystem",
+  ],
+  "choice-spec-2.mbt.test.ts": ["specs"],
+  "choice-spec-3.mbt.test.ts": ["specs"],
+  "choice-spec-4.mbt.test.ts": ["indirect"],
+  "choice-spec-5.mbt.test.ts": ["specs"],
+} as const satisfies Record<string, Arr.NonEmptyReadonlyArray<Case>>;
+const hostileKeys = (keys: ReadonlyArray<Case>) =>
+  Arr.filter(keys, (key) => key !== "specs" && key !== "moduleSpec");
 
 it.live(
   "allows Classical.choice in uncompiled specifications and in no executable definition",
-  () =>
+  ({ task }) =>
     Effect.gen(function* () {
+      const part = path.basename(task.file.filepath);
+      const expected = new Map<string, ReadonlyArray<Case>>(
+        Rec.toEntries(PARTS)
+      ).get(part);
+      assert.isDefined(expected, part);
+      assert.isNotEmpty(expected, part);
+      const cases =
+        part === "choice-spec.mbt.test.ts"
+          ? Arr.filter(SELECTED, (key) => key !== "indirect")
+          : SELECTED;
+      assert.deepStrictEqual(cases, expected, part);
+      const hostile = Arr.flatMap(Rec.values(PARTS), hostileKeys);
+      assert.sameMembers(hostile, Rec.keys(HOSTILE));
       const textFor = (name: (typeof ALL_CASES)[number]): string => {
         if (name === "specs") return SPECS;
         if (name === "moduleSpec") return `module\npublic ${PICK}`;
         return HOSTILE[name];
       };
       const raw = yield* runDriverBatch(
-        Arr.map(KEPT_CASES, (name) => ({
+        Arr.map(cases, (name) => ({
           text: `${textFor(name)}${FACT}`,
           audit: true,
         }))
       );
+      assert.strictEqual(raw.length, expected.length, part);
       const byCase = new Map(
-        Arr.map(KEPT_CASES, (name, i) => [name, raw[i]] as const)
+        Arr.map(cases, (name, i) => [name, raw[i]] as const)
       );
       if (byCase.has("moduleSpec")) {
         const moduleSpec = byCase.get("moduleSpec");
@@ -103,30 +139,28 @@ it.live(
         assert.isFalse(choice.get("bump"));
       }
       const keptHostile = Arr.filter(HOSTILE_KEYS, (k) => byCase.has(k));
-      if (!Arr.isReadonlyArrayNonEmpty(keptHostile)) return;
+      assert.deepStrictEqual(keptHostile, hostileKeys(expected), part);
       const checkHostile = (key: (typeof HOSTILE_KEYS)[number] | undefined) =>
         Effect.sync(() => {
           const outcome = key === undefined ? undefined : byCase.get(key);
-          assert.isTrue(
-            outcome !== undefined && Result.isFailure(outcome),
-            key
-          );
-          if (outcome === undefined || Result.isSuccess(outcome)) return;
+          assert(outcome !== undefined && Result.isFailure(outcome), key);
           assert.match(
             outcome.failure,
             /definition-choice \S+: \S*ghost\S* depends on Classical\.choice$/u,
             key
           );
         });
-      if (keptHostile.length === 1) {
+      if (keptHostile.length === 0) {
+        assert.deepStrictEqual(cases, ["specs"], part);
+      } else if (keptHostile.length === 1) {
         yield* checkHostile(keptHostile[0]);
-        return;
+      } else {
+        const verdict = yield* exhaustive({
+          axes: { index: Arr.range(0, keptHostile.length - 1) },
+          prop: ({ index }) => checkHostile(keptHostile[index]),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }
-      const verdict = yield* exhaustive({
-        axes: { index: Arr.range(0, keptHostile.length - 1) },
-        prop: ({ index }) => checkHostile(keptHostile[index]),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );
