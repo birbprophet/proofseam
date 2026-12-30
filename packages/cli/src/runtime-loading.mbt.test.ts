@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { assert, it } from "@effect/vitest";
 import { parseCliArgs } from "@milkenjoyer/formal/cli";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 import manifest from "../package.json" with { type: "json" };
@@ -67,7 +68,7 @@ it.live(
         const consumer = path.join(dir, "consumer");
         fs.mkdirSync(consumer);
         const dependencies: Record<string, string> = {};
-        for (const name of Object.keys(manifest.dependencies)) {
+        for (const name of Rec.keys(manifest.dependencies)) {
           if (!omitted.has(name))
             dependencies[name] =
               `file:${fs.realpathSync(path.join(cli, "node_modules", name))}`;
