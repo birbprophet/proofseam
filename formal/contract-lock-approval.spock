@@ -122,4 +122,35 @@ model approval {
     ];
     step_properties = [State::no_reuse];
     deadlock = false;
+    expect = ok;
+}
+
+model fault_isolate {
+    ..approval;
+    const ISOLATE = false;
+    expect = step_property(State::no_reuse);
+}
+
+model fault_check_base {
+    ..approval;
+    const CHECK_BASE = false;
+    expect = invariant(State::exact_base);
+}
+
+model fault_check_head {
+    ..approval;
+    const CHECK_HEAD = false;
+    expect = invariant(State::exact_head);
+}
+
+model fault_read_base {
+    ..approval;
+    const READ_BASE = false;
+    expect = invariant(State::readable);
+}
+
+model fault_check_disk {
+    ..approval;
+    const CHECK_DISK = false;
+    expect = invariant(State::observed);
 }

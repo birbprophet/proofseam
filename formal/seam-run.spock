@@ -121,4 +121,41 @@ model seam_run {
         State::monotone_candidates,
     ];
     deadlock = false;
+    expect = ok;
+}
+
+model fault_nonempty {
+    ..seam_run;
+    const NONEMPTY = false;
+    expect = invariant(State::started_positive);
+}
+
+model fault_unique {
+    ..seam_run;
+    const UNIQUE = false;
+    expect = invariant(State::sealed_unique);
+}
+
+model fault_forward {
+    ..seam_run;
+    const FORWARD = false;
+    expect = invariant(State::rounds_non_negative);
+}
+
+model fault_cap {
+    ..seam_run;
+    const CAP = false;
+    expect = invariant(State::rounds_within_cap);
+}
+
+model fault_permanent {
+    ..seam_run;
+    const PERMANENT = false;
+    expect = step_property(State::sealed_permanent);
+}
+
+model fault_shrink {
+    ..seam_run;
+    const SHRINK = false;
+    expect = step_property(State::monotone_candidates);
 }

@@ -14,6 +14,7 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { readAtBase } from "./merge-base.ts";
+import { invalidExpectations } from "./spock-expectations.ts";
 import { enforceLock } from "./workflow-lock.ts";
 import { LOCK_PATH, LOCK_SOURCES } from "./workflow-observer.ts";
 
@@ -290,5 +291,33 @@ it.effect("replays crash recovery and rejects incomplete witnesses", () =>
       if (expected === null) assert.deepStrictEqual(codes, []);
       else assert.include(codes, expected);
     }
+  })
+);
+
+it.effect("checks explicit Spock expectations across inheritance", () =>
+  Effect.sync(() => {
+    const dir = join(repo, "formal");
+    for (const file of fs.readdirSync(dir, {
+      recursive: true,
+      encoding: "utf8",
+    }))
+      if (Str.endsWith(".spock")(file))
+        assert.deepStrictEqual(
+          invalidExpectations(fs.readFileSync(join(dir, file), "utf8")),
+          [],
+          file
+        );
+    const fault = "invariant(State::safe)";
+    for (const base of ["ok", fault])
+      for (const child of ["", "ok", fault]) {
+        const declaration = child === "" ? "" : `expect = ${child};`;
+        const source = `model base { expect = ${base}; } model child { ..base; ${declaration} }`;
+        const valid = child === fault || (child === "ok" && base === "ok");
+        assert.deepStrictEqual(
+          invalidExpectations(source),
+          valid ? [] : ["child"],
+          source
+        );
+      }
   })
 );

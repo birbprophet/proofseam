@@ -161,9 +161,41 @@ model recovery {
     ];
     step_properties = [State::no_halted_start];
     deadlock = false;
+    expect = ok;
 }
 
 model recovery_promises {
     ..recovery;
     properties = [recovery_contract];
+    expect = ok;
+}
+
+model fault_attribute {
+    ..recovery;
+    const ATTRIBUTE = false;
+    expect = invariant(State::attributed);
+}
+
+model fault_dedup {
+    ..recovery;
+    const DEDUP = false;
+    expect = invariant(State::single_reply);
+}
+
+model fault_gate {
+    ..recovery;
+    const GATE = false;
+    expect = step_property(State::no_halted_start);
+}
+
+model fault_deadline {
+    ..recovery;
+    const DEADLINE = false;
+    expect = invariant(State::within_budget);
+}
+
+model fault_settle {
+    ..recovery;
+    const SETTLE = false;
+    expect = invariant(State::settled);
 }
