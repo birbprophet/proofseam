@@ -161,7 +161,11 @@
         "packages/core/src/realize/proc.ts",
         "packages/core/src/realize/index.ts",
         "packages/core/src/contract/index.ts",
-        "packages/core/src/contract/strict-json.ts"
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -203,25 +207,25 @@
         },
         {
           "file": "packages/core/src/realize/trace-declared.ts",
-          "find": "if (delta <= (f.epsilon ?? 0))",
+          "find": "if (equal)",
           "replace": "if (true)",
           "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
         },
         {
-          "file": "packages/core/src/realize/trace-declared.ts",
+          "file": "packages/core/src/realize/trace-distance.ts",
           "find": "delta / Math.max(Math.abs(a), Math.abs(b))",
           "replace": "0",
           "killedBy": "trace tolerances match scalar and rotation boundary models"
         },
         {
-          "file": "packages/core/src/realize/trace-declared.ts",
+          "file": "packages/core/src/realize/trace-distance.ts",
           "find": "Math.min(minus, plus)",
           "replace": "0",
           "killedBy": "trace tolerances match scalar and rotation boundary models"
         },
         {
           "file": "packages/core/src/realize/trace-declaration.ts",
-          "find": "Math.abs(Math.hypot(...v) - 1) <= normTolerance",
+          "find": "withinNorm(v)",
           "replace": "true",
           "killedBy": "trace tolerances match scalar and rotation boundary models"
         },
@@ -245,7 +249,7 @@
         },
         {
           "file": "packages/core/src/realize/trace-declared.ts",
-          "find": "if (r._tag === \"None\" || p._tag === \"None\")\n        return yield* R.fail(\n          `must_hit ${hit.name} missing on ${r._tag === \"None\" ? \"reference\" : \"candidate\"}`\n        );",
+          "find": "if (r._tag === \"None\" || p._tag === \"None\")\n        return yield* R.fail(\n          refusal({\n            code: \"coverage\",\n            field: hit.field,\n            side: r._tag === \"None\" ? \"reference\" : \"candidate\",\n            reason: `must_hit ${hit.name} missing on ${r._tag === \"None\" ? \"reference\" : \"candidate\"}`,\n          })\n        );",
           "replace": "if (r._tag === \"None\" || p._tag === \"None\") continue;",
           "killedBy": "trace framing refuses every prefix and failed producer"
         },
@@ -263,7 +267,7 @@
         },
         {
           "file": "packages/core/src/realize/trace-declared.ts",
-          "find": "if (!row || !expected) return yield* R.fail(`unreached fault ${name}`);",
+          "find": "if (!row || !expected) return yield* reject(`unreached fault ${name}`);",
           "replace": "if (!row || !expected) continue;",
           "killedBy": "trace controls require unique reached changes killed by their bound field"
         },

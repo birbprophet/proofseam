@@ -1,13 +1,12 @@
 import * as A from "effect/Array";
-import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as T from "effect/Schema";
 import * as Issue from "effect/SchemaIssue";
 import * as S from "effect/String";
-import * as Toml from "smol-toml";
 
 import { encodeTraceJson } from "../contract/index.ts";
-import { errMsg } from "./proc.ts";
+import { readDeclaredFile, refusal, type Section } from "./declared-file.ts";
+import { withinNorm } from "./trace-distance.ts";
 
 const wireFloat = (x: unknown): x is number =>
   typeof x === "number" &&
@@ -40,7 +39,12 @@ const declaration = T.Struct({
   timeout_ms: positive,
   max_bytes: positive,
   fields: T.NonEmptyArray(field),
-  must_hit: T.NonEmptyArray(T.Struct(binding)),
+  must_hit: T.NonEmptyArray(
+    T.Struct({
+      ...binding,
+      op: T.optionalKey(T.Literals(["eq", "gte", "lte"])),
+    })
+  ),
   faults: T.optionalKey(
     T.NonEmptyArray(
       T.Struct({ ...binding, tick: T.Int.check(T.isGreaterThanOrEqualTo(0)) })
@@ -49,7 +53,7 @@ const declaration = T.Struct({
 });
 export type Declaration = typeof declaration.Type;
 export type Field = typeof field.Type;
-export const normTolerance = 1e-6;
+
 export const validValue = ({
   f,
   v,
@@ -73,10 +77,7 @@ export const validValue = ({
     }
     case "quaternion":
       return (
-        A.isArray(v) &&
-        v.length === 4 &&
-        A.every(v, wireFloat) &&
-        Math.abs(Math.hypot(...v) - 1) <= normTolerance
+        A.isArray(v) && v.length === 4 && A.every(v, wireFloat) && withinNorm(v)
       );
     case "float":
       return wireFloat(v);
@@ -91,7 +92,7 @@ const comparatorOk = (f: Field) => {
   if (f.epsilon === undefined || f.epsilon < 0 || Object.is(f.epsilon, -0))
     return false;
   if (mode === "angle") return f.type === "quaternion" && f.epsilon < Math.PI;
-  return f.type === "float" && f.epsilon < 1;
+  return f.type === "float" && (mode === "abs" || f.epsilon < 1);
 };
 const problem = (d: Declaration) => {
   if (typeof d.rows !== "number" && d.rows.min > d.rows.max)
@@ -99,6 +100,18 @@ const problem = (d: Declaration) => {
   const max = typeof d.rows === "number" ? d.rows : d.rows.max;
   const targets = new Map<string, Set<string>>();
   for (const hit of d.must_hit) {
+    if (hit.op !== undefined && hit.op !== "eq") {
+      if (
+        !A.some(
+          d.fields,
+          (f) =>
+            f.name === hit.field &&
+            (f.type === "float" || f.type === "u64" || f.type === "i64")
+        )
+      )
+        return `must_hit: ${hit.op} requires a numeric field for ${hit.name}`;
+      continue;
+    }
     const values = targets.get(hit.field) ?? new Set<string>();
     values.add(encodeTraceJson(hit.value));
     if (values.size > max)
@@ -115,7 +128,7 @@ const problem = (d: Declaration) => {
           !comparatorOk(item) ||
           /^(?:constructor|prototype)$/u.test(item.name)
         )
-          return `fields: invalid name or tolerance for ${item.name}`;
+          return `fields: invalid name, type or ${item.comparator ?? "exact"} tolerance for ${item.name}. Exact takes no epsilon, abs requires finite epsilon >= 0, rel requires [0, 1), angle requires [0, pi)`;
       } else {
         const f = A.findFirst(d.fields, (x) => x.name === item.field);
         if (f._tag === "None" || !validValue({ f: f.value, v: item.value }))
@@ -125,72 +138,73 @@ const problem = (d: Declaration) => {
       }
     }
   }
+  for (const f of d.fields)
+    if (
+      f.comparator === "abs" &&
+      !A.some(d.faults ?? [], (fault) => fault.field === f.name)
+    )
+      return `faults: abs field ${f.name} requires a reached and detected fault outside its tolerance`;
   return undefined;
 };
 
-export const readTraceDeclarations = (source: string) =>
+const readSection = ({ entries, positions }: Section) =>
   R.gen(function* () {
-    const parsed = yield* R.try({
-      try: () =>
-        Toml.parse(source, {
-          unsafeKeyBehaviour: "throw",
-          integersAsBigInt: "asNeeded",
-          maxDepth: 16,
-        }),
-      catch: (e) => `proofseam.toml: ${errMsg(e)}`,
-    });
-    const lines = S.split(source, "\n");
-    const headers: Array<number> = [];
-    const positions = new Map<string, number>();
-    for (const [i, line] of lines.entries()) {
-      const s = S.trim(line);
-      if (S.startsWith("#")(s) || s === "") continue;
-      if (/^\[\[trace-diff\]\]\s*(?:#.*)?$/u.test(s)) headers.push(i + 1);
-      else if (
-        headers.length === 0 ||
-        S.includes('"""')(s) ||
-        S.includes("'''")(s) ||
-        S.startsWith("[[")(s)
-      )
-        return yield* R.fail(
-          `proofseam.toml:${String(i + 1)}: expected [[trace-diff]] or a declaration assignment`
-        );
-      const key = /^([a-zA-Z0-9_-]+)\s*=/u.exec(s)?.[1];
-      if (key !== undefined)
-        positions.set(`${String(headers.length - 1)}.${key}`, i + 1);
-    }
-    const raw = parsed["trace-diff"];
     if (
-      Rec.keys(parsed).length !== 1 ||
-      !A.isArray(raw) ||
-      headers.length === 0 ||
-      headers.length !== raw.length
+      !A.isArray(entries) ||
+      entries.length !== positions.length ||
+      entries.length === 0
     )
       return yield* R.fail(
-        "proofseam.toml:1: expected [[trace-diff]] declarations"
+        refusal({
+          code: "section",
+          position: { line: 1, column: 1 },
+          reason: "expected [[trace-diff]] declarations",
+        })
       );
     const out: Array<Declaration> = [];
-    for (const [i, entry] of raw.entries()) {
-      const at = (key: unknown) => {
-        const line =
-          typeof key === "string"
-            ? positions.get(`${String(i)}.${key}`)
-            : undefined;
-        return `proofseam.toml:${String(line ?? headers[i])}: trace-diff[${String(i)}]`;
+    for (const [i, entry] of entries.entries()) {
+      const invalid = (key: unknown, reason: string) => {
+        const field = typeof key === "string" ? key : "";
+        const position = positions[i]?.get(field) ??
+          positions[i]?.get("") ?? { line: 1, column: 1 };
+        return refusal({
+          code: "schema",
+          field,
+          position,
+          reason: `trace-diff[${String(i)}]: ${reason}`,
+        });
       };
       const d = yield* R.mapError(
         T.decodeUnknownResult(declaration)(entry, {
           onExcessProperty: "error",
         }),
         (e) =>
-          `${at(Issue.makeFormatterStandardSchemaV1()(e.issue).issues[0]?.path?.[0])}: ${e.message}`
+          invalid(
+            Issue.makeFormatterStandardSchemaV1()(e.issue).issues[0]?.path?.[0],
+            e.message
+          )
       );
       if (A.some(out, (x) => x.name === d.name))
-        return yield* R.fail(`${at("name")}: duplicate ${d.name}`);
+        return yield* R.fail(invalid("name", `duplicate ${d.name}`));
       const issue = problem(d);
       if (issue !== undefined)
-        return yield* R.fail(`${at(S.split(issue, ":")[0])}: ${issue}`);
+        return yield* R.fail(invalid(S.split(issue, ":")[0], issue));
       out.push(d);
     }
     return out;
+  });
+const sections = new Map([["trace-diff", readSection]]);
+export const readTraceDeclarations = (source: string) =>
+  R.gen(function* () {
+    const file = yield* readDeclaredFile({ source, sections });
+    const traces = file.get("trace-diff");
+    if (!traces)
+      return yield* R.fail(
+        refusal({
+          code: "section",
+          position: { line: 1, column: 1 },
+          reason: "missing [[trace-diff]]",
+        })
+      );
+    return traces;
   });

@@ -11,7 +11,7 @@ import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/String";
 
-const config = `[[trace-diff]]
+const template = `[[trace-diff]]
 name="sample"
 reference=["ref"]
 candidate=["port","two words"]
@@ -28,6 +28,8 @@ fields=[
 ]
 must_hit=[{name="start",field="hit",value=true}]
 `;
+const config =
+  template + 'faults=[{name="scale",tick=0,field="x",value=100}]\n';
 const range = S.replace("rows=3", "rows={min=1,max=4}")(config);
 const row = (tick: number, state: Record<string, unknown> = {}) =>
   encodeTraceJson({
@@ -58,7 +60,7 @@ const run = (source: string, ref = base, port = ref) =>
     candidate: capture(port),
   });
 const report = (r: ReturnType<typeof run>) => {
-  if (R.isFailure(r)) assert.fail(r.failure);
+  if (R.isFailure(r)) assert.fail(r.failure.message);
   return r.success;
 };
 const cases = (scenarios: ReadonlyArray<string>, check: (s: string) => void) =>
@@ -90,7 +92,7 @@ it.live("trace declarations reject incomplete or ambiguous contracts", () =>
       S.replace("timeout_ms=100", "timeout_ms=0")(config),
       S.replace('type="i64"', 'type="i64",epsilon=0.1')(config),
       ...A.map(["-0.1", "inf", "nan", "1"], (v) =>
-        S.replace("0.125", v)(config)
+        S.replace('rel",epsilon=0.125', 'rel",epsilon=' + v)(config)
       ),
       S.replace('angle",epsilon=0.125', 'angle",epsilon=3.15')(config),
     ],
@@ -101,8 +103,9 @@ it.live("trace declarations reject incomplete or ambiguous contracts", () =>
         S.replace("timeout_ms=100", "timeout_ms=0")(config)
       );
       if (R.isFailure(located))
-        assert.include(located.failure, "proofseam.toml:6:");
-      if (R.isFailure(result)) assert.include(result.failure, "proofseam.toml");
+        assert.include(located.failure.message, "proofseam.toml:6:");
+      if (R.isFailure(result))
+        assert.include(result.failure.message, "proofseam.toml");
       assert.isTrue(
         R.isSuccess(
           readTraceDeclarations(config + S.replace("sample", "second")(config))
@@ -330,18 +333,25 @@ it.live(
           })
         );
         const replay = (entry: string) =>
-          run(range + `faults=[${entry}]\n`, base + '{"end":3}\n');
+          run(
+            S.replace(/faults=.*/u, `faults=[${entry}]`)(range),
+            base + '{"end":3}\n'
+          );
         assert.deepEqual(report(replay(fault)).killed, [
           { name: "a", tick: 0, field: "x" },
         ]);
         assert.deepEqual(
-          report(replay('{name="turn",tick=1,field="q",value=[0,1,0,0]}'))
-            .killed,
-          [{ name: "turn", tick: 1, field: "q" }]
+          report(
+            replay(fault + ',{name="turn",tick=1,field="q",value=[0,1,0,0]}')
+          ).killed,
+          [
+            { name: "a", tick: 0, field: "x" },
+            { name: "turn", tick: 1, field: "q" },
+          ]
         );
         const result = replay(invalid.get(reason) ?? "");
         assert.isTrue(R.isFailure(result));
-        if (R.isFailure(result)) assert.include(result.failure, reason);
+        if (R.isFailure(result)) assert.include(result.failure.message, reason);
       }
     )
 );
