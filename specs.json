@@ -1644,6 +1644,18 @@
           "find": "full (${fallback})",
           "replace": "full",
           "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const lightest = bins.reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
+          "replace": "const lightest = (count === MAX_FORMAL_SHARDS && bins[0]?.seconds ? bins.slice(1) : bins).reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "Math.ceil(work / targetSeconds)",
+          "replace": "Math.floor(work / targetSeconds)",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },
