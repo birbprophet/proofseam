@@ -318,7 +318,13 @@
     {
       "path": "packages/core/src/verifier/index.ts",
       "language": "ts",
-      "maxLines": 844,
+      "maxLines": 854,
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lake-manifest.ts",
+      "language": "ts",
+      "maxLines": 344,
       "markers": {}
     },
     {

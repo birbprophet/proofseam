@@ -154,10 +154,12 @@ const parsePackage = (
   });
 };
 
-export const parseLakeManifest = (
-  raw: string,
-  moduleName = "lake-manifest.json"
-): Result.Result<LakeManifestLock, VerifierError> => {
+export const parseLakeManifest = (i: {
+  readonly raw: string;
+  readonly moduleName?: string;
+}): Result.Result<LakeManifestLock, VerifierError> => {
+  const { raw } = i;
+  const moduleName = i.moduleName ?? "lake-manifest.json";
   if (typeof raw !== "string" || Str.trim(raw) === "")
     return manifestErr(moduleName, "lake-manifest.json is empty");
   if (Str.includes("\0")(raw))
@@ -206,7 +208,7 @@ export const parseLakeManifest = (
   const collected: Array<LakeManifestPackage> = [];
   for (let i = 0; i < packages.length; i += 1) {
     const pkgRes = parsePackage(packages[i], i, moduleName);
-    if (Result.isFailure(pkgRes)) return pkgRes;
+    if (Result.isFailure(pkgRes)) return Result.fail(pkgRes.failure);
     const pkg = pkgRes.success;
     if (seen.has(pkg.name))
       return manifestErr(
@@ -219,6 +221,17 @@ export const parseLakeManifest = (
   const sorted = Arr.sortWith(collected, (p) => p.name, Order.String);
   const aeneasPackages = Arr.filter(sorted, (p) => p.isAeneas);
   const manifestVersion = String(version);
+  const packagesJson: Array<Schema.Json> = Arr.map(sorted, (p) => ({
+    name: p.name,
+    type: p.type,
+    ...(p.url === undefined ? {} : { url: p.url }),
+    ...(p.path === undefined ? {} : { path: p.path }),
+    ...(p.rev === undefined ? {} : { rev: p.rev }),
+    ...(p.inputRev === undefined ? {} : { inputRev: p.inputRev }),
+    ...(p.subDir === undefined ? {} : { subDir: p.subDir }),
+    inherited: p.inherited,
+    isAeneas: p.isAeneas,
+  }));
   const manifestDigest = C.sha256Digest(
     C.canonicalJson({
       schemaVersion: LAKE_MANIFEST_LOCK_SCHEMA_VERSION,
@@ -226,7 +239,7 @@ export const parseLakeManifest = (
       projectName: name,
       packagesDir,
       fixedToolchain: fixedToolchain === true,
-      packages: sorted,
+      packages: packagesJson,
     })
   );
   return Result.succeed({
@@ -266,8 +279,8 @@ export const readLakeManifestLock = (
             code: "invalid-input",
           }),
   });
-  if (Result.isFailure(checked)) return checked;
-  return parseLakeManifest(checked.success);
+  if (Result.isFailure(checked)) return Result.fail(checked.failure);
+  return parseLakeManifest({ raw: checked.success });
 };
 
 export interface ImportedAxiomRecord {

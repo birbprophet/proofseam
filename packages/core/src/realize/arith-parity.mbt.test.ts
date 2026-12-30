@@ -36,11 +36,13 @@ it.effect(
             const expectedCount = op === "mix" ? 64 : 256;
             assert.strictEqual(cases.length, expectedCount);
             const bounded = Arr.map(cases, (c) =>
-              formatArithOutcome(evalBoundedArith(mode, width, op, c.args))
+              formatArithOutcome(
+                evalBoundedArith({ mode, width, op, args: c.args })
+              )
             );
             const decl = {
               name: `${mode}_u${String(width)}_${op}`,
-              width: width as 2 | 4,
+              width,
               op,
               expectedMode: mode,
               minCases: expectedCount,
@@ -55,9 +57,9 @@ it.effect(
             });
             assert.strictEqual(eq.status, "equivalent", JSON.stringify(eq));
             const unbounded = Arr.map(cases, (c) => {
-              const out = evalUnboundedLeanNat(op, c.args);
+              const out = evalUnboundedLeanNat({ op, args: c.args });
               assert.isDefined(out);
-              return formatArithOutcome(out ?? { kind: "none" });
+              return formatArithOutcome(out);
             });
             const diff = compareArithParity({
               declaration: decl,
@@ -69,13 +71,9 @@ it.effect(
               !(op === "shr" && mode === "sat") &&
               !(op === "sub" && mode === "sat");
             if (shouldDiverge) {
-              assert.strictEqual(diff.status, "diverged", JSON.stringify(decl));
+              assert.strictEqual(diff.status, "diverged", decl.name);
             } else {
-              assert.strictEqual(
-                diff.status,
-                "equivalent",
-                JSON.stringify(decl)
-              );
+              assert.strictEqual(diff.status, "equivalent", decl.name);
             }
           }),
       });
@@ -104,7 +102,9 @@ it.effect(
             );
             assert.include(line0, `${mode} 64 ${op} `);
             const rustOut = Arr.map(cases, (c) =>
-              formatArithOutcome(evalBoundedArith(mode, 64, op, c.args))
+              formatArithOutcome(
+                evalBoundedArith({ mode, width: 64, op, args: c.args })
+              )
             );
             const leanScript = renderArithLeanScript({ cases });
             assert.include(leanScript, "#eval");
@@ -123,14 +123,20 @@ it.effect(
               rustOutputs: rustOut,
             });
             assert.strictEqual(eq.status, "equivalent", JSON.stringify(eq));
-            const sumExact = evalUnboundedLeanNat("add", [TWO_53, 1n]);
+            const sumExact = evalUnboundedLeanNat({
+              op: "add",
+              args: [TWO_53, 1n],
+            });
             assert.deepStrictEqual(sumExact, {
               kind: "val",
               value: TWO_53 + 1n,
             });
             const parsed = parseArithOutcome(`val ${(TWO_53 + 1n).toString()}`);
             assert.deepStrictEqual(parsed, { kind: "val", value: TWO_53 + 1n });
-            const overExact = evalUnboundedLeanNat("add", [U64_MAX, 1n]);
+            const overExact = evalUnboundedLeanNat({
+              op: "add",
+              args: [U64_MAX, 1n],
+            });
             assert.deepStrictEqual(overExact, {
               kind: "val",
               value: U64_MAX + 1n,
@@ -146,11 +152,13 @@ it.effect(
       });
       const leanOuts = Arr.map(addCases, (c) =>
         formatArithOutcome(
-          evalUnboundedLeanNat("add", c.args) ?? { kind: "none" }
+          evalUnboundedLeanNat({ op: "add", args: c.args }) ?? { kind: "none" }
         )
       );
       const rustOuts = Arr.map(addCases, (c) =>
-        formatArithOutcome(evalBoundedArith("wrap", 64, "add", c.args))
+        formatArithOutcome(
+          evalBoundedArith({ mode: "wrap", width: 64, op: "add", args: c.args })
+        )
       );
       const diff = compareArithParity({
         declaration: {
@@ -204,7 +212,9 @@ it.effect(
               mode: "wrap",
             });
             const outs = Arr.map(full, (c) =>
-              formatArithOutcome(evalBoundedArith("wrap", 2, op, c.args))
+              formatArithOutcome(
+                evalBoundedArith({ mode: "wrap", width: 2, op, args: c.args })
+              )
             );
             const baseDecl = {
               name: "check",
@@ -231,7 +241,9 @@ it.effect(
                 (c) => !Arr.contains(c.args, 3n)
               );
               const noThreeOut = Arr.map(noThree, (c) =>
-                formatArithOutcome(evalBoundedArith("wrap", 2, op, c.args))
+                formatArithOutcome(
+                  evalBoundedArith({ mode: "wrap", width: 2, op, args: c.args })
+                )
               );
               const r = compareArithParity({
                 declaration: { ...baseDecl, minCases: 1 },
@@ -245,12 +257,11 @@ it.effect(
             } else if (kind === "missingPair") {
               const replacement = full[1];
               assert.isDefined(replacement);
-              const dup =
-                replacement === undefined
-                  ? [...Arr.drop(full, 1)]
-                  : [...Arr.drop(full, 1), replacement];
+              const dup = [...Arr.drop(full, 1), replacement];
               const dupOut = Arr.map(dup, (c) =>
-                formatArithOutcome(evalBoundedArith("wrap", 2, op, c.args))
+                formatArithOutcome(
+                  evalBoundedArith({ mode: "wrap", width: 2, op, args: c.args })
+                )
               );
               const r = compareArithParity({
                 declaration: baseDecl,

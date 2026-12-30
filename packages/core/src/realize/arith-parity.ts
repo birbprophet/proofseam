@@ -131,10 +131,11 @@ export const formatArithInputLine = (c: ArithCase): string =>
     " "
   )}`;
 
-export const evalUnboundedLeanNat = (
-  op: ArithOp,
-  args: ReadonlyArray<bigint>
-): ArithOutcome | undefined => {
+export const evalUnboundedLeanNat = (i: {
+  readonly op: ArithOp;
+  readonly args: ReadonlyArray<bigint>;
+}): ArithOutcome | undefined => {
+  const { op, args } = i;
   const [a = 0n, b = 0n, c = 0n] = args;
   if (a < 0n || b < 0n || c < 0n) return undefined;
   switch (op) {
@@ -156,12 +157,13 @@ export const evalUnboundedLeanNat = (
   }
 };
 
-export const evalBoundedArith = (
-  mode: ArithOverflowMode,
-  width: ArithWidth,
-  op: ArithOp,
-  args: ReadonlyArray<bigint>
-): ArithOutcome => {
+export const evalBoundedArith = (i: {
+  readonly mode: ArithOverflowMode;
+  readonly width: ArithWidth;
+  readonly op: ArithOp;
+  readonly args: ReadonlyArray<bigint>;
+}): ArithOutcome => {
+  const { mode, width, op, args } = i;
   const w = BigInt(width);
   const max = maxForArithWidth(width);
   const mod = 1n << w;
@@ -170,10 +172,11 @@ export const evalBoundedArith = (
     kind: "val",
     value: ((v % mod) + mod) % mod,
   });
-  const satVal = (v: bigint): ArithOutcome => ({
-    kind: "val",
-    value: v < 0n ? 0n : v > max ? max : v,
-  });
+  const satVal = (v: bigint): ArithOutcome => {
+    if (v < 0n) return { kind: "val", value: 0n };
+    if (v > max) return { kind: "val", value: max };
+    return { kind: "val", value: v };
+  };
   const chkVal = (v: bigint): ArithOutcome =>
     v >= 0n && v <= max ? { kind: "val", value: v } : { kind: "none" };
   const panicVal = (v: bigint): ArithOutcome =>
@@ -209,7 +212,9 @@ export const evalBoundedArith = (
       return mode === "chk" ? { kind: "none" } : { kind: "panic" };
     return mode === "chk" ? chkVal((a + b) * c) : panicVal((a + b) * c);
   }
-  const exact = op === "add" ? a + b : op === "sub" ? a - b : a * b;
+  let exact = a * b;
+  if (op === "add") exact = a + b;
+  else if (op === "sub") exact = a - b;
   if (mode === "wrap") return wrapVal(exact);
   if (mode === "sat") return satVal(exact);
   return mode === "chk" ? chkVal(exact) : panicVal(exact);

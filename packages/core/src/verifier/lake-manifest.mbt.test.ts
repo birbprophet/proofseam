@@ -163,7 +163,7 @@ it.effect(
                   },
                 ],
               });
-            const parsed = parseLakeManifest(raw);
+            const parsed = parseLakeManifest({ raw });
             assert.strictEqual(
               Result.isSuccess(parsed),
               fault === "valid",

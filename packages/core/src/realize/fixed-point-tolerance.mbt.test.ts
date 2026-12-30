@@ -39,7 +39,7 @@ it.effect(
       );
       const invalidTwo = validateFixedPointTolerance({
         mode: "fixed-unit",
-        maxUnits: 2 as 1,
+        maxUnits: 2,
       });
       assert.isTrue(Result.isFailure(invalidTwo));
       const verdict = yield* exhaustive({
@@ -55,7 +55,7 @@ it.effect(
                 ? EXACT_FIXED_POINT_TOLERANCE
                 : {
                     mode: "fixed-unit" as const,
-                    maxUnits: (mode === "tol0" ? 0 : 1) as 0 | 1,
+                    maxUnits: mode === "tol0" ? (0 as const) : (1 as const),
                     width: 64 as const,
                   };
             const res = compareFixedPointValues({
@@ -162,7 +162,7 @@ it.effect(
           reason: "kind-mismatch" as const,
         },
       ];
-      const [uMin, uMax] = fixedPointBounds(64, false);
+      const [uMin, uMax] = fixedPointBounds({ width: 64, signed: false });
       assert.strictEqual(uMin, 0n);
       assert.strictEqual(uMax, U64_MAX);
       const verdict = yield* exhaustive({

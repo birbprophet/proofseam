@@ -75,12 +75,12 @@ export interface FixedPointTargetReport {
 const VALID_WIDTHS = new Set<number>([8, 16, 32, 64, 128]);
 const VALID_SCALE_RE = /^[1-9]\d*$/u;
 
-export const fixedPointBounds = (
-  width: FixedPointWidth,
-  signed: boolean
-): readonly [bigint, bigint] => {
-  const bits = BigInt(width);
-  if (signed) {
+export const fixedPointBounds = (i: {
+  readonly width: FixedPointWidth;
+  readonly signed: boolean;
+}): readonly [bigint, bigint] => {
+  const bits = BigInt(i.width);
+  if (i.signed) {
     const half = 1n << (bits - 1n);
     return [-half, half - 1n];
   }
@@ -103,8 +103,18 @@ export const renderFixedPointBound = (
   return tags.length === 0 ? unit : `${unit} (${Arr.join(tags, ", ")})`;
 };
 
+export type FixedPointToleranceInput =
+  | FixedPointToleranceSpec
+  | {
+      readonly mode: "fixed-unit";
+      readonly maxUnits: number;
+      readonly width?: FixedPointWidth;
+      readonly signed?: boolean;
+      readonly scale?: string;
+    };
+
 export const validateFixedPointTolerance = (
-  raw: FixedPointToleranceSpec | undefined
+  raw: FixedPointToleranceInput | undefined
 ): Result.Result<FixedPointToleranceSpec, string> => {
   if (raw === undefined) return Result.succeed(EXACT_FIXED_POINT_TOLERANCE);
   if (raw.width !== undefined && !VALID_WIDTHS.has(raw.width))
@@ -112,19 +122,17 @@ export const validateFixedPointTolerance = (
   if (raw.scale !== undefined && !VALID_SCALE_RE.test(raw.scale))
     return Result.fail(`Invalid fixed-point scale: ${raw.scale}`);
   const mode: string = raw.mode;
-  if (mode === "exact") return Result.succeed(raw);
-  if (mode !== "fixed-unit")
+  if (mode === "exact" && raw.mode === "exact") return Result.succeed(raw);
+  if (mode !== "fixed-unit" || raw.mode !== "fixed-unit")
     return Result.fail(
       "Fixed-point tolerance mode must be exact or fixed-unit"
     );
-  if (raw.mode === "fixed-unit") {
-    const maxUnits: number = raw.maxUnits;
-    if (maxUnits !== 0 && maxUnits !== 1)
-      return Result.fail(
-        `Fixed-point tolerance maxUnits must be 0 or 1, got ${String(maxUnits)}`
-      );
-  }
-  return Result.succeed(raw);
+  const maxUnits: number = raw.maxUnits;
+  if (maxUnits !== 0 && maxUnits !== 1)
+    return Result.fail(
+      `Fixed-point tolerance maxUnits must be 0 or 1, got ${String(maxUnits)}`
+    );
+  return Result.succeed({ ...raw, mode: "fixed-unit", maxUnits });
 };
 
 const formatOutcome = (o: FixedPointOutcome): string => {
@@ -141,14 +149,14 @@ const outOfBounds = (
   signed: boolean
 ): boolean => {
   if (width === undefined) return false;
-  const [min, max] = fixedPointBounds(width, signed);
+  const [min, max] = fixedPointBounds({ width, signed });
   return v < min || v > max;
 };
 
 export const compareFixedPointValues = (i: {
   readonly expected: FixedPointOutcome;
   readonly actual: FixedPointOutcome;
-  readonly tolerance?: FixedPointToleranceSpec;
+  readonly tolerance?: FixedPointToleranceInput;
 }): FixedPointComparison => {
   const checked = validateFixedPointTolerance(i.tolerance);
   if (Result.isFailure(checked))
@@ -189,7 +197,7 @@ export const compareFixedPointValues = (i: {
       message: `Overflow cannot be masked by tolerance (${bound}): ${formatOutcome(expected)} vs ${formatOutcome(actual)}`,
     };
   if (tol.width !== undefined) {
-    const [min, max] = fixedPointBounds(tol.width, signed);
+    const [min, max] = fixedPointBounds({ width: tol.width, signed });
     if (
       (expected.value === min && actual.value === max) ||
       (expected.value === max && actual.value === min)

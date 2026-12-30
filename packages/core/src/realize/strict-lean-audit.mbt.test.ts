@@ -48,14 +48,14 @@ const FAULTS = [
 type Fault = (typeof FAULTS)[number];
 
 const buildResult = (fault: Fault, nonce: string, thm: string, ax: string) => {
-  const lines = [
-    `THM:${nonce}:${thm}`,
-    `AX:${nonce}:${ax}`,
-    `PP:${nonce}:Nat`,
-    `NORM:${nonce}:C(Nat,[])`,
-    `DONE:${nonce}`,
-  ];
+  const l0 = `THM:${nonce}:${thm}`;
+  const l1 = `AX:${nonce}:${ax}`;
+  const l2 = `PP:${nonce}:Nat`;
+  const l3 = `NORM:${nonce}:C(Nat,[])`;
+  const l4 = `DONE:${nonce}`;
+  const lines = [l0, l1, l2, l3, l4] as const;
   const base = { code: 0, stdout: `${Arr.join(lines, "\n")}\n`, stderr: "" };
+  const join = (xs: ReadonlyArray<string>) => `${Arr.join(xs, "\n")}\n`;
   switch (fault) {
     case "ok":
       return base;
@@ -68,69 +68,54 @@ const buildResult = (fault: Fault, nonce: string, thm: string, ax: string) => {
     case "warning":
       return {
         ...base,
-        stdout: `warning: unused variable\n${base.stdout}`,
+        stdout: join([l0, l1, `PP:${nonce}:warning: unused variable`, l3, l4]),
       };
     case "nulByte":
       return { ...base, stdout: `${base.stdout}\0` };
     case "truncated":
       return { ...base, stdout: Arr.join(lines, "\n") };
     case "missingAx":
-      return {
-        ...base,
-        stdout: `${Arr.join([lines[0], lines[2], lines[3], lines[4]], "\n")}\n`,
-      };
+      return { ...base, stdout: join([l0, l2, l3, l4]) };
     case "extraLine":
       return { ...base, stdout: `${base.stdout}NOISE\n` };
     case "repeatedAx":
-      return {
-        ...base,
-        stdout: `${Arr.join([lines[0], lines[1], lines[1], lines[2], lines[3], lines[4]], "\n")}\n`,
-      };
+      return { ...base, stdout: join([l0, l1, l1, l2, l3, l4]) };
     case "wrongOrder":
-      return {
-        ...base,
-        stdout: `${Arr.join([lines[1], lines[0], lines[2], lines[3], lines[4]], "\n")}\n`,
-      };
+      return { ...base, stdout: join([l1, l0, l2, l3, l4]) };
     case "wrongTheorem":
       return {
         ...base,
-        stdout: `${Arr.join([`THM:${nonce}:Other.thm`, lines[1], lines[2], lines[3], lines[4]], "\n")}\n`,
+        stdout: join([`THM:${nonce}:Other.thm`, l1, l2, l3, l4]),
       };
     case "badAxiomToken":
       return {
         ...base,
-        stdout: `${Arr.join([lines[0], `AX:${nonce}:propext bad`, lines[2], lines[3], lines[4]], "\n")}\n`,
+        stdout: join([l0, `AX:${nonce}:propext bad`, l2, l3, l4]),
       };
     case "dupAxiom":
       return {
         ...base,
-        stdout: `${Arr.join([lines[0], `AX:${nonce}:propext,propext`, lines[2], lines[3], lines[4]], "\n")}\n`,
+        stdout: join([l0, `AX:${nonce}:propext,propext`, l2, l3, l4]),
       };
     case "emptyAxiom":
       return {
         ...base,
-        stdout: `${Arr.join([lines[0], `AX:${nonce}:propext,`, lines[2], lines[3], lines[4]], "\n")}\n`,
+        stdout: join([l0, `AX:${nonce}:propext,`, l2, l3, l4]),
       };
     case "forbiddenAx":
       return {
         ...base,
-        stdout: `${Arr.join([lines[0], `AX:${nonce}:propext,Pkg.sorryAx`, lines[2], lines[3], lines[4]], "\n")}\n`,
+        stdout: join([l0, `AX:${nonce}:propext,Pkg.sorryAx`, l2, l3, l4]),
       };
     case "unexpectedAx":
       return {
         ...base,
-        stdout: `${Arr.join([lines[0], `AX:${nonce}:propext,Demo.customAx`, lines[2], lines[3], lines[4]], "\n")}\n`,
+        stdout: join([l0, `AX:${nonce}:propext,Demo.customAx`, l2, l3, l4]),
       };
     case "emptyPp":
-      return {
-        ...base,
-        stdout: `${Arr.join([lines[0], lines[1], `PP:${nonce}:   `, lines[3], lines[4]], "\n")}\n`,
-      };
+      return { ...base, stdout: join([l0, l1, `PP:${nonce}:   `, l3, l4]) };
     case "badNorm":
-      return {
-        ...base,
-        stdout: `${Arr.join([lines[0], lines[1], lines[2], `NORM:${nonce}:?`, lines[4]], "\n")}\n`,
-      };
+      return { ...base, stdout: join([l0, l1, l2, `NORM:${nonce}:?`, l4]) };
   }
 };
 
