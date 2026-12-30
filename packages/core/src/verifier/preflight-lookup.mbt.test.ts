@@ -72,7 +72,7 @@ describe("sandbox preflight and fallback tool lookup", () => {
                 (LIVE_CLOCK.monotonicTimeNanosUnsafe() - started) / 1_000_000n
               ),
             };
-          }).pipe(Effect.provide(NodeServices.layer), Effect.provide(capture))
+          }).pipe(Effect.provide([NodeServices.layer, capture]))
         );
 
       const missing = await runWith(path.join(dir, "missing-bwrap"));
