@@ -140,11 +140,9 @@ const runWitness = (
         W.runCli(["analyze", "--cwd", cwd, ...scope]),
         cfg.witness?.mathPaths === undefined
           ? E.undefined
-          : runAnalyzeReport({
-              cwd,
-              config: file,
-              ...(strictZero ? { strictZero: true } : {}),
-            }),
+          : strictZero
+            ? runAnalyzeReport({ cwd, config: file, strictZero: true })
+            : runAnalyzeReport({ cwd, config: file }),
       ],
       { concurrency: 1 }
     ),
@@ -166,11 +164,16 @@ const runWitness = (
             ? []
             : verifyStrictZeroAnalysisResult(math.report)),
         ];
-        if (refusals.length > 0)
-          return {
-            ...out("witness", false, 2, A.join(refusals, "\n"), v.analysis),
-            ...(note === undefined ? {} : { note }),
-          };
+        if (refusals.length > 0) {
+          const base = out(
+            "witness",
+            false,
+            2,
+            A.join(refusals, "\n"),
+            v.analysis
+          );
+          return note === undefined ? base : { ...base, note };
+        }
       }
       return {
         ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),
@@ -1257,7 +1260,10 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     catch: (e) => cf("io", Sh.causeMsg(e)),
   });
   if (input.strictZero === true) {
-    const pre = inspectStrictZeroEnvironment(cwd, input.config);
+    const pre = inspectStrictZeroEnvironment({
+      root: cwd,
+      configPath: input.config,
+    });
     if (pre.usageError !== undefined)
       return yield* cf("config", pre.usageError);
     if (pre.refusals.length > 0)

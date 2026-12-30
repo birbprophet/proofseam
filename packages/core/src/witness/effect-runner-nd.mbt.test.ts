@@ -1,7 +1,7 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
-import { describe } from "vitest";
 
 import { collectDiagnostics } from "./dx.ts";
 import { parseSourceSync } from "./js-parse.ts";
@@ -59,16 +59,19 @@ const wrapDepth = (
   return cur;
 };
 
-const IMPORTS = [
-  'import * as fs from "node:fs";',
-  'import * as crypto from "node:crypto";',
-  'import * as Clock from "effect/Clock";',
-  'import * as DateTime from "effect/DateTime";',
-  'import * as E from "effect/Effect";',
-  'import { pipe } from "effect/Function";',
-  'import * as Random from "effect/Random";',
-  'import * as TestClock from "effect/testing/TestClock";',
-].join("\n");
+const IMPORTS = A.join(
+  [
+    'import * as fs from "node:fs";',
+    'import * as crypto from "node:crypto";',
+    'import * as Clock from "effect/Clock";',
+    'import * as DateTime from "effect/DateTime";',
+    'import * as E from "effect/Effect";',
+    'import { pipe } from "effect/Function";',
+    'import * as Random from "effect/Random";',
+    'import * as TestClock from "effect/testing/TestClock";',
+  ],
+  "\n"
+);
 
 describe("Effect runner nondeterminism detection", () => {
   it("reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports", () => {
@@ -84,7 +87,7 @@ describe("Effect runner nondeterminism detection", () => {
 
       const diags = collectDiagnostics({ filename: "case.ts", source: direct });
       assert.isTrue(
-        diags.some((d) => d.code === "PROOFSEAM_NONDETERMINISM"),
+        A.some(diags, (d) => d.code === "PROOFSEAM_NONDETERMINISM"),
         `collectDiagnostics ${runner}`
       );
     }
@@ -230,12 +233,9 @@ export const b = E.runSyncWith(services as never)(Clock.currentTimeMillis);
                 ? (NONDET_LEAVES[leafIdx] ?? "Clock.currentTimeMillis")
                 : `E.succeed(${String(pureVal)})`;
               const body = wrapDepth(leaf, depth, nextInt);
-              const call =
-                form === 0
-                  ? `E.${runner}(${body})`
-                  : form === 1
-                    ? `pipe(${body}, E.${runner})`
-                    : `(${body}).pipe(E.${runner})`;
+              let call = `(${body}).pipe(E.${runner})`;
+              if (form === 0) call = `E.${runner}(${body})`;
+              else if (form === 1) call = `pipe(${body}, E.${runner})`;
               const source = `${IMPORTS}\nexport const result = ${call};\n`;
               const offsets = scan(source);
               if (hasNd) {

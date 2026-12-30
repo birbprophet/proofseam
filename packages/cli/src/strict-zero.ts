@@ -76,7 +76,7 @@ export const findWitnessStrictZeroConflict = (
   return undefined;
 };
 
-export const collectConfiguredBaselinePaths = (raw: unknown): Array<string> => {
+const collectConfiguredBaselinePaths = (raw: unknown): Array<string> => {
   if (!isRec(raw)) return [];
   const witness = raw["witness"];
   if (!isRec(witness)) return [];
@@ -84,13 +84,13 @@ export const collectConfiguredBaselinePaths = (raw: unknown): Array<string> => {
   return typeof baseline === "string" && baseline !== "" ? [baseline] : [];
 };
 
-export const findStrictZeroBaselineFiles = (
-  root: string,
-  configuredPaths: ReadonlyArray<string>
-): ReadonlyArray<string> => {
+const findStrictZeroBaselineFiles = (i: {
+  readonly root: string;
+  readonly configuredPaths: ReadonlyArray<string>;
+}): ReadonlyArray<string> => {
   const candidates = A.dedupe([
-    path.resolve(root, DEFAULT_BASELINE_FILE),
-    ...A.map(configuredPaths, (p) => path.resolve(root, p)),
+    path.resolve(i.root, DEFAULT_BASELINE_FILE),
+    ...A.map(i.configuredPaths, (p) => path.resolve(i.root, p)),
   ]);
   const refusals: Array<string> = [];
   for (const target of candidates) {
@@ -105,18 +105,16 @@ export const findStrictZeroBaselineFiles = (
       continue;
     }
     if (inspected.success !== undefined) {
-      const kind = inspected.success.isSymbolicLink()
-        ? "symlink"
-        : inspected.success.isDirectory()
-          ? "directory"
-          : "file";
+      let kind = "file";
+      if (inspected.success.isSymbolicLink()) kind = "symlink";
+      else if (inspected.success.isDirectory()) kind = "directory";
       refusals.push(`Baseline ${kind} present under --strict-zero: ${target}`);
     }
   }
   return refusals;
 };
 
-export const findStrictZeroRawConfigViolations = (
+const findStrictZeroRawConfigViolations = (
   raw: unknown
 ): ReadonlyArray<string> => {
   if (!isRec(raw)) return [];
@@ -214,10 +212,11 @@ export const findStrictZeroRawConfigViolations = (
   return out;
 };
 
-export const inspectStrictZeroEnvironment = (
-  root: string,
-  configPath?: string
-): StrictZeroPrecheck => {
+export const inspectStrictZeroEnvironment = (i: {
+  readonly root: string;
+  readonly configPath?: string | undefined;
+}): StrictZeroPrecheck => {
+  const { root, configPath } = i;
   const rawCfg = path.resolve(root, configPath ?? C.PROOFSEAM_CONFIG_FILE);
   if (
     configPath !== undefined &&
@@ -262,10 +261,10 @@ export const inspectStrictZeroEnvironment = (
     raw = parsed.success;
   }
   const configuredBaselines = collectConfiguredBaselinePaths(raw);
-  const baselineRefusals = findStrictZeroBaselineFiles(
+  const baselineRefusals = findStrictZeroBaselineFiles({
     root,
-    configuredBaselines
-  );
+    configuredPaths: configuredBaselines,
+  });
   const configRefusals = findStrictZeroRawConfigViolations(raw);
   return { refusals: [...baselineRefusals, ...configRefusals] };
 };

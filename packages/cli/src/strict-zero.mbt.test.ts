@@ -3,15 +3,21 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
+import { describe, expect, it } from "@effect/vitest";
+import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { describe, expect, it } from "vitest";
+import * as Schema from "effect/Schema";
 
 import { main, runCli } from "./index.ts";
 import {
   DEFAULT_BASELINE_FILE,
   verifyStrictZeroAnalysisResult,
 } from "./strict-zero.ts";
+
+const parseOkJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ ok: Schema.Boolean }))
+);
 
 const makeTempDir = (prefix: string) =>
   fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -31,17 +37,17 @@ const captureMain = async (args: ReadonlyArray<string>) => {
   const err: Array<string> = [];
   const origOut = process.stdout.write.bind(process.stdout);
   const origErr = process.stderr.write.bind(process.stderr);
-  process.stdout.write = ((chunk: unknown) => {
+  process.stdout.write = (chunk: string | Uint8Array) => {
     out.push(String(chunk));
     return true;
-  }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: unknown) => {
+  };
+  process.stderr.write = (chunk: string | Uint8Array) => {
     err.push(String(chunk));
     return true;
-  }) as typeof process.stderr.write;
+  };
   try {
     const code = await main(args);
-    return { code, stdout: out.join(""), stderr: err.join("") };
+    return { code, stdout: A.join(out, ""), stderr: A.join(err, "") };
   } finally {
     process.stdout.write = origOut;
     process.stderr.write = origErr;
@@ -76,7 +82,7 @@ describe("strict-zero CLI mode", () => {
     ];
     for (const cmd of unsupported) {
       const res = await captureMain([...cmd, "--strict-zero"]);
-      expect(res.code, `expected refusal for ${cmd.join(" ")}`).toBe(1);
+      expect(res.code, `expected refusal for ${A.join(cmd, " ")}`).toBe(1);
       expect(res.stderr).toContain("--strict-zero");
     }
     const dir = makeTempDir("ps-sz-accept-");
@@ -94,9 +100,11 @@ describe("strict-zero CLI mode", () => {
       ]) {
         const text = await captureMain([...cmd, "--strict-zero"]);
         const json = await captureMain([...cmd, "--strict-zero", "--json"]);
-        expect(text.code, `expected pass for ${cmd.join(" ")}`).toBe(0);
-        expect(json.code, `expected pass for ${cmd.join(" ")} --json`).toBe(0);
-        expect(JSON.parse(json.stdout).ok).toBe(true);
+        expect(text.code, `expected pass for ${A.join(cmd, " ")}`).toBe(0);
+        expect(json.code, `expected pass for ${A.join(cmd, " ")} --json`).toBe(
+          0
+        );
+        expect(parseOkJson(json.stdout).ok).toBe(true);
       }
       const eq = await captureMain([
         "analyze",
@@ -164,9 +172,10 @@ describe("strict-zero CLI mode", () => {
       for (const row of matrix) {
         for (const flags of row.badFlags) {
           const res = await captureMain([...row.base, ...flags]);
-          expect(res.code, `${row.label} ${flags.join(" ")} must exit 1`).toBe(
-            1
-          );
+          expect(
+            res.code,
+            `${row.label} ${A.join(flags, " ")} must exit 1`
+          ).toBe(1);
         }
       }
     } finally {
@@ -259,10 +268,10 @@ describe("strict-zero CLI mode", () => {
           ]) {
             const text = await captureMain(cmd);
             const json = await captureMain([...cmd, "--json"]);
-            expect(text.code, `${tc.name} / ${cmd.join(" ")} text`).toBe(2);
-            expect(json.code, `${tc.name} / ${cmd.join(" ")} json`).toBe(2);
-            const parsed = JSON.parse(json.stdout) as { readonly ok: boolean };
-            expect(parsed.ok, `${tc.name} / ${cmd.join(" ")} json ok`).toBe(
+            expect(text.code, `${tc.name} / ${A.join(cmd, " ")} text`).toBe(2);
+            expect(json.code, `${tc.name} / ${A.join(cmd, " ")} json`).toBe(2);
+            const parsed = parseOkJson(json.stdout);
+            expect(parsed.ok, `${tc.name} / ${A.join(cmd, " ")} json ok`).toBe(
               false
             );
           }
@@ -389,9 +398,9 @@ describe("strict-zero CLI mode", () => {
         ]) {
           const text = await captureMain(cmd);
           const json = await captureMain([...cmd, "--json"]);
-          expect(text.code, `${label} / ${cmd.join(" ")} text`).toBe(2);
-          expect(json.code, `${label} / ${cmd.join(" ")} json`).toBe(2);
-          expect(JSON.parse(json.stdout).ok, `${label} json ok`).toBe(false);
+          expect(text.code, `${label} / ${A.join(cmd, " ")} text`).toBe(2);
+          expect(json.code, `${label} / ${A.join(cmd, " ")} json`).toBe(2);
+          expect(parseOkJson(json.stdout).ok, `${label} json ok`).toBe(false);
         }
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -417,9 +426,9 @@ describe("strict-zero CLI mode", () => {
         ]) {
           const text = await captureMain(cmd);
           const json = await captureMain([...cmd, "--json"]);
-          expect(text.code, `${label} / ${cmd.join(" ")} text`).toBe(2);
-          expect(json.code, `${label} / ${cmd.join(" ")} json`).toBe(2);
-          expect(JSON.parse(json.stdout).ok, `${label} json ok`).toBe(false);
+          expect(text.code, `${label} / ${A.join(cmd, " ")} text`).toBe(2);
+          expect(json.code, `${label} / ${A.join(cmd, " ")} json`).toBe(2);
+          expect(parseOkJson(json.stdout).ok, `${label} json ok`).toBe(false);
         }
       }
       const previewWithoutFlag = await runCliRaw([
@@ -428,10 +437,10 @@ describe("strict-zero CLI mode", () => {
         dirtyDir,
         "--preview",
       ]);
-      expect(Exit.isSuccess(previewWithoutFlag)).toBe(true);
-      if (Exit.isSuccess(previewWithoutFlag)) {
-        expect(previewWithoutFlag.value.exitCode).toBe(0);
-      }
+      expect(
+        Exit.isSuccess(previewWithoutFlag) &&
+          previewWithoutFlag.value.exitCode === 0
+      ).toBe(true);
     } finally {
       fs.rmSync(emptyDir, { recursive: true, force: true });
       fs.rmSync(dirtyDir, { recursive: true, force: true });

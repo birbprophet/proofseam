@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import * as Rec from "effect/Record";
 
 import {
   type AstWalkControl,
@@ -646,7 +647,8 @@ const scopeDeclaredNames = (node: Node): ReadonlyArray<string> => {
     }
   };
   const pushStmt = (v: unknown) => {
-    if (!isNode(v) || v["declare"] === true) return;
+    if (!isNode(v)) return;
+    if (v["declare"] === true) return;
     const t = v["type"];
     if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration")
       pushStmt(v["declaration"]);
@@ -656,40 +658,30 @@ const scopeDeclaredNames = (node: Node): ReadonlyArray<string> => {
       for (const d of list(v["declarations"]))
         if (isNode(d)) pushTargets(d["id"]);
   };
-  switch (node["type"]) {
-    case "BlockStatement":
-    case "StaticBlock":
-    case "TSModuleBlock":
-      for (const stmt of list(node["body"])) pushStmt(stmt);
-      break;
-    case "SwitchStatement":
-      for (const br of list(node["cases"]))
-        if (isNode(br))
-          for (const stmt of list(br["consequent"])) pushStmt(stmt);
-      break;
-    case "FunctionExpression":
-      pushTargets(node["id"]);
-      for (const param of list(node["params"])) pushTargets(param);
-      break;
-    case "FunctionDeclaration":
-    case "ArrowFunctionExpression":
-      for (const param of list(node["params"])) pushTargets(param);
-      break;
-    case "ClassExpression":
-      pushTargets(node["id"]);
-      break;
-    case "CatchClause":
-      pushTargets(node["param"]);
-      break;
-    case "ForStatement":
-      pushStmt(node["init"]);
-      break;
-    case "ForOfStatement":
-    case "ForInStatement":
-      pushStmt(node["left"]);
-      break;
-    default:
-      break;
+  const nt = text(node, "type") ?? "";
+  if (
+    nt === "BlockStatement" ||
+    nt === "StaticBlock" ||
+    nt === "TSModuleBlock"
+  ) {
+    for (const stmt of list(node["body"])) pushStmt(stmt);
+  } else if (nt === "SwitchStatement") {
+    for (const br of list(node["cases"]))
+      if (isNode(br))
+        for (const stmt of list(br["consequent"])) pushStmt(stmt);
+  } else if (nt === "FunctionExpression") {
+    pushTargets(node["id"]);
+    for (const param of list(node["params"])) pushTargets(param);
+  } else if (nt === "FunctionDeclaration" || nt === "ArrowFunctionExpression") {
+    for (const param of list(node["params"])) pushTargets(param);
+  } else if (nt === "ClassExpression") {
+    pushTargets(node["id"]);
+  } else if (nt === "CatchClause") {
+    pushTargets(node["param"]);
+  } else if (nt === "ForStatement") {
+    pushStmt(node["init"]);
+  } else if (nt === "ForOfStatement" || nt === "ForInStatement") {
+    pushStmt(node["left"]);
   }
   return names;
 };
@@ -886,9 +878,10 @@ const analyzeEffectRunners = (
           distinct(chains),
           (c) => !A.some(prev, (p) => sameChain(p, c))
         );
-        if (fresh.length === 0) return;
-        aliases.set(name, [...prev, ...fresh]);
-        changed = true;
+        if (fresh.length > 0) {
+          aliases.set(name, [...prev, ...fresh]);
+          changed = true;
+        }
       };
       if (id["type"] === "Identifier") {
         const nm = text(id, "name");
@@ -1283,7 +1276,7 @@ const analyzeEffectRunners = (
         scanBody(init, flags, inInlineBody, true, visited);
       return;
     }
-    for (const [k, child] of Object.entries(node)) {
+    for (const [k, child] of Rec.toEntries(node)) {
       if (SKIP_KEYS.has(k)) continue;
       if (t === "VariableDeclarator" && k === "id") continue;
       if (

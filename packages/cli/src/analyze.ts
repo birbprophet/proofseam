@@ -494,7 +494,10 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
   const basePath = path.resolve(root, BASE);
   const strictZero = opts.strictZero === true;
   if (strictZero) {
-    const pre = inspectStrictZeroEnvironment(root, opts.config);
+    const pre = inspectStrictZeroEnvironment({
+      root,
+      configPath: opts.config,
+    });
     if (pre.usageError !== undefined)
       return yield* fail("config", pre.usageError);
     if (pre.refusals.length > 0) {

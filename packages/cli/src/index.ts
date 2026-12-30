@@ -722,7 +722,7 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
       }
       const json = A.contains(cleanArgs, "--json");
       const cwd = flagVal(cleanArgs, "--cwd") ?? ".";
-      const pre = Sz.inspectStrictZeroEnvironment(cwd);
+      const pre = Sz.inspectStrictZeroEnvironment({ root: cwd });
       if (pre.usageError !== undefined) {
         process.stderr.write(`witness: ${pre.usageError}\n`);
         return 1;

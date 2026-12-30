@@ -89,7 +89,7 @@ export const resolveExecutable = (nm: string): string | undefined => {
 export const elanBin = (nm: string): string => {
   const onPath = resolveExecutable(nm);
   if (onPath !== undefined) return onPath;
-  const [, elanDir] = fallbackToolDirs(process.env["HOME"]);
+  const [, elanDir] = fallbackToolDirs(sanitizedEnv()["HOME"]);
   if (elanDir !== undefined) {
     const p = join(elanDir, nm);
     if (existsSync(p)) return p;

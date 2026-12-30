@@ -3,13 +3,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import { assert, describe, it } from "vitest";
 
 import { sanitizedEnv } from "../realize/proc.ts";
 import { appendFallbackToolPath, fallbackToolDirs } from "../staged-exec.ts";

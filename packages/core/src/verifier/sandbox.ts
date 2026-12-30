@@ -44,6 +44,7 @@ import {
   watchTree,
 } from "../mem.ts";
 import { appendFallbackToolPath } from "../staged-exec.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 import {
   type ActiveSandbox,
   type Args,
@@ -573,13 +574,10 @@ export type BwrapPreflightFailureKind =
   | "timeout"
   | "other";
 
-export const isAppArmorUsernsRestricted = (): boolean => {
+const isAppArmorUsernsRestricted = (): boolean => {
   if (process.platform !== "linux") return false;
   const raw = Result.try(() =>
-    readFileSync(
-      "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
-      "utf8"
-    )
+    readUtf8Strict("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
   );
   return Result.isSuccess(raw) && Str.trim(raw.success) === "1";
 };
@@ -695,6 +693,8 @@ export const resolveSb = ({
     return yield* orA(`OS sandbox preflight failed (strict): ${pr.failure}`);
   });
 
+const readHomeEnv = (src: NodeJS.ProcessEnv): string | undefined => src["HOME"];
+
 export const resolveBins = ({
   c,
   eh,
@@ -713,7 +713,7 @@ export const resolveBins = ({
   const dirs = lc ? [P.dirname(lc)] : [tc, P.join(eh, "bin")];
   const searchPath = appendFallbackToolPath({
     pathEnv: ep,
-    home: home ?? process.env["HOME"],
+    home: home ?? readHomeEnv(process.env),
   });
   const pick = (b: string) => {
     const f = `${b}${ext}`;
