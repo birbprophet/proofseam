@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,6 +9,11 @@ import { makeTape } from "@milkenjoyer/formal/mbt";
 import * as A from "effect/Array";
 import * as S from "effect/String";
 
+const leanBin = join(
+  process.env["ELAN_HOME"] ?? join(homedir(), ".elan"),
+  "bin",
+  "lean"
+);
 const root = fileURLToPath(new URL("../../../../", import.meta.url));
 const lean = join(root, "lean");
 const max = (1n << 64n) - 1n;
@@ -63,7 +69,7 @@ it("compares declared addition with Rust and detects unbounded Nat in every mode
     ([mode, expr]) => `  | "${mode}" => ${expr}`
   );
   const leanOut = execFileSync(
-    "lean",
+    leanBin,
     ["-DwarningAsError=true", "-DautoImplicit=false", "--stdin"],
     {
       cwd: lean,

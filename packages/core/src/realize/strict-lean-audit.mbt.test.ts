@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,13 +21,18 @@ import {
   STRICT_LEAN_FLAGS,
 } from "./rust-crate-lean.ts";
 
+const leanBin = join(
+  process.env["ELAN_HOME"] ?? join(homedir(), ".elan"),
+  "bin",
+  "lean"
+);
 const root = fileURLToPath(new URL("../../../../lean/", import.meta.url));
 const run = (
   cwd: string,
   input: string,
   args: ReadonlyArray<string> = ["--stdin"]
 ) => {
-  const res = spawnSync("lean", [...STRICT_LEAN_FLAGS, ...args], {
+  const res = spawnSync(leanBin, [...STRICT_LEAN_FLAGS, ...args], {
     cwd,
     input,
     encoding: "utf8",
