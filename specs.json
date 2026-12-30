@@ -9133,6 +9133,8 @@
         "packages/cli/src/formal-runner.ts",
         "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/tui.ts",
+        "packages/cli/src/tui-runtime.cjs",
+        "packages/cli/src/tui-runtime.d.cts",
         "packages/cli/src/tui-host.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/core/src/exhaustive.fake.ts",

@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import { createRequire } from "node:module";
 import * as path from "node:path";
 
 import type * as OpenTui from "@effect/ui-opentui/OpenTui";
@@ -29,6 +28,7 @@ import {
   readHmacOption,
 } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
+import * as Runtime from "./tui-runtime.cjs";
 
 const THEME = {
   canvas: "#070d1b",
@@ -457,7 +457,6 @@ export const buildCheckSnapshot = (i: {
   });
 };
 
-const require = createRequire(import.meta.url);
 const decodeVocabulary = S.decodeUnknownSync(
   S.declare(
     (value): value is Pick<typeof OpenTui, "vocabulary"> =>
@@ -484,12 +483,9 @@ const decodeSubscriptions = S.decodeUnknownSync(
       Sh.isRec(value) && typeof value["shortcuts"] === "function"
   )
 );
-const vocabulary = () =>
-  decodeVocabulary(require("@effect/ui-opentui/OpenTui")).vocabulary;
-const commands = () =>
-  decodeCommands(require("@effect/ui-opentui/OpenTuiCommand"));
-const subscriptions = () =>
-  decodeSubscriptions(require("@effect/ui-opentui/OpenTuiSubscription"));
+const vocabulary = () => decodeVocabulary(Runtime.openTui()).vocabulary;
+const commands = () => decodeCommands(Runtime.commands());
+const subscriptions = () => decodeSubscriptions(Runtime.subscriptions());
 
 export const ProofseamWatchTui = Component.withElements<OpenTui.Elements>({
   get name() {
