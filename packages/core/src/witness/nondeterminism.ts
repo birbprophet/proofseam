@@ -534,6 +534,841 @@ const writtenMembers = (nodes: ReadonlyArray<Node>): ReadonlySet<Node> => {
 const offsetOf = (node: Node): number =>
   typeof node["start"] === "number" ? node["start"] : 0;
 
+const EFFECT_MODULE_CHAINS = new Map<string, Chain>([
+  ["effect", ["effect"]],
+  ["effect/Effect", ["effect", "Effect"]],
+  ["effect/Clock", ["effect", "Clock"]],
+  ["effect/Random", ["effect", "Random"]],
+  ["effect/DateTime", ["effect", "DateTime"]],
+  ["effect/Function", ["effect", "Function"]],
+  ["effect/testing", ["effect", "testing"]],
+  ["effect/testing/TestClock", ["effect", "testing", "TestClock"]],
+  ["fs", ["fs"]],
+  ["node:fs", ["fs"]],
+  ["fs/promises", ["fs"]],
+  ["node:fs/promises", ["fs"]],
+]);
+const EFFECT_RUNNERS = new Set([
+  "runSync",
+  "runPromise",
+  "runFork",
+  "runSyncExit",
+  "runPromiseExit",
+  "runCallback",
+]);
+const EFFECT_RUNNERS_WITH = new Set([
+  "runSyncWith",
+  "runPromiseWith",
+  "runForkWith",
+  "runSyncExitWith",
+  "runPromiseExitWith",
+  "runCallbackWith",
+]);
+const CLOCK_MEMBERS = new Set([
+  "currentTimeMillis",
+  "currentTimeNanos",
+  "monotonicTimeNanos",
+  "clockWith",
+]);
+const DATETIME_CLOCK_MEMBERS = new Set([
+  "now",
+  "nowAsDate",
+  "nowInCurrentZone",
+]);
+const DATETIME_UNSAFE_MEMBERS = new Set(["nowUnsafe"]);
+const RANDOM_MEMBERS = new Set([
+  "next",
+  "nextInt",
+  "nextBoolean",
+  "nextBetween",
+  "nextIntBetween",
+  "choice",
+  "shuffle",
+]);
+const EXTRA_RNG_CRYPTO_MEMBERS = new Set(["randomBytes", "randomInt"]);
+const EFFECT_COMBINATORS = new Set([
+  "gen",
+  "sync",
+  "suspend",
+  "try",
+  "tryPromise",
+  "promise",
+  "succeed",
+  "fail",
+  "map",
+  "flatMap",
+  "tap",
+  "andThen",
+  "all",
+  "zip",
+  "forEach",
+  "catchAll",
+  "catchTag",
+  "ensuring",
+  "scoped",
+  "when",
+  "fork",
+]);
+const EFFECT_RUNNER_NAMES = [...EFFECT_RUNNERS, ...EFFECT_RUNNERS_WITH];
+
+const unwrap = (v: unknown): Node | undefined => {
+  let cur = v;
+  while (isNode(cur) && WRAPPERS.has(text(cur, "type") ?? ""))
+    cur = cur["expression"];
+  return isNode(cur) ? cur : undefined;
+};
+
+const collectsEffectImports = (nodes: ReadonlyArray<Node>): boolean =>
+  A.some(nodes, (n) => {
+    if (n["type"] === "ImportDeclaration" && n["importKind"] !== "type") {
+      const mod = staticString(n["source"]);
+      return mod !== undefined && EFFECT_MODULE_CHAINS.has(mod);
+    }
+    if (
+      n["type"] === "TSImportEqualsDeclaration" &&
+      n["importKind"] !== "type"
+    ) {
+      const ref = n["moduleReference"];
+      if (isNode(ref) && ref["type"] === "TSExternalModuleReference") {
+        const mod = staticString(ref["expression"]);
+        return mod !== undefined && EFFECT_MODULE_CHAINS.has(mod);
+      }
+    }
+    return false;
+  });
+
+const scopeDeclaredNames = (node: Node): ReadonlyArray<string> => {
+  const names: Array<string> = [];
+  const pushTargets = (target: unknown) => {
+    for (const leaf of targetsOf(target)) {
+      const nm = text(leaf, "name");
+      if (nm !== undefined) names.push(nm);
+    }
+  };
+  const pushStmt = (v: unknown) => {
+    if (!isNode(v) || v["declare"] === true) return;
+    const t = v["type"];
+    if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration")
+      pushStmt(v["declaration"]);
+    else if (t === "FunctionDeclaration" || t === "ClassDeclaration")
+      pushTargets(v["id"]);
+    else if (t === "VariableDeclaration" && v["kind"] !== "var")
+      for (const d of list(v["declarations"]))
+        if (isNode(d)) pushTargets(d["id"]);
+  };
+  switch (node["type"]) {
+    case "BlockStatement":
+    case "StaticBlock":
+    case "TSModuleBlock":
+      for (const stmt of list(node["body"])) pushStmt(stmt);
+      break;
+    case "SwitchStatement":
+      for (const br of list(node["cases"]))
+        if (isNode(br))
+          for (const stmt of list(br["consequent"])) pushStmt(stmt);
+      break;
+    case "FunctionExpression":
+      pushTargets(node["id"]);
+      for (const param of list(node["params"])) pushTargets(param);
+      break;
+    case "FunctionDeclaration":
+    case "ArrowFunctionExpression":
+      for (const param of list(node["params"])) pushTargets(param);
+      break;
+    case "ClassExpression":
+      pushTargets(node["id"]);
+      break;
+    case "CatchClause":
+      pushTargets(node["param"]);
+      break;
+    case "ForStatement":
+      pushStmt(node["init"]);
+      break;
+    case "ForOfStatement":
+    case "ForInStatement":
+      pushStmt(node["left"]);
+      break;
+    default:
+      break;
+  }
+  return names;
+};
+
+const collectHoistedVarNames = (fnNode: Node): ReadonlyArray<string> => {
+  if (!ownsVars(fnNode)) return [];
+  const names: Array<string> = [];
+  for (const v of collectNodes(fnNode["body"], ownsVars)) {
+    if (v["type"] === "VariableDeclaration" && v["kind"] === "var") {
+      for (const d of list(v["declarations"])) {
+        if (!isNode(d)) continue;
+        for (const leaf of targetsOf(d["id"])) {
+          const nm = text(leaf, "name");
+          if (nm !== undefined) names.push(nm);
+        }
+      }
+    }
+  }
+  return names;
+};
+
+const effectShadowedIds = (
+  nodes: ReadonlyArray<Node>,
+  trackedNames: ReadonlySet<string>
+): ReadonlyMap<string, ReadonlySet<Node>> => {
+  const out = new Map<string, Set<Node>>();
+  const mark = (name: string, region: unknown) => {
+    let set = out.get(name);
+    if (set === undefined) {
+      set = new Set<Node>();
+      out.set(name, set);
+    }
+    for (const n of collectNodes(region)) {
+      if (n["type"] === "Identifier" && n["name"] === name) set.add(n);
+    }
+  };
+  for (const node of nodes) {
+    if (node["type"] === "Program") {
+      for (const stmt of list(node["body"])) {
+        if (!isNode(stmt) || stmt["declare"] === true) continue;
+        const inner =
+          stmt["type"] === "ExportNamedDeclaration" ||
+          stmt["type"] === "ExportDefaultDeclaration"
+            ? stmt["declaration"]
+            : stmt;
+        if (!isNode(inner)) continue;
+        if (inner["type"] === "VariableDeclaration") {
+          for (const d of list(inner["declarations"])) {
+            if (!isNode(d)) continue;
+            for (const leaf of targetsOf(d["id"])) {
+              const nm = text(leaf, "name");
+              if (nm !== undefined && trackedNames.has(nm)) {
+                mark(nm, inner);
+              }
+            }
+          }
+        }
+      }
+      continue;
+    }
+    for (const nm of scopeDeclaredNames(node)) {
+      if (trackedNames.has(nm)) mark(nm, node["cases"] ?? node);
+    }
+    for (const nm of collectHoistedVarNames(node)) {
+      if (trackedNames.has(nm)) mark(nm, node["body"]);
+    }
+  }
+  return out;
+};
+
+interface ProvideFlags {
+  readonly clockFixed: boolean;
+  readonly randomFixed: boolean;
+}
+
+const mergeProvide = (a: ProvideFlags, b: ProvideFlags): ProvideFlags => ({
+  clockFixed: a.clockFixed || b.clockFixed,
+  randomFixed: a.randomFixed || b.randomFixed,
+});
+
+const NO_PROVIDE: ProvideFlags = { clockFixed: false, randomFixed: false };
+
+const isChainMatch = (chain: Chain, prefix: Chain, member: string): boolean =>
+  chain.length === prefix.length + 1 &&
+  startsWith(chain, prefix) &&
+  chain[prefix.length] === member;
+
+const isEffectMethod = (chain: Chain, name: string): boolean =>
+  isChainMatch(chain, ["effect", "Effect"], name);
+
+const isPipeChain = (chain: Chain): boolean =>
+  sameChain(chain, ["effect", "Function", "pipe"]) ||
+  sameChain(chain, ["effect", "pipe"]);
+
+const isRunnerChain = (chain: Chain): boolean => {
+  if (chain.length === 3 && chain[0] === "effect" && chain[1] === "Effect")
+    return EFFECT_RUNNERS.has(chain[2] ?? "");
+  return false;
+};
+
+const isRunnerWithChain = (chain: Chain): boolean => {
+  if (chain.length === 3 && chain[0] === "effect" && chain[1] === "Effect")
+    return EFFECT_RUNNERS_WITH.has(chain[2] ?? "");
+  return false;
+};
+
+const analyzeEffectRunners = (
+  nodes: ReadonlyArray<Node>,
+  baseResolve: (v: unknown) => Chains
+): ReadonlyArray<number> => {
+  if (!collectsEffectImports(nodes)) return [];
+  const imports = new Map<string, Chain>();
+  const localConsts = new Map<string, Node>();
+  for (const node of nodes) {
+    if (node["type"] === "ImportDeclaration" && node["importKind"] !== "type") {
+      const mod = staticString(node["source"]);
+      const chain =
+        mod === undefined ? undefined : EFFECT_MODULE_CHAINS.get(mod);
+      if (chain === undefined) continue;
+      for (const spec of list(node["specifiers"])) {
+        if (!isNode(spec) || spec["importKind"] === "type") continue;
+        const local = text(spec["local"], "name");
+        if (local === undefined) continue;
+        if (spec["type"] === "ImportNamespaceSpecifier") {
+          imports.set(local, chain);
+        } else if (spec["type"] === "ImportDefaultSpecifier") {
+          imports.set(local, chain);
+        } else if (spec["type"] === "ImportSpecifier") {
+          const imported = keyOf(spec["imported"], false);
+          if (imported !== undefined) imports.set(local, [...chain, imported]);
+        }
+      }
+    } else if (
+      node["type"] === "TSImportEqualsDeclaration" &&
+      node["importKind"] !== "type"
+    ) {
+      const local = text(node["id"], "name");
+      const ref = node["moduleReference"];
+      if (
+        local !== undefined &&
+        isNode(ref) &&
+        ref["type"] === "TSExternalModuleReference"
+      ) {
+        const mod = staticString(ref["expression"]);
+        const chain =
+          mod === undefined ? undefined : EFFECT_MODULE_CHAINS.get(mod);
+        if (chain !== undefined) imports.set(local, chain);
+      }
+    } else if (node["type"] === "VariableDeclarator") {
+      const name =
+        isNode(node["id"]) && node["id"]["type"] === "Identifier"
+          ? text(node["id"], "name")
+          : undefined;
+      const init = unwrap(node["init"]);
+      if (name !== undefined && init !== undefined && !localConsts.has(name))
+        localConsts.set(name, init);
+    }
+  }
+  if (imports.size === 0) return [];
+  const shadowed = effectShadowedIds(nodes, new Set(imports.keys()));
+  const aliases = new Map<string, Chains>();
+  for (const [k, c] of imports) aliases.set(k, [c]);
+
+  const resolveEff = (v: unknown): Chains => {
+    const node = unwrap(v);
+    if (node === undefined) return [];
+    const t = text(node, "type") ?? "";
+    if (t === "Identifier") {
+      const nm = text(node, "name") ?? "";
+      if (shadowed.get(nm)?.has(node) === true) return [];
+      return aliases.get(nm) ?? [];
+    }
+    if (t === "MemberExpression") {
+      const key = keyOf(node["property"], node["computed"] === true);
+      if (key === undefined) return [];
+      return A.flatMap(resolveEff(node["object"]), (c) => [[...c, key]]);
+    }
+    return [];
+  };
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const node of nodes) {
+      if (node["type"] !== "VariableDeclarator") continue;
+      const initChains = resolveEff(node["init"]);
+      if (initChains.length === 0) continue;
+      const id = unwrap(node["id"]);
+      if (id === undefined) continue;
+      const addAlias = (name: string, chains: Chains) => {
+        if (chains.length === 0) return;
+        const prev = aliases.get(name) ?? [];
+        const fresh = A.filter(
+          distinct(chains),
+          (c) => !A.some(prev, (p) => sameChain(p, c))
+        );
+        if (fresh.length === 0) return;
+        aliases.set(name, [...prev, ...fresh]);
+        changed = true;
+      };
+      if (id["type"] === "Identifier") {
+        const nm = text(id, "name");
+        if (nm !== undefined) addAlias(nm, initChains);
+      } else if (id["type"] === "ObjectPattern") {
+        for (const prop of list(id["properties"])) {
+          if (!isNode(prop) || prop["type"] === "RestElement") continue;
+          const k = keyOf(prop["key"], prop["computed"] === true);
+          const val = unwrap(prop["value"]);
+          const nm =
+            val !== undefined && val["type"] === "Identifier"
+              ? text(val, "name")
+              : undefined;
+          if (k !== undefined && nm !== undefined) {
+            addAlias(
+              nm,
+              A.map(initChains, (c) => [...c, k])
+            );
+          }
+        }
+      }
+    }
+  }
+
+  const providesFromExpr = (
+    v: unknown,
+    seen = new Set<Node>()
+  ): ProvideFlags => {
+    const node = unwrap(v);
+    if (node === undefined || seen.has(node)) return NO_PROVIDE;
+    seen.add(node);
+    const t = text(node, "type") ?? "";
+    if (t === "Identifier") {
+      const chains = resolveEff(node);
+      const isClock = A.some(
+        chains,
+        (c) =>
+          isChainMatch(c, ["effect", "Clock"], "Clock") ||
+          isChainMatch(c, ["effect", "testing", "TestClock"], "layer") ||
+          isChainMatch(c, ["effect", "testing", "TestClock"], "make") ||
+          isChainMatch(c, ["effect", "TestClock"], "layer") ||
+          isChainMatch(c, ["effect", "TestClock"], "make")
+      );
+      const isRand = A.some(chains, (c) =>
+        isChainMatch(c, ["effect", "Random"], "Random")
+      );
+      if (isClock || isRand)
+        return { clockFixed: isClock, randomFixed: isRand };
+      const init = localConsts.get(text(node, "name") ?? "");
+      return init === undefined ? NO_PROVIDE : providesFromExpr(init, seen);
+    }
+    if (t === "MemberExpression") {
+      const chains = resolveEff(node);
+      const isClock = A.some(
+        chains,
+        (c) =>
+          isChainMatch(c, ["effect", "Clock"], "Clock") ||
+          isChainMatch(c, ["effect", "testing", "TestClock"], "layer") ||
+          isChainMatch(c, ["effect", "testing", "TestClock"], "make") ||
+          isChainMatch(c, ["effect", "testing"], "TestClock") ||
+          isChainMatch(c, ["effect", "TestClock"], "layer") ||
+          isChainMatch(c, ["effect", "TestClock"], "make")
+      );
+      const isRand = A.some(chains, (c) =>
+        isChainMatch(c, ["effect", "Random"], "Random")
+      );
+      return { clockFixed: isClock, randomFixed: isRand };
+    }
+    if (t === "CallExpression") {
+      const calleeChains = resolveEff(node["callee"]);
+      if (
+        A.some(
+          calleeChains,
+          (c) =>
+            isChainMatch(c, ["effect", "testing", "TestClock"], "layer") ||
+            isChainMatch(c, ["effect", "testing", "TestClock"], "make") ||
+            isChainMatch(c, ["effect", "TestClock"], "layer") ||
+            isChainMatch(c, ["effect", "TestClock"], "make")
+        )
+      )
+        return { clockFixed: true, randomFixed: false };
+      if (
+        A.some(calleeChains, (c) =>
+          isChainMatch(c, ["effect", "Random"], "withSeed")
+        )
+      )
+        return { clockFixed: false, randomFixed: true };
+      const args = list(node["arguments"]);
+      let acc = NO_PROVIDE;
+      for (const arg of args)
+        acc = mergeProvide(acc, providesFromExpr(arg, seen));
+      return acc;
+    }
+    if (t === "ArrayExpression") {
+      let acc = NO_PROVIDE;
+      for (const el of list(node["elements"]))
+        acc = mergeProvide(acc, providesFromExpr(el, seen));
+      return acc;
+    }
+    return NO_PROVIDE;
+  };
+
+  const provideEffectFromStage = (stage: Node): ProvideFlags => {
+    if (stage["type"] !== "CallExpression") return NO_PROVIDE;
+    const calleeChains = resolveEff(stage["callee"]);
+    const args = list(stage["arguments"]);
+    if (
+      A.some(calleeChains, (c) => isEffectMethod(c, "provide")) &&
+      args.length >= 1
+    ) {
+      return providesFromExpr(args[args.length - 1]);
+    }
+    if (
+      A.some(
+        calleeChains,
+        (c) =>
+          isEffectMethod(c, "provideService") ||
+          isEffectMethod(c, "provideServiceEffect")
+      ) &&
+      args.length >= 1
+    ) {
+      return providesFromExpr(args[0]);
+    }
+    if (
+      A.some(calleeChains, (c) =>
+        isChainMatch(c, ["effect", "Random"], "withSeed")
+      )
+    )
+      return { clockFixed: false, randomFixed: true };
+    return NO_PROVIDE;
+  };
+
+  const offsets: Array<number> = [];
+
+  const checkServiceChains = (
+    node: Node,
+    chains: Chains,
+    flags: ProvideFlags
+  ): boolean => {
+    for (const c of chains) {
+      if (c.length === 3 && c[0] === "effect") {
+        const svc = c[1];
+        const mem = c[2] ?? "";
+        if (svc === "Clock" && CLOCK_MEMBERS.has(mem) && !flags.clockFixed) {
+          offsets.push(offsetOf(node));
+          return true;
+        }
+        if (
+          svc === "DateTime" &&
+          (DATETIME_UNSAFE_MEMBERS.has(mem) ||
+            (DATETIME_CLOCK_MEMBERS.has(mem) && !flags.clockFixed))
+        ) {
+          offsets.push(offsetOf(node));
+          return true;
+        }
+        if (svc === "Random" && RANDOM_MEMBERS.has(mem) && !flags.randomFixed) {
+          offsets.push(offsetOf(node));
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const isGlobalFetch = (node: Node): boolean => {
+    const t = text(node, "type") ?? "";
+    if (t === "Identifier" && node["name"] === "fetch") return true;
+    if (t === "MemberExpression") {
+      const obj = unwrap(node["object"]);
+      const prop = keyOf(node["property"], node["computed"] === true);
+      return (
+        obj !== undefined &&
+        obj["type"] === "Identifier" &&
+        GLOBALS.has(text(obj, "name") ?? "") &&
+        prop === "fetch"
+      );
+    }
+    return false;
+  };
+
+  const isProcessEnv = (node: Node): boolean => {
+    if (node["type"] !== "MemberExpression") return false;
+    const prop = keyOf(node["property"], node["computed"] === true);
+    if (prop !== "env") return false;
+    const chains = baseResolve(node["object"]);
+    return A.some(chains, (c) => sameChain(c, ["process"]));
+  };
+
+  const isExtraCryptoRng = (node: Node): boolean => {
+    if (node["type"] !== "MemberExpression") return false;
+    const prop = keyOf(node["property"], node["computed"] === true);
+    if (prop === undefined || !EXTRA_RNG_CRYPTO_MEMBERS.has(prop)) return false;
+    const chains = baseResolve(node["object"]);
+    return A.some(chains, (c) => sameChain(c, ["crypto"]));
+  };
+
+  const SKIP_KEYS = new Set([
+    "loc",
+    "range",
+    "start",
+    "end",
+    "typeAnnotation",
+    "returnType",
+    "typeParameters",
+    "superTypeParameters",
+  ]);
+
+  const scanBody = (
+    root: unknown,
+    flags: ProvideFlags,
+    inInlineBody: boolean,
+    viaLocalConst: boolean,
+    visited: Set<Node>
+  ): void => {
+    const node = unwrap(root);
+    if (node === undefined || node["declare"] === true || visited.has(node))
+      return;
+    visited.add(node);
+    const t = text(node, "type") ?? "";
+    const reportIo = inInlineBody && !viaLocalConst;
+    if (t === "CallExpression") {
+      const callee = unwrap(node["callee"]);
+      const args = list(node["arguments"]);
+      if (callee !== undefined) {
+        const calleeChains = resolveEff(callee);
+        if (A.some(calleeChains, isPipeChain) && args.length >= 1) {
+          let curFlags = flags;
+          for (let i = args.length - 1; i >= 1; i -= 1) {
+            const stage = unwrap(args[i]);
+            if (stage !== undefined) {
+              curFlags = mergeProvide(curFlags, provideEffectFromStage(stage));
+              scanBody(stage, curFlags, inInlineBody, viaLocalConst, visited);
+            }
+          }
+          scanBody(args[0], curFlags, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        if (
+          callee["type"] === "MemberExpression" &&
+          keyOf(callee["property"], callee["computed"] === true) === "pipe"
+        ) {
+          let curFlags = flags;
+          for (let i = args.length - 1; i >= 0; i -= 1) {
+            const stage = unwrap(args[i]);
+            if (stage !== undefined) {
+              curFlags = mergeProvide(curFlags, provideEffectFromStage(stage));
+              scanBody(stage, curFlags, inInlineBody, viaLocalConst, visited);
+            }
+          }
+          scanBody(
+            callee["object"],
+            curFlags,
+            inInlineBody,
+            viaLocalConst,
+            visited
+          );
+          return;
+        }
+        if (
+          A.some(calleeChains, (c) => isEffectMethod(c, "provide")) &&
+          args.length >= 2
+        ) {
+          const next = mergeProvide(flags, providesFromExpr(args[1]));
+          scanBody(args[0], next, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        if (
+          A.some(
+            calleeChains,
+            (c) =>
+              isEffectMethod(c, "provideService") ||
+              isEffectMethod(c, "provideServiceEffect")
+          ) &&
+          args.length >= 2
+        ) {
+          const next = mergeProvide(flags, providesFromExpr(args[1]));
+          scanBody(args[0], next, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        if (callee["type"] === "CallExpression") {
+          const innerChains = resolveEff(callee["callee"]);
+          if (
+            A.some(innerChains, (c) =>
+              isChainMatch(c, ["effect", "Random"], "withSeed")
+            )
+          ) {
+            const next = mergeProvide(flags, {
+              clockFixed: false,
+              randomFixed: true,
+            });
+            for (const arg of args)
+              scanBody(arg, next, inInlineBody, viaLocalConst, visited);
+            return;
+          }
+          if (
+            A.some(innerChains, (c) => isEffectMethod(c, "provide")) &&
+            list(callee["arguments"]).length >= 1
+          ) {
+            const next = mergeProvide(
+              flags,
+              providesFromExpr(list(callee["arguments"])[0])
+            );
+            for (const arg of args)
+              scanBody(arg, next, inInlineBody, viaLocalConst, visited);
+            return;
+          }
+          if (
+            A.some(
+              innerChains,
+              (c) =>
+                isEffectMethod(c, "provideService") ||
+                isEffectMethod(c, "provideServiceEffect")
+            ) &&
+            list(callee["arguments"]).length >= 1
+          ) {
+            const next = mergeProvide(
+              flags,
+              providesFromExpr(list(callee["arguments"])[0])
+            );
+            for (const arg of args)
+              scanBody(arg, next, inInlineBody, viaLocalConst, visited);
+            return;
+          }
+        }
+        if (checkServiceChains(node, calleeChains, flags)) {
+          for (const arg of args)
+            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        if (
+          reportIo &&
+          A.some(calleeChains, (c) => c.length === 2 && c[0] === "fs")
+        ) {
+          offsets.push(offsetOf(node));
+          for (const arg of args)
+            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        if (reportIo && isGlobalFetch(callee)) {
+          offsets.push(offsetOf(node));
+          for (const arg of args)
+            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        if (inInlineBody && isExtraCryptoRng(callee)) {
+          offsets.push(offsetOf(node));
+          for (const arg of args)
+            scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+          return;
+        }
+        const isComb = A.some(
+          calleeChains,
+          (c) =>
+            c.length === 3 &&
+            c[0] === "effect" &&
+            c[1] === "Effect" &&
+            EFFECT_COMBINATORS.has(c[2] ?? "")
+        );
+        if (isComb) {
+          for (const arg of args)
+            scanBody(arg, flags, true, viaLocalConst, visited);
+          return;
+        }
+        scanBody(callee, flags, inInlineBody, viaLocalConst, visited);
+        for (const arg of args)
+          scanBody(arg, flags, inInlineBody, viaLocalConst, visited);
+        return;
+      }
+    }
+    if (t === "MemberExpression") {
+      const chains = resolveEff(node);
+      if (checkServiceChains(node, chains, flags)) return;
+      if (
+        (reportIo && isProcessEnv(node)) ||
+        (inInlineBody && isExtraCryptoRng(node))
+      ) {
+        offsets.push(offsetOf(node));
+        return;
+      }
+      scanBody(node["object"], flags, inInlineBody, viaLocalConst, visited);
+      return;
+    }
+    if (t === "Identifier") {
+      const chains = resolveEff(node);
+      if (checkServiceChains(node, chains, flags)) return;
+      if (inInlineBody && isExtraCryptoRng(node)) {
+        offsets.push(offsetOf(node));
+        return;
+      }
+      const init = localConsts.get(text(node, "name") ?? "");
+      if (init !== undefined && !visited.has(init))
+        scanBody(init, flags, inInlineBody, true, visited);
+      return;
+    }
+    for (const [k, child] of Object.entries(node)) {
+      if (SKIP_KEYS.has(k)) continue;
+      if (t === "VariableDeclarator" && k === "id") continue;
+      if (
+        (t === "Property" || t === "ObjectProperty") &&
+        k === "key" &&
+        node["computed"] !== true
+      )
+        continue;
+      if (A.isArray(child)) {
+        for (const item of child)
+          scanBody(item, flags, inInlineBody, viaLocalConst, visited);
+      } else if (isNode(child)) {
+        scanBody(child, flags, inInlineBody, viaLocalConst, visited);
+      }
+    }
+  };
+
+  const inspectPipeline = (
+    target: unknown,
+    stages: ReadonlyArray<unknown>,
+    initialFlags: ProvideFlags
+  ) => {
+    const lastStage = unwrap(stages.at(-1));
+    if (lastStage === undefined) return;
+    let runnerFlags = initialFlags;
+    let isRunner = false;
+    if (A.some(resolveEff(lastStage), isRunnerChain)) {
+      isRunner = true;
+    } else if (
+      lastStage["type"] === "CallExpression" &&
+      A.some(resolveEff(lastStage["callee"]), isRunnerWithChain)
+    ) {
+      isRunner = true;
+      runnerFlags = mergeProvide(
+        runnerFlags,
+        providesFromExpr(list(lastStage["arguments"])[0])
+      );
+    }
+    if (!isRunner) return;
+    let curFlags = runnerFlags;
+    const visited = new Set<Node>();
+    for (let i = stages.length - 2; i >= 0; i -= 1) {
+      const stage = unwrap(stages[i]);
+      if (stage !== undefined) {
+        curFlags = mergeProvide(curFlags, provideEffectFromStage(stage));
+        scanBody(stage, curFlags, false, false, visited);
+      }
+    }
+    scanBody(target, curFlags, false, false, visited);
+  };
+
+  for (const node of nodes) {
+    if (node["type"] !== "CallExpression") continue;
+    const callee = unwrap(node["callee"]);
+    const args = list(node["arguments"]);
+    if (callee === undefined) continue;
+    const calleeChains = resolveEff(callee);
+    if (A.some(calleeChains, isRunnerChain) && args.length >= 1) {
+      scanBody(args[0], NO_PROVIDE, false, false, new Set<Node>());
+      continue;
+    }
+    if (
+      callee["type"] === "CallExpression" &&
+      A.some(resolveEff(callee["callee"]), isRunnerWithChain) &&
+      args.length >= 1
+    ) {
+      const svcFlags = providesFromExpr(list(callee["arguments"])[0]);
+      scanBody(args[0], svcFlags, false, false, new Set<Node>());
+      continue;
+    }
+    if (A.some(calleeChains, isPipeChain) && args.length >= 2) {
+      inspectPipeline(args[0], args.slice(1), NO_PROVIDE);
+      continue;
+    }
+    if (
+      callee["type"] === "MemberExpression" &&
+      keyOf(callee["property"], callee["computed"] === true) === "pipe" &&
+      args.length >= 1
+    ) {
+      inspectPipeline(callee["object"], args, NO_PROVIDE);
+    }
+  }
+  return offsets;
+};
+
 export const hasNondeterminismPotential = (
   nodes: ReadonlySet<string>
 ): boolean =>
@@ -546,7 +1381,8 @@ export const hasNondeterminismPotential = (
   ((nodes.has("process") || nodes.has("node:process")) &&
     nodes.has("hrtime")) ||
   ((nodes.has("crypto") || nodes.has("node:crypto")) &&
-    (nodes.has("randomUUID") || nodes.has("getRandomValues")));
+    (nodes.has("randomUUID") || nodes.has("getRandomValues"))) ||
+  A.some(EFFECT_RUNNER_NAMES, (runner) => nodes.has(runner));
 
 export interface NondeterminismAnalysis {
   readonly offsets: ReadonlyArray<number>;
@@ -591,6 +1427,16 @@ export const analyzeNondeterminism = (
       spread(binding, (pattern, chains) => {
         if (A.some(chains, isSource)) offsets.push(offsetOf(pattern));
       });
+  }
+  const effectOffsets = analyzeEffectRunners(nodes, resolve);
+  if (effectOffsets.length > 0) {
+    const dedup = new Set<number>(offsets);
+    for (const off of effectOffsets) {
+      if (!dedup.has(off)) {
+        dedup.add(off);
+        offsets.push(off);
+      }
+    }
   }
   return { offsets, unhandled };
 };

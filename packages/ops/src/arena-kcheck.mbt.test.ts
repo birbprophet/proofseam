@@ -1679,21 +1679,23 @@ const isPidAlive = (pid: number): boolean => {
   }
 };
 
+const WAIT_CLOCK = Clock.Clock.defaultValue();
 const waitUntil = (
   predicate: () => boolean,
   timeoutMs: number
-): Promise<boolean> =>
-  Effect.runPromise(
+): Promise<boolean> => {
+  const deadline =
+    WAIT_CLOCK.currentTimeNanosUnsafe() + BigInt(timeoutMs) * 1_000_000n;
+  return Effect.runPromise(
     Effect.gen(function* () {
-      const deadline =
-        (yield* Clock.monotonicTimeNanos) + BigInt(timeoutMs) * 1_000_000n;
-      while ((yield* Clock.monotonicTimeNanos) < deadline) {
+      while (WAIT_CLOCK.currentTimeNanosUnsafe() < deadline) {
         if (predicate()) return true;
         yield* Effect.sleep("20 millis");
       }
       return predicate();
     })
   );
+};
 
 it.effect(
   "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT",

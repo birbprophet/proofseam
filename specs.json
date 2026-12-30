@@ -28963,6 +28963,50 @@
           "killedBy": "searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
         }
       ]
+    },
+    "packages/core/src/witness/effect-runner-nd.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!collectsEffectImports(nodes)) return [];",
+          "replace": "if (true) return [];",
+          "killedBy": "reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Clock\" && CLOCK_MEMBERS.has(mem) && !flags.clockFixed)",
+          "replace": "if (false)",
+          "killedBy": "classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Random\" && RANDOM_MEMBERS.has(mem) && !flags.randomFixed)",
+          "replace": "if (false)",
+          "killedBy": "classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "DATETIME_UNSAFE_MEMBERS.has(mem) ||",
+          "replace": "",
+          "killedBy": "suppresses only the service category provided with a fixed clock or fixed seed"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (shadowed.get(nm)?.has(node) === true) return [];",
+          "replace": "if (false) return [];",
+          "killedBy": "ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "EFFECT_RUN_RE.test(s);",
+          "replace": "false;",
+          "killedBy": "reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        }
+      ]
     }
   }
 }

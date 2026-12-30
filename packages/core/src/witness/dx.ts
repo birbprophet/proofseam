@@ -347,12 +347,15 @@ const FC_RE = /\bfc\b/u;
 const FC_MEMBER_RE = /\b(?:property|asyncProperty|assert|check|pre)\b/u;
 const GEN_RE = /\bgen\b/u;
 const PROP_RE = /\bprop\b/u;
+const EFFECT_RUN_RE =
+  /\b(?:runSync|runPromise|runFork|runSyncExit|runPromiseExit|runCallback)(?:With)?\b/u;
 const mayHaveNdText = (s: string): boolean =>
   DATE_RE.test(s) ||
   (MATH_RE.test(s) && RANDOM_RE.test(s)) ||
   (PERF_RE.test(s) && NOW_RE.test(s)) ||
   (PROCESS_RE.test(s) && HRTIME_RE.test(s)) ||
-  (CRYPTO_RE.test(s) && CRYPTO_RNG_RE.test(s));
+  (CRYPTO_RE.test(s) && CRYPTO_RNG_RE.test(s)) ||
+  EFFECT_RUN_RE.test(s);
 const mayHaveOblText = (s: string): boolean =>
   DIRECT_OBL_RE.test(s) ||
   (FC_RE.test(s) && (FC_MEMBER_RE.test(s) || Str.includes("[")(s))) ||

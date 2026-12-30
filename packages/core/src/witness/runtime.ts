@@ -173,15 +173,19 @@ export type Ctx = readonly [
   LakeInfo,
 ];
 
+const defaultProbeHost = nodeProbeHost(process.env);
 export const memGuardOnce = E.runSync(
   E.cached(
     E.scoped(
       E.gen(function* () {
         const services = yield* Layer.build(NodeServices.layer);
         const s = Context.get(services, CPS.ChildProcessSpawner);
-        const host = nodeProbeHost(process.env);
         const maxMiB = WITNESS_MEMORY_MAX_MIB;
-        return yield* probeMemGuard({ run: spawnOk(s), host, maxMiB });
+        return yield* probeMemGuard({
+          run: spawnOk(s),
+          host: defaultProbeHost,
+          maxMiB,
+        });
       })
     )
   )
