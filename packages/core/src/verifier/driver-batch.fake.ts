@@ -61,6 +61,46 @@ export const batchDriverSource = (cases: ReadonlyArray<DriverCase>): string => {
   );
 };
 
+export const optionDriverSource = () => {
+  const driver = batchDriverSource([{ text: "", audit: false }]);
+  const opts = driverSection([
+    "let opts := Options.empty.setBool",
+    "    let mut built",
+  ]);
+  const header = driverSection([
+    "processHeader hdr opts msgs ic",
+    "; chkMsg msgs msgs.hasErrors",
+  ]);
+  const build = Str.replace(
+    header,
+    '(if !hs[0]!.isNone || !hs[2]!.getArgs.isEmpty then die "expected an empty header" else pure (base.setMainModule m.toName, msgs))'
+  )(
+    Str.replace(
+      "def main (args",
+      "def buildOne (base : Environment) (args"
+    )(Str.replace("  initSearchPath (← findSysroot)", "")(driver))
+  );
+  return `${build}
+def main (sources : List String) : IO Unit := do
+  initSearchPath (← findSysroot)
+  unsafe enableInitializersExecution
+  ${opts}
+  let ic := Parser.mkInputContext "" "Base.lean"
+  let (hdr, _, msgs) ← Parser.parseHeader ic
+  let (base, msgs) ← processHeader hdr opts msgs ic (leakEnv := true)
+  chkMsg msgs msgs.hasErrors "import error"
+  let names := (List.range sources.length).map fun i => s!"Case{i}"
+  for name in names, text in sources do
+    IO.FS.writeFile (name ++ ".lean") text
+  for name in names do
+    try
+      let _ ← IO.FS.withIsolatedStreams (buildOne base ["build", "n", name])
+      IO.println "ok"
+    catch e =>
+      IO.println ("uncaught exception: " ++ (toString e).replace "\\n" " ")
+`;
+};
+
 const exec = promisify(execFile);
 const elan = process.env.ELAN_HOME;
 export const LEAN = path.join(

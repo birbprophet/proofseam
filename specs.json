@@ -6215,6 +6215,12 @@
       "timeoutSeconds": 120,
       "breaks": [
         {
+          "file": "packages/core/src/verifier/driver-batch.fake.ts",
+          "find": "buildOne base [\"build\", \"n\", name]",
+          "replace": "buildOne base (\"build\" :: \"n\" :: names)",
+          "killedBy": "isolates option driver declarations and failures across adjacent builds"
+        },
+        {
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "(value == \"false\" && (\"",
           "replace": "((\""

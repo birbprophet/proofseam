@@ -2,10 +2,23 @@ import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
-import { runDriverBatch } from "./driver-batch.fake.ts";
+import { optionDriverSource } from "./driver-batch.fake.ts";
+import { runDriverProbe } from "./driver-probe.fake.ts";
 import { ALL, FORMS, GAPS, place } from "./lean-option-corpus.fake.ts";
+
+const runOptions = (sources: ReadonlyArray<string>) => {
+  const source = optionDriverSource();
+  return Effect.map(runDriverProbe({ source, args: sources }), (stdout) => {
+    const rows: ReadonlyArray<string> = Str.split("\n")(Str.trim(stdout));
+    assert.strictEqual(rows.length, sources.length);
+    return Arr.map(rows, (row) =>
+      row === "ok" ? Result.succeed(row) : Result.fail(row)
+    );
+  });
+};
 
 const TIMEOUT = 120_000;
 const written = (index: number, form: (typeof FORMS)[number]) => {
@@ -36,12 +49,11 @@ it.live(
   "the Lean driver enforces the option allowlist at every syntax position",
   () =>
     Effect.gen(function* () {
-      const [clean, ...outcomes] = yield* runDriverBatch([
-        { text: CLEAN, audit: false },
-        ...Arr.map(UNSAFE, ({ index }) => ({
-          text: written(index, FORMS[index % FORMS.length] ?? "command"),
-          audit: false,
-        })),
+      const [clean, ...outcomes] = yield* runOptions([
+        CLEAN,
+        ...Arr.map(UNSAFE, ({ index }) =>
+          written(index, FORMS[index % FORMS.length] ?? "command")
+        ),
       ]);
       assert.isTrue(
         clean !== undefined && Result.isSuccess(clean),
@@ -89,9 +101,7 @@ it.live(
         Arr.map(states, (to) => [from, to] as const)
       );
       const sequence = Arr.flatten(transitions);
-      const results = yield* runDriverBatch(
-        Arr.map(sequence, ({ text }) => ({ text, audit: false }))
-      );
+      const results = yield* runOptions(Arr.map(sequence, ({ text }) => text));
       assert.strictEqual(results.length, sequence.length);
       const verdict = yield* exhaustive({
         axes: { index: Arr.range(0, sequence.length - 1) },
@@ -100,7 +110,6 @@ it.live(
             const result = results[index];
             const error = sequence[index]?.error;
             assert.isDefined(result);
-            if (result === undefined) return;
             if (error === undefined)
               assert.isTrue(Result.isSuccess(result), JSON.stringify(result));
             else {
