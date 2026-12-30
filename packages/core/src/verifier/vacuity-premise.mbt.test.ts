@@ -707,15 +707,18 @@ const compound = (t: Tape) => {
       ? "True"
       : `(∀ x : Nat, x = ${String(n)} → x = ${String(last)} → True)`;
   let proof = kind === 0 ? "trivial" : "(fun _ _ _ => trivial)";
+  let branch = "";
   const depth = t.int(1, 7);
   for (let i = 0; i < depth; i += 1) {
     const op = t.pick(["∧", "∨", "↔", "∃"]) ?? "∧";
     if (op === "∃") {
+      branch = `E${branch}`;
       statement = `(∃ _ : Nat, ${statement})`;
       proof = `⟨0, ${proof}⟩`;
       continue;
     }
     const left = t.int(0, 1) === 1;
+    branch = `${left ? "L" : "R"}${branch}`;
     const a = left ? proof : "trivial";
     const b = left ? "trivial" : proof;
     statement = left
@@ -727,7 +730,7 @@ const compound = (t: Tape) => {
   }
   const equalities = n === last ? "2:unwitnessed" : "2:vacuous";
   const expected = kind === 0 ? "0:unconditioned" : equalities;
-  return { statement, proof, expected };
+  return { statement, proof, expected, branch };
 };
 
 it.live(
@@ -748,14 +751,20 @@ it.live(
       yield* replayTapeRuns({
         drawn,
         gen: compound,
-        prop: ({ statement, expected }, i) =>
-          Effect.sync(() =>
+        prop: ({ statement, expected, branch }, i) =>
+          Effect.sync(() => {
             assert.include(
               rows,
               `n:VAC:nested${String(i)}:${expected}`,
               statement
-            )
-          ),
+            );
+            if (expected === "2:vacuous")
+              assert.include(
+                rows,
+                `n:PART:nested${String(i)}:${branch}`,
+                statement
+              );
+          }),
       });
     }),
   120_000

@@ -3655,6 +3655,12 @@
           "find": "t.isAppOfArity \\`Or 2 || t.isAppOfArity \\`Iff 2 then",
           "replace": "t.isAppOfArity \\`Or 2 then",
           "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "return (outcome.1, \"vacuous\", branch)",
+          "replace": "return (outcome.1, \"vacuous\", \"\")",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
         }
       ]
     },

@@ -29,6 +29,7 @@ const forger = (
   type: string,
   value: string
 ) => `import Lean.Environment
+import Lean.DeclarationRange
 import Lean.Meta.Instances
 import Lean.Meta.Tactic.Simp.Attr
 open Lean
@@ -48,7 +49,11 @@ const SCOPED =
   '.num (.str (.str (.num (.str (.str `Dep.helper "_@") "Dep") 7) "_hygCtx") "_hyg") 3';
 const FORGERS = {
   hygienic: forger(`${SCOPED}, .str (${SCOPED}) "eq_1"`, "True", "True.intro"),
-  forged: forger("`Dep.forged", "False", "True.intro"),
+  forged: Str.replace(
+    "  writeModule",
+    "  out := declRangeExt.insert out `Dep.forged default\n  writeModule"
+  )(forger("`Dep.forged", "False", "True.intro")),
+  withoutRange: forger("`Dep.forged", "False", "True.intro"),
   misindexed: Str.replace(
     "  writeModule",
     `  out := Meta.simpExtension.addEntry out (.thm
@@ -191,6 +196,7 @@ theorem Dep.gap : 1 = 2 := sorry
   },
   aeneas: { Aeneas: "theorem Aeneas.fine : 1 = 1 := rfl\n" },
   forged: {},
+  withoutRange: {},
   forgedParent: {},
 } as const satisfies Record<string, Readonly<Record<string, string>>>;
 export type Dep = keyof typeof DEPS;
@@ -254,6 +260,7 @@ export const compile = ({
   }
   if (
     dep === "forged" ||
+    dep === "withoutRange" ||
     dep === "misnamed" ||
     dep === "misindexed" ||
     dep === "misordered" ||

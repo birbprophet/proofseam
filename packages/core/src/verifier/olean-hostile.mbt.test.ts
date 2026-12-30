@@ -31,6 +31,10 @@ const HOSTILE = {
   initializer: ["olean-extension", /olean-extension Dep/],
   moduleSystem: ["olean-extension", /module-system/],
   stowaway: ["unaudited-import", /Unaudited external import: Other/],
+  withoutRange: [
+    "olean-extension",
+    /missing declaration range for Dep\.forged/,
+  ],
   forged: ["process-failed", /leanchecker failed: (?!Exited$)/],
 } as const satisfies Partial<
   Record<Dep, readonly [V.VerifierDiagnosticCode, RegExp]>
@@ -40,7 +44,7 @@ it.live(
   "refuses every hostile prebuilt olean even when its digest is the pinned one",
   () =>
     withFixture({
-      deps: DEP_KEYS.slice(2),
+      deps: [...DEP_KEYS.slice(2), "withoutRange"],
       run: (root, cache) =>
         Effect.gen(function* () {
           const dir = project({ root, name: "hostile", files: { Main: MAIN } });
@@ -55,6 +59,7 @@ it.live(
             "moduleSystem",
             "stowaway",
             "forged",
+            "withoutRange",
           ] as const;
           const runs = new Map(
             yield* Effect.forEach(

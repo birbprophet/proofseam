@@ -596,24 +596,15 @@ def rebuildsSameCtor (ind het : Name) : Meta.MetaM Bool := do
     | _, _ => false
   return same het probeHet && same base probe
 
-def cloneNames (env : Environment) (ind : InductiveVal) : NameMap Name := Id.run do
-  let fresh := fun (n : Name) => \`_proofseam ++ privateToUserName n
-  let mut names : NameMap Name := {}
-  for member in ind.all do
-    let some (.inductInfo info) := env.find? member | continue
-    for n in member :: info.ctors do names := names.insert n (fresh n)
-    for s in ["rec", "casesOn", "ctorIdx", "ctorElimType", "ctorElim"] do
-      names := names.insert (member.str s) ((fresh member).str s)
-    let impl := (mkCtorIdxName member).str "_impl"
-    names := names.insert impl (fresh impl)
-    for ctor in info.ctors do names := names.insert (ctor.str "elim") ((fresh ctor).str "elim")
-  return names
-
 def cloneInductive (ind : InductiveVal) : Meta.MetaM ((Name → Name) × (Expr → Expr)) := do
-  let names := cloneNames (← getEnv) ind
-  let cloned := fun (n : Name) => (names.find? n).getD n
+  let cloned := fun (n : Name) => \`_proofseam ++ privateToUserName n
+  let members ← ind.all.flatMapM fun n => do
+    let ctors := (← getConstInfoInduct n).ctors
+    let helpers := ["rec", "casesOn", "ctorIdx", "ctorElimType", "ctorElim"].map n.str
+    return n :: (mkCtorIdxName n).str "_impl" :: helpers ++ ctors ++ ctors.map (·.str "elim")
+  let names := NameSet.ofList members
   let clone := fun (e : Expr) => e.replace fun
-    | .const n us => (names.find? n).map (.const · us)
+    | .const n us => if names.contains n then some (.const (cloned n) us) else none
     | _ => none
   let types ← ind.all.mapM fun member => do
     let info ← getConstInfoInduct member
@@ -837,7 +828,7 @@ partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) :
 
 export const DRV_SRC = `import Lean.Elab.Frontend
 import Lean.Elab.MutualInductive
-import Lean.Elab.Deriving.DecEq
+import Lean.Meta.NatTable
 import Lean.Elab.Tactic.Omega
 import Lean.Replay
 import Lean.Meta.Tactic.Contradiction
@@ -915,8 +906,6 @@ def isVacuityExempt (env : Environment) (c : Name) : Meta.MetaM Bool := do
   let nested := ci.getUsedConstantsAsSet.contains c
   if nested && (Meta.isInstanceCore env parent || isAuxRecursor env parent) then return true
   return isReservedName env c && (← getConstInfo c).type.getUsedConstantsAsSet.contains parent
-elab "derive_enum% " n:ident : term =>
-  Term.mkConst (mkPrivateNameCore \`Lean.Elab.Deriving.DecEq (\`Lean.Elab.Deriving.DecEq ++ n.getId))
 def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
   let env ← getEnv
   let (cloned, _) ← cloneInductive ind
@@ -928,9 +917,6 @@ def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
     mkCtorElim n
     mkNoConfusion n
     mkBelow n
-    if ← isEnumType n then
-      (derive_enum% mkEnumOfNat) n
-      (derive_enum% mkEnumOfNatThm) n
   for n in probes do mkBRecOn n
   Meta.mkSizeOfInstances probes.head!
   Meta.IndPredBelow.mkBelow probes.head!
@@ -940,6 +926,20 @@ def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
     | .const n us => some (.const (original n) us)
     | _ => none
   let mut generated : NameSet := {}
+  if ← isEnumType ind.name then
+    let us := ind.levelParams.map Level.param
+    let ty := mkConst ind.name us
+    let table := ind.name.str "ofNat"
+    let value ← Meta.withLocalDeclD \`n (mkConst \`Nat) fun n => do
+      Meta.mkLambdaFVars #[n] (← mkNatLookupTable n ty (ind.ctors.toArray.map (mkConst · us)))
+    if let some (.defnInfo d) := env.find? table then
+      if d.value == value && d.type == (← mkArrow (mkConst \`Nat) ty) then
+        generated := generated.insert table
+        let fact := ind.name.str "ofNat_ctorIdx"
+        let lhs := mkApp (mkConst table us) (mkApp (mkConst (mkCtorIdxName ind.name) us) (mkBVar 0))
+        if let some (.thmInfo h) := env.find? fact then
+          if h.type == mkForall \`x .default ty (mkApp3 (mkConst \`Eq [← Meta.getLevel ty]) ty lhs (mkBVar 0)) then
+            generated := generated.insert fact
   for (n, built) in (← getEnv).constants.map₂.toList do
     unless (\`_proofseam).isPrefixOf n do continue
     let some stored := env.find? (original n) | continue
