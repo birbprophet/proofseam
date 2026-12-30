@@ -69,7 +69,11 @@ Proofseam splits configuration across two files:
 
 A setting placed in the wrong file, or the same seam declared in both files, is refused (including by commands that only read `proofseam.json`) whenever a `proofseam.toml` exists. Projects without `proofseam.toml` see no change.
 
-See [examples/declared-trace-diff](examples/declared-trace-diff/README.md) for a TypeScript and Python example with a planted fault.
+Run the TypeScript and Python example (with exact `u64`/`i64`, `abs` float tolerance, `must_hit` witnesses, and a planted `ratio_jump` fault):
+
+```sh
+proofseam trace-diff --cwd examples/declared-trace-diff --config proofseam.toml --json
+```
 
 ### Obligation analysis limits
 

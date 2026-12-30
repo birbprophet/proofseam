@@ -1,7 +1,11 @@
 [[trace-diff]]
 name = "accumulator_step"
 reference = ["node", "reference.ts"]
-candidate = ["python3", "candidate.py"]
+candidate = [
+  "python3",
+  "-c",
+  "import json, sys; base = 18446744073709551610; count = 4; [sys.stdout.write(json.dumps({'tick': t, 'state': {'counter': str(base + t), 'signed_delta': str(t - 2), 'ratio': t / 4, 'active': t >= 2}}, separators=(',', ':')) + '\\n') for t in range(count)]; sys.stdout.write(json.dumps({'end': count}, separators=(',', ':')) + '\\n')",
+]
 rows = { min = 1, max = 4 }
 timeout_ms = 5000
 max_bytes = 4096

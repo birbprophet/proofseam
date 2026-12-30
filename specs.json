@@ -172,8 +172,7 @@
         "packages/core/src/contract/transcript.ts",
         "packages/core/src/contract/text.ts",
         "examples/declared-trace-diff/proofseam.toml",
-        "examples/declared-trace-diff/reference.ts",
-        "examples/declared-trace-diff/candidate.py"
+        "examples/declared-trace-diff/reference.ts"
       ],
       "timeoutSeconds": 90,
       "breaks": [
