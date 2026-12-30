@@ -1671,6 +1671,12 @@
           "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const average = work / count;",
+          "replace": "const average = work;",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },

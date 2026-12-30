@@ -1162,8 +1162,14 @@ const modelSchedule = (suites: ReadonlyArray<FormalSuite>, count: number) => {
     slot: index + 1,
     cost: formalSuiteSeconds(suite),
   }));
+  const share = Arr.reduce(jobs, 0, (total, job) => total + job.cost) / count;
   for (const job of jobs.sort((a, b) => b.cost - a.cost)) {
     const [worker] = workers.sort((a, b) => {
+      if (
+        a.shard.seconds !== b.shard.seconds &&
+        Math.max(a.shard.seconds, b.shard.seconds) + job.cost > share
+      )
+        return a.shard.seconds - b.shard.seconds;
       if (a.free !== b.free) return a.free - b.free;
       if (a.shard.seconds !== b.shard.seconds)
         return a.shard.seconds - b.shard.seconds;
@@ -1239,7 +1245,7 @@ it.effect(
       assert.strictEqual(SUITES.length, 309);
       assert.strictEqual(
         Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4194
+        4195
       );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
       assert.deepStrictEqual(
