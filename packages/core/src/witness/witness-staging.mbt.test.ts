@@ -1080,7 +1080,10 @@ cat "$last" > "${compiledSource}"
               );
               assert.strictEqual(path.basename(usedPath), "driver.lean");
               assert.strictEqual(usedSource, driverSource);
-              const digest = Str.slice(0, 16)(
+              const digest = Str.slice(
+                0,
+                16
+              )(
                 createHash("sha256")
                   .update(`${rt.sr}\0${usedSource}`)
                   .digest("hex")
