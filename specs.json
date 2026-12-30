@@ -1644,6 +1644,24 @@
           "find": "full (${fallback})",
           "replace": "full",
           "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const lightest = bins.reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
+          "replace": "const lightest = (count === MAX_FORMAL_SHARDS && bins[0]?.seconds ? bins.slice(1) : bins).reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "Math.ceil(work / targetSeconds)",
+          "replace": "Math.floor(work / targetSeconds)",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const limit = maxShards === undefined ? desired : bounded;",
+          "replace": "const limit = work > 8500 ? 26 : maxShards === undefined ? desired : bounded;",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },
@@ -28528,6 +28546,66 @@
           "find": "if (!hasKey(matrix, \"exclude\")) return rows;",
           "replace": "if (true) return rows;",
           "killedBy": "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-harness-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": ["packages/core/src/verifier/kcheck-mutant-harness.fake.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return optLevel === \"0\" ? TARGET_DIR : join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return optLevel === \"1\" ? join(TARGET_DIR, \"opt1\") : join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return join(TARGET_DIR, \"kcheck-mutants\", suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "if (!SUITE_NAME.test(suite))",
+          "replace": "if (false && !SUITE_NAME.test(suite))",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"0\" ? TARGET_DIR : join(TARGET_DIR, \"opt1\");",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" && suite === \"conformance\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "CARGO_BUILD_BUILD_DIR: targetDir,",
+          "replace": "",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
         }
       ]
     }
