@@ -1,6 +1,6 @@
 name = "proofseam"
 version = "0.1.0"
-defaultTargets = ["proofseam"]
+defaultTargets = ["proofseam", "pbt"]
 
 [leanOptions]
 warningAsError = true
