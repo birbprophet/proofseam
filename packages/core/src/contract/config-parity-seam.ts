@@ -303,6 +303,7 @@ export const ConfigParitySymbol = St({
       )
     )
   ),
+  wireEnum: Opt(L(true)),
   ordered: Opt(S.Boolean),
   expected: Opt(ParityValue),
   bindings: A(ConfigParityBinding).check(
@@ -391,6 +392,7 @@ export const ConfigParityBindingResult = St({
   extractor: ConfigParityExtractorKind,
   sourcePath: ConfigParityRepoPath,
   selector: NB,
+  memberNames: Opt(Lit(["unavailable", "not-compared", "compared"])),
   value: S.NullOr(ParityValue),
   ok: S.Boolean,
 });
@@ -816,6 +818,7 @@ const canonicalParityValue = (
 const canonicalSymbol = (sym: ConfigParitySymbol) => ({
   symbolId: sym.symbolId,
   ...(sym.description === undefined ? {} : { description: sym.description }),
+  ...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),
   ...(sym.ordered === undefined ? {} : { ordered: sym.ordered }),
   ...(sym.expected === undefined
     ? {}
@@ -1668,6 +1671,7 @@ const parseLeanTypeAnnotation = (
 };
 
 interface ExtractedBinding {
+  readonly named?: boolean;
   readonly value: ParityValue;
   readonly resolvedDeclId: string;
 }
@@ -4001,10 +4005,159 @@ const parseTsEnumNode = (
 const nodeStartOffset = (node: Record<string, unknown>): string =>
   typeof node["start"] === "number" ? String(node["start"]) : "0";
 
+const wireFailure = (reason: string) =>
+  extFail("unparseable-expression", reason);
+
+const stringEnum = (
+  resolvedDeclId: string,
+  named: boolean,
+  members: ReadonlyArray<readonly [string | undefined, string | undefined]>
+): Result.Result<ExtractedBinding, ExtractionError> => {
+  const variants: Array<ParityEnumVariant> = [];
+  const names = new Set<string>();
+  const values = new Set<string>();
+  for (const [key, value] of members) {
+    const name = named ? key : value;
+    if (!S.is(ConfigParityIdent)(name) || !S.is(ConfigParityIdent)(value))
+      return wireFailure("Expected bounded literal string enum members");
+    if (names.has(name) || values.has(value))
+      return wireFailure("Duplicate wire enum name or value");
+    names.add(name);
+    values.add(value);
+    variants.push({ name, value: { kind: "string", value } });
+  }
+  if (
+    !Arr.isReadonlyArrayNonEmpty(variants) ||
+    variants.length > MAX_CONFIG_PARITY_ENUM_VARIANTS
+  )
+    return wireFailure("Invalid wire enum size");
+  return Result.succeed({
+    resolvedDeclId,
+    named,
+    value: { kind: "enum", variants },
+  });
+};
+
+const tsWireEnum = (
+  program: ReturnType<typeof parse>["program"],
+  selector: string
+): Result.Result<ExtractedBinding, ExtractionError> => {
+  const [head, next] = program.body;
+  const imported = head?.type === "ImportDeclaration" ? head : undefined;
+  const statement = imported === undefined ? head : next;
+  if (
+    program.body.length !== (imported === undefined ? 1 : 2) ||
+    statement?.type !== "ExportNamedDeclaration" ||
+    program.directives.length > 0
+  )
+    return wireFailure(
+      "Expected one direct wire enum export and no other statements"
+    );
+  const decl = statement.declaration;
+  if (decl === null || decl === undefined)
+    return wireFailure("Re-exported wire enum");
+  const offset = String(decl.start);
+  if (
+    imported === undefined &&
+    decl.type === "TSEnumDeclaration" &&
+    decl.id.name === selector &&
+    !decl.declare &&
+    !decl.const
+  ) {
+    return stringEnum(
+      offset,
+      true,
+      Arr.map(
+        decl.body.members,
+        (member) =>
+          [
+            member.id.type === "Identifier" ? member.id.name : member.id.value,
+            member.initializer?.type === "StringLiteral"
+              ? member.initializer.value
+              : undefined,
+          ] as const
+      )
+    );
+  }
+  if (
+    imported === undefined &&
+    decl.type === "TSTypeAliasDeclaration" &&
+    decl.id.name === selector &&
+    !decl.typeParameters
+  ) {
+    const type = decl.typeAnnotation;
+    return stringEnum(
+      offset,
+      false,
+      Arr.map(
+        type.type === "TSUnionType" ? type.types : [type],
+        (part) =>
+          [
+            undefined,
+            part.type === "TSLiteralType" &&
+            part.literal.type === "StringLiteral"
+              ? part.literal.value
+              : undefined,
+          ] as const
+      )
+    );
+  }
+  const spec = imported?.specifiers[0];
+  if (
+    imported?.source.value !== "effect/Schema" ||
+    imported.importKind === "type" ||
+    imported.specifiers.length !== 1 ||
+    spec?.type !== "ImportNamespaceSpecifier" ||
+    (imported.attributes?.length ?? 0) !== 0 ||
+    decl.type !== "VariableDeclaration" ||
+    decl.kind !== "const" ||
+    decl.declare ||
+    decl.declarations.length !== 1
+  )
+    return wireFailure(
+      "Expected a string enum, literal union or effect/Schema namespace import and const"
+    );
+  const binding = decl.declarations[0];
+  const call = binding?.init;
+  if (
+    binding?.id.type !== "Identifier" ||
+    binding.id.name !== selector ||
+    binding.id.typeAnnotation ||
+    call?.type !== "CallExpression" ||
+    call.typeArguments ||
+    call.callee.type !== "MemberExpression" ||
+    call.callee.computed ||
+    call.callee.object.type !== "Identifier" ||
+    call.callee.object.name !== spec.local.name ||
+    call.callee.property.type !== "Identifier" ||
+    call.arguments.length !== 1
+  )
+    return wireFailure("Expected a direct one-argument Effect literal schema");
+  const arg = call.arguments[0];
+  const method = call.callee.property.name;
+  if (method === "Literal" && arg?.type === "StringLiteral")
+    return stringEnum(offset, false, [[undefined, arg.value]]);
+  if (method === "Literals" && arg?.type === "ArrayExpression")
+    return stringEnum(
+      offset,
+      false,
+      Arr.map(
+        arg.elements,
+        (item) =>
+          [
+            undefined,
+            item?.type === "StringLiteral" ? item.value : undefined,
+          ] as const
+      )
+    );
+  return wireFailure("Expected Literal(string) or Literals([...])");
+};
+
 const extractTsExport = (
   source: string,
   selector: string,
-  ordered: boolean
+  ordered: boolean,
+  wireEnum: boolean
 ): Result.Result<ExtractedBinding, ExtractionError> => {
   if (
     !/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(selector) ||
@@ -4016,7 +4169,9 @@ const extractTsExport = (
     );
   let ast: unknown;
   try {
-    ast = parse(source, TS_PARSER_OPTIONS);
+    const parsed = parse(source, TS_PARSER_OPTIONS);
+    if (wireEnum) return tsWireEnum(parsed.program, selector);
+    ast = parsed;
   } catch (err) {
     return extFail(
       "unparseable-expression",
@@ -4614,7 +4769,8 @@ const jsonNodeToScalar = (
 const extractJsonPath = (
   source: string,
   selector: string,
-  ordered: boolean
+  ordered: boolean,
+  wireEnum: boolean
 ): Result.Result<ExtractedBinding, ExtractionError> => {
   const segsRes = parseJsonPathSelector(selector);
   if (Result.isFailure(segsRes)) return Result.fail(segsRes.failure);
@@ -4658,6 +4814,28 @@ const extractJsonPath = (
       cur = item;
     }
   }
+  if (wireEnum) {
+    if (cur.kind === "array")
+      return stringEnum(
+        resolvedDeclId,
+        false,
+        Arr.map(
+          cur.items,
+          (v) => [undefined, v.kind === "string" ? v.value : undefined] as const
+        )
+      );
+    if (cur.kind === "object")
+      return stringEnum(
+        resolvedDeclId,
+        true,
+        Arr.map(
+          cur.entries,
+          ([name, v]) =>
+            [name, v.kind === "string" ? v.value : undefined] as const
+        )
+      );
+    return wireFailure("Expected a JSON string array or member map");
+  }
   if (cur.kind === "object") {
     if (cur.entries.length > MAX_CONFIG_PARITY_TABLE_ENTRIES)
       return extFail(
@@ -4694,8 +4872,11 @@ const extractBindingValue = (
   extractor: ConfigParityExtractorKind,
   source: string,
   selector: string,
-  ordered: boolean
+  ordered: boolean,
+  wireEnum: boolean
 ): Result.Result<ExtractedBinding, ExtractionError> => {
+  if (wireEnum && extractor !== "ts:export" && extractor !== "json:jsonpath")
+    return wireFailure("Unsupported wire enum extractor");
   switch (extractor) {
     case "lean:Const":
       return extractLeanConst(source, selector, ordered);
@@ -4704,10 +4885,21 @@ const extractBindingValue = (
     case "rust:enum":
       return extractRustEnum(source, selector);
     case "ts:export":
-      return extractTsExport(source, selector, ordered);
+      return extractTsExport(source, selector, ordered, wireEnum);
     case "json:jsonpath":
-      return extractJsonPath(source, selector, ordered);
+      return extractJsonPath(source, selector, ordered, wireEnum);
   }
+};
+
+const wireValues = (value: ParityValue): ParityValue => {
+  if (value.kind !== "enum") return value;
+  const variants = Arr.map(value.variants, (v) => ({
+    name: normalizeEnumVariantValue(v.value).value,
+    value: v.value,
+  }));
+  return Arr.isReadonlyArrayNonEmpty(variants)
+    ? { kind: "enum", variants }
+    : value;
 };
 
 const compareParityValues = (
@@ -5055,6 +5247,7 @@ const evaluateDecoded = (
     }
 
     const extracted: Array<{
+      readonly named: boolean;
       readonly binding: ConfigParityBinding;
       readonly bindingKey: string;
       readonly value: ParityValue;
@@ -5097,7 +5290,17 @@ const evaluateDecoded = (
         continue;
       }
       checkedSourcesSet.add(b.sourcePath);
-      const extRes = extractBindingValue(b.extractor, src, b.selector, ordered);
+      const extRes =
+        first.wireEnum &&
+        (first.expected !== undefined || first.ordered !== undefined)
+          ? wireFailure("Wire enums do not support expected or ordered")
+          : extractBindingValue(
+              b.extractor,
+              src,
+              b.selector,
+              ordered,
+              first.wireEnum === true
+            );
       if (Result.isFailure(extRes)) {
         violations.push({
           code: extRes.failure.code,
@@ -5145,6 +5348,7 @@ const evaluateDecoded = (
       seenResolvedTargets.add(resolvedTargetKey);
       resolvedBindings += 1;
       extracted.push({
+        named: extRes.success.named === true,
         binding: b,
         bindingKey: bKey,
         value: canonicalParityValue(extRes.success.value, ordered),
@@ -5163,26 +5367,29 @@ const evaluateDecoded = (
       });
     }
 
-    const expectedRef =
-      first.expected !== undefined
-        ? canonicalParityValue(first.expected, ordered)
-        : extracted[0]?.value;
-
+    const reference =
+      first.expected === undefined
+        ? extracted[0]?.value
+        : canonicalParityValue(first.expected, ordered);
+    const failed = new Set<string>();
+    const namedCount = Arr.filter(extracted, (item) => item.named).length;
+    const status =
+      namedCount > 1 ? ("compared" as const) : ("not-compared" as const);
+    const previous: Array<(typeof extracted)[number]> = [];
     for (const item of extracted) {
-      if (expectedRef === undefined) {
-        bindingResults.push({
-          symbolId,
-          bindingKey: item.bindingKey,
-          extractor: item.binding.extractor,
-          sourcePath: item.binding.sourcePath,
-          selector: item.binding.selector,
-          value: item.value,
-          ok: true,
-        });
-        continue;
-      }
-      const cmp = compareParityValues(expectedRef, item.value, ordered);
-      if (!cmp.ok) {
+      const peers = first.wireEnum ? previous : [undefined];
+      for (const peer of peers) {
+        const expected = peer?.value ?? reference;
+        if (expected === undefined) continue;
+        const valuesOnly = peer !== undefined && !(peer.named && item.named);
+        const cmp = compareParityValues(
+          valuesOnly ? wireValues(expected) : expected,
+          valuesOnly ? wireValues(item.value) : item.value,
+          ordered
+        );
+        if (cmp.ok) continue;
+        failed.add(item.bindingKey);
+        if (peer !== undefined) failed.add(peer.bindingKey);
         violations.push({
           code: cmp.code,
           symbolId,
@@ -5190,11 +5397,17 @@ const evaluateDecoded = (
           extractor: item.binding.extractor,
           sourcePath: item.binding.sourcePath,
           selector: item.binding.selector,
-          expected: expectedRef,
+          expected,
           actual: item.value,
-          message: cmp.message,
+          message:
+            peer === undefined
+              ? cmp.message
+              : `Against ${canonicalJson(peer.bindingKey)}: ${cmp.message}`,
         });
       }
+      previous.push(item);
+    }
+    for (const item of extracted) {
       bindingResults.push({
         symbolId,
         bindingKey: item.bindingKey,
@@ -5202,7 +5415,12 @@ const evaluateDecoded = (
         sourcePath: item.binding.sourcePath,
         selector: item.binding.selector,
         value: item.value,
-        ok: cmp.ok,
+        ...(first.wireEnum
+          ? {
+              memberNames: item.named ? status : ("unavailable" as const),
+            }
+          : {}),
+        ok: !failed.has(item.bindingKey),
       });
     }
   }

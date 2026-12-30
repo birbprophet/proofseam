@@ -2489,3 +2489,245 @@ it.effect(
       assert.isTrue(hasCode(unmatchedEnd, "unparseable-expression"));
     })
 );
+
+interface WireSource {
+  readonly path: string;
+  readonly content: string;
+}
+
+const wireInput = (sources: ReadonlyArray<WireSource>) => ({
+  schemaVersion: C.CONFIG_PARITY_SCHEMA_VERSION,
+  seamId: "wire",
+  parityTable: [
+    {
+      symbolId: "E",
+      wireEnum: true,
+      bindings: Arr.map(sources, ({ path }) =>
+        Str.endsWith(".json")(path)
+          ? {
+              id: path,
+              extractor: "json:jsonpath",
+              sourcePath: path,
+              selector: "$.e",
+            }
+          : {
+              id: path,
+              extractor: "ts:export",
+              sourcePath: path,
+              selector: "E",
+            }
+      ),
+    },
+  ],
+  sources,
+});
+
+const schemaExport = (call: string) =>
+  `import * as S from "effect/Schema"; export const E = S.${call};`;
+
+it.effect(
+  "models every wire enum pair under permutations and single source changes",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* checkTape({
+        seed: 0x665_0001,
+        runs: 36,
+        gen: (t) => ({
+          width: t.int(2, 6),
+          prefix: t.int(0, 1000),
+          fault: t.int(-1, 4),
+          order: permute([0, 1, 2, 3, 4], (a, b) => t.int(a, b)),
+        }),
+        prop: ({ width, prefix, fault, order }) =>
+          Effect.sync(() => {
+            const model = Arr.map(order, (i) => {
+              const values = Arr.makeBy(
+                width,
+                (j) =>
+                  `v${String(prefix)}_${String(j)}${i === fault && j === 0 ? "x" : ""}`
+              );
+              const names = Arr.makeBy(width, (j) => `K${String(j)}`);
+              const pairs = Arr.map(
+                names,
+                (name, j) => [name, values[j]] as const
+              );
+              const serialized = JSON.stringify(values);
+              const labels = Arr.map(values, (v) => JSON.stringify(v));
+              const named = i === 0 || i === 1;
+              const path = String(i) + (i === 0 || i === 2 ? ".json" : ".ts");
+              let content: string;
+              if (i === 0)
+                content = JSON.stringify({ e: Object.fromEntries(pairs) });
+              else if (i === 1)
+                content = `export enum E {${Arr.join(
+                  Arr.map(pairs, ([k, v]) => k + "=" + JSON.stringify(v)),
+                  ","
+                )}}`;
+              else if (i === 2) content = JSON.stringify({ e: values });
+              else if (i === 3)
+                content = "export type E=" + Arr.join(labels, "|");
+              else {
+                content = schemaExport(`Literals(${serialized})`);
+                const encode = S.encodeSync(S.Literals(values));
+                for (const value of values)
+                  assert.strictEqual(encode(value), value);
+              }
+              return { path, content, values, named, pairs };
+            });
+            const evaluate = (rows: typeof model) =>
+              C.evaluateConfigParitySeam(
+                wireInput(
+                  Arr.map(rows, ({ path, content }) => ({ path, content }))
+                )
+              );
+            const all = evaluate(model);
+            assert.deepStrictEqual(all, evaluate(Arr.reverse(model)));
+            assert.isTrue(S.is(C.ConfigParityVerdict)(all));
+            let count = 0;
+            for (const left of model)
+              for (const right of model) {
+                if (left.path >= right.path) continue;
+                const agrees =
+                  left.named && right.named
+                    ? JSON.stringify(left.pairs) === JSON.stringify(right.pairs)
+                    : left.values.every((value) =>
+                        right.values.includes(value)
+                      );
+                const pair = evaluate([left, right]);
+                assert.strictEqual(
+                  pair.accepted,
+                  agrees,
+                  JSON.stringify(pair.violations)
+                );
+                if (!agrees) {
+                  count += 1;
+                  assert.strictEqual(pair.violations.length, 1);
+                  assert.strictEqual(
+                    pair.violations[0]?.code,
+                    "value-mismatch"
+                  );
+                  for (const finding of pair.violations)
+                    assert.deepInclude(all.violations, finding);
+                }
+              }
+            assert.strictEqual(all.violations.length, count);
+            assert.strictEqual(all.accepted, count === 0);
+          }),
+      });
+      assert.strictEqual(result._tag, "Passed", JSON.stringify(result));
+    })
+);
+
+it.effect(
+  "preserves member associations through value only wire enum sources",
+  () =>
+    Effect.sync(() => {
+      const list = { path: "a.json", content: '{"e":["y","x"]}' };
+      const first = { path: "b.ts", content: 'export enum E {A="x",B="y"}' };
+      const swapped = { path: "c.ts", content: 'export enum E {A="y",B="x"}' };
+      const pair = C.evaluateConfigParitySeam(wireInput([list, first]));
+      assert.isTrue(pair.accepted);
+      assert.deepStrictEqual(
+        Arr.map(pair.bindings, (b) => b.memberNames),
+        ["unavailable", "not-compared"]
+      );
+      for (const other of [
+        swapped,
+        { path: "c.json", content: '{"e":{"A":"y","B":"x"}}' },
+      ]) {
+        const drift = C.evaluateConfigParitySeam(
+          wireInput([list, first, other])
+        );
+        assert.isFalse(drift.accepted);
+        assert.strictEqual(drift.violations.length, 1);
+        assert.strictEqual(drift.violations[0]?.code, "value-mismatch");
+        assert.strictEqual(
+          Arr.filter(
+            drift.bindings,
+            (b) => !b.ok && b.memberNames === "compared"
+          ).length,
+          2
+        );
+      }
+      const input = wireInput([list, first]);
+      const duplicate = C.evaluateConfigParitySeam({
+        ...input,
+        parityTable: [
+          {
+            symbolId: "E",
+            wireEnum: true,
+            bindings: [
+              input.parityTable[0]?.bindings[0],
+              {
+                extractor: "json:jsonpath",
+                sourcePath: list.path,
+                selector: '$["e"]',
+              },
+            ],
+          },
+        ],
+      });
+      assert.include(
+        Arr.map(duplicate.violations, (v) => v.code),
+        "duplicate-binding"
+      );
+    })
+);
+
+it.effect(
+  "checks Effect literal arity and refuses unresolved wire enum declarations",
+  () =>
+    Effect.sync(() => {
+      const literal = schemaExport('Literal("x")');
+      const list = {
+        path: "a.json",
+        content: JSON.stringify({ e: [S.encodeSync(S.Literal("x"))("x")] }),
+      };
+      const check = (content: string) =>
+        C.evaluateConfigParitySeam(
+          wireInput([list, { path: "b.ts", content }])
+        );
+      assert.isTrue(check(literal).accepted);
+      for (const source of [
+        schemaExport('Literal("x","y")'),
+        schemaExport('Literals(["x","x"])'),
+        schemaExport("Literals([...xs])"),
+        schemaExport('Literal("x").pipe(S.decodeTo(S.String))'),
+        Str.replace("effect/Schema", "local")(literal),
+        Str.replace("S.Literal", "T.Literal")(literal),
+        Str.replace("import *", "import type *")(literal),
+        'const S={Literal:()=>0};export const E=S.Literal("x");',
+        literal + "Object.assign(E,{});",
+        'export enum E { A="x" } E.A="y";',
+        'export type E<T>="x"',
+        "export enum E {A=1}",
+        'export type E="x"|',
+        "export type E=" + "(".repeat(5000) + '"x"' + ")".repeat(5000),
+      ]) {
+        const verdict = check(source);
+        assert.isFalse(verdict.accepted);
+        assert.strictEqual(verdict.violations[0]?.sourcePath, "b.ts");
+        assert.strictEqual(
+          verdict.violations[0]?.code,
+          "unparseable-expression"
+        );
+      }
+      for (const content of [
+        '{"e":[]}',
+        '{"e":["x","x"]}',
+        '{"e":[1]}',
+        '{"e":{"A":"x","A":"y"}}',
+        '{"e":["x"]',
+        '{"e":' + "[".repeat(5000) + "]".repeat(5000) + "}",
+      ]) {
+        const verdict = C.evaluateConfigParitySeam(
+          wireInput([
+            { ...list, content },
+            { path: "b.ts", content: literal },
+          ])
+        );
+        assert.isFalse(verdict.accepted);
+        assert.strictEqual(verdict.violations[0]?.sourcePath, list.path);
+      }
+    })
+);
