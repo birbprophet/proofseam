@@ -45,7 +45,35 @@ export const leanBindings = (tokens: ReadonlyArray<LeanToken>) => {
     }
     return false;
   };
+  const products = new Map<number, number>();
+  for (const [start, token] of tokens.entries()) {
+    if (!locals.has(token.text) && token.text !== "|") continue;
+    const base = token.depth;
+    let open = start + 1;
+    while (tokens[open]?.kind === "id" && !command(open)) open += 1;
+    if (word(open) !== "(") continue;
+    const names: Array<number> = [];
+    let annotation = tokens.length;
+    let j = open + 1;
+    for (; depth(j) > base; j += 1) {
+      const w = word(j);
+      if (w === ":") annotation = Math.min(annotation, depth(j));
+      if (depth(j) < annotation || (w === "," && depth(j) === annotation)) {
+        annotation = tokens.length;
+        if (tokens[j]?.kind === "id") names.push(j);
+      }
+    }
+    if (
+      token.text === "|"
+        ? word(j) === "=" && word(j + 1) === ">"
+        : word(j) === ":" || word(j) === "←"
+    )
+      for (const index of names) products.set(index, start);
+  }
   const binder = (i: number) => {
+    const product = products.get(i);
+    if (product !== undefined)
+      return { start: product, level: false, section: false };
     let base = depth(i);
     let grouped = false;
     let typed = false;
@@ -160,9 +188,13 @@ export const leanBindings = (tokens: ReadonlyArray<LeanToken>) => {
       )
         break;
       if (depth(end) !== base) continue;
-      if (head === "|" && w === "|" && pattern(end)) break;
+      if ((head === "|" || (local && end > from)) && w === "|" && pattern(end))
+        break;
       if (
-        (head === "fun" || head === "λ" || (local && end > from)) &&
+        (head === "fun" ||
+          head === "λ" ||
+          (head === "|" && products.has(i)) ||
+          (local && end > from)) &&
         w === ","
       )
         break;

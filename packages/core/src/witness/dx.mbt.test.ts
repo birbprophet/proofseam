@@ -133,3 +133,65 @@ it.effect(
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     })
 );
+
+it.effect(
+  "product patterns bind every component only in the selected body",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x170_006,
+        runs: 300,
+        gen: (t) => ({
+          depth: t.int(1, 9),
+          left: t.int(0, 1),
+          prefix: t.pick(prefixes) ?? "s!",
+          quoted: t.int(0, 1),
+        }),
+        prop: ({ depth, left, prefix, quoted }) =>
+          Effect.sync(() => {
+            const first = quoted === 1 ? "«sorryAx»" : "sorryAx";
+            let pattern =
+              left === 1
+                ? `(${first}, trustCompiler)`
+                : `(trustCompiler, ${first})`;
+            for (let i = 1; i < depth; i += 1)
+              pattern =
+                (i + left) % 2 === 0 ? `(_, ${pattern})` : `(${pattern}, _)`;
+            const body = "sorryAx + trustCompiler";
+            const local = `let ${pattern} := x; ${body}`;
+            const arm = `match x with | ${pattern} => ${body}`;
+            const lines = [
+              `def a := ${local}`,
+              `def b := ${arm}`,
+              `def c := ${prefix}"{${local}} {${arm}}"`,
+              `def d := s!"{${prefix}"{${arm}}"}"`,
+              `def e := (${local}) + sorryAx`,
+              `def f := (${arm}) + trustCompiler`,
+              `def g := let ${pattern} := sorryAx; ${body}`,
+              `def h := ${arm} | _ => trustCompiler`,
+              `def i := ${prefix}"{${local}} {sorryAx}"`,
+              `def j := (${arm}, trustCompiler)`,
+              "#check sorryAx",
+              "#check trustCompiler",
+            ];
+            lines.push(
+              `def k := match x with | some ${pattern} => ${body} | none => 0`
+            );
+            lines.push(
+              `def l := s!"{match x with | some ${pattern} => ${body} | none => 0}"`
+            );
+            const source = A.join("\n")(lines);
+            const hits = collectDiagnostics({
+              filename: "Product.lean",
+              source,
+            });
+            assert.deepStrictEqual(
+              A.map(hits, (h) => h.line),
+              [5, 6, 7, 8, 9, 10, 11, 12],
+              source
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);

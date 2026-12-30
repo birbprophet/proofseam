@@ -109,7 +109,10 @@ export const visitBoundary = (input: {
   };
   const ownMethod = (node: Node, scope: Scope): boolean => {
     if (kind(node) !== "ObjectExpression") return false;
-    for (const item of A.reverse(list(node["properties"]))) {
+    const properties = list(node["properties"]);
+    if (A.some(properties, (item) => text(item, "kind") === "get"))
+      return false;
+    for (const item of A.reverse(properties)) {
       if (!Sh.isRec(item) || kind(item) !== "Property") return false;
       const key =
         item["computed"] === true
@@ -124,6 +127,7 @@ export const visitBoundary = (input: {
     }
     return false;
   };
+  const receivers: Array<() => void> = [];
   const pending: Array<() => void> = [];
   const assignments: Array<() => void> = [];
   const active = new Set<Value>();
@@ -206,11 +210,15 @@ export const visitBoundary = (input: {
     }
     if (t === "MemberExpression")
       return property(v, v["property"], resolve(v["object"], scope), scope);
-    if (t === "ConditionalExpression")
-      return [
+    if (t === "ConditionalExpression") {
+      const arms = [
         ...resolve(v["consequent"], scope),
         ...resolve(v["alternate"], scope),
       ];
+      return A.contains(arms, "object method") && !stable(v, scope, ownMethod)
+        ? A.filter(arms, (x) => x !== "object method")
+        : arms;
+    }
     if (t === "LogicalExpression")
       return [...resolve(v["left"], scope), ...resolve(v["right"], scope)];
     if (t === "SequenceExpression")
@@ -441,18 +449,38 @@ export const visitBoundary = (input: {
       )
         continue;
       let role = t;
-      if (t === "VariableDeclaration") role = text(v, "kind");
+      if (t === "VariableDeclaration")
+        role = parent === "ExportNamedDeclaration" ? "export" : text(v, "kind");
+      if (t === "VariableDeclarator" && parent === "export")
+        scope.exposed.add(name(v["id"]));
+      if (t === "ConditionalExpression" && k !== "test") role = parent;
       if (
-        t === "MemberExpression" &&
-        k === "object" &&
-        parent === "call" &&
-        name(v["property"]) === "constructor"
+        (k === "left" &&
+          (t === "AssignmentExpression" ||
+            t === "ForInStatement" ||
+            t === "ForOfStatement")) ||
+        (k === "argument" &&
+          (t === "UpdateExpression" || v["operator"] === "delete")) ||
+        t === "ObjectPattern" ||
+        t === "ArrayPattern" ||
+        parent === "write"
       )
-        role = "read";
-      if ((t === "CallExpression" || t === "NewExpression") && k === "callee")
-        role = "call";
+        role = "write";
+      if (t === "MemberExpression" && k === "object" && role !== "write") {
+        if (parent === "call") {
+          if (v["computed"] === true) {
+            receivers.push(() => {
+              if (constant(v["property"], scope) !== "constructor")
+                expose(scope, child);
+            });
+            role = "read";
+          } else if (name(v["property"]) === "constructor") role = "read";
+        } else role = "read";
+      }
+      if (k === "callee" || k === "tag") role = "call";
       if (
         t === "VariableDeclarator" &&
+        parent === "const" &&
         k === "init" &&
         (kind(v["id"]) === "Identifier" || kind(v["id"]) === "ObjectPattern")
       )
@@ -464,19 +492,30 @@ export const visitBoundary = (input: {
   scopes.push(root);
   walk(input.program, root);
   for (const assign of assignments) assign();
-  const expose = (scope: Scope, id: string): void => {
+  const expose = (scope: Scope, node: unknown): void => {
+    if (!Sh.isRec(node)) return;
+    const t = kind(node);
+    if (wrappers.has(t)) return expose(scope, node["expression"]);
+    if (t === "ConditionalExpression") {
+      expose(scope, node["consequent"]);
+      expose(scope, node["alternate"]);
+    }
+    if (t !== "Identifier") return;
+    invalidate(scope, name(node));
+  };
+  const invalidate = (scope: Scope, id: string): void => {
     const owner = lookup(scope, id);
     if (!owner) return;
     for (const value of owner.names.get(id) ?? []) {
       const def = definitions.get(value);
       if (!def || functions.has(kind(def.init))) continue;
       definitions.delete(value);
-      let init = def.init;
-      while (Sh.isRec(init) && wrappers.has(kind(init)))
-        init = init["expression"];
-      if (kind(init) === "Identifier") expose(def.scope, name(init));
+      expose(def.scope, def.init);
     }
   };
-  for (const scope of scopes) for (const id of scope.exposed) expose(scope, id);
+  for (const scope of scopes)
+    for (const id of scope.exposed) invalidate(scope, id);
+  for (const check of receivers) check();
+  cache.clear();
   for (const visit of pending) visit();
 };

@@ -375,3 +375,98 @@ it.live(
       })
     )
 );
+
+it.live("value histories retain facts exactly until a mutation or escape", () =>
+  withConsumer((cwd) =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x170_005,
+        runs: 250,
+        gen: (t) => ({
+          depth: t.int(1, 5),
+          reverse: t.int(0, 1),
+          key: t.pick(["k", '"constructor"', '"con"+"structor"']) ?? "k",
+          read: t.pick(["length", "element", "both"]) ?? "both",
+          alias: t.int(0, 1),
+          direct: t.int(0, 1),
+        }),
+        prop: ({ depth, reverse, key, read, alias, direct }) =>
+          Effect.sync(() => {
+            const lines: Array<string> = [];
+            const expected: Array<readonly [number, string]> = [];
+            for (const tuple of [true, false]) {
+              const known = tuple ? "[1]" : "{id:1,[k]:()=>3}";
+              const element = read === "length" ? ".length" : "[0]";
+              const inspect = tuple ? element : ".id";
+              const unknown = tuple ? "[]" : "injected";
+              const value = tuple ? "[2]" : "{constructor:()=>1}";
+              const use = tuple
+                ? "new Date(...(flag?a:b))"
+                : "(flag?a:b).constructor()";
+              lines.push(
+                `{const k="constructor",a=${known},b=${value};${use}}`
+              );
+              lines.push(
+                `{const k="constructor",a=${known},b=${unknown};${use}}`
+              );
+              expected.push([lines.length, tuple ? ambient : unresolved]);
+              if (!tuple) {
+                lines.push(
+                  "{const a={get id(){this.constructor=other;return 1},constructor:()=>1};const n=a.id;a.constructor()}"
+                );
+                expected.push([lines.length, unresolved]);
+              }
+              const changes = [
+                "",
+                tuple ? "z.length=0" : "z.constructor=other",
+                tuple ? "delete z[0]" : "delete z.constructor",
+                "consume(z)",
+                "const stored={z}",
+                "container[0]=z",
+                "z[method]()",
+                "z.other()",
+                "let mutable=z",
+              ];
+              for (const change of changes) {
+                for (const complete of [true, false]) {
+                  const other = complete ? known : unknown;
+                  let body = `const k="constructor",a=${known},b=${other};`;
+                  let ref = reverse === 1 ? "(flag?b:a)" : "(flag?a:b)";
+                  for (let i = 0; i < depth; i += 1) {
+                    body += `const x${i}=${ref};const r${i}=x${i}${inspect};`;
+                    ref = `x${i}`;
+                  }
+                  if (tuple && read === "both")
+                    body += `const size=${ref}.length;`;
+                  body += `const z=${ref};${change};`;
+                  const target = direct === 1 && complete ? "a" : ref;
+                  const call = `${target}[${key}]`;
+                  const invoke =
+                    alias === 1 ? `const c=${call};c()` : `${call}()`;
+                  body += tuple ? `new Date(...${target})` : invoke;
+                  lines.push(`{${body}}`);
+                  if (!complete || change !== "")
+                    expected.push([lines.length, tuple ? ambient : unresolved]);
+                }
+              }
+            }
+            const source = A.join("\n")(lines);
+            putFile(cwd)("history.ts", source);
+            const result = evaluateBoundaryGate({
+              cwd,
+              roots: ["history.ts"],
+              seamDependencies: { ["require"]: true, allow },
+            });
+            assert.isTrue(Result.isSuccess(result), source);
+            if (Result.isSuccess(result))
+              assert.deepStrictEqual(
+                A.map(result.success.diagnostics, (d) => [d.line ?? 0, d.code]),
+                expected,
+                source
+              );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+  )
+);

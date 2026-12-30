@@ -356,6 +356,78 @@
           "find": "if (name(v[\"id\"]) === \"require\") emit(v, value);",
           "replace": "if (name(v[\"id\"]) === \"require\") emit(v, () => [\"unresolved member\"]);",
           "killedBy": "boundary decisions distinguish stable literals from injected and mutable values"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent !== \"read\"",
+          "replace": "parent !== \"observe\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "k !== \"test\") role = parent",
+          "replace": "k !== \"alternate\") role = parent",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent === \"const\"",
+          "replace": "parent === \"let\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "role !== \"write\"",
+          "replace": "role !== \"assignment\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "v[\"operator\"] === \"delete\"",
+          "replace": "v[\"operator\"] === \"typeof\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (parent === \"call\")",
+          "replace": "if (parent === \"construct\")",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "constant(v[\"property\"], scope) !== \"constructor\"",
+          "replace": "constant(v[\"property\"], scope) !== \"method\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(scope, node[\"alternate\"]);",
+          "replace": "expose(scope, node[\"test\"]);",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(def.scope, def.init);",
+          "replace": "expose(def.scope, kind(def.init));",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent !== \"alias\"",
+          "replace": "parent !== \"CallExpression\" && parent !== \"alias\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.contains(arms, \"object method\")",
+          "replace": "A.contains(arms, \"own method\")",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "text(item, \"kind\") === \"get\"",
+          "replace": "text(item, \"kind\") === \"set\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
         }
       ]
     },
@@ -526,6 +598,48 @@
           "find": "const id = bare(t.text);",
           "replace": "const id = bare(t.text + \" \");",
           "killedBy": "Lean locals stay within their binder regions and preserve free occurrences"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "word(open) !== \"(\"",
+          "replace": "word(open) !== \"[\"",
+          "killedBy": "product patterns bind every component only in the selected body"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "depth(j) > base; j += 1",
+          "replace": "depth(j) === base + 1; j += 1",
+          "killedBy": "product patterns bind every component only in the selected body"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "products.set(index, start)",
+          "replace": "products.set(index, start + 1)",
+          "killedBy": "product patterns bind every component only in the selected body"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "head === \"|\" && products.has(i)",
+          "replace": "head === \"match\" && products.has(i)",
+          "killedBy": "product patterns bind every component only in the selected body"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "(head === \"|\" || (local && end > from))",
+          "replace": "(head === \"match\" || (local && end > from))",
+          "killedBy": "product patterns bind every component only in the selected body"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "let from = local ? tokens.length : i + 1",
+          "replace": "let from = local ? i + 1 : tokens.length",
+          "killedBy": "product patterns bind every component only in the selected body"
+        },
+        {
+          "file": "packages/core/src/witness/lean-bindings.ts",
+          "find": "tokens[open]?.kind === \"id\"",
+          "replace": "tokens[open]?.kind === \"str\"",
+          "killedBy": "product patterns bind every component only in the selected body"
         }
       ]
     },
