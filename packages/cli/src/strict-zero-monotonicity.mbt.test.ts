@@ -313,7 +313,7 @@ describe("strict-zero monotonicity", () => {
                   putFile(cwd)("formal/a.spock", "model a {}\n");
                   execFileSync("git", ["add", "formal/a.spock"], { cwd });
                   fs.unlinkSync(path.join(cwd, "formal/a.spock"));
-                } else if (repoState === "tracked-manual-sibling") {
+                } else {
                   putFile(cwd)("specs.json", JSON.stringify({}));
                   putFile(cwd)(
                     "dist/a.spec.json",
