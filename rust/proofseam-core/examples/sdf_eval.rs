@@ -100,12 +100,71 @@ mod tests {
     use super::eval;
 
     #[test]
-    fn rejects_trailing_garbage_tokens() {
-        assert_eq!(eval("abs -5"), Some(String::from("some 5")));
-        assert_eq!(eval("abs -5 extra"), None);
-        assert_eq!(eval("isqrt 16 trailing"), None);
-        assert_eq!(eval("un 1 2 3"), None);
-        assert_eq!(eval("sun 10 14 16 junk"), None);
+    fn exhaustive_opcode_arity_and_trailing_token_refusal() {
+        for line in [
+            "abs -5 extra",
+            "isqrt 16 trailing",
+            "un 1 2 3",
+            "sun 10 14 16 junk",
+        ] {
+            assert_eq!(eval(line), None);
+        }
+        for x in [i64::MIN, -5, i64::MAX].into_iter().chain(-64..=64) {
+            let expected = if x == i64::MIN {
+                String::from("none")
+            } else {
+                format!("some {}", x.unsigned_abs())
+            };
+            assert_eq!(eval(&format!("abs {x}")), Some(expected));
+            assert_eq!(eval(&format!("abs {x} 1")), None);
+        }
+        for root in (1_u64..=128).chain([1024, 65535, u64::from(u32::MAX)]) {
+            let square = root * root;
+            for (n, expected) in [(square - 1, root - 1), (square, root), (square + 1, root)] {
+                assert_eq!(eval(&format!("isqrt {n}")), Some(expected.to_string()));
+            }
+        }
+        let opcodes: &[(&str, usize, &str)] = &[
+            ("abs", 1, "some 0"),
+            ("neg", 3, "some 0 -1 -2"),
+            ("tr", 6, "some -3 -3 -3"),
+            ("isqrt", 1, "0"),
+            ("nsq", 3, "some 5"),
+            ("sphsq", 4, "some -4"),
+            ("sph", 4, "some -1"),
+            ("box", 6, "some -3"),
+            ("plane", 7, "some 20"),
+            ("un", 2, "0"),
+            ("in", 2, "1"),
+            ("sub", 2, "some 0"),
+            ("sun", 3, "some 0"),
+        ];
+        assert_eq!(eval(""), None);
+        assert_eq!(eval("unknown 1 2"), None);
+        for &(op, arity, expected) in opcodes {
+            let mut valid = String::from(op);
+            for i in 0..arity {
+                valid.push(' ');
+                valid.push_str(&i.to_string());
+            }
+            assert_eq!(eval(&valid).as_deref(), Some(expected), "{valid}");
+            assert_eq!(eval(&format!("{valid} 0")), None);
+
+            let mut extra = valid.clone();
+            extra.push_str(" extra");
+            assert_eq!(eval(&extra), None, "trailing token accepted: {extra}");
+
+            let mut truncated = String::from(op);
+            for i in 0..arity.saturating_sub(1) {
+                truncated.push(' ');
+                truncated.push_str(&i.to_string());
+            }
+            assert_eq!(
+                eval(&truncated),
+                None,
+                "truncated opcode accepted: {truncated}"
+            );
+        }
     }
 }
 
