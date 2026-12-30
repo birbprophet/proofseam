@@ -612,6 +612,13 @@ def cloneInductive (ind : InductiveVal) : Meta.MetaM ((Name → Name) × (Expr �
       return { name := cloned ctor, type := clone (← getConstInfo ctor).type }
     return { name := cloned member, type := clone info.type, ctors }
   addDecl (.inductDecl ind.levelParams ind.numParams types ind.isUnsafe)
+  for i in [:ind.numNested] do
+    let n := (mkRecName (cloned ind.all.head!)).appendIndexAfter (i + 1)
+    let some info := (← getEnv).toKernelEnv.find? n | throwError "missing nested recursor {n}"
+    let recursor ← (← getEnv).addConstAsync n .recursor
+    recursor.commitConst recursor.asyncEnv (info? := info)
+    recursor.commitCheckEnv recursor.asyncEnv
+    setEnv recursor.mainEnv
   compileDecls (ind.all.toArray.map cloned)
   return (cloned, clone)
 
@@ -620,9 +627,7 @@ def rebuildsCtorElims (indName : Name) : Meta.MetaM Bool := do
   let some (.inductInfo ind) := env.find? indName | return false
   let (cloned, clone) ← cloneInductive ind
   let probe := cloned indName
-  mkCasesOn probe
-  mkCtorIdx probe
-  mkCtorElim probe
+  for build in [mkCasesOn, mkCtorIdx, mkCtorElim] do build probe
   let built ← getEnv
   let helpers := ["casesOn", "ctorIdx", "ctorElimType", "ctorElim"].map indName.str
   let helpers := if ind.ctors.isEmpty then helpers.take 2 else helpers
@@ -911,12 +916,7 @@ def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
   let (cloned, _) ← cloneInductive ind
   let probes := ind.all.map cloned
   for n in probes do
-    mkCasesOn n
-    mkRecOn n
-    mkCtorIdx n
-    mkCtorElim n
-    mkNoConfusion n
-    mkBelow n
+    for build in [mkCasesOn, mkRecOn, mkCtorIdx, mkCtorElim, mkNoConfusion, mkBelow] do build n
   for n in probes do mkBRecOn n
   Meta.mkSizeOfInstances probes.head!
   Meta.IndPredBelow.mkBelow probes.head!
