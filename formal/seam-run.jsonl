@@ -1,0 +1,4 @@
+{"action":"State::init","state":{"candidates":0,"rounds":0,"sealed":false,"started":false}}
+{"action":"State::start","args":[2],"state":{"candidates":2,"rounds":0,"sealed":false,"started":true}}
+{"action":"State::narrow","args":[1],"state":{"candidates":1,"rounds":1,"sealed":false,"started":true}}
+{"action":"State::seal","state":{"candidates":1,"rounds":1,"sealed":true,"started":true}}

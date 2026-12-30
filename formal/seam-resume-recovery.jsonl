@@ -1,0 +1,9 @@
+{"action":"State::init","state":{"halted":false,"interrupted":false,"record":false,"recovering":false,"replies":0,"running":false,"success":false,"timed_out":false,"wrote":false,"eligible":false}}
+{"action":"State::halt","state":{"halted":true,"interrupted":false,"record":false,"recovering":false,"replies":0,"running":false,"success":false,"timed_out":false,"wrote":false,"eligible":false}}
+{"action":"State::resume","state":{"halted":false,"interrupted":false,"record":false,"recovering":false,"replies":0,"running":false,"success":false,"timed_out":false,"wrote":false,"eligible":false}}
+{"action":"State::spend","state":{"halted":false,"interrupted":false,"record":false,"recovering":false,"replies":0,"running":true,"success":false,"timed_out":false,"wrote":false,"eligible":false}}
+{"action":"State::crash","args":[false],"state":{"halted":false,"interrupted":true,"record":false,"recovering":true,"replies":0,"running":false,"success":false,"timed_out":false,"wrote":false,"eligible":true}}
+{"action":"State::recover","state":{"halted":false,"interrupted":true,"record":false,"recovering":false,"replies":0,"running":false,"success":false,"timed_out":false,"wrote":false,"eligible":true}}
+{"action":"State::spend","state":{"halted":false,"interrupted":true,"record":false,"recovering":false,"replies":0,"running":true,"success":false,"timed_out":false,"wrote":false,"eligible":true}}
+{"action":"State::reply","state":{"halted":false,"interrupted":true,"record":true,"recovering":false,"replies":1,"running":false,"success":false,"timed_out":false,"wrote":false,"eligible":true}}
+{"action":"State::finish","state":{"halted":false,"interrupted":true,"record":true,"recovering":false,"replies":1,"running":false,"success":true,"timed_out":false,"wrote":false,"eligible":true}}
