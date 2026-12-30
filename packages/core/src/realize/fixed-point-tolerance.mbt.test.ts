@@ -63,8 +63,7 @@ it.effect(
               actual: { kind: "value", value: base + delta },
               tolerance,
             });
-            const expectedOk =
-              mode === "tol1" ? delta <= 1n : delta === 0n;
+            const expectedOk = mode === "tol1" ? delta <= 1n : delta === 0n;
             assert.strictEqual(
               res.ok,
               expectedOk,
@@ -217,12 +216,10 @@ it.effect(
               report.bound,
               "abs_diff_le 1 (scale=65536, u64)"
             );
-            assert.deepStrictEqual([...report.targets], [
-              "lean",
-              "rust",
-              "wasm",
-              "ts",
-            ]);
+            assert.deepStrictEqual(
+              [...report.targets],
+              ["lean", "rust", "wasm", "ts"]
+            );
             const rendered = formatFixedPointReport(report);
             assert.include(rendered, "abs_diff_le 1 (scale=65536, u64)");
             if (drift === 2n) assert.include(rendered, "exceeds-tolerance");

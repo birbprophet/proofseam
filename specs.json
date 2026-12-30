@@ -29262,7 +29262,7 @@
       "breaks": [
         {
           "file": "packages/core/src/realize/fixed-point-tolerance.ts",
-          "find": "if ((expected.value < 0n) !== (actual.value < 0n))",
+          "find": "if (expected.value < 0n !== actual.value < 0n)",
           "replace": "if (false)",
           "killedBy": "refuses wrong sign, wrap-around, and overflow even when tolerance is 1 unit"
         },

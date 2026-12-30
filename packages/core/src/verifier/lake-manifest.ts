@@ -11,7 +11,8 @@ import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { mkErr, STD_AX, VerifierError } from "./types.ts";
 import { isForbiddenKernelAxiom } from "./verdict-axioms.ts";
 
-export const LAKE_MANIFEST_LOCK_SCHEMA_VERSION = "lake-manifest-lock/1" as const;
+export const LAKE_MANIFEST_LOCK_SCHEMA_VERSION =
+  "lake-manifest-lock/1" as const;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const FULL_SHA_RE = /^[0-9a-f]{40}$/u;
@@ -286,11 +287,7 @@ const formatAxiomRecord = (r: ImportedAxiomRecord): string =>
   r.moduleName === undefined ? r.name : `${r.name} (from ${r.moduleName})`;
 
 const sortAxiomRecords = (xs: ReadonlyArray<ImportedAxiomRecord>) =>
-  Arr.sortWith(
-    xs,
-    (r) => `${r.name}\0${r.moduleName ?? ""}`,
-    Order.String
-  );
+  Arr.sortWith(xs, (r) => `${r.name}\0${r.moduleName ?? ""}`, Order.String);
 
 export const classifyImportedAxioms = (
   axioms: ReadonlyArray<ImportedAxiomRecord>

@@ -80,7 +80,8 @@ it.effect(
             else if (fault === "malformedJson") raw = "{not json";
             else if (fault === "nulByte") raw = `${raw}\0`;
             else if (fault === "protoKey")
-              raw = '{"version":"1.0.0","name":"x","packagesDir":".lake/packages","packages":[],"__proto__":{"a":1}}';
+              raw =
+                '{"version":"1.0.0","name":"x","packagesDir":".lake/packages","packages":[],"__proto__":{"a":1}}';
             else if (fault === "badVersion")
               raw = validManifest({ version: "" });
             else if (fault === "escapePackagesDir")
@@ -207,7 +208,10 @@ it.effect(
         fs.writeFileSync(manifestFile, validManifest());
         const ok = readLakeManifestLock(root);
         assert.isTrue(Result.isSuccess(ok), JSON.stringify(ok));
-        const outside = path.join(os.tmpdir(), `ps-ext-${String(process.pid)}.json`);
+        const outside = path.join(
+          os.tmpdir(),
+          `ps-ext-${String(process.pid)}.json`
+        );
         fs.writeFileSync(outside, validManifest());
         try {
           fs.unlinkSync(manifestFile);
@@ -229,7 +233,11 @@ it.effect(
     Effect.gen(function* () {
       const cases = [
         { name: "propext", moduleName: "Init", expectKind: "standard" },
-        { name: "Classical.choice", moduleName: "Init", expectKind: "standard" },
+        {
+          name: "Classical.choice",
+          moduleName: "Init",
+          expectKind: "standard",
+        },
         { name: "Quot.sound", moduleName: "Init", expectKind: "standard" },
         {
           name: "Aeneas.Std.custom_ax",

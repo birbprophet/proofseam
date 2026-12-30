@@ -179,8 +179,7 @@ export const evalBoundedArith = (
   const panicVal = (v: bigint): ArithOutcome =>
     v >= 0n && v <= max ? { kind: "val", value: v } : { kind: "panic" };
   if (op === "div") {
-    if (b === 0n)
-      return mode === "chk" ? { kind: "none" } : { kind: "panic" };
+    if (b === 0n) return mode === "chk" ? { kind: "none" } : { kind: "panic" };
     return { kind: "val", value: a / b };
   }
   if (op === "shl") {
@@ -339,7 +338,9 @@ const leanArithExpr = (c: ArithCase): string => {
   }
   if (c.op === "shl") {
     if (m === "wrap")
-      return fmt(`(${a.toString()} * 2 ^ (${b.toString()} % ${String(c.width)})) % ${mod}`);
+      return fmt(
+        `(${a.toString()} * 2 ^ (${b.toString()} % ${String(c.width)})) % ${mod}`
+      );
     if (m === "sat")
       return `if ${a.toString()} = 0 then "val 0" else if ${b.toString()} ≥ ${String(c.width)} then s!"val {${w}}" else ${fmt(`min (${a.toString()} * 2 ^ ${b.toString()}) ${w}`)}`;
     const fb = m === "chk" ? '"none"' : '"panic"';
@@ -347,7 +348,9 @@ const leanArithExpr = (c: ArithCase): string => {
   }
   if (c.op === "shr") {
     if (m === "wrap")
-      return fmt(`${a.toString()} / 2 ^ (${b.toString()} % ${String(c.width)})`);
+      return fmt(
+        `${a.toString()} / 2 ^ (${b.toString()} % ${String(c.width)})`
+      );
     if (m === "sat")
       return `if ${b.toString()} ≥ ${String(c.width)} then "val 0" else ${fmt(`${a.toString()} / 2 ^ ${b.toString()}`)}`;
     const fb = m === "chk" ? '"none"' : '"panic"';
@@ -482,9 +485,7 @@ export const compareArithParity = (i: {
       for (let a = 0n; a <= max; a += 1n)
         for (let b = 0n; b <= max; b += 1n)
           for (let c = 0n; c <= max; c += 1n)
-            if (
-              !pairs.has(`${a.toString()}:${b.toString()}:${c.toString()}`)
-            )
+            if (!pairs.has(`${a.toString()}:${b.toString()}:${c.toString()}`))
               return refuse(
                 "incomplete-exhaustive-coverage",
                 `Exhaustive coverage missing (${a.toString()}, ${b.toString()}, ${c.toString()}) for u${String(d.width)} ${d.op}`
@@ -503,7 +504,9 @@ export const compareArithParity = (i: {
       "malformed-output",
       `Output length mismatch for ${d.name}: cases=${String(i.cases.length)} lean=${String(i.leanOutputs.length)} rust=${String(i.rustOutputs.length)}`
     );
-  let smallest: { readonly args: ReadonlyArray<bigint>; readonly div: ArithDivergence } | undefined;
+  let smallest:
+    | { readonly args: ReadonlyArray<bigint>; readonly div: ArithDivergence }
+    | undefined;
   let divergenceCount = 0;
   for (let idx = 0; idx < i.cases.length; idx += 1) {
     const c = i.cases[idx];

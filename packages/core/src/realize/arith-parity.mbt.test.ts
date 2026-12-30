@@ -33,8 +33,7 @@ it.effect(
           Effect.sync(() => {
             const width = op === "mix" ? 2 : 4;
             const cases = buildSmallWidthExhaustiveCases({ width, op, mode });
-            const expectedCount =
-              op === "mix" ? 64 : 256;
+            const expectedCount = op === "mix" ? 64 : 256;
             assert.strictEqual(cases.length, expectedCount);
             const bounded = Arr.map(cases, (c) =>
               formatArithOutcome(evalBoundedArith(mode, width, op, c.args))
@@ -66,11 +65,17 @@ it.effect(
               leanOutputs: unbounded,
               rustOutputs: bounded,
             });
-            const shouldDiverge = !(op === "shr" && mode === "sat") && !(op === "sub" && mode === "sat");
+            const shouldDiverge =
+              !(op === "shr" && mode === "sat") &&
+              !(op === "sub" && mode === "sat");
             if (shouldDiverge) {
               assert.strictEqual(diff.status, "diverged", JSON.stringify(decl));
             } else {
-              assert.strictEqual(diff.status, "equivalent", JSON.stringify(decl));
+              assert.strictEqual(
+                diff.status,
+                "equivalent",
+                JSON.stringify(decl)
+              );
             }
           }),
       });
@@ -94,7 +99,9 @@ it.effect(
               randomRuns: 32,
             });
             assert.isTrue(cases.length >= 60, `${op}/${mode}`);
-            const line0 = formatArithInputLine(cases[0] ?? { op, width: 64, mode, args: [0n, 0n] });
+            const line0 = formatArithInputLine(
+              cases[0] ?? { op, width: 64, mode, args: [0n, 0n] }
+            );
             assert.include(line0, `${mode} 64 ${op} `);
             const rustOut = Arr.map(cases, (c) =>
               formatArithOutcome(evalBoundedArith(mode, 64, op, c.args))
@@ -117,11 +124,17 @@ it.effect(
             });
             assert.strictEqual(eq.status, "equivalent", JSON.stringify(eq));
             const sumExact = evalUnboundedLeanNat("add", [TWO_53, 1n]);
-            assert.deepStrictEqual(sumExact, { kind: "val", value: TWO_53 + 1n });
+            assert.deepStrictEqual(sumExact, {
+              kind: "val",
+              value: TWO_53 + 1n,
+            });
             const parsed = parseArithOutcome(`val ${(TWO_53 + 1n).toString()}`);
             assert.deepStrictEqual(parsed, { kind: "val", value: TWO_53 + 1n });
             const overExact = evalUnboundedLeanNat("add", [U64_MAX, 1n]);
-            assert.deepStrictEqual(overExact, { kind: "val", value: U64_MAX + 1n });
+            assert.deepStrictEqual(overExact, {
+              kind: "val",
+              value: U64_MAX + 1n,
+            });
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -132,7 +145,9 @@ it.effect(
         randomRuns: 8,
       });
       const leanOuts = Arr.map(addCases, (c) =>
-        formatArithOutcome(evalUnboundedLeanNat("add", c.args) ?? { kind: "none" })
+        formatArithOutcome(
+          evalUnboundedLeanNat("add", c.args) ?? { kind: "none" }
+        )
       );
       const rustOuts = Arr.map(addCases, (c) =>
         formatArithOutcome(evalBoundedArith("wrap", 64, "add", c.args))
@@ -176,7 +191,9 @@ it.effect(
               "shortOutput",
               "badOutput",
             ]) ?? "insufficient",
-          op: t.pick(["add", "sub", "mul", "div", "shl", "shr"] as const) ?? "add",
+          op:
+            t.pick(["add", "sub", "mul", "div", "shl", "shr"] as const) ??
+            "add",
         }),
         prop: ({ kind, op }) =>
           Effect.sync(() => {
@@ -206,9 +223,13 @@ it.effect(
                 rustOutputs: Arr.take(outs, 15),
               });
               assert.strictEqual(r.status, "refused");
-              if (r.status === "refused") assert.strictEqual(r.code, "insufficient-cases");
+              if (r.status === "refused")
+                assert.strictEqual(r.code, "insufficient-cases");
             } else if (kind === "missingLimit") {
-              const noThree = Arr.filter(full, (c) => !Arr.contains(c.args, 3n));
+              const noThree = Arr.filter(
+                full,
+                (c) => !Arr.contains(c.args, 3n)
+              );
               const noThreeOut = Arr.map(noThree, (c) =>
                 formatArithOutcome(evalBoundedArith("wrap", 2, op, c.args))
               );
@@ -219,7 +240,8 @@ it.effect(
                 rustOutputs: noThreeOut,
               });
               assert.strictEqual(r.status, "refused");
-              if (r.status === "refused") assert.strictEqual(r.code, "limits-not-reached");
+              if (r.status === "refused")
+                assert.strictEqual(r.code, "limits-not-reached");
             } else if (kind === "missingPair") {
               const replacement = full[1];
               assert.isDefined(replacement);
@@ -252,7 +274,8 @@ it.effect(
                 rustOutputs: ["val 0"],
               });
               assert.strictEqual(r.status, "refused");
-              if (r.status === "refused") assert.strictEqual(r.code, "invalid-declaration");
+              if (r.status === "refused")
+                assert.strictEqual(r.code, "invalid-declaration");
             } else if (kind === "shortOutput") {
               const r = compareArithParity({
                 declaration: baseDecl,
@@ -261,7 +284,8 @@ it.effect(
                 rustOutputs: outs,
               });
               assert.strictEqual(r.status, "refused");
-              if (r.status === "refused") assert.strictEqual(r.code, "malformed-output");
+              if (r.status === "refused")
+                assert.strictEqual(r.code, "malformed-output");
             } else {
               const bad = [...outs];
               bad[0] = "val -1";
@@ -272,7 +296,8 @@ it.effect(
                 rustOutputs: outs,
               });
               assert.strictEqual(r.status, "refused");
-              if (r.status === "refused") assert.strictEqual(r.code, "malformed-output");
+              if (r.status === "refused")
+                assert.strictEqual(r.code, "malformed-output");
             }
           }),
       });

@@ -138,10 +138,10 @@ it.effect(
   "parseCrateAuditOutput fails closed on every missing, repeated, extra, warning, forbidden, or malformed axiom report",
   () =>
     Effect.gen(function* () {
-      assert.deepStrictEqual([...STRICT_LEAN_FLAGS], [
-        "-DwarningAsError=true",
-        "-DautoImplicit=false",
-      ]);
+      assert.deepStrictEqual(
+        [...STRICT_LEAN_FLAGS],
+        ["-DwarningAsError=true", "-DautoImplicit=false"]
+      );
       const seen = new Set<Fault>();
       const verdict = yield* checkTape({
         seed: 0x6640_0004,
@@ -149,7 +149,7 @@ it.effect(
         gen: (t) => ({
           fault: t.pick(FAULTS) ?? "ok",
           nonce: `n${String(t.int(1, 999_999))}`,
-          useAxioms: t.bool(),
+          useAxioms: t.int(0, 1) === 1,
         }),
         prop: ({ fault, nonce, useAxioms }) =>
           Effect.sync(() => {

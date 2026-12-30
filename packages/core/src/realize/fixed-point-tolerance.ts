@@ -114,7 +114,9 @@ export const validateFixedPointTolerance = (
   const mode: string = raw.mode;
   if (mode === "exact") return Result.succeed(raw);
   if (mode !== "fixed-unit")
-    return Result.fail("Fixed-point tolerance mode must be exact or fixed-unit");
+    return Result.fail(
+      "Fixed-point tolerance mode must be exact or fixed-unit"
+    );
   if (raw.mode === "fixed-unit") {
     const maxUnits: number = raw.maxUnits;
     if (maxUnits !== 0 && maxUnits !== 1)
@@ -199,7 +201,7 @@ export const compareFixedPointValues = (i: {
         message: `Wrap-around across width boundary cannot be masked by tolerance (${bound}): ${expected.value.toString()} vs ${actual.value.toString()}`,
       };
   }
-  if ((expected.value < 0n) !== (actual.value < 0n))
+  if (expected.value < 0n !== actual.value < 0n)
     return {
       ok: false,
       reason: "wrong-sign",
@@ -251,13 +253,16 @@ export const compareFixedPointTargets = (i: {
   const tol = Result.isSuccess(checked)
     ? checked.success
     : EXACT_FIXED_POINT_TOLERANCE;
-  const bound = Result.isSuccess(checked) ? renderFixedPointBound(tol) : "invalid";
+  const bound = Result.isSuccess(checked)
+    ? renderFixedPointBound(tol)
+    : "invalid";
   const present = Arr.filter(
     ["lean", "rust", "wasm", "ts"] as const,
     (t) => i.outputs[t] !== undefined
   );
   const ref =
-    i.referenceTarget ?? (Arr.contains(present, "lean") ? "lean" : present[0] ?? "lean");
+    i.referenceTarget ??
+    (Arr.contains(present, "lean") ? "lean" : (present[0] ?? "lean"));
   const refuse = (refusal: string): FixedPointTargetReport => ({
     name: i.name,
     ok: false,
@@ -274,7 +279,9 @@ export const compareFixedPointTargets = (i: {
   if (i.inputs.length === 0)
     return refuse("No inputs provided for fixed-point comparison");
   if (present.length < 2)
-    return refuse("At least two targets are required for fixed-point comparison");
+    return refuse(
+      "At least two targets are required for fixed-point comparison"
+    );
   const refOuts = i.outputs[ref];
   if (refOuts === undefined)
     return refuse(`Missing reference target output: ${ref}`);
@@ -289,7 +296,8 @@ export const compareFixedPointTargets = (i: {
   let maxDelta = 0n;
   for (let idx = 0; idx < i.inputs.length; idx += 1) {
     const expected = refOuts[idx];
-    if (expected === undefined) return refuse(`Missing reference output at ${String(idx)}`);
+    if (expected === undefined)
+      return refuse(`Missing reference output at ${String(idx)}`);
     for (const t of present) {
       if (t === ref) continue;
       const actual = i.outputs[t]?.[idx];
