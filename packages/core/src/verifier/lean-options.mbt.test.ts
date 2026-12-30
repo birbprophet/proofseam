@@ -72,3 +72,44 @@ it.live(
     }),
   TIMEOUT
 );
+
+it.live(
+  "isolates option driver declarations and failures across adjacent builds",
+  () =>
+    Effect.gen(function* () {
+      const valid = "theorem Probe.ok : True := True.intro\n";
+      const missing = "theorem Probe.use : True := Probe.ok\n";
+      const forbidden = "set_option autoImplicit true\n";
+      const states = [
+        { text: valid, error: undefined },
+        { text: missing, error: /unknown identifier.*Probe\.ok/iu },
+        { text: forbidden, error: /forbidden option autoImplicit/u },
+      ] as const;
+      const transitions = Arr.flatMap(states, (from) =>
+        Arr.map(states, (to) => [from, to] as const)
+      );
+      const sequence = Arr.flatten(transitions);
+      const results = yield* runDriverBatch(
+        Arr.map(sequence, ({ text }) => ({ text, audit: false }))
+      );
+      assert.strictEqual(results.length, sequence.length);
+      const verdict = yield* exhaustive({
+        axes: { index: Arr.range(0, sequence.length - 1) },
+        prop: ({ index }) =>
+          Effect.sync(() => {
+            const result = results[index];
+            const error = sequence[index]?.error;
+            assert.isDefined(result);
+            if (result === undefined) return;
+            if (error === undefined)
+              assert.isTrue(Result.isSuccess(result), JSON.stringify(result));
+            else {
+              assert.isTrue(Result.isFailure(result));
+              if (Result.isFailure(result)) assert.match(result.failure, error);
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
