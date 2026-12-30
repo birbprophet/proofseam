@@ -22,6 +22,9 @@ import {
   CORE_SHARD_COUNT,
   DOGFOOD_SHARD_COUNT,
   FORMAL_SHARD_TARGET_SECONDS,
+  MAX_CONCURRENT_JOBS,
+  MAX_FORMAL_SHARDS,
+  SCOPED_FORMAL_SHARD_TARGET_SECONDS,
   type FormalSuite,
   type SelectPlan,
   allLeanModules,
@@ -1726,11 +1729,32 @@ it.effect(
             m === "proofseam.kcheck.conformance"
         )
       );
-      assert.isAtMost(packFormalShards(SUITES).length, 28);
+      assert.isAtMost(packFormalShards(SUITES).length, MAX_FORMAL_SHARDS);
       assert.isAtMost(
         8 + fullDog.length + fullCore.length + packFormalShards(SUITES).length,
-        40
+        MAX_CONCURRENT_JOBS
       );
+      const realizeFiles = ["packages/ops/src/kcheck-optimize-gate/realize.ts"];
+      const realizeOut = outputOf(
+        selectPlan({ files: realizeFiles, triggers }),
+        realizeFiles
+      );
+      const realizeFormal = Arr.filter(realizeOut.matrix, (m) => m.formal);
+      const realizeWork = Arr.reduce(
+        Arr.filter(SUITES, (s) => s.inputs.has(realizeFiles[0] ?? "")),
+        0,
+        (sum, s) => sum + formalSuiteSeconds(s)
+      );
+      assert.strictEqual(
+        realizeFormal.length,
+        Math.min(
+          MAX_FORMAL_SHARDS,
+          Math.ceil(realizeWork / SCOPED_FORMAL_SHARD_TARGET_SECONDS)
+        )
+      );
+      assert.isAtLeast(realizeFormal.length, 3);
+      assert.isAtMost(realizeFormal.length, MAX_FORMAL_SHARDS);
+      assert.isAtMost(8 + realizeOut.matrix.length, MAX_CONCURRENT_JOBS);
       assert.deepStrictEqual(
         Arr.sort(
           Arr.flatMap(fullDog, (s) => [...s.modules]),

@@ -340,10 +340,21 @@ export const reusingCompiles = (dir: string) =>
     )
   );
 
-const COMPILES = path.join(
-  os.tmpdir(),
-  `proofseam-lean-compiles-${String(process.getuid?.() ?? "")}`
-);
+export const resolveCompilesDir = (
+  configured: string | undefined = process.env["PROOFSEAM_LEAN_COMPILES_DIR"]
+): string =>
+  configured !== undefined &&
+  configured !== "" &&
+  path.isAbsolute(configured) &&
+  path.resolve(configured) === configured &&
+  !Str.includes("\0")(configured)
+    ? configured
+    : path.join(
+        os.tmpdir(),
+        `proofseam-lean-compiles-${String(process.getuid?.() ?? "")}`
+      );
+
+const COMPILES = resolveCompilesDir();
 
 export const reusingCompile = <A, E, R>({
   run,

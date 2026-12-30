@@ -34,7 +34,11 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 350;
+export const FORMAL_SHARD_TARGET_SECONDS = 320;
+export const SCOPED_FORMAL_SHARD_TARGET_SECONDS = 100;
+export const MAX_FORMAL_SHARDS = 25;
+export const MAX_CONCURRENT_JOBS = 40;
+const FIXED_NON_SHARD_JOBS = 8;
 export const CORE_SHARD_COUNT = 5;
 export const CORE_SHARD_TARGET_SECONDS = 80;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -1229,9 +1233,13 @@ export interface FormalShard {
 const packSlots = ({
   suites,
   numbered,
+  targetSeconds = FORMAL_SHARD_TARGET_SECONDS,
+  maxShards,
 }: {
   readonly suites: ReadonlyArray<FormalSuite>;
   readonly numbered: ReadonlyArray<FormalSuite>;
+  readonly targetSeconds?: number | undefined;
+  readonly maxShards?: number | undefined;
 }): ReadonlyArray<FormalShard> => {
   const bySlot = (a: FormalSuite, b: FormalSuite): number => {
     if (a.breaks !== b.breaks) return b.breaks - a.breaks;
@@ -1249,15 +1257,15 @@ const packSlots = ({
     throw new Error("every packed suite needs exactly one slot");
   if (costs.length === 0) return [{ slots: [1], total: 1, seconds: 0 }];
   const work = costs.reduce((sum, { seconds }) => sum + seconds, 0);
-  const bins = Array.from(
-    {
-      length: Math.min(
-        costs.length,
-        Math.ceil(work / FORMAL_SHARD_TARGET_SECONDS)
-      ),
-    },
-    () => ({ slots: new Array<number>(), seconds: 0 })
-  );
+  const desired = Math.max(1, Math.ceil(work / targetSeconds));
+  const bounded = maxShards !== undefined && maxShards > 1 ? maxShards : 1;
+  const limit = maxShards === undefined ? desired : bounded;
+  const capped = desired < limit ? desired : limit;
+  const count = costs.length < capped ? costs.length : capped;
+  const bins = Array.from({ length: count }, () => ({
+    slots: new Array<number>(),
+    seconds: 0,
+  }));
   for (const { slot, seconds } of costs.sort((a, b) => b.seconds - a.seconds)) {
     const lightest = bins.reduce((best, bin) =>
       bin.seconds < best.seconds ? bin : best
@@ -1986,10 +1994,85 @@ export const buildSelectOutput = ({
   const selected = new Set(ids);
   if (fullFormal && !selected.has("formal"))
     throw new Error("full formal run must include formal shard");
-  const matrix: Array<SelectMatrixEntry> = [];
+  const formalMatrix: Array<SelectMatrixEntry> = [];
+  const otherMatrix: Array<SelectMatrixEntry> = [];
   const lean = selected.has("lean");
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
+  if (lean) otherMatrix.push({ ...idle, id: "lean", lean });
+  if (core_mbt) {
+    if (coreFiles !== undefined) {
+      const shards = packCoreShards({
+        files: coreFiles,
+        targetSeconds: CORE_SHARD_TARGET_SECONDS,
+      });
+      for (const [position, shard] of shards.entries())
+        otherMatrix.push({
+          ...idle,
+          id: `core-${position + 1}`,
+          core_mbt: true,
+          core_files: shard.files.join(" "),
+        });
+    } else if (coreCandidates !== undefined && coreCandidates.length > 0) {
+      const shards = packCoreShards({
+        files: coreCandidates,
+        maxShards: CORE_SHARD_COUNT,
+      });
+      for (const [position, shard] of shards.entries())
+        otherMatrix.push({
+          ...idle,
+          id: `core-${position + 1}`,
+          core_mbt: true,
+          core_files: shard.files.join(" "),
+        });
+    } else {
+      for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
+        otherMatrix.push({
+          ...idle,
+          id: `core-${index}`,
+          core_mbt: true,
+          core_shard: `${index}/${CORE_SHARD_COUNT}`,
+        });
+    }
+    if (dogfoodModules === undefined) {
+      if (leanModules !== undefined && leanModules.length > 0) {
+        const shards = packDogfoodShards({
+          modules: leanModules,
+          maxShards: DOGFOOD_SHARD_COUNT,
+          includeExtras: true,
+        });
+        for (const [position, shard] of shards.entries())
+          otherMatrix.push({
+            ...idle,
+            id: `dogfood-${position + 1}`,
+            dogfood: true,
+            dogfood_modules: shard.modules.join(","),
+            dogfood_extras: shard.extras,
+          });
+      } else {
+        otherMatrix.push({
+          ...idle,
+          id: "dogfood-1",
+          dogfood: true,
+          dogfood_extras: true,
+        });
+      }
+    } else if (dogfoodModules.length > 0) {
+      const shards = packDogfoodShards({
+        modules: dogfoodModules,
+        maxShards: DOGFOOD_SHARD_COUNT,
+        includeExtras: false,
+      });
+      for (const [position, shard] of shards.entries())
+        otherMatrix.push({
+          ...idle,
+          id: `dogfood-${position + 1}`,
+          dogfood: true,
+          dogfood_modules: shard.modules.join(","),
+          dogfood_extras: shard.extras,
+        });
+    }
+  }
   if (selected.has("formal")) {
     const hasTargets = formalTargets !== undefined && formalTargets.length > 0;
     const matchesSuite = (
@@ -2035,10 +2118,21 @@ export const buildSelectOutput = ({
     const scoped = !effectiveFull && reached.length === declared.length;
     const affected = effectiveFull ? suites : reached;
     const numbered = scoped ? affected : suites;
-    const shards = packSlots({ suites: affected, numbered });
+    const headroom =
+      MAX_CONCURRENT_JOBS - FIXED_NON_SHARD_JOBS - otherMatrix.length;
+    const ceiling = headroom < MAX_FORMAL_SHARDS ? headroom : MAX_FORMAL_SHARDS;
+    const maxShards = ceiling > 1 ? ceiling : 1;
+    const shards = packSlots({
+      suites: affected,
+      numbered,
+      targetSeconds: scoped
+        ? SCOPED_FORMAL_SHARD_TARGET_SECONDS
+        : FORMAL_SHARD_TARGET_SECONDS,
+      maxShards,
+    });
     const targetArg = scoped && hasTargets ? targetFiles.join(" ") : undefined;
     for (const [position, shard] of shards.entries())
-      matrix.push({
+      formalMatrix.push({
         ...idle,
         id: `formal-${position + 1}`,
         formal: true,
@@ -2048,80 +2142,7 @@ export const buildSelectOutput = ({
         ...(targetArg === undefined ? {} : { formal_targets: targetArg }),
       });
   }
-  if (lean) matrix.push({ ...idle, id: "lean", lean });
-  if (core_mbt) {
-    if (coreFiles !== undefined) {
-      const shards = packCoreShards({
-        files: coreFiles,
-        targetSeconds: CORE_SHARD_TARGET_SECONDS,
-      });
-      for (const [position, shard] of shards.entries())
-        matrix.push({
-          ...idle,
-          id: `core-${position + 1}`,
-          core_mbt: true,
-          core_files: shard.files.join(" "),
-        });
-    } else if (coreCandidates !== undefined && coreCandidates.length > 0) {
-      const shards = packCoreShards({
-        files: coreCandidates,
-        maxShards: CORE_SHARD_COUNT,
-      });
-      for (const [position, shard] of shards.entries())
-        matrix.push({
-          ...idle,
-          id: `core-${position + 1}`,
-          core_mbt: true,
-          core_files: shard.files.join(" "),
-        });
-    } else {
-      for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
-        matrix.push({
-          ...idle,
-          id: `core-${index}`,
-          core_mbt: true,
-          core_shard: `${index}/${CORE_SHARD_COUNT}`,
-        });
-    }
-    if (dogfoodModules === undefined) {
-      if (leanModules !== undefined && leanModules.length > 0) {
-        const shards = packDogfoodShards({
-          modules: leanModules,
-          maxShards: DOGFOOD_SHARD_COUNT,
-          includeExtras: true,
-        });
-        for (const [position, shard] of shards.entries())
-          matrix.push({
-            ...idle,
-            id: `dogfood-${position + 1}`,
-            dogfood: true,
-            dogfood_modules: shard.modules.join(","),
-            dogfood_extras: shard.extras,
-          });
-      } else {
-        matrix.push({
-          ...idle,
-          id: "dogfood-1",
-          dogfood: true,
-          dogfood_extras: true,
-        });
-      }
-    } else if (dogfoodModules.length > 0) {
-      const shards = packDogfoodShards({
-        modules: dogfoodModules,
-        maxShards: DOGFOOD_SHARD_COUNT,
-        includeExtras: false,
-      });
-      for (const [position, shard] of shards.entries())
-        matrix.push({
-          ...idle,
-          id: `dogfood-${position + 1}`,
-          dogfood: true,
-          dogfood_modules: shard.modules.join(","),
-          dogfood_extras: shard.extras,
-        });
-    }
-  }
+  const matrix = [...formalMatrix, ...otherMatrix];
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
   const rust = selected.has("rust");

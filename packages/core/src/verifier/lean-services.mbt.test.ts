@@ -19,6 +19,7 @@ import { exhaustive } from "../exhaustive.fake.ts";
 import {
   Archive,
   buildFixture,
+  resolveCompilesDir,
   reusingCompiles,
   snapshot,
 } from "./lean-services.fake.ts";
@@ -944,6 +945,48 @@ it.live(
               }
             })
           ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "uses PROOFSEAM_LEAN_COMPILES_DIR only when it is a canonical absolute path",
+  () =>
+    Effect.gen(function* () {
+      const fallback = path.join(
+        os.tmpdir(),
+        `proofseam-lean-compiles-${String(process.getuid?.() ?? "")}`
+      );
+      const valid = path.join(os.tmpdir(), "proofseam-ci-compiles");
+      const verdict = yield* exhaustive({
+        axes: {
+          value: [
+            "unset",
+            "empty",
+            "relative",
+            "unnormalized",
+            "nul",
+            "valid",
+          ] as const,
+        },
+        prop: ({ value }) =>
+          Effect.sync(() => {
+            const raw = {
+              unset: undefined,
+              empty: "",
+              relative: "cache/lean-compiles",
+              unnormalized: `${valid}/../lean-compiles`,
+              nul: `${valid}\0extra`,
+              valid,
+            }[value];
+            assert.strictEqual(
+              resolveCompilesDir(raw),
+              value === "valid" ? valid : fallback,
+              value
+            );
+          }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
