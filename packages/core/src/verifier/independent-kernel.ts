@@ -190,6 +190,19 @@ const successLine = {
   "con-leche": /^con-leche: accepted [1-9]\d* declarations \(--verified\)\n$/u,
   "con-ron": /^con-ron: accepted [1-9]\d* declarations \(--verified\)\n$/u,
 };
+const statsLines = [
+  /^con-leche: stats: phases: parse \d+\.\ds \(index \d+\.\ds\), check \d+\.\ds$/u,
+  /^con-leche: stats: check \(one worker\): \d+\.\d{3}s wall, 1 worker, \d+ records, busy \d+\.\d{3}s \(\d+\.\d%\)$/u,
+  /^con-leche: stats: check pool: \d+\.\d{3}s wall, (?:[2-9]|[1-9]\d+) workers, \d+ records, busy \d+\.\d{3}s \(\d+\.\d%\); tail \d+\.\d{3}s after the last start, \d+ busy then, \d+\.\d{3}s worker-time in it \(\d+\.\d%\)$/u,
+  /^con-leche: stats: peak RSS \d+\.\d{2} GiB$/u,
+];
+const statsOnly = (text: string) =>
+  Str.endsWith("\n")(text) &&
+  Arr.every(Str.split("\n")(Str.slice(0, -1)(text)), (line) =>
+    Arr.some(statsLines, (pattern) => pattern.test(line))
+  );
+const canCompare = (ch: { readonly kind: string }) =>
+  ch.kind === "con-leche" || ch.kind === "con-ron";
 const badCfg = (msg: string, code: QuorumErrorCode = "invalid-input") => ({
   ok: false as const,
   code,
@@ -249,10 +262,7 @@ export const checkCfg = <Req, Err>(
     return badCfg("Invalid preFilter config");
   const hasCmp =
     c.compareArtifact !== undefined || c.compareExportPath !== undefined;
-  const hasCompareChecker = Arr.some(
-    c.checkers,
-    (ch) => ch.kind === "con-leche" || ch.kind === "con-ron"
-  );
+  const hasCompareChecker = Arr.some(c.checkers, canCompare);
   if (c.requireCompare === true && !hasCmp)
     return badCfg("compare artifact required");
   if ((hasCmp || c.requireCompare === true) && !hasCompareChecker)
@@ -368,7 +378,7 @@ export const parseOut = ({
   kind,
   code,
   raw,
-  stderr,
+  stderr: notes,
   dig,
   axioms,
 }: {
@@ -378,20 +388,24 @@ export const parseOut = ({
   readonly stderr: string;
   readonly dig: C.Sha256Digest;
   readonly axioms: ReadonlyArray<string>;
-}): {
-  readonly verdict: C.QuorumCheckerVerdict;
-  readonly digest: C.Sha256Digest;
-  readonly axioms: ReadonlyArray<string>;
-  readonly detail?: string | undefined;
-} => {
-  const t = Str.trim(raw);
+}) => {
+  const stderr = kind === "con-leche" && statsOnly(notes) ? "" : notes;
   if (kind === "proofseam-kcheck") {
-    const [verdict, detail] = kcheckVerdict(code, t, stderr, axioms);
+    const out = Str.trim(raw);
+    const [verdict, detail] = kcheckVerdict(code, out, stderr, axioms);
     return { verdict, digest: dig, axioms, detail };
   }
   const ok = code === 0 && stderr === "" && successLine[kind].test(raw);
   const failed = kind !== "nanoda" && code >= 3 ? "error" : "reject";
-  return { verdict: ok ? "accept" : failed, digest: dig, axioms };
+  const verdict: C.QuorumCheckerVerdict = ok ? "accept" : failed;
+  const expected =
+    kind === "nanoda"
+      ? "Checked N declarations with no errors"
+      : `${kind}: accepted N declarations (--verified)`;
+  const detail = ok
+    ? undefined
+    : `${kind} expected exit 0, one line "${expected}" and ${kind === "con-leche" ? "only optional timing statistics" : "nothing"} on stderr (tested with Lean 4.36.0 and 4.37.0)`;
+  return { verdict, digest: dig, axioms, detail };
 };
 
 export const createIndependentKernelVerifierLayer =
@@ -595,19 +609,19 @@ export const createIndependentKernelVerifierLayer =
                             digest: art.expectedDigest,
                             axioms: [...ax],
                           };
+                          const result = (
+                            verdict: C.QuorumCheckerVerdict,
+                            detail: string
+                          ): ExecOut => ({
+                            report: { ...entryBase, verdict },
+                            compareMatched: false,
+                            detail,
+                          });
                           if (ch.kind === "wasm") {
                             const r = yield* Effect.result(ch.replay(art));
                             return r._tag === "Failure"
-                              ? {
-                                  report: { ...entryBase, verdict: "error" },
-                                  compareMatched: false,
-                                  detail: "unavailable",
-                                }
-                              : {
-                                  report: { ...entryBase, verdict: r.success },
-                                  compareMatched: false,
-                                  detail: r.success,
-                                };
+                              ? result("error", "unavailable")
+                              : result(r.success, r.success);
                           }
                           if (ch.kind === "runner") {
                             const r = yield* Effect.result(
@@ -621,11 +635,7 @@ export const createIndependentKernelVerifierLayer =
                               })
                             );
                             if (r._tag === "Failure")
-                              return {
-                                report: { ...entryBase, verdict: "error" },
-                                compareMatched: false,
-                                detail: "runner-failed",
-                              };
+                              return result("error", "runner-failed");
                             if (r.success.kernelId !== ch.kernelId)
                               return yield* fail(
                                 "spoofing",
@@ -656,17 +666,9 @@ export const createIndependentKernelVerifierLayer =
                               `${ch.kernelId}: ${res.detail}`
                             );
                           if (res._tag === "timeout")
-                            return {
-                              report: { ...entryBase, verdict: "timeout" },
-                              compareMatched: false,
-                              detail: "timeout",
-                            };
+                            return result("timeout", "timeout");
                           if (res._tag === "spawn-error")
-                            return {
-                              report: { ...entryBase, verdict: "error" },
-                              compareMatched: false,
-                              detail: res.detail,
-                            };
+                            return result("error", res.detail);
                           const p = parseOut({
                             kind: ch.kind,
                             code: res.code,
@@ -676,16 +678,10 @@ export const createIndependentKernelVerifierLayer =
                             axioms: ax,
                           });
                           return {
-                            report: {
-                              kernelId: ch.kernelId,
-                              verdict: p.verdict,
-                              digest: p.digest,
-                              axioms: [...p.axioms],
-                            },
+                            report: { ...entryBase, verdict: p.verdict },
                             compareMatched:
                               cmpPath !== undefined &&
-                              (ch.kind === "con-leche" ||
-                                ch.kind === "con-ron") &&
+                              canCompare(ch) &&
                               p.verdict === "accept",
                             detail:
                               p.detail ??

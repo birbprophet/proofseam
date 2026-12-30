@@ -1801,6 +1801,42 @@
           "find": "successLine[kind].test(raw)",
           "replace": "successLine[kind].test(Str.trim(raw) + \"\\n\")",
           "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "kind === \"con-leche\" && statsOnly(notes)",
+          "replace": "false",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "kind === \"con-leche\" && statsOnly(notes)",
+          "replace": "statsOnly(notes)",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "Arr.every(Str.split",
+          "replace": "Arr.some(Str.split",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "pattern.test(line)",
+          "replace": "Str.startsWith(\"con-leche: stats: \")(line)",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "Str.endsWith(\"\\n\")(text) &&",
+          "replace": "true &&",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "tested with Lean 4.36.0 and 4.37.0",
+          "replace": "tested with Lean",
+          "killedBy": "allows only complete con-leche statistics with successful output"
         }
       ]
     },

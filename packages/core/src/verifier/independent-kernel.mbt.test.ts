@@ -1137,3 +1137,70 @@ it.live(
     }),
   120_000
 );
+
+it.effect(
+  "allows only complete con-leche statistics with successful output",
+  () =>
+    Effect.gen(function* () {
+      const phases =
+        "con-leche: stats: phases: parse 0.0s (index 0.0s), check 0.0s\n";
+      const single =
+        "con-leche: stats: check (one worker): 0.001s wall, 1 worker, 12 records, busy 0.001s (70.2%)\n";
+      const pool =
+        "con-leche: stats: check pool: 0.002s wall, 2 workers, 12 records, busy 0.002s (47.3%); tail 0.000s after the last start, 2 busy then, 0.000s worker-time in it (43.6%)\n";
+      const rss = "con-leche: stats: peak RSS 0.01 GiB\n";
+      const result = yield* exhaustive({
+        axes: {
+          kind: peers,
+          code: [0, 1],
+          complete: [true, false],
+          stats: [
+            phases,
+            single,
+            pool,
+            rss,
+            phases + single + rss,
+            phases + pool + rss,
+          ],
+        },
+        prop: ({ kind, code, complete, stats }) =>
+          Effect.sync(() => {
+            const line = outputFor(kind, "1");
+            const raw = complete ? line : line + "other\n";
+            for (const stderr of [
+              stats,
+              Str.slice(0, -1)(stats),
+              Str.slice(0, -1)(stats) + "x",
+              "note\n" + stats,
+              stats + "con-leche: stats: other\n",
+              stats + "\n",
+              phases + "warning\n" + rss,
+              "con-leche: stats: peak RSS 0x01 GiB\n",
+            ]) {
+              const parsed = IK.parseOut({
+                kind,
+                code,
+                raw,
+                stderr,
+                dig: h(line),
+                axioms: [],
+              });
+              const ok =
+                kind === "con-leche" &&
+                code === 0 &&
+                complete &&
+                stderr === stats;
+              assert.strictEqual(parsed.verdict === "accept", ok, stderr);
+              if (!ok) {
+                const detail = parsed.detail ?? "";
+                assert.include(detail, kind);
+                assert.include(detail, Str.trim(outputFor(kind, "N")));
+                assert.include(detail, "4.36.0");
+                assert.include(detail, "4.37.0");
+              }
+            }
+          }),
+      });
+      assert.strictEqual(result.runs, 72);
+    })
+);
