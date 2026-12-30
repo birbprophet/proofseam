@@ -27657,54 +27657,6 @@
       "breaks": [
         {
           "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "first.wireEnum ? previous : [undefined]",
-          "replace": "first.wireEnum ? Arr.take(previous, 1) : [undefined]",
-          "killedBy": "preserves member associations through value only wire enum sources"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "peer !== undefined && !(peer.named && item.named)",
-          "replace": "peer !== undefined && !(peer.named && !item.named)",
-          "killedBy": "preserves member associations through value only wire enum sources"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "namedCount > 1 ? (\"compared\" as const)",
-          "replace": "namedCount > 0 ? (\"compared\" as const)",
-          "killedBy": "preserves member associations through value only wire enum sources"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "failed.add(peer.bindingKey);",
-          "replace": "failed.add(item.bindingKey);",
-          "killedBy": "preserves member associations through value only wire enum sources"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "valuesOnly ? wireValues(item.value) : item.value",
-          "replace": "valuesOnly ? wireValues(expected) : item.value",
-          "killedBy": "models every wire enum pair under permutations and single source changes"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "call.arguments.length !== 1",
-          "replace": "call.arguments.length !== 2",
-          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "call.callee.object.name !== spec.local.name",
-          "replace": "call.callee.object.name === spec.local.name",
-          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
-          "find": "program.body.length !== (imported === undefined ? 1 : 2)",
-          "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
-          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
-        },
-        {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
           "find": "v.accepted === (v.violations.length === 0)",
           "replace": "true",
           "killedBy": "accepts cross-language constants, exact BigInt/decimal, enums, and tables with permutation-invariant digests"
@@ -27840,6 +27792,54 @@
           "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.wireEnum ? previous : [undefined]",
+          "replace": "first.wireEnum ? Arr.take(previous, 1) : [undefined]",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "peer !== undefined && !(peer.named && item.named)",
+          "replace": "peer !== undefined && !(peer.named && !item.named)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "namedCount > 1 ? (\"compared\" as const)",
+          "replace": "namedCount > 0 ? (\"compared\" as const)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "failed.add(peer.bindingKey);",
+          "replace": "failed.add(item.bindingKey);",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "valuesOnly ? wireValues(item.value) : item.value",
+          "replace": "valuesOnly ? wireValues(expected) : item.value",
+          "killedBy": "models every wire enum pair under permutations and single source changes"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.arguments.length !== 1",
+          "replace": "call.arguments.length !== 2",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.object.name !== spec.local.name",
+          "replace": "call.callee.object.name === spec.local.name",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "program.body.length !== (imported === undefined ? 1 : 2)",
+          "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         }
       ]
     },
