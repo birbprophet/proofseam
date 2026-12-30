@@ -14,7 +14,7 @@ export const ALL_SHARDS: ReadonlyArray<string> = Object.freeze([
 ]);
 
 const FAIL = new Set<string>([
-  "specs-anchors-runner.ts",
+  "packages/core/src/specs-anchors-runner.fake.ts",
   "bun.lock",
   "toolchain.manifest.json",
   ".node-version",

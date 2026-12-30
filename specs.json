@@ -10332,13 +10332,13 @@
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "reused = `${seg}; ${next}`;",
           "replace": "reused = seg;",
-          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+          "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
         },
         {
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": "if (META_DEPS_RE.test(next))",
           "replace": "if (Str.startsWith(\"meta-deps=\")(next))",
-          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+          "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
         },
         {
           "file": "packages/core/src/verifier/olean-deps.ts",
@@ -10368,7 +10368,7 @@
           "file": "packages/core/src/verifier/statement-immutability.ts",
           "find": ": [C.reusedOleansEvidence(receipt.reusedOleans)]),",
           "replace": ": []),",
-          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+          "killedBy": "compares the reused oleans of a receipt whatever it claims"
         },
         {
           "file": "packages/core/src/verifier/lean-audit.ts",
@@ -10380,7 +10380,7 @@
           "file": "packages/core/src/contract/receipt.ts",
           "find": "r.metaRoots.length === 0 ? \"\" :",
           "replace": "true ? \"\" :",
-          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+          "killedBy": "compares the reused oleans of a receipt whatever it claims"
         }
       ]
     },
@@ -21776,7 +21776,7 @@
         "packages/ops/src/specs-anchors-harness.fake.ts",
         "packages/ops/src/specs-anchors-collect.ts",
         "packages/ops/src/specs-anchors-resolve.ts",
-        "specs-anchors-runner.ts",
+        "packages/core/src/specs-anchors-runner.fake.ts",
         "packages/core/vite.config.ts"
       ],
       "breaks": [
@@ -21991,32 +21991,32 @@
           "killedBy": "checks every break and Spock twin against registered Vitest tasks"
         },
         {
-          "file": "specs-anchors-runner.ts",
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
           "find": "task.mode === \"skip\" || task.result?.state === \"skip\"",
           "replace": "task.mode === \"todo\"",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
-          "file": "specs-anchors-runner.ts",
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
           "find": "if (task.mode !== \"run\" && task.mode !== \"queued\") return [];",
           "replace": "if (task.mode !== \"run\" && task.mode !== \"queued\") return task.type === \"suite\" ? [task] : [];",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
-          "file": "specs-anchors-runner.ts",
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
           "find": "? selected(task) : [task]",
           "replace": "? [] : [task]",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
-          "file": "specs-anchors-runner.ts",
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
           "find": "if (record)",
           "replace": "if (record && messages.length > 0)",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
           "file": "packages/core/vite.config.ts",
-          "find": "runner: \"../../specs-anchors-runner.ts\",",
+          "find": "runner: \"./src/specs-anchors-runner.fake.ts\",",
           "replace": "runner: undefined,",
           "killedBy": "requires the runner in suite owners and a required project for every twin"
         },
@@ -22031,6 +22031,12 @@
           "find": "projects.includes(s.project.name)",
           "replace": "s.project.name.length > 0",
           "killedBy": "requires the runner in suite owners and a required project for every twin"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "this.plan && reason === \"test-failure\"",
+          "replace": "false",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         }
       ],
       "timeoutSeconds": 120
@@ -23226,7 +23232,7 @@
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
           "find": "calm !== null && statesAt(calm, key) === expected",
           "replace": "calm !== null",
-          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for hidden"
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
         },
         {
           "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
@@ -24262,7 +24268,7 @@
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
           "find": "  if (uniqueIds.length !== sortedRawIds.length) {",
           "replace": "  if (false) {",
-          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
         },
         {
           "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",

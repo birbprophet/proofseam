@@ -17,6 +17,15 @@ const selected = (suite: Suite): Array<Task> =>
 export default class WitnessRunner extends TestRunner {
   private witnesses: Array<Task> = [];
 
+  private readonly plan = Effect.runSync(
+    Config.String("FORMAL_MUTANT_PLAN").pipe(Config.withDefault(""))
+  );
+
+  override cancel(reason: Parameters<TestRunner["cancel"]>[0]) {
+    if (this.plan && reason === "test-failure") return;
+    super.cancel(reason);
+  }
+
   override async onBeforeRunSuite(suite: Suite) {
     await super.onBeforeRunSuite(suite);
     if (suite === suite.file) this.witnesses = selected(suite);
@@ -29,17 +38,19 @@ export default class WitnessRunner extends TestRunner {
       this.witnesses,
       (task) => task.mode === "skip" || task.result?.state === "skip"
     );
-    const plan = Effect.runSync(
-      Config.String("FORMAL_MUTANT_PLAN").pipe(Config.withDefault(""))
-    );
-    const record = plan && `${plan}.runtime-skip`;
+    const record = this.plan && `${this.plan}.runtime-skip`;
     const messages = Arr.map(
       skipped,
       (task) => `Runtime skip: ${task.fullName}`
     );
     if (record) {
       if (existsSync(record)) {
-        if (messages.length === 0) messages.push(readFileSync(record, "utf8"));
+        if (messages.length === 0)
+          messages.push(
+            new TextDecoder("utf-8", { fatal: true }).decode(
+              readFileSync(record)
+            )
+          );
       } else if (messages.length > 0)
         writeFileSync(record, Arr.join(messages, "\n"), { flag: "wx" });
     }

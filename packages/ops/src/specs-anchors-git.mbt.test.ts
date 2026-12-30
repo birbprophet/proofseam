@@ -34,7 +34,7 @@ import {
 } from "./specs-anchors-harness.fake.ts";
 import { checkAnchors, checkSpecs } from "./specs-anchors.ts";
 
-const runner = "specs-anchors-runner.ts";
+const runner = "packages/core/src/specs-anchors-runner.fake.ts";
 const copy = (root: string, file: string) =>
   write({ root, file, text: fs.readFileSync(path.join(ROOT, file), "utf8") });
 const fixture = (root: string) => {
@@ -46,7 +46,7 @@ const fixture = (root: string) => {
   write({
     root,
     file: "vite.config.ts",
-    text: 'export default {test:{name:"packages",runner:"./specs-anchors-runner.ts",include:["one","two","three","zero","*.test.ts"]}}',
+    text: 'export default {test:{name:"packages",runner:"./packages/core/src/specs-anchors-runner.fake.ts",include:["one","two","three","zero","*.test.ts"]}}',
   });
 };
 const SCRIPT = "packages/ops/src/specs-anchor-guard.ts";
@@ -820,6 +820,7 @@ const runRoutes = (root: string, pattern: string, plan: string) => {
       routes,
       "-t",
       pattern,
+      ...(pattern === "bail" ? ["--bail=1"] : []),
       "--reporter=json",
       "--outputFile",
       output,
@@ -870,7 +871,11 @@ it.effect(
         );
         const text = `import {it,expect,describe,beforeAll,beforeEach,afterEach,onTestFinished,onTestFailed,TestRunner} from "@effect/vitest";
  import * as Effect from "effect/Effect";
- ${Arr.join(groups, "\n")}`;
+ ${Arr.join(groups, "\n")}
+ describe("bail",()=>{
+ it("first",()=>expect(false).toBe(true));
+ it("second",()=>expect(true).toBe(true));
+ });`;
         write({ root, file: routes, text });
         seed(root);
         writeSpecs({
@@ -888,12 +893,16 @@ it.effect(
         );
         const valid = Arr.join(R.keys(accepted), "|");
         const plan = path.join(root, "plan");
+        const bail = runRoutes(root, "bail", plan + ".bail");
         const clean = runRoutes(root, valid, "");
         const skipped = runRoutes(root, "target", plan);
         const retry = runRoutes(root, valid, plan);
-        return { clean, skipped, retry };
+        return { clean, skipped, retry, bail };
       });
-      const { clean, skipped, retry } = observed;
+      const { clean, skipped, retry, bail } = observed;
+      assert.strictEqual(bail.status, 1, bail.message);
+      assert.strictEqual(bail.failed, 1, bail.message);
+      assert.strictEqual(bail.passed, 1, bail.message);
       assert.strictEqual(clean.status, 0, clean.message);
       assert.strictEqual(clean.passed, R.keys(accepted).length);
       assert.strictEqual(skipped.status, 1);
@@ -986,7 +995,13 @@ it.effect(
       });
       const verdict = yield* exhaustive({
         axes: {
-          check: ["packages/core", "packages/new", moved, valid, "workflow"],
+          check: [
+            "packages/core: project",
+            "packages/new",
+            moved,
+            valid,
+            "workflow",
+          ],
         },
         prop: ({ check }) =>
           Effect.sync(() => {

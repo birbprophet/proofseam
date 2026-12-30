@@ -23,9 +23,5 @@
       "@proofseam/cli/*": ["./packages/cli/src/*.ts"]
     }
   },
-  "include": [
-    "vite.config.ts",
-    "specs-anchors-runner.ts",
-    "packages/*/src/**/*.ts"
-  ]
+  "include": ["vite.config.ts", "packages/*/src/**/*.ts"]
 }

@@ -23,7 +23,7 @@ const { files, configs, twins, projects } = S.decodeSync(
     })
   )
 )(readFileSync(0, "utf8"));
-const expected = resolve("specs-anchors-runner.ts");
+const expected = resolve("packages/core/src/specs-anchors-runner.fake.ts");
 const errors: Array<string> = [];
 const inspect = async (
   root: string,

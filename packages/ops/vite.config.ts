@@ -9,7 +9,7 @@ const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
-    runner: "../../specs-anchors-runner.ts",
+    runner: "../core/src/specs-anchors-runner.fake.ts",
     ...(underFormal ? { maxWorkers: 1 } : {}),
     projects: [
       {

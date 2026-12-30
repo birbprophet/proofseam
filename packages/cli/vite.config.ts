@@ -2,7 +2,7 @@ import { defineConfig } from "vite-plus";
 
 export default defineConfig({
   resolve: { tsconfigPaths: true },
-  test: { runner: "../../specs-anchors-runner.ts" },
+  test: { runner: "../core/src/specs-anchors-runner.fake.ts" },
   pack: {
     dts: true,
     entry: [
