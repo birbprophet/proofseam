@@ -30156,7 +30156,7 @@
         {
           "file": "packages/cli/src/index.ts",
           "find": "Sz.inspectStrictZeroEnvironment(cwd)",
-          "replace": "Sz.inspectStrictZeroEnvironment(cwd).pipe(E.catch(() => E.succeed({refusals: [], baseline: {path: Sz.DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false}})))",
+          "replace": "Sz.inspectStrictZeroEnvironment(cwd).pipe(E.catch(() => E.succeed({refusals: [], identity: {configDigest: null, configMode: null}, baseline: {path: Sz.DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false}})))",
           "killedBy": "requires strict decoding before policy across all analysis entry points"
         },
         {
