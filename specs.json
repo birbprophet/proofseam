@@ -153,6 +153,492 @@
     }
   },
   "mbt": {
+    "packages/core/src/realize/trace-reader.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (c === '\"' || c === \"'\")",
+          "replace": "if (c === \"'\")",
+          "killedBy": "both TOML string forms survive ten million characters inside Result"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (A.isArray(table[key]))",
+          "replace": "if (true)",
+          "killedBy": "TOML roots keep nested declarations and locate legacy settings"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "Rec.keys(parse(S.slice(0, j)(line) + \"=0\"))[0] ?? \"\"",
+          "replace": "S.slice(0, j)(line)",
+          "killedBy": "TOML roots keep nested declarations and locate legacy settings"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "walk(a[key], b[key], [...path, key])",
+          "replace": "walk(a[key], b[key], path.length > 1 ? path : [...path, key])",
+          "killedBy": "numeric token paths match parser tables arrays and quoted segments"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return f !== undefined && domainWide({ f, hit });",
+          "replace": "return false;",
+          "killedBy": "domain-wide predicates cannot establish coverage alone"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "{ domainWide: true }",
+          "replace": "{ domainWide: false }",
+          "killedBy": "domain-wide predicates cannot establish coverage alone"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "measure({ f: item, a: min, b: max }).equal",
+          "replace": "false",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return n >= numeric(f.range.min) && n <= numeric(f.range.max);",
+          "replace": "return true;",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "a: expected.state[field],",
+          "replace": "a: row.state[field],",
+          "killedBy": "absolute evidence states the detected distance and respects the declared range"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!first.has(value))",
+          "replace": "if (true)",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "candidateHit(hit)",
+          "replace": "referenceHit(hit)",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (cached) return cached(hit);",
+          "replace": "if (cached) return O.none();",
+          "killedBy": "indexed witnesses preserve first ticks on both sides across many targets"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "square(scale - tolerance) <= n &&",
+          "replace": "true &&",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "equal: withinAngle(q, epsilon)",
+          "replace": "equal: epsilon > 3 ? angle(q) <= epsilon : withinAngle(q, epsilon)",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "div.fieldPath === `state.${field}`",
+          "replace": "true",
+          "killedBy": "near pi and lower norm limits remain exact and kills require the bound field"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "c === \",\" && containers.at(-1) === \"[\"",
+          "replace": "c === \",\"",
+          "killedBy": "bare numeric TOML keys never become numeric value markers"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "!/[,\\]}#]/u.test(line[end] ?? \"\")",
+          "replace": "!/[\\s,\\]}#]/u.test(line[end] ?? \"\")",
+          "killedBy": "TOML diagnostics quote complete original values without markers"
+        }
+      ]
+    },
+    "packages/core/src/realize/trace-declared.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\"",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "if (names.has(item.name))",
+          "replace": "if (false)",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.epsilon < 1",
+          "replace": "true",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "BigInt.asUintN(64, n) === n",
+          "replace": "true",
+          "killedBy": "trace wire integers have canonical spelling and exact boundaries"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "BigInt.asIntN(64, n) === n",
+          "replace": "true",
+          "killedBy": "trace wire integers have canonical spelling and exact boundaries"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "scope: \"examples\" as const",
+          "replace": "scope: \"forall\" as const",
+          "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (equal)",
+          "replace": "if (true)",
+          "killedBy": "trace integer domains agree with BigInt and localize generated mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "delta / Math.max(Math.abs(a), Math.abs(b))",
+          "replace": "0",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "scaledRoot(product - projected)",
+          "replace": "0",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "withinNorm(v)",
+          "replace": "true",
+          "killedBy": "trace tolerances match scalar and rotation boundary models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.exitCode !== 0 ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "trailer.success[\"end\"] !== lines.length",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "row[\"tick\"] !== tick",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (r._tag === \"None\" || p._tag === \"None\")\n        return yield* R.fail(\n          refusal({\n            code: \"coverage\",\n            field: hit.field,\n            side: r._tag === \"None\" ? \"reference\" : \"candidate\",\n            reason: `must_hit ${hit.name} missing on ${r._tag === \"None\" ? \"reference\" : \"candidate\"}`,\n          })\n        );",
+          "replace": "if (r._tag === \"None\" || p._tag === \"None\") continue;",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (seen.has(bytes))",
+          "replace": "if (false)",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (encodeTraceJson(row) === encodeTraceJson(changed))",
+          "replace": "if (false)",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!row || !expected) return yield* reject(`unreached fault ${name}`);",
+          "replace": "if (!row || !expected) continue;",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "const div = compare(d, [expected], [changed]).divergence;",
+          "replace": "const div = {phase: \"state\", tick, fieldPath: `state.${field}`};",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "must_hit: T.NonEmptyArray",
+          "replace": "must_hit: T.Array",
+          "killedBy": "trace declarations reject incomplete or ambiguous contracts"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (!S.endsWith(\"\\n\")(text))",
+          "replace": "if (false)",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.stdout.byteLength > d.max_bytes",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.timedOut !== false ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.truncated !== false ||",
+          "replace": "false ||",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "!N.between(lines.length, { minimum: bounds.min, maximum: bounds.max })",
+          "replace": "false",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "candidate: p.value.tick",
+          "replace": "candidate: r.value.tick",
+          "killedBy": "trace framing refuses every prefix and failed producer"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f._tag === \"None\" || !validValue({ f: f.value, v: item.value })",
+          "replace": "f._tag === \"Some\" && !validValue({ f: f.value, v: item.value })",
+          "killedBy": "trace controls require unique reached changes killed by their bound field"
+        }
+      ]
+    },
+    "packages/core/src/realize/trace-precision.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/index.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/strict-json.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/declared-file.ts",
+        "packages/core/src/contract/transcript.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (R.isFailure(value) || !Object.is(value.success, a))",
+          "replace": "if (false)",
+          "killedBy": "TOML preserves every numeric token before decoding"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "integer && !/^-?\\d+$/u.test(literal)",
+          "replace": "false",
+          "killedBy": "TOML preserves every numeric token before decoding"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "const key = Rec.keys(table)[0] ?? \"\";",
+          "replace": "const key = S.slice(2, -2)(line);",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "current.set(key, position);",
+          "replace": "current.set(\"\", position);",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (settings.has(key))",
+          "replace": "if (false)",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "if (Rec.has(parsed, key) && !sections.has(key))",
+          "replace": "if (false)",
+          "killedBy": "declared file dispatch distinguishes settings and located TOML tokens"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "return typeof v === f.type;",
+          "replace": "return true;",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "S.trim(args[0]) !== \"\"",
+          "replace": "true",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.epsilon < Math.PI",
+          "replace": "f.epsilon <= Math.PI",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "!Number.isFinite(c.elapsedMs) ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "c.elapsedMs < 0 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "fatal: true",
+          "replace": "fatal: false",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Rec.keys(trailer.success).length !== 1 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "Rec.keys(row).length !== 2 ||",
+          "replace": "false ||",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (Rec.keys(state).length !== d.fields.length)",
+          "replace": "if (false)",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "return { equal: false, delta: 1 };",
+          "replace": "return { equal: true, delta: 0 };",
+          "killedBy": "capture and row schemas reject review mutations"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "if (delta > f.largest)",
+          "replace": "if (delta > 0)",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "f.comparator === \"abs\" &&",
+          "replace": "false &&",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "exact <= binary(epsilon)",
+          "replace": "delta <= epsilon",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "exact * scale <= bound",
+          "replace": "Math.abs(a - b) <= epsilon * Math.max(Math.abs(a), Math.abs(b))",
+          "killedBy": "absolute comparisons require a discriminating same-field control"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "if (f.comparator === \"angle\")",
+          "replace": "if (true)",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "if (epsilon === 0) return projected === product;",
+          "replace": "if (epsilon === 0) return true;",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "square(scale + tolerance);",
+          "replace": "square(2n * scale);",
+          "killedBy": "rotation evidence distinguishes components proportionality and norm"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "equal: withinAngle(q, epsilon)",
+          "replace": "equal: angle(q) <= epsilon",
+          "killedBy": "adjacent binary64 thresholds agree with rational and bounded arctangent models"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "hit.op !== undefined && hit.op !== \"eq\"",
+          "replace": "false",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "hit.op === \"gte\" ? x >= y : x <= y",
+          "replace": "true",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "hit.op === \"gte\" ? actual >= hit.value : actual <= hit.value",
+          "replace": "true",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declared.ts",
+          "find": "? 0n : 0",
+          "replace": "? 0 : 0",
+          "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "for (const key of Rec.keys(parsed))",
+          "replace": "for (const key of A.take(Rec.keys(parsed), 1))",
+          "killedBy": "registered TOML siblings are all decoded or refused"
+        }
+      ]
+    },
     "packages/ops/src/protocols.mbt.test.ts": {
       "covers": [
         "formal/contract-lock-approval.jsonl",
@@ -1045,6 +1531,29 @@
           "find": "digest([\"byteArrayVal\", node.byteArrayVal])",
           "replace": "digest([\"byteArrayVal\", \"ff\"])",
           "killedBy": "nanoda literal closure MBT admits only lowercase byte pairs in the byte array format"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-replay.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
+        "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+        "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
+          "find": "reach_from(heap, term, scope, *newest)?.max(heap.level(domain))",
+          "replace": "reach_from(heap, term, scope, *newest)?",
+          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
+          "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
+          "replace": "if false && strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
+          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
         }
       ]
     },
@@ -1954,6 +2463,12 @@
         {
           "file": "packages/ops/src/select-shards.ts",
           "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "under(f, \"rust/.cargo\")",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
         }
@@ -4438,6 +4953,7 @@
     },
     "packages/core/src/verifier/olean-root-pins.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/olean-roots.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
@@ -4447,6 +4963,12 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "projectDir: realpathSync(projDir),",
           "replace": "projectDir: \"/nonexistent\","
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"pins\"] === \"none\"\n            ? Effect.void",
+          "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
         }
       ],
       "timeoutSeconds": 120
@@ -5697,11 +6219,18 @@
           "find": "if (hg.sha256 !== bg.sha256) {",
           "replace": "if (false) {",
           "killedBy": "diffContractLockManifests enforces monotonic preservation of governanceFiles"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "const esc = raw[i] ?? \"\";",
+          "replace": "const esc = raw[i] ?? \"\";\n        if (esc === \"s\" && out.length === 1) { i += 1; continue; }",
+          "killedBy": "contract-lock never lets an alternate YAML spelling of a job key escape its permission cap"
         }
       ]
     },
     "packages/cli/src/contract-gates.mbt.test.ts": {
       "covers": [
+        "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/cli-commands.ts"
       ],
@@ -5753,6 +6282,12 @@
           "find": "if (assayRequested && baseReceiptPath !== undefined)",
           "replace": "if (false)",
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  session.cleanupError ??= error;\n",
+          "replace": "",
+          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
         }
       ]
     },
@@ -8235,6 +8770,12 @@
           "find": "    identity: \"fresh\",\n",
           "replace": "",
           "killedBy": "re-resolves trace commands per run and pins provenance-checked tools"
+        },
+        {
+          "file": "packages/core/src/staged-harness.fake.ts",
+          "find": "? [\"staged\", \"direct\"] :",
+          "replace": "? [\"direct\"] :",
+          "killedBy": "holds one executable identity through every launch of an invocation"
         }
       ],
       "timeoutSeconds": 120
@@ -9116,6 +9657,84 @@
         }
       ]
     },
+    "packages/cli/src/runtime-loading.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/compile-native.ts",
+        "packages/cli/src/runtime.ts",
+        "packages/cli/package.json",
+        "packages/cli/vite.config.ts",
+        "packages/cli/tsconfig.json",
+        "tsconfig.json",
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/witness-cli.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/tui.ts",
+        "packages/cli/src/tui-host.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/driver.lean",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui-host.ts",
+          "find": "  Tui.prepareTerminal();\n",
+          "replace": "",
+          "killedBy": "terminal preflight rejects each failed binding before host startup"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "  loader.filename = file;\n",
+          "replace": "",
+          "killedBy": "terminal modules resolve synchronously from the component"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "const delegateLock = Semaphore.makeUnsafe(1);",
+          "replace": "const delegateLock = Semaphore.makeUnsafe(2);",
+          "killedBy": "formal delegates restore the caller status across generated interleavings"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "if (found !== supported[name])",
+          "replace": "if (false)",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    flags[\"Z3_L_FALSE\"] !== -1 ||\n",
+          "replace": "",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "if (status !== Z3_lbool.Z3_L_TRUE)\n          return yield* E.fail(fail(\"Z3 unknown\"));",
+          "replace": "if (status !== Z3_lbool.Z3_L_TRUE) return null;",
+          "killedBy": "only explicit Z3 false establishes unsatisfiability"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
+          "replace": "false",
+          "killedBy": "formal help selection agrees with the installed parser across flag combinations"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "const version = Sh.isRec(versions) ? versions[name] : undefined;",
+          "replace": "const version = Sh.isRec(versions) ? versions[name] ?? supported[name] : undefined;",
+          "killedBy": "native runtime records require each supported version"
+        }
+      ]
+    },
     "packages/cli/src/formal-runner.mbt.test.ts": {
       "covers": [
         "packages/cli/src/formal-runner.ts",
@@ -9172,6 +9791,7 @@
     },
     "packages/cli/src/verify-refusal-3.mbt.test.ts": {
       "covers": [
+        "packages/core/src/split-suite.fake.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-check.ts",
@@ -9186,6 +9806,12 @@
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(ok\n          ? {}\n          : {",
           "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "Arr.flatMap(wanted, (name)",
+          "replace": "Arr.flatMap(wanted.slice(0, 1), (name)",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
         }
       ],
       "timeoutSeconds": 120
@@ -29354,6 +29980,12 @@
           "find": "installCheckStop({ cancellation, stop, timedOut });",
           "replace": "cancellation.stop = stop;",
           "killedBy": "runner stops a child when interruption precedes stop registration"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (options.compareRecorded && !matchesRecordedProjection(projected))",
+          "replace": "if (false)",
+          "killedBy": "comparison rejects projection drift before invoking the baseline"
         }
       ]
     },

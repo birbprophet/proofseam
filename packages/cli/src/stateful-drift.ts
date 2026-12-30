@@ -1,6 +1,5 @@
 import { join } from "node:path";
 
-import { runSpockCheck } from "@milkenjoyer/formal/spock";
 import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness/stateful-drift";
 import * as A from "effect/Array";
@@ -14,41 +13,12 @@ import * as D from "effect/Record";
 import * as S from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as T from "effect/String";
-import {
-  init,
-  killThreads,
-  Z3_ast_kind,
-  Z3_ast_print_mode,
-  Z3_error_code,
-  Z3_lbool,
-  Z3_sort_kind,
-  type Z3_context,
-  type Z3_optimize,
-  type Z3LowLevel,
-} from "z3-solver";
+import type * as Solver from "z3-solver";
+import type { Z3_context, Z3_optimize, Z3LowLevel } from "z3-solver";
 
 import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
+import * as Runtime from "./runtime.ts";
 
-interface EmbeddedFile extends Blob {
-  readonly name?: string;
-}
-declare const Bun:
-  | {
-      readonly embeddedFiles?: ReadonlyArray<EmbeddedFile>;
-    }
-  | undefined;
-const loadZ3Wasm = async (): Promise<Uint8Array | undefined> => {
-  const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
-  if (files === undefined) return undefined;
-  for (const f of files) {
-    if (
-      f.name === "z3-built.wasm" ||
-      (f.name !== undefined && T.endsWith("/z3-built.wasm")(f.name))
-    )
-      return new Uint8Array(await f.arrayBuffer());
-  }
-  return undefined;
-};
 interface Z3Pool {
   api: Z3LowLevel | undefined;
   readonly sem: Semaphore.Semaphore;
@@ -63,14 +33,57 @@ const getZ3 = async (
   return api;
 };
 const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
-  const wasmBinary = await loadZ3Wasm();
-  return init(wasmBinary === undefined ? {} : { wasmBinary });
+  const { init } = await Runtime.loadSolver();
+  try {
+    const wasm = Runtime.embeddedSolver();
+    const api = await init(
+      wasm === undefined
+        ? {}
+        : { wasmBinary: new Uint8Array(await wasm.arrayBuffer()) }
+    );
+    if (
+      !Runtime.functions(api.Z3)([
+        "dec_ref",
+        "del_config",
+        "del_context",
+        "get_ast_kind",
+        "get_error_code",
+        "get_error_msg",
+        "get_numeral_string",
+        "get_sort",
+        "get_sort_kind",
+        "inc_ref",
+        "mk_config",
+        "mk_const",
+        "mk_context_rc",
+        "mk_int_sort",
+        "mk_optimize",
+        "mk_params",
+        "mk_string_symbol",
+        "model_dec_ref",
+        "model_eval",
+        "model_inc_ref",
+        "optimize_check",
+        "optimize_dec_ref",
+        "optimize_from_string",
+        "optimize_get_model",
+        "optimize_inc_ref",
+        "optimize_set_params",
+        "params_dec_ref",
+        "params_inc_ref",
+        "params_set_uint",
+        "set_ast_print_mode",
+        "sort_to_ast",
+      ])
+    )
+      throw Runtime.failure("z3-solver")("invalid low-level API");
+    return api;
+  } catch (cause) {
+    throw Runtime.failure("z3-solver")(cause);
+  }
 };
-const isFatalZ3Code = (code: Z3_error_code): boolean =>
-  code === Z3_error_code.Z3_MEMOUT_FAIL ||
-  code === Z3_error_code.Z3_INTERNAL_FATAL ||
-  code === Z3_error_code.Z3_DEC_REF_ERROR;
 interface Z3Session<E> {
+  readonly runtime: typeof Solver;
   readonly api: Z3LowLevel;
   readonly ctx: Z3_context;
   opt: Z3_optimize | undefined;
@@ -85,7 +98,8 @@ const recordCleanupError = <E>(session: Z3Session<E>, error: E): void => {
 };
 const resetZ3 = (pool: Z3Pool, api: Z3LowLevel) =>
   E.tryPromise({
-    try: () => {
+    try: async () => {
+      const { killThreads } = await import("z3-solver");
       if (pool.api === api) pool.api = undefined;
       return killThreads(api.em);
     },
@@ -126,8 +140,15 @@ const checkZ3Error = <Err>(
     const code = yield* syncSession(session, fail, () =>
       Z3.get_error_code(session.ctx)
     );
+    const { Z3_error_code } = session.runtime;
     if (code === Z3_error_code.Z3_OK) return;
-    if (poisonAlways || isFatalZ3Code(code)) session.poisoned = true;
+    if (
+      poisonAlways ||
+      code === Z3_error_code.Z3_MEMOUT_FAIL ||
+      code === Z3_error_code.Z3_INTERNAL_FATAL ||
+      code === Z3_error_code.Z3_DEC_REF_ERROR
+    )
+      session.poisoned = true;
     const msg = yield* syncSession(session, fail, () =>
       Z3.get_error_msg(session.ctx, code)
     );
@@ -196,6 +217,11 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
       session: undefined,
     };
     const acquire = E.gen(function* () {
+      const runtime = yield* E.tryPromise({
+        try: Runtime.loadSolver,
+        catch: fail,
+      });
+      const { Z3_ast_print_mode } = runtime;
       const api = yield* E.tryPromise({
         try: () => getZ3(activePool, loadApi),
         catch: fail,
@@ -224,6 +250,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
       }
       const session: Z3Session<Err> = {
         api,
+        runtime,
         ctx,
         opt: undefined,
         ctxLive: true,
@@ -263,6 +290,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
       intSort: ReturnType<Z3LowLevel["Z3"]["mk_int_sort"]>,
       i: number
     ) => {
+      const { Z3_ast_kind, Z3_sort_kind } = session.runtime;
       const { Z3 } = session.api;
       const { ctx } = session;
       return E.acquireUseRelease(
@@ -318,6 +346,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
     };
     const use = (session: Z3Session<Err>) =>
       E.gen(function* () {
+        const { Z3_lbool } = session.runtime;
         const { api, ctx, opt } = session;
         if (opt === undefined)
           return yield* E.fail(fail("Z3 optimize missing"));
@@ -364,9 +393,9 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
           )
         );
         yield* checkZ3Error(Z3, session, fail);
-        if (status === Z3_lbool.Z3_L_UNDEF)
+        if (S.is(S.Literal(-1))(status)) return null;
+        if (status !== Z3_lbool.Z3_L_TRUE)
           return yield* E.fail(fail("Z3 unknown"));
-        if (status !== Z3_lbool.Z3_L_TRUE) return null;
         return yield* E.acquireUseRelease(
           E.gen(function* () {
             const model = yield* syncSession(session, fail, () =>
@@ -482,6 +511,18 @@ const solve = E.fnUntraced(function* (
     E.mapError(fail)
   );
   if (spec !== "") {
+    const { runSpockCheck } = yield* E.tryPromise({
+      try: async () => {
+        Runtime.resolveRuntime("@milkenjoyer/formal")(
+          "@milkenjoyer/formal/spock"
+        );
+        const adapter = await import("@milkenjoyer/formal/spock");
+        if (typeof adapter.runSpockCheck !== "function")
+          throw Runtime.failure("@milkenjoyer/formal")("invalid spock exports");
+        return adapter;
+      },
+      catch: (cause) => fail(Runtime.failure("@milkenjoyer/formal")(cause)),
+    });
     const result = yield* runSpockCheck({
       spec,
       workers: 1,
