@@ -28,6 +28,8 @@
         "src/eager-import-guard.ts",
         "src/kcheck-alloc-guard.ts",
         "src/specs-anchor-guard.ts",
+        "src/specs-collect.ts",
+        "src/specs-resolve.ts",
         "src/tcb-manifest-guard.ts",
         "src/workflow-hygiene-guard.ts"
       ],

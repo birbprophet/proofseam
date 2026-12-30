@@ -31,7 +31,7 @@ import {
   writeSpecs,
   seed,
 } from "./specs-anchors-harness.fake.ts";
-import { checkSpecs } from "./specs-anchors.ts";
+import { checkAnchors } from "./specs-anchors.ts";
 
 const SCRIPT = "packages/ops/src/specs-anchor-guard.ts";
 const swapFirst = (change: Partial<Edit>) => ({
@@ -145,7 +145,7 @@ const checkArrival = (input: {
   const headSha = at(head);
   if (headSha !== undefined) place({ root, head: headSha, main: at(main) });
   writeSpecs({ root, suites: after });
-  const checked = checkSpecs({
+  const checked = checkAnchors({
     root,
     configured: Arr.fromNullishOr(at(before)),
   });
@@ -354,7 +354,7 @@ it.effect(
                 text: head === "cut" ? cut : next,
               });
               harm?.({ root, sha });
-              const checked = checkSpecs({
+              const checked = checkAnchors({
                 root,
                 configured: Arr.fromNullishOr(before),
               });
@@ -396,7 +396,7 @@ it.effect(
               () =>
                 Effect.sync(() => {
                   assert.deepStrictEqual(
-                    problemsOf(checkSpecs({ root, configured: [] })),
+                    problemsOf(checkAnchors({ root, configured: [] })),
                     [`mbt two: the suite at ${sha("base")} is gone`]
                   );
                 }),
@@ -484,6 +484,10 @@ it.effect(
           },
         });
         place({ root, head: sha("base"), main: undefined });
+        fs.symlinkSync(
+          path.join(ROOT, "node_modules"),
+          path.join(root, "node_modules")
+        );
         return exhaustive({
           axes: { run: R.keys(RUNS) },
           prop: ({ run }) =>
@@ -513,7 +517,18 @@ it.effect(
                       event.before === "base" ? sha("base") : event.before,
                   })
                 );
-              writeSpecs({ root, suites: specs });
+              const suites = R.map(specs, (edits, file) => {
+                write({
+                  root,
+                  file,
+                  text: 'import {it} from "@effect/vitest"; it.effect("oracle",()=>{});',
+                });
+                return Arr.map(edits, (edit) => ({
+                  ...edit,
+                  killedBy: "oracle",
+                }));
+              });
+              writeSpecs({ root, suites });
               const child = spawnSync("bun", ["run", SCRIPT, root], {
                 cwd: ROOT,
                 encoding: "utf8",

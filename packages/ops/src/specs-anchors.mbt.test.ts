@@ -35,7 +35,7 @@ import {
   seed,
 } from "./specs-anchors-harness.fake.ts";
 import {
-  checkSpecs,
+  checkAnchors,
   configuredRefs,
   type Retirement,
 } from "./specs-anchors.ts";
@@ -148,7 +148,7 @@ it.effect(
                       `${again}: duplicates mbt first breaks[1]: ${triple}`,
                     ]),
               ];
-              const checked = checkSpecs({ root, configured: [] });
+              const checked = checkAnchors({ root, configured: [] });
               if (invalid === undefined) {
                 assert.deepStrictEqual(problemsOf(checked), expected);
                 assert.strictEqual(
@@ -296,7 +296,7 @@ it.effect(
                 text: where === "now" ? MALFORMED[defect] : GOOD_TEXT,
               });
               const [first, ...others] = problemsOf(
-                checkSpecs({ root, configured: [] })
+                checkAnchors({ root, configured: [] })
               );
               const problem = String(first);
               assert.deepStrictEqual(others, []);
@@ -322,7 +322,7 @@ it.effect(
             if (kind === "directory")
               fs.mkdirSync(path.join(root, "specs.json"));
             assert.deepStrictEqual(
-              problemsOf(checkSpecs({ root, configured: [] })),
+              problemsOf(checkAnchors({ root, configured: [] })),
               [
                 `specs.json: ${{ missing: MISSING, linked: SYMLINK, directory: "the path is not a regular file" }[kind]}`,
               ]
@@ -369,7 +369,7 @@ it.effect(
                 unmatched: "find has no match",
               }[subject];
               assert.deepStrictEqual(
-                problemsOf(checkSpecs({ root, configured: [] })),
+                problemsOf(checkAnchors({ root, configured: [] })),
                 problem === undefined
                   ? []
                   : [
@@ -538,7 +538,7 @@ it.effect(
               );
               const label = JSON.stringify({ event, last, base });
               const problems = problemsOf(
-                checkSpecs({ root, configured: configured.success })
+                checkAnchors({ root, configured: configured.success })
               );
               assert.deepStrictEqual(
                 problems,
@@ -828,7 +828,7 @@ it.effect(
             });
             writeSpecs({ root, suites: after });
             const problems = problemsOf(
-              checkSpecs({
+              checkAnchors({
                 root,
                 configured: history === "pushed" ? [sha("base")] : [],
                 ...(pins === undefined ? {} : { retirements: pins }),

@@ -16,6 +16,8 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { referenceProblems, Test, type Reference } from "./specs-tests.ts";
+
 const encodeJson = S.encodeSync(S.fromJsonString(S.Unknown));
 
 const SPECS_PATH = "specs.json";
@@ -66,12 +68,15 @@ const parseJson = (bytes: Buffer): Result.Result<S.Json, string> =>
 const place = (suite: string, index: number): string =>
   `${suite} breaks[${index}]`;
 
+const Twin = S.Struct({ path: RepoFile, test: S.NonEmptyString });
+const decodeTwin = S.decodeUnknownResult(Twin, strict);
 const parseSuites = (input: {
   readonly bytes: Buffer;
   readonly origin: string;
-}): Result.Result<Suites, string> =>
+}) =>
   Result.gen(function* () {
     const {
+      specs = {},
       mbt,
       proofs = {},
       security = {},
@@ -87,7 +92,7 @@ const parseSuites = (input: {
           ([suite, { breaks }]) => [`${name} ${suite}`, breaks] as const
         )
     );
-    return yield* Result.all(
+    const decoded = yield* Result.all(
       R.map(R.fromEntries(suites), (breaks, suite) =>
         Result.all(
           Arr.map(breaks, (edit, index) =>
@@ -100,6 +105,7 @@ const parseSuites = (input: {
         )
       )
     );
+    return { suites: decoded, specs };
   }).pipe(
     Result.mapError(
       (problem) => `cannot read ${SPECS_PATH} ${input.origin}: ${problem}`
@@ -793,24 +799,104 @@ export const configuredRefs = (input: {
   );
 };
 
-export const checkSpecs = (input: {
+const decodeTests = S.decodeUnknownResult(
+  S.fromJsonString(S.Record(RepoFile, S.Array(Test)))
+);
+const collect = (
+  root: string,
+  files: ReadonlyArray<string>
+): Result.Result<ReadonlyMap<string, ReadonlyArray<Test>>, string> => {
+  const run = spawnSync(
+    "node",
+    [join(import.meta.dirname, "specs-collect.ts")],
+    {
+      cwd: root,
+      input: encodeJson(files),
+      encoding: "utf8",
+      timeout: 180_000,
+      maxBuffer: 16_777_216,
+      env: { ...process.env, FORMAL_MUTANT_PLAN: "collect" },
+    }
+  );
+  if (run.status !== 0)
+    return Result.fail(
+      `Vitest could not collect test names: ${String(run.error ?? run.stderr)}`
+    );
+  return Result.mapBoth(decodeTests(run.stdout), {
+    onSuccess: (tests) => new Map(R.toEntries(tests)),
+    onFailure: ({ message }) => `invalid Vitest collection: ${message}`,
+  });
+};
+
+type Manifest = Result.Result.Success<ReturnType<typeof parseSuites>>;
+const referencesOf = ({ suites, specs }: Manifest) =>
+  Result.gen(function* () {
+    const references: Reference[] = Arr.flatMap(
+      R.toEntries(suites),
+      ([suite, breaks]) =>
+        Arr.map(breaks, ({ killedBy }, i) => ({
+          at: place(suite, i) + " killedBy",
+          file: Str.replace(/^\S+ /u, "")(suite),
+          name: killedBy,
+        }))
+    );
+    for (const [model, spec] of R.toEntries(specs)) {
+      const ref = spec["twinTestRef"];
+      if (ref === undefined) continue;
+      const at = `specs ${model} twinTestRef`;
+      const { path, test } = yield* Result.mapError(
+        decodeTwin(ref),
+        ({ message }) => `${at}: ${message}`
+      );
+      references.push({ file: path, at, name: test });
+    }
+    return references;
+  });
+
+const auditTests = (root: string, manifest: Manifest) =>
+  Result.gen(function* () {
+    const refs = yield* referencesOf(manifest);
+    const files = Arr.dedupe(Arr.map(refs, (ref) => ref.file));
+    for (const file of files)
+      yield* Result.mapError(
+        readTarget({ root, file }),
+        (problem) => `${file}: ${problem}`
+      );
+    return referenceProblems({
+      references: refs,
+      files: yield* collect(root, files),
+    });
+  });
+
+interface CheckInput {
   readonly root: string;
   readonly configured: ReadonlyArray<string>;
   readonly retirements?: ReadonlyArray<Retirement>;
-}): Result.Result<string, ReadonlyArray<string>> =>
+}
+const check = (
+  input: CheckInput,
+  audit: (
+    root: string,
+    manifest: Manifest
+  ) => Result.Result<ReadonlyArray<string>, string>
+): Result.Result<string, ReadonlyArray<string>> =>
   Result.gen(function* () {
     const { root, retirements = APPROVED_RETIREMENTS } = input;
     const bytes = yield* Result.mapError(
       readTarget({ root, file: SPECS_PATH }),
       (problem) => `${SPECS_PATH}: ${problem}`
     );
-    const suites = yield* parseSuites({ bytes, origin: "in the working tree" });
+    const manifest = yield* parseSuites({
+      bytes,
+      origin: "in the working tree",
+    });
+    const { suites } = manifest;
     const commits = yield* baseCommits({ root, refs: yield* baseRefs(input) });
     const problems = [...auditAnchors({ root, suites })];
     for (const commit of commits) {
       const baseBytes = yield* specsAt(root, commit);
       if (baseBytes === undefined || baseBytes.equals(bytes)) continue;
-      const base = yield* parseSuites({
+      const { suites: base } = yield* parseSuites({
         bytes: baseBytes,
         origin: `at ${commit}`,
       });
@@ -822,6 +908,7 @@ export const checkSpecs = (input: {
         })
       );
     }
+    if (problems.length === 0) problems.push(...(yield* audit(root, manifest)));
     const triples = Arr.flatten(R.values(suites));
     return {
       problems,
@@ -837,3 +924,7 @@ export const checkSpecs = (input: {
       problems.length === 0 ? Result.succeed(summary) : Result.fail(problems)
     )
   );
+
+export const checkAnchors = (input: CheckInput) =>
+  check(input, () => Result.succeed([]));
+export const checkSpecs = (input: CheckInput) => check(input, auditTests);
