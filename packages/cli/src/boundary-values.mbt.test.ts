@@ -584,6 +584,14 @@ it.live(
                 code
               );
               row(
+                `function protoObj(){const ${global}={__proto__:ext};${use}}`,
+                code
+              );
+              row(
+                `function callArg2(){function ${global}(){};install(1,${global});${use}}`,
+                code
+              );
+              row(
                 `function memberWriteObj(){const ${global}={};${global}.x=ext;${use}}`,
                 code
               );

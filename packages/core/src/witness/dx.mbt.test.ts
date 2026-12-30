@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Num from "effect/Number";
 import * as Str from "effect/String";
 
+import { leanAdmitTacticLines } from "./admit-scan.ts";
 import {
   collectDiagnostics,
   moduleDeclaresSpecRoot,
@@ -99,7 +100,7 @@ it.effect(
               [4],
               afterMsg
             );
-            const lineStartMsg = `def f := throwErrorAt ref\n"{"\ntheorem t : False := ${name}`;
+            const lineStartMsg = `def f := throwErrorAt ref\n"{${name}}"`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
@@ -108,10 +109,10 @@ it.effect(
                 }),
                 (f) => f.line ?? 0
               ),
-              [3],
+              [],
               lineStartMsg
             );
-            const sameLineMsg = `def f := throwErrorAt ref msg "{"\ntheorem t : False := ${name}`;
+            const sameLineMsg = `def f := throwErrorAt ref msg "{${name}}"`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
@@ -120,10 +121,10 @@ it.effect(
                 }),
                 (f) => f.line ?? 0
               ),
-              [2],
+              [],
               sameLineMsg
             );
-            const unknownMacro = `def f := foo!"{'"'}"\ntheorem t : False := ${name} -- "`;
+            const unknownMacro = `def f := s!"{foo!"{'"'}"} {${name}} -- "`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
@@ -132,8 +133,20 @@ it.effect(
                 }),
                 (f) => f.line ?? 0
               ),
-              [2],
+              [1],
               unknownMacro
+            );
+            const panicInterp = `def f := s!"{panic! "{"} {${name}}"`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({
+                  filename: "PanicInterp.lean",
+                  source: panicInterp,
+                }),
+                (f) => f.line ?? 0
+              ),
+              [1],
+              panicInterp
             );
             const admitInterp = `theorem t : True := by\n  let x := s!"{\n0}"\n  admit`;
             assert.deepStrictEqual(
@@ -334,6 +347,63 @@ it.effect(
               A.makeBy(lines.length, Num.increment),
               source
             );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+it.effect(
+  "unexpanded Lean token findings are always a subset of diagnostics",
+  () =>
+    Effect.gen(function* () {
+      const openers = [
+        'def a := m.get!"{"',
+        'def a := throwError "{"',
+        'def a := throwErrorAt 1 "{"',
+        'def a := logNamedError 1 "{"',
+        'def a := panic! "{"',
+        'def a := "{"',
+      ];
+      const bodies = [
+        "theorem bad : False := sorry",
+        "theorem bad : False := debug.skipKernelTC",
+        "theorem bad : True := by\n  admit",
+        "def bad := sorryAx",
+      ];
+      const closers = ['def z := "}"', "def z := 0"];
+      const verdict = yield* checkTape({
+        seed: 0x170_008,
+        runs: 200,
+        gen: (t) => ({
+          open: t.pick(openers) ?? openers[0],
+          body: t.pick(bodies) ?? bodies[0],
+          close: t.pick(closers) ?? closers[0],
+        }),
+        prop: ({ open, body, close }) =>
+          Effect.sync(() => {
+            const source = `${open}\n${body}\n${close}`;
+            const base = scanLeanTokens(source);
+            const admits = leanAdmitTacticLines(base.tokens);
+            const expected = new Set<number>();
+            for (const tok of base.tokens) {
+              if (tok.kind !== "id") continue;
+              if (
+                tok.text === "sorry" ||
+                tok.text === "debug.skipKernelTC" ||
+                (tok.text === "admit" && admits.has(tok.line))
+              )
+                expected.add(tok.line);
+            }
+            if (!base.closed) expected.add(base.unclosedLine ?? 1);
+            const actual = new Set(
+              A.map(
+                collectDiagnostics({ filename: "Subset.lean", source }),
+                (f) => f.line ?? 0
+              )
+            );
+            for (const line of expected)
+              assert.isTrue(actual.has(line), source);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

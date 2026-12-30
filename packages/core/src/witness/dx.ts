@@ -50,6 +50,7 @@ const LINE_CMT_Y = /--[^\n]*/y;
 const BLK_OPEN_Y = /\/-[-!]?/y;
 const BLK_STEP_G = /\/-|-\//g;
 const RAW_OPEN_Y = /r(#*)"/y;
+const INTERP_OPEN_Y = /(?:[\p{L}_][\p{L}\p{N}_']*|«[^»\n]*»)!"/uy;
 const INTERPOLATORS = new Set([
   "s",
   "m",
@@ -152,10 +153,206 @@ const scanRawString = (src: string, start: number) => {
   } as const;
 };
 
-export const scanLeanTokens = (src: string): LeanScanResult =>
-  tokenizeLean(src, false);
+const scanInterpString = (src: string, start: number): number => {
+  let j = start;
+  let dep = 0;
+  const n = src.length;
+  while (j < n) {
+    if (dep === 0) {
+      if (at(INTERP_TXT_Y, src, j)) {
+        j = INTERP_TXT_Y.lastIndex;
+        continue;
+      }
+      const c = src[j] ?? "";
+      if (c === "\\") {
+        if (j + 1 >= n) return -1;
+        j += 2;
+      } else if (c === '"') return j + 1;
+      else if (c === "{") {
+        dep = 1;
+        j += 1;
+      } else j += 1;
+      continue;
+    }
+    const c = src[j] ?? "";
+    if (at(WS_Y, src, j)) j = WS_Y.lastIndex;
+    else if (at(LINE_CMT_Y, src, j)) j = LINE_CMT_Y.lastIndex;
+    else {
+      const bm = at(BLK_OPEN_Y, src, j);
+      if (bm) {
+        const end = scanBlockComment(src, j, bm[0].length);
+        if (end < 0) return -1;
+        j = end;
+        continue;
+      }
+      if (at(INTERP_OPEN_Y, src, j)) {
+        const end = scanInterpString(src, INTERP_OPEN_Y.lastIndex);
+        if (end < 0) return -1;
+        j = end;
+        continue;
+      }
+      const raw = c === "r" ? scanRawString(src, j) : undefined;
+      if (raw) {
+        if (raw.end < 0) return -1;
+        j = raw.end;
+        continue;
+      }
+      if (c === '"') {
+        if (!at(STR_Y, src, j)) return -1;
+        j = STR_Y.lastIndex;
+        continue;
+      }
+      if (c === "'" && at(CHAR_Y, src, j)) {
+        j = CHAR_Y.lastIndex;
+        continue;
+      }
+      if (at(NUM_Y, src, j)) j = NUM_Y.lastIndex;
+      else if (at(ID_Y, src, j)) j = ID_Y.lastIndex;
+      else {
+        if (c === "{") dep += 1;
+        else if (c === "}") dep -= 1;
+        j += 1;
+      }
+    }
+  }
+  return -1;
+};
 
-const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
+export const scanLeanTokens = (src: string): LeanScanResult => {
+  const tokens: Array<LeanToken> = [];
+  const n = src.length;
+  let [i, line, col, depth, lineStart, closed] = [0, 1, 0, 0, true, true];
+  let unclosedLine: number | undefined;
+  const advancePos = (from: number, to: number) => {
+    let sawNl = false;
+    for (let k = from; k < to; k += 1) {
+      if (src[k] === "\n") {
+        line += 1;
+        col = 0;
+        sawNl = true;
+      } else col += 1;
+    }
+    return sawNl;
+  };
+  const push = (
+    text: string,
+    kind: LeanToken["kind"],
+    startLine: number,
+    startCol: number,
+    startOffset: number
+  ) => {
+    tokens.push({
+      text,
+      kind,
+      lineStart,
+      depth,
+      line: startLine,
+      col: startCol,
+      offset: startOffset,
+    });
+    lineStart = false;
+    if (kind === "str") return;
+    if (text === "(" || text === "[" || text === "{") depth += 1;
+    else if (text === ")" || text === "]" || text === "}")
+      depth = Math.max(0, depth - 1);
+  };
+  while (i < n) {
+    if (at(WS_Y, src, i)) {
+      const next = WS_Y.lastIndex;
+      if (advancePos(i, next)) lineStart = true;
+      i = next;
+      continue;
+    }
+    if (at(LINE_CMT_Y, src, i)) {
+      const next = LINE_CMT_Y.lastIndex;
+      advancePos(i, next);
+      i = next;
+      continue;
+    }
+    const bm = at(BLK_OPEN_Y, src, i);
+    if (bm) {
+      const end = scanBlockComment(src, i, bm[0].length);
+      if (end < 0) {
+        closed = false;
+        unclosedLine = line;
+        break;
+      }
+      if (advancePos(i, end)) lineStart = true;
+      i = end;
+      continue;
+    }
+    const [startLine, startCol] = [line, col];
+    const c = src[i] ?? "";
+    const im = at(INTERP_OPEN_Y, src, i);
+    if (im) {
+      const bodyStart = INTERP_OPEN_Y.lastIndex;
+      const end = scanInterpString(src, bodyStart);
+      if (end < 0) {
+        closed = false;
+        unclosedLine = startLine;
+        break;
+      }
+      push(Str.slice(bodyStart, end - 1)(src), "str", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    const raw = c === "r" ? scanRawString(src, i) : undefined;
+    if (raw) {
+      if (raw.end < 0) {
+        closed = false;
+        unclosedLine = startLine;
+        break;
+      }
+      push(raw.text, "str", startLine, startCol, i);
+      advancePos(i, raw.end);
+      i = raw.end;
+      continue;
+    }
+    if (c === '"') {
+      const sm = at(STR_Y, src, i);
+      if (!sm) {
+        closed = false;
+        unclosedLine = startLine;
+        break;
+      }
+      const end = STR_Y.lastIndex;
+      push(sm[1] ?? "", "str", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "'" && at(CHAR_Y, src, i)) {
+      const end = CHAR_Y.lastIndex;
+      push(Str.slice(i, end)(src), "other", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    const nm = at(NUM_Y, src, i);
+    if (nm) {
+      const end = NUM_Y.lastIndex;
+      push(nm[0], "other", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    const idm = at(ID_Y, src, i);
+    if (idm) {
+      const end = ID_Y.lastIndex;
+      push(idm[0], "id", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    push(c, "other", startLine, startCol, i);
+    advancePos(i, i + 1);
+    i += 1;
+  }
+  return { tokens, closed, unclosedLine };
+};
+
+const scanLeanInterp = (src: string): LeanScanResult => {
   const frames: Array<{
     depth: number;
     line: number;
@@ -187,7 +384,7 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     kind: LeanToken["kind"],
     startLine: number,
     startCol: number,
-    startOffset: number
+    tokOffset: number
   ) => {
     tokens.push({
       text,
@@ -196,7 +393,7 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
       depth,
       line: startLine,
       col: startCol,
-      offset: startOffset,
+      offset: tokOffset,
     });
     lineStart = false;
     if (kind === "str") return;
@@ -266,6 +463,7 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
     const bang =
       prev?.text === "!" &&
       prefix?.kind === "id" &&
+      !Str.includes(".")(prefix.text) &&
       prefix.line === prev.line &&
       prefix.col + prefix.text.length === prev.col &&
       prev.line === startLine &&
@@ -273,12 +471,11 @@ const tokenizeLean = (src: string, expressions: boolean): LeanScanResult => {
         ? prefix
         : undefined;
     const expand =
-      expressions &&
-      ((bang !== undefined && INTERPOLATORS.has(bang.text)) ||
-        (prev?.kind === "id" && prev.text === "throwError") ||
-        prev?.text === "dbg_trace" ||
-        (prev?.text === "]" && traced.has(tokens.at(-4)?.text ?? "")) ||
-        messageArgument(tokens, depth, lineStart));
+      (bang !== undefined && INTERPOLATORS.has(bang.text)) ||
+      (prev?.kind === "id" && prev.text === "throwError") ||
+      prev?.text === "dbg_trace" ||
+      (prev?.text === "]" && traced.has(tokens.at(-4)?.text ?? "")) ||
+      messageArgument(tokens, depth, lineStart);
     if (c === '"' && (bang !== undefined || expand)) {
       frames.push({
         depth,
@@ -646,19 +843,19 @@ export const collectDiagnostics = (
     );
   };
   if (Str.endsWith(".lean")(i.filename)) {
-    const scan = tokenizeLean(i.source, true);
-    const tacticAdmits = leanAdmitTacticLines(scanLeanTokens(i.source).tokens);
-    for (const tok of scan.tokens) {
-      if (tok.kind !== "id") continue;
+    const base = scanLeanTokens(i.source);
+    const interp = scanLeanInterp(i.source);
+    const tacticAdmits = leanAdmitTacticLines(base.tokens);
+    const checkToken = (tok: LeanToken) => {
+      if (tok.kind !== "id") return;
+      const pos = tok.offset;
       if (tok.text === "sorry" || tok.text === "debug.skipKernelTC")
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
       else if (
-        i.source[tok.offset - 1] !== "`" &&
+        i.source[pos - 1] !== "`" &&
         reservedName(
           tok.text +
-            (/[!?]/u.test(i.source[tok.offset + tok.text.length] ?? "")
-              ? "?"
-              : "")
+            (/[!?]/u.test(i.source[pos + tok.text.length] ?? "") ? "?" : "")
         )
       )
         record(
@@ -666,11 +863,19 @@ export const collectDiagnostics = (
           "PROOFSEAM_FORBIDDEN_SYNTAX",
           "This name is reserved in checked Lean files. Rename local uses of this name."
         );
-      else if (tok.text === "admit" && tacticAdmits.has(tok.line))
+    };
+    for (const tok of base.tokens) {
+      checkToken(tok);
+      if (
+        tok.kind === "id" &&
+        tok.text === "admit" &&
+        tacticAdmits.has(tok.line)
+      )
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
     }
-    if (!scan.closed)
-      record(scan.unclosedLine ?? 1, "PROOFSEAM_FORBIDDEN_SYNTAX");
+    if (!base.closed)
+      record(base.unclosedLine ?? 1, "PROOFSEAM_FORBIDDEN_SYNTAX");
+    for (const tok of interp.tokens) checkToken(tok);
     appendMagic();
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)

@@ -87,7 +87,8 @@ const plainObject = (node: unknown) =>
     (item) =>
       Sh.isRec(item) &&
       kind(item) === "Property" &&
-      text(item, "kind") === "init"
+      text(item, "kind") === "init" &&
+      name(item["key"]) !== "__proto__"
   );
 
 export const visitBoundary = (input: {
@@ -667,7 +668,7 @@ export const visitBoundary = (input: {
             receivers.push(() => {
               const targets = resolve(v["callee"], scope);
               if (targets.length !== 1 || targets[0] !== "Reflect.construct")
-                expose(scope, arg);
+                expose(scope, arg, true);
             });
             walk(arg, scope, "read");
           } else walk(arg, scope, role);

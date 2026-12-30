@@ -560,6 +560,18 @@
           "find": "info.owner === undefined || localScope(scope) === info.owner",
           "replace": "true",
           "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "name(item[\"key\"]) !== \"__proto__\"",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(scope, arg, true);",
+          "replace": "expose(scope, arg, false);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
         }
       ]
     },
@@ -568,8 +580,8 @@
       "breaks": [
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "tokenizeLean(i.source, true)",
-          "replace": "tokenizeLean(i.source, false)",
+          "find": "const interp = scanLeanInterp(i.source);",
+          "replace": "const interp = base;",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -610,8 +622,8 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "i.source[tok.offset - 1] !== \"`\"",
-          "replace": "i.source[tok.offset - 1] !== \"#\"",
+          "find": "i.source[pos - 1] !== \"`\"",
+          "replace": "i.source[pos - 1] !== \"#\"",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -707,13 +719,13 @@
         {
           "file": "packages/core/src/witness/dx.ts",
           "find": "if (c === '\"' && (bang !== undefined || expand)) {",
-          "replace": "if (c === '\"' && (expressions ? expand : bang !== undefined)) {",
+          "replace": "if (c === '\"' && expand) {",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "leanAdmitTacticLines(scanLeanTokens(i.source).tokens)",
-          "replace": "leanAdmitTacticLines(scan.tokens)",
+          "find": "leanAdmitTacticLines(base.tokens)",
+          "replace": "leanAdmitTacticLines(interp.tokens)",
           "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
         },
         {
@@ -724,9 +736,15 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "offset: startOffset,",
-          "replace": "offset: (lineOffsets(src)[startLine - 1] ?? 0) + startCol,",
+          "find": "const pos = tok.offset;",
+          "replace": "const pos = (lineOffsets(i.source)[tok.line - 1] ?? 0) + tok.col;",
           "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "for (const tok of base.tokens) {",
+          "replace": "for (const tok of [] as ReadonlyArray<LeanToken>) {",
+          "killedBy": "unexpanded Lean token findings are always a subset of diagnostics"
         }
       ]
     },
