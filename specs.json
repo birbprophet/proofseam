@@ -13532,12 +13532,6 @@
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (Number.isNaN(workLimit))",
-          "replace": "if (Number.isNaN(workLimit) || workLimit === 1048576)",
-          "killedBy": "reaches the same findings at the same cost whether branches share state or copy it"
-        },
-        {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (Number.isNaN(workLimit))",
           "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
@@ -14866,6 +14860,12 @@
           "find": "((op === \"and\" || op === \"or\") && Arr.every(args, isBoolean))",
           "replace": "op === \"and\" || op === \"or\"",
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === 1048576)",
+          "killedBy": "reaches the same findings at the same cost whether branches share state or copy it"
         }
       ],
       "timeoutSeconds": 120
