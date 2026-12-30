@@ -101,30 +101,48 @@ mod tests {
 
     #[test]
     fn exhaustive_opcode_arity_and_trailing_token_refusal() {
-        let opcodes: &[(&str, usize)] = &[
-            ("abs", 1),
-            ("neg", 3),
-            ("tr", 6),
-            ("isqrt", 1),
-            ("nsq", 3),
-            ("sphsq", 4),
-            ("sph", 4),
-            ("box", 6),
-            ("plane", 7),
-            ("un", 2),
-            ("in", 2),
-            ("sub", 2),
-            ("sun", 3),
+        for line in [
+            "abs -5 extra",
+            "isqrt 16 trailing",
+            "un 1 2 3",
+            "sun 10 14 16 junk",
+        ] {
+            assert_eq!(eval(line), None);
+        }
+        for x in [i64::MIN, -5, i64::MAX].into_iter().chain(-64..=64) {
+            let expected = if x == i64::MIN {
+                String::from("none")
+            } else {
+                format!("some {}", x.unsigned_abs())
+            };
+            assert_eq!(eval(&format!("abs {x}")), Some(expected));
+            assert_eq!(eval(&format!("abs {x} 1")), None);
+        }
+        let opcodes: &[(&str, usize, &str)] = &[
+            ("abs", 1, "some 0"),
+            ("neg", 3, "some 0 -1 -2"),
+            ("tr", 6, "some -3 -3 -3"),
+            ("isqrt", 1, "0"),
+            ("nsq", 3, "some 5"),
+            ("sphsq", 4, "some -4"),
+            ("sph", 4, "some -1"),
+            ("box", 6, "some -3"),
+            ("plane", 7, "some 20"),
+            ("un", 2, "0"),
+            ("in", 2, "1"),
+            ("sub", 2, "some 0"),
+            ("sun", 3, "some 0"),
         ];
         assert_eq!(eval(""), None);
         assert_eq!(eval("unknown 1 2"), None);
-        for &(op, arity) in opcodes {
+        for &(op, arity, expected) in opcodes {
             let mut valid = String::from(op);
             for i in 0..arity {
                 valid.push(' ');
                 valid.push_str(&i.to_string());
             }
-            assert!(eval(&valid).is_some(), "valid opcode failed: {valid}");
+            assert_eq!(eval(&valid).as_deref(), Some(expected), "{valid}");
+            assert_eq!(eval(&format!("{valid} 0")), None);
 
             let mut extra = valid.clone();
             extra.push_str(" extra");

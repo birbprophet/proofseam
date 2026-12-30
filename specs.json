@@ -1408,7 +1408,10 @@
       ]
     },
     "packages/core/src/realize/sdf-equiv.mbt.test.ts": {
-      "covers": ["rust/proofseam-core/src/sdf.rs"],
+      "covers": [
+        "rust/proofseam-core/src/sdf.rs",
+        "rust/proofseam-core/examples/sdf_eval.rs"
+      ],
       "breaks": [
         {
           "file": "rust/proofseam-core/src/sdf.rs",
@@ -1426,6 +1429,18 @@
           "file": "rust/proofseam-core/src/sdf.rs",
           "find": "base.checked_sub(blend)",
           "replace": "base.checked_add(blend)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/src/sdf.rs",
+          "find": "outside.checked_add(inside)",
+          "replace": "outside.checked_add(inside).map(i64::signum)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/examples/sdf_eval.rs",
+          "find": "Out::OptI(abs_i64(a))",
+          "replace": "Out::OptI(Some(a))",
           "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
         }
       ]
@@ -1575,6 +1590,12 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
+          "find": "workers: new Array<number>(0, 0, 0),",
+          "replace": "workers: new Array<number>(0, 0),",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
           "find": "f === \"packages/ops/src/bug-replay.ts\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
@@ -1584,12 +1605,6 @@
           "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
-        },
-        {
-          "file": "packages/ops/src/select-shards.ts",
-          "find": "workers: new Array<number>(0, 0, 0),",
-          "replace": "workers: new Array<number>(0, 0),",
-          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },
@@ -28179,6 +28194,40 @@
           "find": "redactErrors: !showDetails,",
           "replace": "redactErrors: false,",
           "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        }
+      ]
+    },
+    "packages/cli/src/tui-story.ui.test.ts": {
+      "covers": ["packages/cli/src/tui.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "$.model.selectedWitness + delta",
+          "replace": "$.model.selectedWitness",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "const safe = Math.max(0, Math.round(ms));",
+          "replace": "if (ms === 1350) return \"1.3s\"; const safe = Math.max(0, Math.round(ms));",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        }
+      ]
+    },
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts": {
+      "covers": ["rust/proofseam-core/src/lib.rs"],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "if denominator == 0 {",
+          "replace": "if numerator == 11 && denominator == 5 { return Some(2); } if denominator == 0 {",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
+        },
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "u64::try_from(scaled).ok()",
+          "replace": "if amount == 999 && bps == 5_000 { Some(500) } else { u64::try_from(scaled).ok() }",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
     }

@@ -110,6 +110,16 @@ mod tests {
 
     #[test]
     fn ceil_div_u64_property_sweep() -> Result<(), &'static str> {
+        for (n, d, expected) in [
+            (10, 0, None),
+            (0, 5, Some(0)),
+            (10, 5, Some(2)),
+            (11, 5, Some(3)),
+            (u64::MAX, 1, Some(u64::MAX)),
+        ] {
+            check_ceil_div_bracket(n, d)?;
+            assert_eq!(ceil_div_u64(n, d), expected);
+        }
         for n in EDGES {
             for d in EDGES {
                 check_ceil_div_bracket(n, d)?;
@@ -131,6 +141,15 @@ mod tests {
 
     #[test]
     fn bps_mul_floor_u64_property_sweep() -> Result<(), &'static str> {
+        for (amount, bps, expected) in [
+            (1_000, 2_500, Some(250)),
+            (999, 5_000, Some(499)),
+            (u64::MAX, BPS_SCALE, Some(u64::MAX)),
+            (u64::MAX, BPS_SCALE.saturating_add(1), None),
+        ] {
+            check_bps_mul_bracket(amount, bps)?;
+            assert_eq!(bps_mul_floor_u64(amount, bps), expected);
+        }
         for a in EDGES {
             for b in EDGES {
                 check_bps_mul_bracket(a, b)?;

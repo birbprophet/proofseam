@@ -136,8 +136,8 @@ const parseRenderedMs = (rendered: string): number => {
 
 const durationPropertyHolds = (): boolean => {
   const samples: Array<number> = [
-    -1000, -1, -0.6, -0.1, 0, 0.4, 0.5, 42, 999, 999.4, 999.5, 1000, 1049, 1050,
-    1350, 9999, 60_000,
+    -1000, -5, -1, -0.6, -0.1, 0, 0.4, 0.5, 42, 999, 999.4, 999.5, 1000, 1049,
+    1050, 1350, 9999, 60_000,
   ];
   let state = 0x9e37_79b9;
   for (let i = 0; i < 64; i += 1) {
@@ -168,6 +168,39 @@ const durationPropertyHolds = (): boolean => {
 describe("ProofseamWatchTui cockpit Effect UI stories", () => {
   it("explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore", () => {
     assert.strictEqual(durationPropertyHolds(), true);
+
+    const s = Story.start(ProofseamWatchTui, baseProps);
+    assert.strictEqual(activeInspectorKind(s.model.snapshot), "cache");
+    assert.strictEqual(formatDuration(42), "42ms");
+    assert.strictEqual(formatDuration(1350), "1.4s");
+    assert.strictEqual(formatDuration(-5), "0ms");
+    s.send(WatchMsg.RequestedRun())
+      .keepPending(RunVerification)
+      .send(
+        WatchMsg.LaneUpdated({
+          lane: "lean4",
+          status: "passed",
+          detail: "3 theorems",
+          exitCode: 0,
+          durationMs: 1350,
+        })
+      )
+      .send(WatchMsg.Ticked())
+      .resolve(RunVerification, WatchMsg.CompletedRun({ snapshot: failSnap }));
+    assert.strictEqual(activeInspectorKind(s.model.snapshot), "witness");
+    assert.strictEqual(assuranceLedger(s.model.snapshot).trustedTcb, 2);
+    assert.strictEqual(s.model.snapshot.lanes[0]?.durationMs, 910);
+    s.send(WatchMsg.MovedWitness({ delta: 1 }))
+      .send(WatchMsg.MovedWitness({ delta: 9 }))
+      .send(WatchMsg.ToggledDiffView())
+      .send(WatchMsg.CycledView())
+      .send(WatchMsg.CycledView())
+      .send(WatchMsg.CycledView())
+      .send(WatchMsg.Ticked());
+    assert.strictEqual(s.model.selectedWitness, 1);
+    assert.strictEqual(s.model.diffView, "split");
+    assert.strictEqual(s.model.view, "overview");
+    assert.strictEqual(s.model.spinnerFrame, 0);
 
     const explored = Story.explore(ProofseamWatchTui, baseProps, {
       messages: [
@@ -214,6 +247,16 @@ describe("ProofseamWatchTui cockpit Effect UI stories", () => {
             after.snapshot !== before.snapshot
           ) {
             return false;
+          }
+          if (message._tag === "MovedWitness") {
+            const last = before.snapshot.witnesses.length - 1;
+            return (
+              after.selectedWitness ===
+              Num.clamp(before.selectedWitness + message.delta, {
+                minimum: 0,
+                maximum: Math.max(0, last),
+              })
+            );
           }
           if (message._tag === "ToggledDiffView") {
             return after.diffView !== before.diffView;

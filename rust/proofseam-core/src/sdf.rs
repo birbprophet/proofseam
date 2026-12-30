@@ -201,28 +201,98 @@ mod tests {
         )
     }
 
-    fn ref_plane(p: Vec3, normal: Vec3, offset: i64) -> Result<Option<i64>, &'static str> {
-        let dot = i128::from(p.x)
-            .checked_mul(i128::from(normal.x))
-            .ok_or("px")?
-            .checked_add(
-                i128::from(p.y)
-                    .checked_mul(i128::from(normal.y))
-                    .ok_or("py")?,
-            )
-            .ok_or("xy")?
-            .checked_add(
-                i128::from(p.z)
-                    .checked_mul(i128::from(normal.z))
-                    .ok_or("pz")?,
-            )
-            .ok_or("dot")?;
-        let total = dot.checked_add(i128::from(offset)).ok_or("offset")?;
-        Ok(i64::try_from(total).ok())
+    fn ref_plane(p: Vec3, normal: Vec3, offset: i64) -> Option<i64> {
+        let mut sum = 0_i64;
+        for (x, y) in [
+            (p.x, normal.x),
+            (p.y, normal.y),
+            (p.z, normal.z),
+            (offset, 1),
+        ] {
+            let term = i64::try_from(i128::from(x).checked_mul(i128::from(y))?).ok()?;
+            sum = i64::try_from(i128::from(sum).checked_add(i128::from(term))?).ok()?;
+        }
+        Some(sum)
+    }
+
+    fn norm(values: [i64; 3]) -> Option<u64> {
+        let squared = values.into_iter().try_fold(0_u128, |acc, v| {
+            acc.checked_add(u128::from(v.unsigned_abs()).checked_pow(2)?)
+        })?;
+        u64::try_from(squared).ok()
+    }
+
+    fn box_model(p: Vec3, b: Vec3) -> Option<i64> {
+        let gap = |x: i64, h: i64| i64::try_from(x.unsigned_abs()).ok()?.checked_sub(h);
+        let gaps = [gap(p.x, b.x)?, gap(p.y, b.y)?, gap(p.z, b.z)?];
+        let nearest = gaps.into_iter().max()?;
+        if nearest <= 0 {
+            return Some(nearest);
+        }
+        i64::try_from(norm(gaps.map(|d| d.max(0)))?.isqrt()).ok()
+    }
+
+    fn distances(p: Vec3, b: Vec3, r: u64) {
+        let squared = norm([p.x, p.y, p.z]);
+        assert_eq!(norm_sq_u64(p), squared);
+        assert_eq!(sd_box(p, b), box_model(p, b));
+        let difference =
+            |x: u64, y: u64| i64::try_from(i128::from(x).checked_sub(i128::from(y))?).ok();
+        assert_eq!(
+            sd_sphere(p, r),
+            squared.and_then(|n| difference(n.isqrt(), r))
+        );
+        assert_eq!(
+            sd_sphere_sq(p, r),
+            squared.and_then(|n| difference(n, r.checked_pow(2)?))
+        );
+    }
+
+    fn smooth_model(a: i64, b: i64, k: i64) -> Option<i64> {
+        let low = i128::from(a.min(b));
+        if k <= 0 {
+            return Some(a.min(b));
+        }
+        let width = i128::from(k);
+        let overlap = width
+            .checked_add(low)?
+            .checked_sub(i128::from(a.max(b)))?
+            .max(0);
+        let correction = overlap.checked_pow(2)?.checked_div(width.checked_mul(4)?)?;
+        i64::try_from(low.checked_sub(correction)?).ok()
     }
 
     #[test]
     fn symmetry_and_translation_invariance_property() {
+        let p = Vec3::new(3, -4, 12);
+        let b = Vec3::new(2, 2, 2);
+        let t = Vec3::new(10, -5, 7);
+        let shifted = Vec3::new(13, -9, 19);
+        assert_eq!(abs_i64(-42), Some(42));
+        assert_eq!(abs_i64(i64::MIN), None);
+        assert_eq!(Vec3::new(i64::MIN, 0, 0).checked_neg(), None);
+        assert_eq!(
+            sd_box(Vec3::new(i64::MIN, 0, 0), Vec3::new(i64::MAX, 0, 0)),
+            None
+        );
+        assert_eq!(p.checked_neg().and_then(|neg| sd_box(neg, b)), sd_box(p, b));
+        assert_eq!(
+            p.checked_neg().and_then(|neg| sd_sphere_sq(neg, 10)),
+            sd_sphere_sq(p, 10)
+        );
+        assert_eq!(
+            p.checked_neg().and_then(|neg| sd_sphere(neg, 10)),
+            sd_sphere(p, 10)
+        );
+        assert_eq!(translate(shifted, t), Some(p));
+        assert_eq!(
+            translate(shifted, t).and_then(|tr| sd_box(tr, b)),
+            sd_box(p, b)
+        );
+        assert_eq!(
+            translate(Vec3::new(i64::MIN, 0, 0), Vec3::new(1, 0, 0)),
+            None
+        );
         let mut state = 0x6a09_e667_f3bc_c908_u64;
         assert_eq!(abs_i64(i64::MIN), None);
         assert_eq!(Vec3::new(i64::MIN, 0, 0).checked_neg(), None);
@@ -237,6 +307,9 @@ mod tests {
             let offset = next_vec3(&mut state, full);
             let radius = next_u64(&mut state) & if full { u64::MAX } else { 0x000F_FFFF };
 
+            distances(point, half_extents, radius);
+            assert_eq!(abs_i64(point.x), i64::try_from(point.x.unsigned_abs()).ok());
+            assert_eq!(point.checked_neg(), translate(Vec3::new(0, 0, 0), point));
             match point.x.checked_neg() {
                 Some(neg_x) => {
                     assert_eq!(abs_i64(point.x), abs_i64(neg_x));
@@ -276,32 +349,45 @@ mod tests {
 
     #[test]
     fn primitives_isqrt_and_plane_reference_property() -> Result<(), &'static str> {
+        assert_eq!(isqrt_u64(0), 0);
+        assert_eq!(isqrt_u64(15), 3);
+        assert_eq!(isqrt_u64(16), 4);
+        assert_eq!(isqrt_u64(u64::MAX), 4_294_967_295);
+        assert_eq!(sd_sphere_sq(Vec3::new(3, 4, 0), 5), Some(0));
+        assert_eq!(sd_sphere(Vec3::new(3, 4, 0), 5), Some(0));
+        assert_eq!(sd_sphere(Vec3::new(3, 4, 12), 10), Some(3));
+        assert_eq!(sd_box(Vec3::new(1, 1, 1), Vec3::new(2, 3, 4)), Some(-1));
+        assert_eq!(sd_box(Vec3::new(5, 6, 2), Vec3::new(2, 2, 2)), Some(5));
+        assert_eq!(
+            sd_plane(Vec3::new(2, 3, 4), Vec3::new(0, 1, 0), -1),
+            Some(2)
+        );
+        assert_eq!(sd_sphere_sq(Vec3::new(i64::MAX, 0, 0), 1), None);
         let mut state = 0xbb67_ae85_84ca_a73b_u64;
         for step in 0_u32..512 {
             let full = (step & 3) == 3;
             let raw = next_u64(&mut state);
-            let n = if step.trailing_zeros() >= 3 {
-                let s = raw & 0xFFFF_FFFF;
-                s.wrapping_mul(s).saturating_sub(u64::from(step & 1))
-            } else {
-                raw
-            };
-            let root = isqrt_u64(n);
-            let rw = u128::from(root);
-            let lo = rw.checked_mul(rw).ok_or("lo")?;
-            let hi = rw
-                .checked_add(1)
-                .ok_or("rw+1")?
-                .checked_mul(rw.checked_add(1).ok_or("rw+1b")?)
-                .ok_or("hi")?;
-            assert!(lo <= u128::from(n) && u128::from(n) < hi);
-
+            let square = (raw & 0xFFFF_FFFF).saturating_pow(2);
+            for n in [
+                square.saturating_sub(1),
+                square,
+                square.saturating_add(1),
+                raw,
+            ] {
+                let root = isqrt_u64(n);
+                let rw = u128::from(root);
+                let lo = rw.checked_mul(rw).ok_or("lo")?;
+                let hi = rw
+                    .checked_add(1)
+                    .ok_or("rw+1")?
+                    .checked_mul(rw.checked_add(1).ok_or("rw+1b")?)
+                    .ok_or("hi")?;
+                assert!(lo <= u128::from(n) && u128::from(n) < hi);
+            }
             let p = next_vec3(&mut state, full);
             let normal = next_vec3(&mut state, full);
             let offset = next_i64(&mut state, full);
-            if let Some(actual) = sd_plane(p, normal, offset) {
-                assert_eq!(ref_plane(p, normal, offset)?, Some(actual));
-            }
+            assert_eq!(sd_plane(p, normal, offset), ref_plane(p, normal, offset));
             let r = raw & if full { u64::MAX } else { 0x000F_FFFF };
             if let (Some(d_sq), Some(d)) = (sd_sphere_sq(p, r), sd_sphere(p, r)) {
                 assert_eq!(d_sq < 0, d < 0);
@@ -314,6 +400,7 @@ mod tests {
                 next_i64(&mut state, false).abs(),
                 next_i64(&mut state, false).abs(),
             );
+            distances(p, half, r);
             if let Some(bd) = sd_box(p, half) {
                 let inside = p.x.unsigned_abs() <= half.x.unsigned_abs()
                     && p.y.unsigned_abs() <= half.y.unsigned_abs()
@@ -326,6 +413,18 @@ mod tests {
 
     #[test]
     fn csg_lattice_and_smooth_union_bounds_property() -> Result<(), &'static str> {
+        assert_eq!(op_union(5, -2), -2);
+        assert_eq!(op_union(-2, 5), -2);
+        assert_eq!(op_intersect(5, -2), 5);
+        assert_eq!(op_subtract(3, 1), Some(3));
+        assert_eq!(op_subtract(3, -5), Some(5));
+        assert_eq!(op_subtract(3, i64::MIN), None);
+        assert_eq!(op_smooth_union_approx(10, 10, 0), Some(10));
+        assert_eq!(op_smooth_union_approx(10, 10, 8), Some(8));
+        assert_eq!(op_smooth_union_approx(10, 14, 16), Some(8));
+        assert_eq!(op_smooth_union_approx(14, 10, 16), Some(8));
+        assert_eq!(op_smooth_union_approx(10, 20, 8), Some(10));
+        assert_eq!(op_smooth_union_approx(i64::MIN, i64::MIN, 8), None);
         let mut state = 0x3c6e_f372_fe94_f82b_u64;
         for step in 0_u32..512 {
             let full = (step & 3) == 3;
@@ -336,6 +435,9 @@ mod tests {
 
             assert_eq!(op_union(a, a), a);
             assert_eq!(op_intersect(a, a), a);
+            assert_eq!(op_union(a, b), a.min(b));
+            assert_eq!(op_intersect(a, b), a.max(b));
+            assert_eq!(op_smooth_union_approx(a, b, k), smooth_model(a, b, k));
             assert_eq!(op_union(a, b), op_union(b, a));
             assert_eq!(op_intersect(a, b), op_intersect(b, a));
             assert_eq!(op_union(op_union(a, b), c), op_union(a, op_union(b, c)));
@@ -348,7 +450,7 @@ mod tests {
             assert_eq!(op_subtract(a, i64::MIN), None);
             assert_eq!(
                 op_subtract(a, b),
-                b.checked_neg().map(|nb| op_intersect(a, nb))
+                i64::try_from(i128::from(a).max(i128::from(b).saturating_neg())).ok()
             );
 
             let base = op_union(a, b);
@@ -405,6 +507,7 @@ mod tests {
             let raw_u = next_u64(&mut state);
             let radius = if full { raw_u } else { raw_u & 0x000F_FFFF };
 
+            distances(p, half, radius);
             let root = isqrt_u64(raw_u);
             let root_w = u128::from(root);
             let sq = root_w.checked_mul(root_w).ok_or("sq overflow")?;
@@ -419,6 +522,9 @@ mod tests {
                 assert_eq!(sd_sphere(neg, radius), sd_sphere(p, radius));
                 assert_eq!(sd_box(neg, half), sd_box(p, half));
             }
+            assert_eq!(op_union(a, b), a.min(b));
+            assert_eq!(op_intersect(a, b), a.max(b));
+            assert_eq!(op_smooth_union_approx(a, b, k), smooth_model(a, b, k));
             assert_eq!(op_union(a, b), op_union(b, a));
             assert_eq!(op_intersect(a, b), op_intersect(b, a));
             assert!(op_union(a, b) <= op_intersect(a, b));
@@ -431,7 +537,7 @@ mod tests {
             }
             assert_eq!(
                 op_subtract(a, b),
-                b.checked_neg().map(|nb| op_intersect(a, nb))
+                i64::try_from(i128::from(a).max(i128::from(b).saturating_neg())).ok()
             );
         }
         Ok(())
