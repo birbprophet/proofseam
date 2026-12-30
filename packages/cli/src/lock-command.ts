@@ -337,10 +337,19 @@ const buildLock = (
         localFiles: loadLocalFiles({ cwd, workflows: [yaml] }),
         allowContinueOnError: cfg.allowContinueOnError,
       }));
+    const governanceEdit =
+      cfg.governance.length > 0 ||
+      Arr.some(before?.governanceFiles ?? [], (entry) =>
+        Arr.contains(cfg.replace, `${GOVERNANCE_PREFIX}${entry.path}`)
+      );
     const workflows: Array<C.WorkflowContractRule> = [];
     for (const rule of before?.workflows ?? []) {
       const replaced = Arr.contains(cfg.replace, rule.id);
       if (rule.pins !== undefined && !replaced) {
+        workflows.push(rule);
+        continue;
+      }
+      if (governanceEdit && !replaced && !Arr.contains(requested, rule.path)) {
         workflows.push(rule);
         continue;
       }
@@ -462,6 +471,13 @@ export const executeLock = (cfg: LockCliInput) =>
     const duplicateGovernance = findDuplicates(
       Arr.map(cfg.governance, normalizeGovKey)
     );
+    const overlap = Arr.filter(cfg.governance, (file) =>
+      Arr.contains(cfg.replace, `${GOVERNANCE_PREFIX}${file}`)
+    );
+    if (overlap.length > 0)
+      return yield* usage(
+        `Duplicate governance path: ${Arr.join(overlap, ", ")}`
+      );
     if (duplicateGovernance.length > 0)
       return yield* usage(
         `Duplicate --governance path: ${Arr.join(duplicateGovernance, ", ")}`

@@ -162,7 +162,8 @@ Each lock pins the triggers, env, defaults, jobs, conditions, and local actions 
 --script NAME also locks a package.json script. --check and --update observe script locks themselves.
 --governance PATH locks a repo-confined governance file by lowercase 64-hex SHA-256 digest.
 --observed PATH supplies observations for other invariants, as in proofseam gate contract-lock.
---update adds entries and pins; it changes an existing workflow, script, or governance entry only when --replace
+--update adds missing pins. With --governance or --replace governance:PATH, only named workflows get new pins.
+--update adds entries; it changes an existing workflow, script, or governance entry only when --replace
 names its id (governance:PATH for governance files), and never another invariant with that id.
 --allow-continue-on-error pins continue-on-error where a workflow uses it; otherwise it is refused.
 A workflow is refused when the finished lock would not accept it, for example a job without permissions.
