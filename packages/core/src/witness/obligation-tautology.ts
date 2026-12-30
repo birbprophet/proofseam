@@ -319,8 +319,8 @@ const runProgram = (
   const charge = (work: number) => {
     steps += work;
     if (steps > workLimit) {
-      budgetState.offset = site === null ? 0 : X.startOf(site);
       budgetState.hit = { steps, workLimit };
+      budgetState.offset = site === null ? 0 : X.startOf(site);
       throw ObligationBudgetError.make({
         steps,
         workLimit,
@@ -3354,6 +3354,10 @@ const analyzeProgram = (
     workLimit = DEFAULT_WORK_LIMIT,
     copiesEagerly = false,
   } = input;
+  if (Number.isNaN(workLimit))
+    return [{ kind: "unresolved", offset: 0, refusal: true }];
+  if (parsed.internalFailure)
+    return [{ kind: "unresolved", offset: 0, refusal: true }];
   if (parsed.errors.length > 0) return [{ kind: "unresolved", offset: 0 }];
   const program: AstNode = { ...parsed.program };
   const unhandled = X.findUnhandledObligationNodes(program);
@@ -3366,7 +3370,6 @@ const analyzeProgram = (
       Order.mapInput(Order.Number, (f: ObligationFinding) => f.offset)
     );
   if (!canTriggerObligation(program)) return [];
-  if (Number.isNaN(workLimit)) return [{ kind: "unresolved", offset: 0 }];
   runProgram(
     program,
     source,

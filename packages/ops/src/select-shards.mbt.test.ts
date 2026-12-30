@@ -211,7 +211,7 @@ const SPLIT_SUITES = {
   },
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     suites: 10,
-    breaks: 327,
+    breaks: 331,
   },
   "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
     suites: 2,
@@ -238,7 +238,7 @@ const EXTRACTED_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     helper: "packages/core/src/witness/obligation-controls.fake.ts",
     suites: [],
-    breaks: 327,
+    breaks: 331,
   },
   "packages/cli/src/verify-assay-integration.mbt.test.ts": {
     helper: "packages/cli/src/verify-assay-harness.fake.ts",

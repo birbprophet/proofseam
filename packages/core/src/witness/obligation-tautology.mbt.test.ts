@@ -19,6 +19,7 @@ import * as Str from "effect/String";
 import { exhaustive } from "../exhaustive.fake.ts";
 import { partitionControls } from "../split-suite.fake.ts";
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
+import { jsChildEntries, type JsNode } from "./ast-walker.ts";
 import { collectDiagnostics, runAnalyze } from "./dx.ts";
 import { parseSourceSync } from "./js-parse.ts";
 import { controls } from "./obligation-controls.fake.ts";
@@ -4114,22 +4115,35 @@ it.effect(
     Effect.gen(function* () {
       const seen = { flagged: 0 };
       const agree = (source: string) => {
-        const analyze = (copiesEagerly: boolean, workLimit?: number) =>
-          W.detectTautologicalObligations({
+        const analyze = (copiesEagerly: boolean, workLimit?: number) => {
+          const results = W.detectTautologicalObligations({
             filename: "same.ts",
             source,
             workLimit,
             copiesEagerly,
           });
-        const isSpent = (copiesEagerly: boolean, limit: number) =>
-          Arr.some(
-            analyze(copiesEagerly, limit),
-            (f) => f.budget !== undefined
+          assert.isFalse(
+            Arr.some(results, (f) => f.refusal === true),
+            source
           );
-        const found = analyze(false);
+          return results;
+        };
+        const found = analyze(false, Number.POSITIVE_INFINITY);
+        assert.isFalse(
+          Arr.some(found, (f) => f.budget !== undefined),
+          source
+        );
+        assert.deepStrictEqual(found, analyze(false), source);
+        const isSpent = (copiesEagerly: boolean, limit: number) => {
+          const results = analyze(copiesEagerly, limit);
+          const spent = Arr.some(results, (f) => f.budget !== undefined);
+          if (!spent) assert.deepStrictEqual(results, found, source);
+          return spent;
+        };
         assert.deepStrictEqual(found, analyze(true), source);
         let [low, high] = [0, 1 << 20];
         assert.isFalse(isSpent(false, high), source);
+        assert.isFalse(isSpent(true, high), source);
         while (high - low > 1) {
           const middle = (low + high) >> 1;
           if (isSpent(false, middle)) low = middle;
@@ -6723,6 +6737,47 @@ it.effect(
             assert.isDefined(expectedSteps);
             assert.strictEqual(finding.budget.steps, expectedSteps);
 
+            if (padLines === 0 && depth === 4 && workLimit === 250) {
+              const minimal =
+                'import * as fc from "fast-check";\n' +
+                Str.slice(IMPORTS.length)(source);
+              const options = {
+                source: minimal,
+                workLimit,
+                copiesEagerly: eager === 1,
+              };
+              const budget = { steps: 251, workLimit };
+              assert.deepStrictEqual(
+                W.detectTautologicalObligations({ filename, ...options }),
+                [{ kind: "unresolved", offset: 156, budget }]
+              );
+              const parsed = parseSourceSync({ filename, source: minimal });
+              let failed = false;
+              const instrument = (node: JsNode) => {
+                const start = node["start"];
+                if (node["type"] === "CallExpression" && start === 156)
+                  Object.defineProperty(node, "start", {
+                    get: () => {
+                      if (Str.includes("charge")(new Error().stack ?? "")) {
+                        failed = true;
+                        throw new Error("synthetic location failure");
+                      }
+                      return start;
+                    },
+                  });
+                for (const child of jsChildEntries(node))
+                  instrument(child.node);
+              };
+              instrument({ ...parsed.program });
+              assert.deepStrictEqual(
+                W.analyzeObligations({
+                  parsed,
+                  ...options,
+                }),
+                [{ kind: "unresolved", offset: 0, budget }]
+              );
+              assert.isTrue(failed);
+            }
             const expectedLine = lineOfOffset(source, finding.offset);
             assert.isAbove(expectedLine, 1);
             const diags = collectDiagnostics({
@@ -6801,7 +6856,9 @@ it.effect(
         source: baseSource,
         workLimit: Number.NaN,
       });
-      assert.deepStrictEqual(nanFindings, [{ kind: "unresolved", offset: 0 }]);
+      assert.deepStrictEqual(nanFindings, [
+        { kind: "unresolved", offset: 0, refusal: true },
+      ]);
 
       const parseErrSource = "checkTape({ gen: (t) => 1, prop: (x) => {";
       const parseFindings = W.detectTautologicalObligations({
@@ -6900,6 +6957,102 @@ it.effect(
           completed,
         ]
       );
+      const manifest = C.makeBaselineManifest([
+        { file: filename, codes: [UNRESOLVED] },
+      ]);
+      if (Result.isFailure(manifest)) throw manifest.failure;
+      const nested =
+        "checkTape(" + Str.repeat(20000)("(") + "1" + Str.repeat(20001)(")");
+      for (const input of [
+        { source: prefix, obligationWorkLimit: Number.NaN },
+        { source: nested },
+        { source: "checkTape({" },
+      ]) {
+        const findings = collectDiagnostics({ filename, ...input });
+        const syntax = input.source === "checkTape({";
+        assert.strictEqual(findings.length, 1);
+        assert.strictEqual(findings[0]?.code, UNRESOLVED);
+        assert.strictEqual(findings[0]?.message, "Unresolved proof obligation");
+        const ratchet = C.ratchetBaseline({
+          baseline: manifest.success,
+          findings,
+        });
+        assert.strictEqual(ratchet.ok, syntax);
+        assert.deepStrictEqual(ratchet.regressions, syntax ? [] : findings);
+      }
+      for (const workLimit of [
+        0,
+        -1,
+        Number.NEGATIVE_INFINITY,
+        Number.POSITIVE_INFINITY,
+      ]) {
+        assert.deepStrictEqual(
+          W.detectTautologicalObligations({
+            filename,
+            source: prefix,
+            workLimit,
+          }),
+          workLimit > 0
+            ? [completed]
+            : [
+                {
+                  kind: "unresolved",
+                  offset: 0,
+                  budget: { steps: 1, workLimit },
+                },
+              ]
+        );
+      }
+      const calls =
+        prefix +
+        Str.repeat(2)(
+          "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });\n"
+        ) +
+        Str.repeat(500)("void 0;");
+      const report = () =>
+        collectDiagnostics({
+          filename,
+          source: calls,
+          obligationWorkLimit: 200,
+        });
+      const intact = report();
+      assert.deepStrictEqual(
+        Arr.map(intact, (f) => f.line),
+        [1, 2, 3, 4]
+      );
+      assert.isDefined(intact[0]);
+      assert.include(intact[0].message, "work-limit budget exhausted");
+      const registry = C.DIAGNOSTIC_REGISTRY;
+      const get = registry.get.bind(registry);
+      for (const failAt of [1, 2, 3]) {
+        let reads = 0;
+        Object.defineProperty(registry, "get", {
+          configurable: true,
+          value: (code: C.ProofseamDiagnosticCode) => {
+            reads += 1;
+            if (reads === failAt) throw new Error("synthetic lookup failure");
+            return get(code);
+          },
+        });
+        try {
+          const degraded = report();
+          assert.strictEqual(reads, 3);
+          assert.deepStrictEqual(degraded, [
+            intact[0],
+            {
+              code: UNRESOLVED,
+              file: filename,
+              severity: "error",
+              line: 1,
+              refusal: true,
+              message: "Unresolved proof obligation",
+            },
+            ...Arr.filter(intact, (_, i) => i > 0 && i !== failAt),
+          ]);
+        } finally {
+          Reflect.deleteProperty(registry, "get");
+        }
+      }
       const late = makeCrashingParsed(7, prefix + crashSource);
       assert.deepStrictEqual(
         W.analyzeObligations({
@@ -6909,6 +7062,27 @@ it.effect(
         [{ kind: "unresolved", offset: 0, refusal: true }, completed]
       );
       assert.isTrue(late.didThrow());
+      const scanFault = makeCrashingParsed(1);
+      const ordinary = collectDiagnostics({ filename, source: crashSource });
+      assert.deepStrictEqual(
+        collectDiagnostics({
+          filename,
+          source: crashSource,
+          parsed: scanFault.parsed,
+        }),
+        [
+          {
+            code: UNRESOLVED,
+            file: filename,
+            severity: "error",
+            line: 1,
+            refusal: true,
+            message: "Unresolved proof obligation",
+          },
+          ...ordinary,
+        ]
+      );
+      assert.isTrue(scanFault.didThrow());
       for (const read of [2, 7, 8]) {
         const dxCrash = makeCrashingParsed(read);
         const crashDiags = collectDiagnostics({

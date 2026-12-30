@@ -530,11 +530,25 @@ export const collectDiagnostics = (
 ): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
+  const refuse = () => {
+    out.push({
+      code: "PROOFSEAM_UNRESOLVED_OBLIGATION",
+      severity: "error",
+      file: i.filename,
+      line: 1,
+      refusal: true,
+      message: "Unresolved proof obligation",
+    });
+  };
   const record = (line: number, code: C.ProofseamDiagnosticCode) => {
     const key = `${String(line)}:${code}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push(makeFinding(i.filename, line, code));
+    try {
+      out.push(makeFinding(i.filename, line, code));
+    } catch {
+      refuse();
+    }
   };
   const appendMagic = (parsed?: JsParseResult) => {
     out.push(
@@ -579,29 +593,36 @@ export const collectDiagnostics = (
     const hasEscape = Str.includes("\\")(i.source);
     const mayNd = hasEscape || mayHaveNdText(i.source);
     const mayObl =
-      parsed.errors.length > 0 || hasEscape || mayHaveOblText(i.source);
-    const scan = scanJsProgram(parsed.program);
-    if (scan.unhandled.length > 0) {
-      const starts = startsOf();
-      for (const u of scan.unhandled) {
-        const line = u.line ?? lineForOffset(starts, u.start ?? 0);
-        const key = `${String(line)}:PROOFSEAM_ANALYZER_REFUSAL:${u.kind}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({
-          code: "PROOFSEAM_ANALYZER_REFUSAL",
-          severity: "error",
-          file: i.filename,
-          line,
-          message: `[unhandled-ast-node]: Unhandled AST node (${u.kind})`,
-        });
+      Number.isNaN(i.obligationWorkLimit) ||
+      parsed.errors.length > 0 ||
+      hasEscape ||
+      mayHaveOblText(i.source);
+    try {
+      const scan = scanJsProgram(parsed.program);
+      if (scan.unhandled.length > 0) {
+        const starts = startsOf();
+        for (const u of scan.unhandled) {
+          const line = u.line ?? lineForOffset(starts, u.start ?? 0);
+          const key = `${String(line)}:PROOFSEAM_ANALYZER_REFUSAL:${u.kind}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({
+            code: "PROOFSEAM_ANALYZER_REFUSAL",
+            severity: "error",
+            file: i.filename,
+            line,
+            message: `[unhandled-ast-node]: Unhandled AST node (${u.kind})`,
+          });
+        }
       }
-    }
-    if (mayNd && scan.hasNd) recordNd(parsed, startsOf());
-    if (scan.unsafeOffsets.length > 0) {
-      const starts = startsOf();
-      for (const start of scan.unsafeOffsets)
-        record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
+      if (mayNd && scan.hasNd) recordNd(parsed, startsOf());
+      if (scan.unsafeOffsets.length > 0) {
+        const starts = startsOf();
+        for (const start of scan.unsafeOffsets)
+          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
+      }
+    } catch {
+      refuse();
     }
     if (mayObl) {
       const obligations = analyzeObligations({
@@ -613,32 +634,37 @@ export const collectDiagnostics = (
       });
       if (obligations.length > 0) {
         const starts = startsOf();
-        for (const { kind, offset, budget, refusal } of obligations) {
-          if (budget !== undefined) {
-            const line = lineForOffset(starts, offset);
-            const code = OBLIGATION_CODES[kind];
-            const key = `${String(line)}:${code}:budget:${String(budget.workLimit)}:${String(budget.steps)}`;
-            if (seen.has(key)) continue;
-            seen.add(key);
-            out.push({
-              code,
-              severity: "error",
-              file: i.filename,
-              line,
-              refusal: true,
-              message: C.formatObligationBudgetMessage(budget),
-            });
-            continue;
+        for (const obligation of obligations) {
+          try {
+            const { kind, offset, budget, refusal } = obligation;
+            if (budget !== undefined) {
+              const line = lineForOffset(starts, offset);
+              const code = OBLIGATION_CODES[kind];
+              const key = `${String(line)}:${code}:budget:${String(budget.workLimit)}:${String(budget.steps)}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              out.push({
+                code,
+                severity: "error",
+                file: i.filename,
+                line,
+                refusal: true,
+                message: C.formatObligationBudgetMessage(budget),
+              });
+              continue;
+            }
+            if (refusal === true) {
+              const line = lineForOffset(starts, offset);
+              out.push({
+                ...makeFinding(i.filename, line, OBLIGATION_CODES[kind]),
+                refusal,
+              });
+              continue;
+            }
+            record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+          } catch {
+            refuse();
           }
-          if (refusal === true) {
-            const line = lineForOffset(starts, offset);
-            out.push({
-              ...makeFinding(i.filename, line, OBLIGATION_CODES[kind]),
-              refusal,
-            });
-            continue;
-          }
-          record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
         }
       }
     }
@@ -665,7 +691,7 @@ export const collectDiagnostics = (
   )(out);
 };
 
-const fmt = (fs0: ReadonlyArray<C.DiagnosticFinding>) =>
+const formatFindings = (fs0: ReadonlyArray<C.DiagnosticFinding>) =>
   fs0.length === 0
     ? "No seam diagnostics found."
     : A.join(
@@ -927,6 +953,8 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       analysis,
     };
   };
+  const fmt = (selected: ReadonlyArray<C.DiagnosticFinding>) =>
+    formatFindings(operation === "init" ? fs0 : selected);
   const refusals = A.filter(fs0, (f) => !C.isBaselinable(f));
   const hasB = yield* analyzeIo(
     () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined

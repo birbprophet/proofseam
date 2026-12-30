@@ -694,6 +694,37 @@ it.live(
     withConsumer((dir) =>
       Effect.gen(function* () {
         const file = "budget.mbt.test.ts";
+        const parser = yield* exhaustive({
+          axes: {
+            tool: ["cli", "witness"] as const,
+            action: ["check", "update"] as const,
+          },
+          prop: ({ tool, action }) =>
+            Effect.gen(function* () {
+              const cwd = plant(dir, { [file]: "checkTape({" });
+              const run = (mode: string) => {
+                const args = ["analyze", "--cwd", cwd];
+                if (mode !== "check") args.push("--baseline", mode);
+                return tool === "cli" ? runCli(args) : W.runCli(args);
+              };
+              assert.strictEqual((yield* run("init")).exitCode, 0);
+              assert.strictEqual((yield* run(action)).exitCode, 0);
+              const target = path.join(cwd, BASELINE);
+              const before = fs.readFileSync(target, "utf8");
+              putFile(cwd)(
+                file,
+                "checkTape(" +
+                  Str.repeat(20000)("(") +
+                  "1" +
+                  Str.repeat(20001)(")")
+              );
+              const result = yield* run(action);
+              assert.strictEqual(result.exitCode, 2);
+              assert.include(result.output, "PROOFSEAM_UNRESOLVED_OBLIGATION");
+              assert.strictEqual(fs.readFileSync(target, "utf8"), before);
+            }),
+        });
+        assert.strictEqual(parser._tag, "Passed", JSON.stringify(parser));
         const code = "PROOFSEAM_UNRESOLVED_OBLIGATION";
         const source =
           'import { assert } from "vitest";\ncheckTape({ gen: () => 1, prop: (x) => assert(x === x) });\n' +
@@ -741,8 +772,20 @@ it.live(
                   Arr.take(result.report.findings, 1)
                 );
               }
-              if (action === "init") assert.isFalse(fs.existsSync(target));
-              else
+              if (action === "init") {
+                assert.isFalse(fs.existsSync(target));
+                const args = ["analyze", "--cwd", cwd, "--baseline", "init"];
+                const text =
+                  tool === "cli" ? yield* runCli(args) : yield* W.runCli(args);
+                assert.strictEqual(text.exitCode, 2);
+                assert.strictEqual(report.findings[1]?.line, 2);
+                for (const f of report.findings)
+                  assert.include(
+                    text.output,
+                    `${f.code} ${file}:${String(f.line)}: ${f.message}`
+                  );
+                assert.isFalse(fs.existsSync(target));
+              } else
                 assert.strictEqual(fs.readFileSync(target, "utf8"), baseline);
             }),
         });

@@ -598,7 +598,7 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
       return done(
         false,
         baseSum("init", hasBase, false, 0),
-        fmtSum(refusals),
+        fmtSum(findings),
         refusals
       );
     if (hasBase)

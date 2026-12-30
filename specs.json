@@ -13157,6 +13157,18 @@
           "find": "!C.isBaselinable(f)",
           "replace": "!C.isBaselinable(f.code)",
           "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "formatFindings(operation === \"init\" ? fs0 : selected)",
+          "replace": "formatFindings(selected)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "fmtSum(findings),\n        refusals",
+          "replace": "fmtSum(refusals),\n        refusals",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
         }
       ]
     },
@@ -13435,7 +13447,7 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "if (Number.isNaN(workLimit)) return [{ kind: \"unresolved\", offset: 0 }];",
+          "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
           "replace": "",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
@@ -13485,6 +13497,30 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "budgetState.hit = { steps, workLimit };",
           "replace": "budgetState.hit = { steps: workLimit + 1, workLimit };",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "...(syntax ? {} : { internalFailure: true as const }),",
+          "replace": "",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
+          "replace": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0 }];",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "      refuse();\n    }\n    if (mayObl)",
+          "replace": "    }\n    if (mayObl)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      refuse();",
+          "replace": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      out.length = 0;\n      refuse();",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
