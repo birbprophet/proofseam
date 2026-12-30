@@ -12908,7 +12908,8 @@
         "packages/core/src/witness/js-parse.ts",
         "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
         "packages/core/src/witness/nondeterminism-3.mbt.test.ts",
-        "packages/core/src/witness/nondeterminism-4.mbt.test.ts"
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13136,7 +13137,8 @@
         "packages/core/src/witness/js-parse.ts",
         "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
         "packages/core/src/witness/nondeterminism.mbt.test.ts",
-        "packages/core/src/witness/nondeterminism-4.mbt.test.ts"
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13364,7 +13366,8 @@
         "packages/core/src/witness/js-parse.ts",
         "packages/core/src/witness/nondeterminism.mbt.test.ts",
         "packages/core/src/witness/nondeterminism-3.mbt.test.ts",
-        "packages/core/src/witness/nondeterminism-4.mbt.test.ts"
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13592,7 +13595,8 @@
         "packages/core/src/witness/js-parse.ts",
         "packages/core/src/witness/nondeterminism.mbt.test.ts",
         "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
-        "packages/core/src/witness/nondeterminism-3.mbt.test.ts"
+        "packages/core/src/witness/nondeterminism-3.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
       ],
       "breaks": [
         {
@@ -13810,6 +13814,193 @@
           "find": "record(lineForOffset(starts, offset), \"PROOFSEAM_NONDETERMINISM\")",
           "replace": "record(1, \"PROOFSEAM_NONDETERMINISM\")",
           "killedBy": "ignores a local function that only shares the loader's name"
+        }
+      ]
+    },
+    "packages/core/src/witness/nondeterminism-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/nondeterminism.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-3.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"performance\", \"timeOrigin\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"randomBytes\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"randomInt\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"randomFillSync\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"randomFill\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"generateKeySync\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Reflect\", \"construct\"],\n",
+          "replace": "",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Reflect\", \"apply\"],\n",
+          "replace": "",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Date\", \"bind\"],\n",
+          "replace": "",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Date\", \"call\"],\n",
+          "replace": "",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Date\", \"apply\"],\n",
+          "replace": "",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    const left = staticString(v[\"left\"]);\n",
+          "replace": "    const left: string | undefined = undefined;\n",
+          "killedBy": "folds constant expressions and local const strings for dynamic member access and module loads"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    const part = staticString(expressions[i]);\n",
+          "replace": "    const part: string | undefined = undefined;\n",
+          "killedBy": "folds constant expressions and local const strings for dynamic member access and module loads"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  if (v[\"type\"] === \"Identifier\") {\n    const name = text(v, \"name\");\n    return name === undefined ? undefined : consts.get(name);\n  }",
+          "replace": "  if (v[\"type\"] === \"Identifier\") {\n    return undefined;\n  }",
+          "killedBy": "folds constant expressions and local const strings for dynamic member access and module loads"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    const left = resolveString(v[\"left\"], consts);\n",
+          "replace": "    const left: string | undefined = undefined;\n",
+          "killedBy": "folds constant expressions and local const strings for dynamic member access and module loads"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      const part = resolveString(expressions[i], consts);\n",
+          "replace": "      const part: string | undefined = undefined;\n",
+          "killedBy": "folds constant expressions and local const strings for dynamic member access and module loads"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "DATE_INVOKE_METHODS.has(chain[1] ?? \"\")",
+          "replace": "false",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return isDateTarget(target, resolve) && !isFixedDateArgList(argList);",
+          "replace": "return false;",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return isDateTarget(target, resolve) && !isFixedDateArgList(argList);",
+          "replace": "return isDateTarget(target, resolve);",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return isDateTarget(target, resolve);",
+          "replace": "return false;",
+          "killedBy": "detects indirect wall-clock reads via Reflect and Date invocation helpers"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "hasUnresolvedComputedMember(node, resolve, resolveKey, written)",
+          "replace": "false",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "        bind.onUnresolved?.(property);\n",
+          "replace": "",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    !isStaticNonStringKey(node[\"property\"]) &&\n",
+          "replace": "",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  hasComputed ||\n  nodes.has(\"Date\") ||",
+          "replace": "  nodes.has(\"Date\") ||",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  nodes.has(\"Reflect\") ||\n",
+          "replace": "",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  nodes.has(\"globalThis\") ||\n",
+          "replace": "",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(nodes.has(\"now\") || nodes.has(\"timeOrigin\"))",
+          "replace": "nodes.has(\"now\")",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      nodes.has(\"randomBytes\") ||\n",
+          "replace": "",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      nodes.has(\"generateKeySync\")",
+          "replace": "      false",
+          "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
         }
       ]
     },

@@ -9,7 +9,10 @@ import * as Str from "effect/String";
 import { exhaustive } from "../exhaustive.fake.ts";
 import { it } from "../split-suite.fake.ts";
 import { parseJsSync } from "./js-parse.ts";
-import { collectAliases } from "./nondeterminism.ts";
+import {
+  collectAliases,
+  hasNondeterminismPotential,
+} from "./nondeterminism.ts";
 
 const TIMEOUT = 60_000;
 const linesOf = (source: string, filename = "src/app.ts") =>
@@ -41,9 +44,15 @@ const SOURCES = [
   "Date.now",
   "Math.random",
   "performance.now",
+  "performance.timeOrigin",
   "process.hrtime",
   "crypto.randomUUID",
   "crypto.getRandomValues",
+  "crypto.randomBytes",
+  "crypto.randomInt",
+  "crypto.randomFillSync",
+  "crypto.randomFill",
+  "crypto.generateKeySync",
 ] as const;
 const ROOTS = [
   "",
@@ -194,8 +203,16 @@ it.effect(
 );
 
 const MODULES = {
-  crypto: ["randomUUID", "getRandomValues"],
-  perf_hooks: ["performance.now"],
+  crypto: [
+    "randomUUID",
+    "getRandomValues",
+    "randomBytes",
+    "randomInt",
+    "randomFillSync",
+    "randomFill",
+    "generateKeySync",
+  ],
+  perf_hooks: ["performance.now", "performance.timeOrigin"],
   process: ["hrtime"],
 } as const;
 type Load = (module: string, path: string) => string | undefined;
@@ -557,13 +574,12 @@ const QUIET = [
   "performance.mark(name);",
   "process.argv.length;",
   "crypto.subtle.digest(name, bytes);",
-  "Math[key]();",
+  'Math["max"](1, 2);',
+  'Math["m" + "ax"](1, 2);',
+  "Math[0];",
   "Date.parse(text); Date.UTC(2025, 1);",
   "value instanceof Date;",
-  "Math[random]();",
-  "const { [random]: r } = Math;",
-  "const { [key]: r } = Math;",
-  'import { createHash, randomBytes, randomInt } from "node:crypto"; randomBytes(8);',
+  'import { createHash, createHmac } from "node:crypto"; createHash("sha256");',
   'import type { randomUUID } from "node:crypto";',
   'import { type randomUUID } from "node:crypto";',
   'export type { randomUUID } from "node:crypto";',
@@ -576,8 +592,14 @@ const LOUD = [
   "const { random } = Math;",
   "new Date();",
   "performance.now();",
+  "performance.timeOrigin;",
   "crypto.randomUUID();",
+  "crypto.randomBytes(8);",
   "process.hrtime.bigint();",
+  "Math[max]();",
+  "const { [key]: r } = Math;",
+  "Reflect.construct(Date, []);",
+  "Date.bind(null);",
 ] as const;
 
 it.effect(
@@ -764,6 +786,232 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const FOLD_SOURCES = [
+  ["Date", "now"],
+  ["Math", "random"],
+  ["performance", "now"],
+  ["performance", "timeOrigin"],
+  ["process", "hrtime"],
+  ["crypto", "randomUUID"],
+  ["crypto", "getRandomValues"],
+  ["crypto", "randomBytes"],
+  ["crypto", "randomInt"],
+  ["crypto", "randomFillSync"],
+  ["crypto", "randomFill"],
+  ["crypto", "generateKeySync"],
+] as const;
+
+it.effect(
+  "folds constant expressions and local const strings for dynamic member access and module loads",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0010,
+        runs: 1_500,
+        gen: (t) => ({
+          pair: t.pick(FOLD_SOURCES) ?? FOLD_SOURCES[0],
+          form: t.int(0, 9),
+          cutBase: t.int(1, 3),
+          cutKey: t.int(1, 5),
+        }),
+        prop: ({ pair: [base, key], form, cutBase, cutKey }) =>
+          Effect.sync(() => {
+            const bSplit = Math.min(cutBase, base.length - 1);
+            const kSplit = Math.min(cutKey, key.length - 1);
+            const bA = base.slice(0, bSplit);
+            const bB = base.slice(bSplit);
+            const kA = key.slice(0, kSplit);
+            const kB = key.slice(kSplit);
+            if (form === 0) {
+              assertMarked(`@${base}["${kA}" + "${kB}"]();`);
+            } else if (form === 1) {
+              assertMarked(`@${base}[\`${"${"}"${kA}"}${"${"}"${kB}"}\`]();`);
+            } else if (form === 2) {
+              assertMarked(`const k = "${key}";\n@${base}[k]();`);
+            } else if (form === 3) {
+              assertMarked(
+                `const p = "${kA}";\nconst k = p + "${kB}";\n@${base}[k]();`
+              );
+            } else if (form === 4) {
+              assertMarked(
+                `const p = "${kA}";\nconst k = \`\${p}${kB}\`;\n@${base}[k]();`
+              );
+            } else if (form === 5) {
+              assertMarked(
+                `const g = globalThis;\nconst d = g["${bA}" + "${bB}"];\n@d["${kA}" + "${kB}"]();`
+              );
+            } else if (form === 6) {
+              assertMarked(
+                `const k = ("${kA}" + "${kB}") as const;\nconst { [k]: @fn } = ${base};\nfn();`
+              );
+            } else if (form === 7) {
+              assertMarked(
+                `const mod = require("node:" + "crypto");\n@mod.randomBytes(8);`
+              );
+            } else if (form === 8) {
+              assert.deepStrictEqual(linesOf('Math["m" + "ax"](1, 2);'), []);
+              assert.deepStrictEqual(
+                linesOf('Math[`${"m"}${"ax"}`](1, 2);'),
+                []
+              );
+              assert.deepStrictEqual(
+                linesOf('const p = "m";\nconst k = p + "ax";\nMath[k](1, 2);'),
+                []
+              );
+              assert.deepStrictEqual(
+                linesOf('const p = "m";\nconst k = `${p}ax`;\nMath[k](1, 2);'),
+                []
+              );
+            } else {
+              assertMarked(
+                `const k = "max";\nfunction f(k: string) {\n  return @Math[k]();\n}`
+              );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const INDIRECT_DATES = [
+  "Date",
+  "globalThis.Date",
+  'globalThis["Da" + "te"]',
+  "D",
+] as const;
+const DATE_HELPERS = ["bind", "call", "apply"] as const;
+
+it.effect(
+  "detects indirect wall-clock reads via Reflect and Date invocation helpers",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0011,
+        runs: 1_500,
+        gen: (t) => ({
+          date: t.pick(INDIRECT_DATES) ?? "Date",
+          helper: t.pick(DATE_HELPERS) ?? "bind",
+          form: t.int(0, 7),
+        }),
+        prop: ({ date, helper, form }) =>
+          Effect.sync(() => {
+            const prefix = "const D = Date;\n";
+            if (form === 0) {
+              assertMarked(`${prefix}@${date}.${helper}(null);`);
+            } else if (form === 1) {
+              const split = 2;
+              assertMarked(
+                `${prefix}@${date}["${helper.slice(0, split)}" + "${helper.slice(split)}"](null);`
+              );
+            } else if (form === 2) {
+              assertMarked(`${prefix}@Reflect.construct(${date}, []);`);
+            } else if (form === 3) {
+              assertMarked(`${prefix}@Reflect.construct(${date}, [...parts]);`);
+            } else if (form === 4) {
+              assertMarked(`${prefix}@Reflect.construct(${date}, dynArgs);`);
+            } else if (form === 5) {
+              assertMarked(`${prefix}@Reflect.apply(${date}, null, []);`);
+            } else if (form === 6) {
+              assert.deepStrictEqual(
+                linesOf(`${prefix}Reflect.construct(${date}, [0]);`),
+                []
+              );
+            } else {
+              assert.deepStrictEqual(
+                linesOf(
+                  "Reflect.construct(Object, []);\nReflect.apply(Object, null, []);"
+                ),
+                []
+              );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const TRACKED_RECEIVERS = [
+  ["", "Math"],
+  ["", "Date"],
+  ["", "crypto"],
+  ["", "performance"],
+  ["", "process"],
+  ["", "globalThis"],
+  ["", "window"],
+  ["", "self"],
+  ["", "global"],
+  ["", "Reflect"],
+  ["const m = Math;", "m"],
+  ['const c = require("node:crypto");', "c"],
+] as const;
+
+it.effect(
+  "fails closed on unresolved computed property accesses on tracked globals and modules",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed: 0x259_0012,
+        runs: 1_500,
+        gen: (t) => ({
+          receiver: t.pick(TRACKED_RECEIVERS) ?? TRACKED_RECEIVERS[0],
+          form: t.int(0, 6),
+        }),
+        prop: ({ receiver: [setup, recv], form }) =>
+          Effect.sync(() => {
+            const head = setup === "" ? "" : `${setup}\n`;
+            if (form === 0) {
+              assertMarked(`${head}@${recv}[dynKey]();`);
+            } else if (form === 1) {
+              assertMarked(`${head}const v = @${recv}[getKey()];`);
+            } else if (form === 2) {
+              assertMarked(`${head}const { @[dynKey]: v } = ${recv};`);
+            } else if (form === 3) {
+              assert.deepStrictEqual(linesOf(`${head}${recv}[0];`), []);
+            } else if (form === 4) {
+              assert.deepStrictEqual(
+                linesOf(`${head}${recv}[dynKey] = stub;`),
+                []
+              );
+            } else if (form === 5) {
+              assert.deepStrictEqual(
+                linesOf(
+                  "other[dynKey]();\nprocess.argv[dynKey];\nconst { [dynKey]: v } = other;"
+                ),
+                []
+              );
+            } else {
+              assertMarked(`${head}let k = "max";\n@${recv}[k]();`);
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isTrue(hasNondeterminismPotential(new Set(), true));
+      assert.isTrue(hasNondeterminismPotential(new Set(["Reflect"])));
+      assert.isTrue(hasNondeterminismPotential(new Set(["globalThis"])));
+      assert.isTrue(hasNondeterminismPotential(new Set(["window"])));
+      assert.isTrue(hasNondeterminismPotential(new Set(["self"])));
+      assert.isTrue(hasNondeterminismPotential(new Set(["global"])));
+      assert.isTrue(
+        hasNondeterminismPotential(new Set(["performance", "timeOrigin"]))
+      );
+      for (const api of [
+        "randomBytes",
+        "randomInt",
+        "randomFillSync",
+        "randomFill",
+        "generateKeySync",
+      ])
+        assert.isTrue(
+          hasNondeterminismPotential(new Set(["crypto", api])),
+          api
+        );
+      assert.isFalse(hasNondeterminismPotential(new Set(["foo", "bar"])));
     }),
   TIMEOUT
 );
