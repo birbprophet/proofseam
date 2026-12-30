@@ -31,10 +31,7 @@ const HOSTILE = {
   initializer: ["olean-extension", /olean-extension Dep/],
   moduleSystem: ["olean-extension", /module-system/],
   stowaway: ["unaudited-import", /Unaudited external import: Other/],
-  withoutRange: [
-    "olean-extension",
-    /missing declaration range for Dep\.fact/,
-  ],
+  withoutRange: ["olean-extension", /missing declaration range for Dep\.fact/],
   forged: ["process-failed", /leanchecker failed: (?!Exited$)/],
 } as const satisfies Partial<
   Record<Dep, readonly [V.VerifierDiagnosticCode, RegExp]>
