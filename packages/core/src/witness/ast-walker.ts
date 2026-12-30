@@ -1,3 +1,5 @@
+import { isProxy } from "node:util/types";
+
 import * as A from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
@@ -682,8 +684,11 @@ export interface UnhandledAstNode<N = unknown> extends AstNodeLocation {
   readonly reason: "ambiguous-classification" | "unclassified";
 }
 
-export interface AstWalkerAdapter<N> {
-  readonly childrenOf: (node: N) => ReadonlyArray<AstChildEntry<N>>;
+export interface AstWalkerAdapter<
+  N,
+  Children extends Iterable<AstChildEntry<N>> = ReadonlyArray<AstChildEntry<N>>,
+> {
+  readonly childrenOf: (node: N) => Children;
   readonly kindOf: (node: N) => string;
   readonly locationOf: (node: N) => AstNodeLocation;
 }
@@ -696,7 +701,7 @@ export interface AstWalkerPreset<N> {
 }
 
 export interface AstWalkInput<N> {
-  readonly adapter: AstWalkerAdapter<N>;
+  readonly adapter: AstWalkerAdapter<N, Iterable<AstChildEntry<N>>>;
   readonly classification: AstNodeClassificationTable;
   readonly handlers?:
     | Readonly<
@@ -829,9 +834,23 @@ class WalkContext<N> implements AstWalkContext<N> {
   }
 }
 
-function* each<T>(items: Iterable<T>) {
+function* iterate<T>(items: Iterable<T>) {
   for (const item of items) yield item;
 }
+
+const arrayValues: unknown = Object.getOwnPropertyDescriptor(
+  Array.prototype,
+  "values"
+)?.value;
+const plainArray = <T>(items: Iterable<T>): items is Array<T> =>
+  A.isArray(items) &&
+  !isProxy(items) &&
+  Object.getPrototypeOf(items) === Array.prototype &&
+  Object.getOwnPropertyDescriptor(items, Symbol.iterator) === undefined &&
+  Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)?.value ===
+    arrayValues;
+const each = <T>(items: Iterable<T>) =>
+  plainArray(items) ? items : iterate(items);
 
 export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   const { adapter, classification, handlers, onHandled, onVisit, root } = input;
@@ -845,7 +864,10 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   interface Frame {
     readonly node: N;
     readonly trail: Trail<N> | undefined;
-    readonly children: Generator<AstChildEntry<N>, void>;
+    readonly children:
+      | Array<AstChildEntry<N>>
+      | Generator<AstChildEntry<N>, void>;
+    index: number;
   }
   const pending: Array<Frame> = [];
   const visit = (node: N, trail: Trail<N> | undefined) => {
@@ -891,20 +913,34 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
     }
     if (role === "TraverseChildren") traversedCount += 1;
     if (active.has(node)) return;
+    const children = each(adapter.childrenOf(node));
+    if (A.isArray(children) && children.length === 0) return;
     active.add(node);
-    pending.push({ node, trail, children: each(adapter.childrenOf(node)) });
+    pending.push({ node, trail, index: 0, children });
   };
   visit(root, undefined);
   try {
     while (pending.length > 0) {
       const frame = pending.pop();
       if (frame === undefined) break;
-      const next = frame.children.next();
-      if (next.done) {
-        active.delete(frame.node);
-        continue;
+      const { children } = frame;
+      let child: AstChildEntry<N>;
+      if (A.isArray(children)) {
+        if (frame.index >= children.length) {
+          active.delete(frame.node);
+          continue;
+        }
+        const entry = children[frame.index++];
+        if (entry === undefined) throw new TypeError("Missing AST child");
+        child = entry;
+      } else {
+        const next = children.next();
+        if (next.done) {
+          active.delete(frame.node);
+          continue;
+        }
+        child = next.value;
       }
-      const child = next.value;
       pending.push(frame);
       visit(child.node, {
         parent: frame.trail,
@@ -916,7 +952,7 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
   } catch (error) {
     for (const frame of pending.reverse()) {
       try {
-        frame.children.return(undefined);
+        if (!A.isArray(frame.children)) frame.children.return(undefined);
       } catch {
         continue;
       }

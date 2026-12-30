@@ -74,12 +74,7 @@ import {
   runBenchCli,
 } from "./kcheck-bench.ts";
 
-const recordedMisses = [
-  "pr590-fit-bvar-ignore-none",
-  "pr590-reach-skip-uses-far",
-  "pr590-enter-binder-drop-domain-level",
-  "pr590-step-cached-skip-strict-fail",
-];
+const recordedMisses = ["pr590-fit-bvar-ignore-none"];
 
 const TIMEOUT = 60_000;
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -1956,9 +1951,9 @@ it.effect(
       const results = Arr.map(projected.mutations, outcome);
       const replay: MutationReplayReport = {
         total: 25,
-        killed: 21,
-        survived: 4,
-        mismatchedExpected: 4,
+        killed: 24,
+        survived: 1,
+        mismatchedExpected: 1,
         timedOut: 0,
         sourceUnchanged: true,
         ok: false,
@@ -2180,6 +2175,79 @@ it.effect(
           } finally {
             children.unsubscribe(interrupt);
           }
+        }
+      })
+    )
+);
+
+it.effect(
+  "comparison rejects projection drift before invoking the baseline",
+  () =>
+    withTempDir("proofseam-projection-", (root) =>
+      Effect.gen(function* () {
+        const manifestPath = path.join(
+          REPO_ROOT,
+          DEFAULT_BUG_REPLAY_MANIFEST_PATH
+        );
+        const corpus = yield* Effect.fromResult(
+          parseBugReplayManifest(fs.readFileSync(manifestPath, "utf8"))
+        );
+        for (const e of corpus.mutations) {
+          const target = path.join(root, e.file);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.copyFileSync(path.join(REPO_ROOT, e.file), target);
+        }
+        for (const fault of [
+          "remove",
+          "append",
+          "duplicate",
+          "rename",
+          "identity",
+        ]) {
+          const calls: Array<string> = [];
+          const result = yield* Effect.result(
+            runBugReplay({
+              options: {
+                mode: "replay",
+                manifestPath,
+                sourceRoot: root,
+                split: "all",
+                compareRecorded: true,
+                checkCmd: "check",
+                checkArgs: [],
+                timeoutMs: 5000,
+                json: true,
+              },
+              deps: {
+                project: (input) =>
+                  Result.map(toKcheckBenchManifest(input), (manifest) => {
+                    const [first, ...tail] = manifest.mutations;
+                    if (fault === "remove") tail.pop();
+                    if (fault === "append")
+                      tail.push({ ...first, id: "new658" });
+                    if (fault === "duplicate") tail.push(first);
+                    const head =
+                      fault === "rename"
+                        ? { ...first, id: "renamed658" }
+                        : first;
+                    return { ...manifest, mutations: [head, ...tail] as const };
+                  }),
+                runCheck: ({ mutationId }) => {
+                  calls.push(mutationId);
+                  return Result.fail("baseline invoked");
+                },
+              },
+            })
+          );
+          assert.deepStrictEqual(calls, fault === "identity" ? [""] : []);
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result))
+            assert.strictEqual(
+              result.failure,
+              fault === "identity"
+                ? "baseline invoked"
+                : "projected mutation IDs differ from recorded IDs"
+            );
         }
       })
     )

@@ -55,11 +55,11 @@ const recordedOutcomes: ReadonlyMap<string, typeof ExpectedOutcomeSchema.Type> =
       "pr590-fit-bvar-ignore-none": "survived",
       "pr590-fit-ignore-const-name": "killed",
       "pr590-fit-skip-current-scope": "killed",
-      "pr590-reach-skip-uses-far": "survived",
-      "pr590-enter-binder-drop-domain-level": "survived",
+      "pr590-reach-skip-uses-far": "killed",
+      "pr590-enter-binder-drop-domain-level": "killed",
       "pr590-check-pi-box-new": "killed",
       "pr590-expect-tel-skip-rooted": "killed",
-      "pr590-step-cached-skip-strict-fail": "survived",
+      "pr590-step-cached-skip-strict-fail": "killed",
       "pr590-held-niche-contract-break": "killed",
       "witness-618-accept-unread-field": "killed",
       "witness-618-missing-evaluator-skip": "killed",
@@ -1147,7 +1147,9 @@ export const matchesRecordedProjection = (
 
 export const runBugReplay = (input: {
   readonly options: BugReplayRunCommand;
-  readonly deps?: MutateRunnerDeps;
+  readonly deps?: MutateRunnerDeps & {
+    readonly project?: typeof toKcheckBenchManifest;
+  };
 }): Effect.Effect<BugReplayExecutionReport, string> =>
   Effect.gen(function* () {
     const { options } = input;
@@ -1163,10 +1165,12 @@ export const runBugReplay = (input: {
         const manifest = yield* parseBugReplayManifest(raw);
         if (options.compareRecorded && options.split !== "all")
           return yield* Result.fail("--compare-recorded requires --split all");
-        const projected = yield* toKcheckBenchManifest({
-          manifest,
-          split: options.split,
-        });
+        const projected = yield* (input.deps?.project ?? toKcheckBenchManifest)(
+          {
+            manifest,
+            split: options.split,
+          }
+        );
         const summary = computeEscalationSummary(manifest);
         if (
           options.compareRecorded &&

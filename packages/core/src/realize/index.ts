@@ -263,3 +263,11 @@ export {
   inspectWasmInterface,
   type WasmInterface,
 } from "./wasm-abi.ts";
+
+export { readTraceDeclarations } from "./trace-declaration.ts";
+export type { DeclarationError } from "./declared-file.ts";
+export {
+  compareDeclaredTrace,
+  type DeclaredTraceReport,
+  type TraceCapture,
+} from "./trace-declared.ts";
