@@ -2,14 +2,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
-import { diffLeanSpecs, verifyStatementImmutability } from "./index.ts";
+import { diffLeanSpecs, runCli, verifyStatementImmutability } from "./index.ts";
 
 const proofs = ["True.intro", "firstAx", "secondAx"] as const;
 
@@ -84,78 +85,306 @@ const project = (dir: string, head: boolean, changes: boolean) => {
   };
 };
 
-it.live(
-  "matches declaration dependencies and axiom signatures across Lean modules in both modes",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const root = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "axioms-")))
-          ),
-          (dir) =>
-            Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
-        );
-        const verdict = yield* exhaustive({
-          axes: { changes: [true, false] },
-          prop: ({ changes }) =>
-            Effect.gen(function* () {
-              const basePath = path.join(root, `base-${changes}`);
-              const headPath = path.join(root, `head-${changes}`);
-              const base = project(basePath, false, changes);
-              const head = project(headPath, true, changes);
-              const expected: Array<string> = [];
-              for (const [name, ax] of head.uses)
-                if (
-                  ax !== "True.intro" &&
-                  (ax === "Local._native.rule" || base.uses.get(name) !== ax)
-                )
-                  expected.push(`${name}: axiom dependency: ${ax}`);
-              if (changes)
-                expected.push(
-                  "Local._native.rule: axiom dependency: Local._native.rule"
-                );
-              for (const [name, type] of head.types)
-                if (base.types.get(name) !== type)
-                  expected.push(
-                    `${name}: ${base.types.has(name) ? "axiom modified" : "new axiom"}`
-                  );
-              const input = { basePath, headPath };
-              const [full, hashes] = yield* Effect.all(
-                [
-                  Effect.result(diffLeanSpecs(input)),
-                  Effect.result(verifyStatementImmutability(input)),
-                ],
-                { concurrency: 2 }
-              );
-              assert.isTrue(
-                Result.isSuccess(full),
-                Result.isFailure(full) ? full.failure.message : ""
-              );
-              if (Result.isSuccess(full)) {
-                const actual = Arr.flatMap(full.success.findings, (f) =>
-                  f.declKind === "axiom" ||
-                  Str.startsWith("axiom dependency:")(f.detail)
-                    ? [`${f.kind} ${f.name}: ${f.detail}`]
-                    : []
-                );
-                assert.deepStrictEqual(
-                  actual.sort(),
-                  Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
-                );
-              }
-              assert.strictEqual(Result.isFailure(hashes), changes);
-              if (Result.isFailure(hashes))
-                assert.deepStrictEqual(
-                  Str.split("\n")(hashes.failure.message).sort(),
-                  Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
-                );
-              else assert.isTrue(hashes.success.immutable);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.strictEqual(verdict.runs, 2);
-      })
-    ),
-  120_000
+const workspace = Effect.acquireRelease(
+  Effect.sync(() =>
+    fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "axioms-")))
+  ),
+  (dir) => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
 );
+
+describe("Lean witness", () => {
+  it.live(
+    "matches declaration dependencies and axiom signatures across Lean modules in both modes",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* workspace;
+          const verdict = yield* exhaustive({
+            axes: { changes: [true, false] },
+            prop: ({ changes }) =>
+              Effect.gen(function* () {
+                const basePath = path.join(root, `base-${changes}`);
+                const headPath = path.join(root, `head-${changes}`);
+                const base = project(basePath, false, changes);
+                const head = project(headPath, true, changes);
+                const expected: Array<string> = [];
+                for (const [name, ax] of head.uses)
+                  if (
+                    ax !== "True.intro" &&
+                    (ax === "Local._native.rule" || base.uses.get(name) !== ax)
+                  )
+                    expected.push(`${name}: axiom dependency: ${ax}`);
+                if (changes)
+                  expected.push(
+                    "Local._native.rule: axiom dependency: Local._native.rule"
+                  );
+                for (const [name, type] of head.types)
+                  if (base.types.get(name) !== type)
+                    expected.push(
+                      `${name}: ${base.types.has(name) ? "axiom modified" : "new axiom"}`
+                    );
+                const input = { basePath, headPath };
+                const [full, hashes] = yield* Effect.all(
+                  [
+                    Effect.result(diffLeanSpecs(input)),
+                    Effect.result(verifyStatementImmutability(input)),
+                  ],
+                  { concurrency: 2 }
+                );
+                assert.isTrue(
+                  Result.isSuccess(full),
+                  Result.isFailure(full) ? full.failure.message : ""
+                );
+                if (Result.isSuccess(full)) {
+                  const actual = Arr.flatMap(full.success.findings, (f) =>
+                    f.declKind === "axiom" ||
+                    Str.startsWith("axiom dependency:")(f.detail)
+                      ? [`${f.kind} ${f.name}: ${f.detail}`]
+                      : []
+                  );
+                  assert.deepStrictEqual(
+                    actual.sort(),
+                    Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
+                  );
+                }
+                assert.strictEqual(Result.isFailure(hashes), changes);
+                if (Result.isFailure(hashes))
+                  assert.deepStrictEqual(
+                    Str.split("\n")(hashes.failure.message).sort(),
+                    Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
+                  );
+                else assert.isTrue(hashes.success.immutable);
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(verdict.runs, 2);
+        })
+      ),
+    120_000
+  );
+
+  const report = Schema.fromJsonString(
+    Schema.Struct({
+      acceptedAxiomUseCount: Schema.Int,
+      acceptedAxiomUses: Schema.Array(
+        Schema.Struct({ declaration: Schema.String, axiom: Schema.String })
+      ),
+      unusedAllowAxioms: Schema.optionalKey(Schema.Array(Schema.String)),
+      errors: Schema.optionalKey(Schema.Array(Schema.String)),
+    })
+  );
+
+  const compare = (
+    root: string,
+    base: string,
+    head: string,
+    names: ReadonlyArray<string>,
+    hashes: boolean,
+    json: boolean
+  ) => {
+    const paths = Arr.map([base, head], (source, i) => {
+      const file = path.join(root, `Side${String(i)}.lean`);
+      fs.writeFileSync(file, source);
+      return file;
+    });
+    return runCli([
+      ...paths,
+      "--gate",
+      ...Arr.flatMap(names, (name) => ["--allow-axiom", name]),
+      ...(hashes ? ["--immutability"] : []),
+      ...(json ? ["--json"] : []),
+    ]);
+  };
+
+  it.live(
+    "lists each approved dependency in text and JSON for both comparison modes",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* workspace;
+          const names = ["Own.first", "Own.second"];
+          const common = Arr.join(
+            Arr.map(names, (n) => `axiom ${n} : True`),
+            "\n"
+          );
+          const before = `${common}\ntheorem existing : True := True.intro\n`;
+          const uses = new Map([
+            ["existing", "Own.first"],
+            ["fresh", "Own.second"],
+            ["caller", "Own.first"],
+          ]);
+          const after = Arr.join(
+            [
+              common,
+              ...Arr.map(
+                [...uses],
+                ([n, a]) =>
+                  `theorem ${n} : True := ${n === "caller" ? "existing" : a}`
+              ),
+            ],
+            "\n"
+          );
+          const verdict = yield* exhaustive({
+            axes: { hashes: [true, false], json: [true, false] },
+            prop: ({ hashes, json }) =>
+              Effect.gen(function* () {
+                const result = yield* compare(
+                  root,
+                  before,
+                  after,
+                  names,
+                  hashes,
+                  json
+                );
+                assert.strictEqual(result.exitCode, 0, result.output);
+                if (json) {
+                  const decoded = Schema.decodeResult(report)(result.output);
+                  assert.isTrue(Result.isSuccess(decoded), result.output);
+                  if (Result.isSuccess(decoded)) {
+                    assert.strictEqual(
+                      decoded.success.acceptedAxiomUseCount,
+                      uses.size
+                    );
+                    assert.deepStrictEqual(
+                      new Map(
+                        Arr.map(
+                          decoded.success.acceptedAxiomUses,
+                          (u) => [u.declaration, u.axiom] as const
+                        )
+                      ),
+                      uses
+                    );
+                  }
+                } else {
+                  assert.include(
+                    result.output,
+                    `Accepted axiom uses (${String(uses.size)})`
+                  );
+                  for (const [n, a] of uses)
+                    assert.include(result.output, `${n} uses ${a}`);
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(verdict.runs, 4);
+        })
+      ),
+    120_000
+  );
+
+  it.live(
+    "rejects unused, partial, new, changed and forbidden names while retaining every decision",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* workspace;
+          const rejected = [
+            "Own.fresh",
+            "Own.changed",
+            "Own.indirect",
+            "Own._native.bad",
+          ];
+          const unused = [
+            ...rejected,
+            "Own.old",
+            "Own",
+            "Own.*",
+            "all",
+            "sorryAx",
+          ];
+          const common = [
+            "axiom Own.good : True",
+            "axiom Own.goodExtra : True",
+            "axiom Own.old : True",
+            "theorem kept : True := Own.old",
+            "axiom Own._native.bad : True",
+            "theorem nativeUse : True := Own._native.bad",
+          ];
+          const before = Arr.join(
+            [
+              ...common,
+              "axiom Own.changed : True",
+              "def Alias : Prop := True",
+              "axiom Own.indirect : Alias",
+            ],
+            "\n"
+          );
+          const after = Arr.join(
+            [
+              ...common,
+              "axiom Own.changed : True ∧ True",
+              "def Alias : Prop := True ∧ True",
+              "axiom Own.indirect : Alias",
+              "axiom Own.fresh : True",
+              "theorem accepted : True := Own.good",
+              "theorem other : True := Own.goodExtra",
+              "theorem freshUse : True := Own.fresh",
+              "theorem changedUse : True := Own.changed.left",
+              "theorem indirectUse : True := Own.indirect.left",
+            ],
+            "\n"
+          );
+          const verdict = yield* exhaustive({
+            axes: { hashes: [true, false] },
+            prop: ({ hashes }) =>
+              Effect.gen(function* () {
+                const stable =
+                  "axiom Own.old : True\ntheorem kept : True := Own.old\n";
+                const stale = yield* compare(
+                  root,
+                  stable,
+                  stable,
+                  ["Own.old"],
+                  hashes,
+                  true
+                );
+                assert.strictEqual(stale.exitCode, 1, stale.output);
+                assert.include(
+                  stale.output,
+                  "Invalid or unused --allow-axiom: Own.old"
+                );
+                const result = yield* compare(
+                  root,
+                  before,
+                  after,
+                  ["Own.good", ...unused],
+                  hashes,
+                  true
+                );
+                assert.strictEqual(result.exitCode, 1, result.output);
+                const decoded = Schema.decodeResult(report)(result.output);
+                assert.isTrue(Result.isSuccess(decoded), result.output);
+                if (Result.isSuccess(decoded)) {
+                  const r = decoded.success;
+                  assert.deepStrictEqual(r.unusedAllowAxioms, unused);
+                  assert.deepStrictEqual(r.acceptedAxiomUses, [
+                    { declaration: "accepted", axiom: "Own.good" },
+                  ]);
+                  assert.strictEqual(r.acceptedAxiomUseCount, 1);
+                  const errors = r.errors ?? [];
+                  for (const name of [...rejected, "Own.goodExtra"])
+                    assert.isTrue(
+                      Arr.some(errors, (e) =>
+                        Str.endsWith(`axiom dependency: ${name}`)(e)
+                      ),
+                      result.output
+                    );
+                  for (const name of ["Own.changed", "Own.indirect"])
+                    assert.include(
+                      errors,
+                      `SILENT_WEAKENING ${name}: axiom modified`
+                    );
+                  assert.include(
+                    errors,
+                    "SILENT_WEAKENING Own.fresh: new axiom"
+                  );
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(verdict.runs, 2);
+        })
+      ),
+    120_000
+  );
+});
