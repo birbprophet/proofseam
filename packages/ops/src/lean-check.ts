@@ -249,12 +249,17 @@ const leanHeader = (source: string) => {
   return { imports, end, prelude };
 };
 
-export const leanAntiSlopFindings = (
-  file: string,
-  source: string,
-  isRoot: boolean,
-  forbidPlausible: boolean
-): Array<string> => {
+export const leanAntiSlopFindings = ({
+  file,
+  source,
+  isRoot,
+  forbidPlausible,
+}: {
+  readonly file: string;
+  readonly source: string;
+  readonly isRoot: boolean;
+  readonly forbidPlausible: boolean;
+}): Array<string> => {
   const stripped = stripLeanStrings(Str.replaceAll(/[«»]/gu, "")(source));
   const rules = [...forbidden, leanImport];
   const ruleHits = Arr.flatMap(rules, ([pattern, label]) => {
@@ -519,22 +524,23 @@ const runMain = async (): Promise<void> => {
   const violations: Array<string> = [
     ...Arr.flatMap(sources, (file, i) => {
       const rel = Str.replaceAll("\\", "/")(relative(root, file));
-      return leanAntiSlopFindings(
-        rel,
-        readFileSync(file, "utf8"),
-        rootFile.test(rel) ||
+      return leanAntiSlopFindings({
+        file: rel,
+        source: readFileSync(file, "utf8"),
+        isRoot:
+          rootFile.test(rel) ||
           Arr.contains(libRoots, modules[i]?.moduleName ?? ""),
-        true
-      );
+        forbidPlausible: true,
+      });
     }),
     ...Arr.flatMap(exeSources, (file) => {
       const rel = Str.replaceAll("\\", "/")(relative(root, file));
-      return leanAntiSlopFindings(
-        rel,
-        readFileSync(file, "utf8"),
-        false,
-        false
-      );
+      return leanAntiSlopFindings({
+        file: rel,
+        source: readFileSync(file, "utf8"),
+        isRoot: false,
+        forbidPlausible: false,
+      });
     }),
     ...Arr.map(lakefile.errors, (error) => `lean/lakefile.toml: ${error}`),
   ];

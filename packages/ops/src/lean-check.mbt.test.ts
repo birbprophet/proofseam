@@ -50,14 +50,14 @@ it.effect(
         },
         prop: ({ snippet, forbidPlausible }) =>
           Effect.sync(() => {
-            const hits = leanAntiSlopFindings(
-              forbidPlausible
+            const hits = leanAntiSlopFindings({
+              file: forbidPlausible
                 ? "lean/proofseam/sample.lean"
                 : "lean/pbt/plausiblecheck.lean",
-              `${snippet}\n`,
-              false,
-              forbidPlausible
-            );
+              source: `${snippet}\n`,
+              isRoot: false,
+              forbidPlausible,
+            });
             assert.isAbove(
               hits.length,
               0,
@@ -67,20 +67,20 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed");
 
-      const libPlausible = leanAntiSlopFindings(
-        "lean/proofseam/sample.lean",
-        "import Plausible\n",
-        false,
-        true
-      );
+      const libPlausible = leanAntiSlopFindings({
+        file: "lean/proofseam/sample.lean",
+        source: "import Plausible\n",
+        isRoot: false,
+        forbidPlausible: true,
+      });
       assert.isAbove(libPlausible.length, 0);
 
-      const exePlausible = leanAntiSlopFindings(
-        "lean/pbt/plausiblecheck.lean",
-        "import Plausible\n",
-        false,
-        false
-      );
+      const exePlausible = leanAntiSlopFindings({
+        file: "lean/pbt/plausiblecheck.lean",
+        source: "import Plausible\n",
+        isRoot: false,
+        forbidPlausible: false,
+      });
       assert.strictEqual(exePlausible.length, 0);
     })
 );
@@ -101,7 +101,7 @@ it("parseLakefile extracts lean_exe names and fails closed on unnamed executable
     encoding: "utf8",
   });
   assert.strictEqual(result.status, 0, result.stderr);
-  const parsed = Schema.decodeUnknownSync(ProbeResult)(result.stdout);
+  const parsed = Schema.decodeSync(ProbeResult)(result.stdout);
   assert.deepStrictEqual(parsed.good.exeNames, ["pbt"]);
   assert.deepStrictEqual(parsed.good.exeSrcDirs, ["pbt"]);
   assert.strictEqual(parsed.good.errors.length, 0);
