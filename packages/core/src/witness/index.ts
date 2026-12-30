@@ -230,7 +230,12 @@ export const verifyStatementImmutability = E.fn(
 )(function* (i: VerifyStatementImmutabilityInput) {
   const { res, mode, toolchain, durationMs } = yield* prepCtx(i, true);
   if (res.findings.length > 0)
-    return yield* err(res.findings[0]?.detail ?? "Untrusted module");
+    return yield* err(
+      A.join(
+        A.map(res.findings, (f) => `${f.kind} ${f.name}: ${f.detail}`),
+        "\n"
+      )
+    );
   const flt = i.theorems && i.theorems.length > 0 ? i.theorems : undefined;
   const allK = [...Rec.keys(res.baseTheorems), ...Rec.keys(res.headTheorems)];
   const ns = A.sort(Order.String)(A.dedupe(flt ?? allK));
