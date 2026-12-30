@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as A from "effect/Array";
+import * as R from "effect/Result";
 import * as S from "effect/Schema";
 
 import * as Sh from "./cli-shared.ts";
@@ -45,7 +46,12 @@ const inspect = (name: Package, entry: string) => {
   for (;;) {
     const file = path.join(dir, "package.json");
     if (fs.statSync(file, { throwIfNoEntry: false }) !== undefined) {
-      const pkg = manifest(fs.readFileSync(file, "utf8"));
+      const decoded = Sh.decodeStrictUtf8({
+        bytes: fs.readFileSync(file),
+        label: file,
+      });
+      if (R.isFailure(decoded)) throw failure(name)(decoded.failure, "invalid");
+      const pkg = manifest(decoded.success);
       if (pkg.name !== name)
         throw failure(name)(`unexpected package ${pkg.name}`, pkg.version);
       checkVersion(name)(pkg.version);
