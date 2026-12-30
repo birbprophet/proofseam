@@ -6912,7 +6912,7 @@ it.effect(
           enumerable: true,
           get: () => {
             reads += 1;
-            if (reads === throwOn) {
+            if (throwOn === 0 || reads === throwOn) {
               threw = true;
               throw new Error("synthetic analyzer crash");
             }
@@ -7003,6 +7003,73 @@ it.effect(
               ]
         );
       }
+      for (const separator of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+        const call =
+          "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
+        const source = Arr.join(
+          [
+            'import { assert } from "vitest";',
+            call,
+            call,
+            Str.repeat(200)("void 0;"),
+          ],
+          separator
+        );
+        const findings = collectDiagnostics({
+          filename,
+          source,
+          obligationWorkLimit: 150,
+        });
+        assert.deepStrictEqual(
+          Arr.map(findings, (f) => [f.code, f.line]),
+          [
+            [UNRESOLVED, 1],
+            ["PROOFSEAM_VACUOUS_OBLIGATION", 2],
+            ["PROOFSEAM_VACUOUS_OBLIGATION", 3],
+          ]
+        );
+        assert.include(findings[0]?.message, "151 steps used, limit 150");
+      }
+      const interrupted = 'eval("1");\n' + crashSource;
+      const repeated = makeCrashingParsed(0, interrupted);
+      const partial = collectDiagnostics({
+        filename,
+        source: interrupted,
+        parsed: repeated.parsed,
+      });
+      assert.isTrue(repeated.didThrow());
+      assert.deepStrictEqual(
+        Arr.map(partial, (f) => [f.code, f.line, f.refusal]),
+        [
+          ["PROOFSEAM_UNSAFE_CODE", 1, undefined],
+          [UNRESOLVED, 1, true],
+        ]
+      );
+      const flat = 'eval("1");\n' + prefix + "1" + Str.repeat(15000)("+1");
+      for (const mathPaths of [[], [filename]]) {
+        const findings = collectDiagnostics({
+          filename,
+          source: flat,
+          mathPaths,
+        });
+        assert.strictEqual(
+          Arr.filter(
+            findings,
+            (f) => f.code === UNRESOLVED && f.refusal === true
+          ).length,
+          1
+        );
+        assert.isTrue(
+          Arr.some(
+            findings,
+            (f) => f.code === "PROOFSEAM_UNSAFE_CODE" && f.line === 1
+          )
+        );
+        assert.strictEqual(
+          Arr.some(findings, (f) => f.code === "PROOFSEAM_ANALYZER_REFUSAL"),
+          mathPaths.length > 0
+        );
+      }
       const calls =
         prefix +
         Str.repeat(2)(
@@ -7047,7 +7114,11 @@ it.effect(
               refusal: true,
               message: "Unresolved proof obligation",
             },
-            ...Arr.filter(intact, (_, i) => i > 0 && i !== failAt),
+            ...Arr.map(Arr.drop(intact, 1), (finding, i) =>
+              i + 1 === failAt
+                ? { ...finding, message: "Diagnostic description unavailable" }
+                : finding
+            ),
           ]);
         } finally {
           Reflect.deleteProperty(registry, "get");
