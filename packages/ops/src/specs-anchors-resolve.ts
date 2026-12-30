@@ -8,6 +8,7 @@ import { parseExpression } from "@babel/parser";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
+import type { TestRunner } from "vite-plus/test";
 
 const progress = new BroadcastChannel("specs-anchors");
 progress.unref();
@@ -29,7 +30,7 @@ const safe = (callback: unknown, data: number) => {
   );
 };
 
-type Runner = typeof import("vite-plus/test").TestRunner;
+type Runner = typeof TestRunner;
 interface Registration {
   (...args: unknown[]): unknown;
   readonly [key: PropertyKey]: unknown;
