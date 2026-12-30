@@ -42,8 +42,12 @@ export const invalidExpectations = (source: string) => {
   );
   return Arr.flatMap(models, ({ name, expect }) => {
     const body = bodies.get(name) ?? "";
-    const own = /(?:^|;)\s*expect\s*=\s*([^;]+);/u.exec(body)?.[1];
+    const declarations = [
+      ...Str.matchAll(/(?:^|;)\s*expect\s*=\s*([^;]+)(?=;)/gu)(body),
+    ];
+    const own = declarations[0]?.[1];
     if (own === undefined) return [name];
+    if (declarations.length > 1) return [name];
     const parent = /^\s*\.\.\s*(\w+)\s*;/u.exec(body)?.[1];
     if (expect === "ok" && parent !== undefined && !passing.has(parent))
       return [name];

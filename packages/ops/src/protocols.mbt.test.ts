@@ -15,7 +15,7 @@ import * as Str from "effect/String";
 
 import { readAtBase } from "./merge-base.ts";
 import { invalidExpectations, spock } from "./specs-anchor-spock.ts";
-import { enforceLock } from "./workflow-lock.ts";
+import type { Relock } from "./workflow-lock.ts";
 import { LOCK_PATH, LOCK_SOURCES } from "./workflow-observer.ts";
 
 const repo = resolve(import.meta.dirname, "../../..");
@@ -62,14 +62,15 @@ it.effect(
           fs.readFileSync(join(repo, LOCK_PATH), "utf8")
         )
       );
-      const lock = (id: number) => {
+      const locks = Arr.map([0, 1, 2, 3, 4, 5], (id) => {
         const governanceFiles = Arr.take(source.governanceFiles ?? [], 5 - id);
         const manifest = { ...source, governanceFiles };
         return {
           ...manifest,
           manifestDigest: C.computeContractLockDigest(manifest),
         };
-      };
+      });
+      const lock = (id: number) => locks[id] ?? assert.fail();
       const write = (path: string, text: string) => {
         fs.mkdirSync(dirname(join(root, path)), { recursive: true });
         fs.writeFileSync(join(root, path), text);
@@ -83,7 +84,8 @@ it.effect(
           git("commit", "-qm", String(id), "--allow-empty");
           return git("rev-parse", "HEAD");
         });
-        git("commit", "-qm", "head", "--allow-empty");
+        write(LOCK_PATH, JSON.stringify(lock(2)));
+        git("commit", "-qam", "head");
         const main = "refs/remotes/origin/main";
         const read = (before?: string) =>
           readAtBase({ root, before, file: LOCK_PATH });
@@ -92,11 +94,12 @@ it.effect(
         assert.strictEqual(value(read()), JSON.stringify(lock(3)));
         assert.strictEqual(value(read("HEAD")), JSON.stringify(lock(3)));
         assert.strictEqual(value(read(bases[2])), JSON.stringify(lock(2)));
+        assert.strictEqual(value(read(bases[1])), "{");
         assert.isTrue(Result.isFailure(read("absent-ref")));
         const fork = (id: number) =>
           git(
             "commit-tree",
-            "HEAD^{tree}",
+            "HEAD^^{tree}",
             "-p",
             bases[id] ?? assert.fail(),
             "-m",
@@ -106,11 +109,6 @@ it.effect(
         assert.isUndefined(value(read()));
         git("update-ref", main, fork(2));
         assert.strictEqual(value(read()), JSON.stringify(lock(2)));
-        for (const path of [
-          ...Rec.values(LOCK_SOURCES),
-          ...Arr.map(source.governanceFiles ?? [], (g) => g.path),
-        ])
-          write(path, fs.readFileSync(join(repo, path), "utf8"));
         const comparisons = Arr.map(bases, (commit, id) => {
           git("update-ref", main, commit);
           const base = value(read());
@@ -122,48 +120,91 @@ it.effect(
           );
           return { base };
         });
+        const { enforceLock } = yield* Effect.promise(
+          () => import("./workflow-lock.ts")
+        );
+        const fixtures = new Map<string, string>();
+        const diskRoot = (head: C.ContractLockManifest, clean: boolean) => {
+          const key = head.manifestDigest + String(clean);
+          const existing = fixtures.get(key);
+          if (existing !== undefined) return existing;
+          const id = String(fixtures.size);
+          const dir = join(root, id);
+          const put = (path: string, text: string) =>
+            write(join(id, path), text);
+          put(LOCK_PATH, JSON.stringify(head));
+          for (const path of [
+            ...Rec.values(LOCK_SOURCES),
+            ...Arr.map(source.governanceFiles ?? [], (g) => g.path),
+          ])
+            put(
+              path,
+              !clean && path === LOCK_SOURCES.workflow
+                ? "{}"
+                : fs.readFileSync(join(repo, path), "utf8")
+            );
+          fixtures.set(key, dir);
+          return dir;
+        };
+        const verify = Effect.fnUntraced(function* (input: {
+          base: string | undefined;
+          head: C.ContractLockManifest;
+          approved?: Relock;
+          clean: boolean;
+          exact: boolean;
+          ordinary: boolean;
+        }) {
+          const { base, head, approved, clean, exact, ordinary } = input;
+          const result = yield* Effect.result(
+            enforceLock({
+              root: diskRoot(head, clean),
+              base,
+              ...(approved === undefined ? {} : { approved }),
+            })
+          );
+          const label = JSON.stringify({
+            base: Str.slice(-76)(base ?? ""),
+            head: head.manifestDigest,
+            approved,
+            clean,
+            exact,
+            ordinary,
+          });
+          assert.strictEqual(
+            Result.isSuccess(result),
+            clean && (ordinary || exact),
+            label
+          );
+          if (Result.isSuccess(result))
+            assert.strictEqual(result.success.relocked, exact, label);
+        });
         const digest = (id: number) =>
           id === 0 ? "absent" : lock(id).manifestDigest;
         for (const { state: s } of trace("contract-lock-approval")) {
           const b = Number(s["base"]);
           const h = Number(s["head"]);
           const { base } = comparisons[b] ?? assert.fail();
-          write(LOCK_PATH, JSON.stringify(lock(h)));
-          write(
-            LOCK_SOURCES.workflow,
-            s["disk"] === true
-              ? fs.readFileSync(join(repo, LOCK_SOURCES.workflow), "utf8")
-              : "{}"
-          );
-          const approved = {
-            base: digest(Number(s["approved_base"])),
-            head: digest(Number(s["approved_head"])),
-          };
-          const result = yield* Effect.result(
-            enforceLock({ root, base, approved })
-          );
-          const exact =
-            b >= 2 && s["approved_base"] === b && s["approved_head"] === h;
-          assert.strictEqual(
-            Result.isSuccess(result),
-            s["disk"] === true && (b === 0 || exact),
-            JSON.stringify({ s, result })
-          );
-          if (Result.isSuccess(result))
-            assert.strictEqual(result.success.relocked, exact);
-        }
-        write(
-          LOCK_SOURCES.workflow,
-          fs.readFileSync(join(repo, LOCK_SOURCES.workflow), "utf8")
-        );
-        write(LOCK_PATH, JSON.stringify(source));
-        for (const id of [2, 3]) {
-          const verdict = yield* enforceLock({
-            root,
-            base: JSON.stringify(lock(id)),
+          yield* verify({
+            base,
+            head: lock(h),
+            clean: s["disk"] === true,
+            approved: {
+              base: digest(Number(s["approved_base"])),
+              head: digest(Number(s["approved_head"])),
+            },
+            exact:
+              b >= 2 && s["approved_base"] === b && s["approved_head"] === h,
+            ordinary: b === 0,
           });
-          assert.isFalse(verdict.relocked);
         }
+        for (const id of [2, 3])
+          yield* verify({
+            base: JSON.stringify(lock(id)),
+            head: source,
+            clean: true,
+            exact: false,
+            ordinary: true,
+          });
         const historical = {
           schemaVersion: source.schemaVersion,
           workflows: source.workflows,
@@ -187,21 +228,43 @@ it.effect(
             return item;
           }),
         };
-        const base = JSON.stringify({
+        const priorText = JSON.stringify({
           ...prior,
           manifestDigest: C.computeContractLockDigest(prior),
         });
-        assert.isTrue(
-          Result.isFailure(yield* Effect.result(enforceLock({ root, base })))
-        );
-        write(
-          LOCK_PATH,
-          JSON.stringify({
-            ...historical,
-            manifestDigest: C.computeContractLockDigest(historical),
-          })
-        );
-        assert.isTrue((yield* enforceLock({ root, base })).relocked);
+        const approvedHead = {
+          ...historical,
+          manifestDigest: C.computeContractLockDigest(historical),
+        };
+        const currentText = JSON.stringify(lock(2));
+        for (const clean of [true, false]) {
+          for (const sameBase of [true, false]) {
+            for (const head of [approvedHead, lock(5), lock(4), source]) {
+              yield* verify({
+                base: sameBase ? priorText : currentText,
+                head,
+                clean,
+                exact: sameBase && head === approvedHead,
+                ordinary: !sameBase && head === source,
+              });
+            }
+            for (const h of [4, 5]) {
+              for (const sameHead of [true, false]) {
+                yield* verify({
+                  base: sameBase ? currentText : JSON.stringify(lock(3)),
+                  head: lock(h),
+                  clean,
+                  approved: {
+                    base: digest(2),
+                    head: digest(sameHead ? h : 9 - h),
+                  },
+                  exact: sameBase && sameHead,
+                  ordinary: false,
+                });
+              }
+            }
+          }
+        }
       } finally {
         fs.rmSync(root, { recursive: true, force: true });
       }
@@ -278,23 +341,43 @@ it.effect("replays narrowing and sealing against trajectory", () =>
       check(snapshot(start, path, "sealed"), count === 1);
       check(snapshot(start, path, "exhausted"), count > 1);
       check(snapshot(start, path, "rejected"), true);
-      if (count < 2) return;
-      const n = path.length + 1;
-      for (const bad of [
-        probe(n - 1, count, 1),
-        probe(-1, count, 1),
-        probe(n, count + 1, 1),
-        probe(n, count, count),
-        probe(n, count, count + 1),
-        probe(n, count, 0),
-      ])
-        check(snapshot(start, [...path, bad], "rejected"), false);
-      for (let prior = 2; prior <= count; prior += 1)
-        for (let after = 1; after < prior; after += 1) {
-          const next = [...path, probe(n, prior, after)];
-          if (n > 3) check(snapshot(start, next, "rejected"), false);
-          else visit(start, next, after);
+      for (const [index, original] of path.entries()) {
+        const limit = path[index - 1]?.candidatesAfter ?? start;
+        for (const wrong of [
+          { ...original, round: original.round - 1 },
+          { ...original, round: original.round + 1 },
+          { ...original, candidatesBefore: limit + 1 },
+          { ...original, candidatesBefore: original.candidatesAfter },
+          { ...original, candidatesAfter: 0 },
+          { ...original, candidatesAfter: original.candidatesBefore },
+        ]) {
+          const changed = path.with(index, wrong);
+          for (const outcome of [
+            "rejected",
+            count === 1 ? "sealed" : "exhausted",
+          ])
+            check(snapshot(start, changed, outcome), false);
         }
+      }
+      const n = path.length + 1;
+      const invalid = (bad: ReturnType<typeof probe>) => {
+        for (const outcome of ["rejected", "sealed", "exhausted"])
+          check(snapshot(start, [...path, bad], outcome), false);
+      };
+      for (const after of [1, 2])
+        invalid(probe(n, Math.max(count + 1, after + 1), after));
+      for (let prior = 2; prior <= count; prior += 1) {
+        for (const wrong of [0, prior, prior + 1])
+          invalid(probe(n, prior, wrong));
+        for (let after = 1; after < prior; after += 1) {
+          for (const wrong of [-1, n - 1, n + 1])
+            invalid(probe(wrong, prior, after));
+          invalid(probe(n, count + 1, after));
+          const valid = probe(n, prior, after);
+          if (n > 3) invalid(valid);
+          else visit(start, [...path, valid], after);
+        }
+      }
     };
     check(snapshot(0, [], "rejected"), false);
     for (let start = 1; start <= 5; start += 1) visit(start, [], start);
@@ -315,7 +398,7 @@ const scenario: C.AdversarialSeamScenario = {
   ttlMs: 10,
   nonceWindow: 1,
   clockSkewsMs: [0],
-  maxCrashes: 1,
+  maxCrashes: 2,
   maxStepsPerAttempt: 2,
   maxStates: 100,
   requests: [
@@ -332,19 +415,27 @@ const scenario: C.AdversarialSeamScenario = {
   ],
 };
 const adapter = (
-  fault: string,
+  primary: string,
+  secondary: string,
   recovered: Array<boolean>,
   observed: Array<boolean>
 ): C.AdversarialSeam => ({
   initial: {},
-  step: ({ durable, request, local }) => {
+  step: ({ durable, request, local, nowMs }) => {
+    const fault = nowMs === 4 ? secondary : primary;
     if (request._tag === "govern")
       return Effect.succeed({
         _tag: "done",
         durable: { ...durable, epoch: request.epoch },
         outcome: "accepted",
       });
-    if (fault === "progress")
+    if (fault === "persist" && local === null)
+      return Effect.succeed({
+        _tag: "advance",
+        durable: { ...durable, paid: true },
+        local: true,
+      });
+    if (fault === "progress" || (fault === "late" && Number(local) < 2))
       return Effect.succeed({
         _tag: "advance",
         durable,
@@ -360,10 +451,10 @@ const adapter = (
   },
   recover: (durable) => {
     recovered.push(durable["paid"] === true);
-    if (fault === "phantom")
+    if (primary === "phantom")
       return Effect.succeed([{ durable: { ...durable, paid: true } }]);
     return Effect.succeed(
-      fault === "unfinished"
+      primary === "unfinished"
         ? [{ durable: { ...durable, paid: durable["paid"] !== true } }]
         : [{ durable }]
     );
@@ -399,12 +490,16 @@ const crash: C.SeamWitnessStep = {
   attempt: null,
   nowMs: null,
 };
-const replay = (witness: ReadonlyArray<C.SeamWitnessStep>, fault = "normal") =>
+const replay = (
+  witness: ReadonlyArray<C.SeamWitnessStep>,
+  fault = "normal",
+  secondary = fault
+) =>
   Effect.gen(function* () {
     const recovered: Array<boolean> = [];
     const observed: Array<boolean> = [];
     const findings = yield* C.replaySeamWitness({
-      seam: adapter(fault, recovered, observed),
+      seam: adapter(fault, secondary, recovered, observed),
       scenario,
       witness,
     });
@@ -497,6 +592,122 @@ it.effect("replays crash recovery and rejects incomplete witnesses", () =>
         [["duplicate-acceptance", "2 accepted replies"]]
       );
     }
+    const halt = move("start", 0);
+    const resume = move("start", 1);
+    const endings = ["reply", "lost", "written", "unwritten"] as const;
+    type Ending = (typeof endings)[number];
+    const attempt = (id: number, end: Ending) => {
+      const begin = move("start", id);
+      if (end === "written" || end === "unwritten") return [begin, crash];
+      return [begin, move(end === "lost" ? "crash-before-reply" : "step", id)];
+    };
+    for (const halted of [false, true]) {
+      for (const resumed of [false, true]) {
+        const prefix = [
+          ...(halted ? [halt] : []),
+          ...(resumed ? [resume] : []),
+        ];
+        const blocked = halted && !resumed;
+        for (const last of ["step", "crash-before-reply"] as const) {
+          const concurrent = yield* replay([
+            ...prefix,
+            move("start", 2),
+            move("start", 3),
+            move("step", 2),
+            move(last, 3),
+          ]);
+          const codes = Arr.map(concurrent.findings, (f) => f.code);
+          assert.strictEqual(
+            Arr.contains(codes, "duplicate-acceptance"),
+            last === "step"
+          );
+          assert.strictEqual(
+            Arr.contains(codes, "spend-while-halted"),
+            blocked
+          );
+          assert.strictEqual(
+            codes.length,
+            Number(blocked) + Number(last === "step")
+          );
+        }
+        for (const end of endings) {
+          const witness = [...prefix, ...attempt(2, end)];
+          const writes = end !== "unwritten";
+          const fault = end === "written" ? "persist" : "normal";
+          const first = yield* replay(witness, fault);
+          const forbidden = blocked && writes;
+          assert.deepStrictEqual(
+            Arr.map(first.findings, (f) => f.code),
+            forbidden ? ["spend-while-halted"] : [],
+            JSON.stringify({ halted, resumed, end })
+          );
+          assert.strictEqual(first.observed.at(-1), writes);
+          if (forbidden) continue;
+          for (const next of endings) {
+            const second = yield* replay(
+              [...witness, ...attempt(3, next)],
+              fault,
+              next === "written" ? "persist" : "normal"
+            );
+            const duplicate = end === "reply" && next === "reply";
+            const illegal = blocked && next !== "unwritten";
+            const expected: Array<string> = [];
+            if (duplicate) expected.push("duplicate-acceptance");
+            if (illegal) expected.push("spend-while-halted");
+            assert.deepStrictEqual(
+              Arr.map(second.findings, (f) => f.code),
+              expected,
+              JSON.stringify({ halted, resumed, end, next })
+            );
+            assert.strictEqual(
+              second.observed.at(-1),
+              writes || next !== "unwritten"
+            );
+          }
+        }
+        for (const fault of ["progress", "late"]) {
+          for (const prior of [undefined, ...endings]) {
+            if (blocked && prior !== undefined && prior !== "unwritten")
+              continue;
+            const id = prior === undefined ? 2 : 3;
+            const setup = prior === undefined ? [] : attempt(2, prior);
+            const steps = [
+              ...prefix,
+              ...setup,
+              move("start", id),
+              move("step", id),
+              move("step", id),
+            ];
+            const earlier = prior === "written" ? "persist" : "normal";
+            if (fault === "late") {
+              const lost = yield* replay(
+                steps.with(-1, move("crash-before-reply", id)),
+                prior === undefined ? fault : earlier,
+                fault
+              );
+              assert.include(
+                Arr.map(lost.findings, (f) => f.code),
+                "step-budget-exceeded"
+              );
+              assert.strictEqual(
+                lost.observed.at(-1),
+                prior !== undefined && prior !== "unwritten"
+              );
+            }
+            const over = yield* replay(
+              steps,
+              prior === undefined ? fault : earlier,
+              fault
+            );
+            assert.deepStrictEqual(
+              Arr.map(over.findings, (f) => [f.code, f.actual]),
+              [["step-budget-exceeded", "still running"]],
+              JSON.stringify({ halted, resumed, fault, prior })
+            );
+          }
+        }
+      }
+    }
     const start = move("start", 2);
     const step = move("step", 2);
     for (const [fault, steps, expected] of [
@@ -546,6 +757,8 @@ it.effect("checks explicit Spock expectations across inheritance", () =>
       "model m { expect = ok;",
       "model m {}",
       "model m {expect=  ;}",
+      "model m { expect = ok; expect = ok; }",
+      "model m { expect = ok; expect = invariant(State::safe); }",
     ])
       assert.isNotEmpty(invalidExpectations(source), source);
     const fault = "invariant(State::safe)";

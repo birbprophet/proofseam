@@ -171,6 +171,36 @@
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "if (replies > 1)",
+          "replace": "if (replies > 1 && now.governance.epoch !== 0)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if ((gate.exitCode !== 0 || !verdict.accepted) && !(relocked && (loaded.manifest.governanceFiles?.length ?? 0) > 0))",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "[\"rev-parse\", \"HEAD^\"]",
+          "replace": "[\"rev-parse\", \"HEAD\"]",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "r.candidatesBefore <= cap(i)",
+          "replace": "(cap(i) === 1 || r.candidatesBefore <= cap(i))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (declarations.length > 1) return [name];",
+          "replace": "if (declarations.length > 2) return [name];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
           "replace": "if (replies > 2)",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"
         },
