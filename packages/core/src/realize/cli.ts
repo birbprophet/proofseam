@@ -408,7 +408,7 @@ const fileSide = E.fnUntraced(function* (
   if (O.isNone(d))
     return yield* fail(
       "io",
-      `${label} entrypoint is not a regular file: ${entry}`
+      `${label} entrypoint must be a regular file inside the working directory without symbolic links: ${entry}`
     );
   return {
     entry: { entrypoint: entry, digest: d.value },
