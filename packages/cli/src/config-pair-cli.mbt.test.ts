@@ -107,7 +107,15 @@ it.live(
               assert.strictEqual(R.isSuccess(cfgRes), c.ok, c.name);
               if (c.json !== undefined && c.name !== "same-seam-in-both") {
                 const covRes = yield* E.result(runCoverageReport({ cwd: dir }));
-                if (!c.ok) assert.isTrue(R.isFailure(covRes), `cov:${c.name}`);
+                if (!c.ok) {
+                  assert.isTrue(R.isFailure(covRes), `cov:${c.name}`);
+                  if (R.isFailure(covRes))
+                    assert.include(
+                      covRes.failure.message,
+                      "belongs in proofseam.",
+                      c.name
+                    );
+                }
               }
             })
           ),
@@ -123,6 +131,13 @@ it.live(
       E.gen(function* () {
         fs.writeFileSync(path.join(dir, "proofseam.toml"), VALID_TOML);
         fs.writeFileSync(path.join(dir, "kv.json"), "{}");
+        let stderr = "";
+        const origWrite = process.stderr.write.bind(process.stderr);
+        process.stderr.write = (chunk: string | Uint8Array) => {
+          stderr +=
+            typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+          return true;
+        };
         const code = yield* E.promise(() =>
           main([
             "trace-diff",
@@ -133,8 +148,18 @@ it.live(
             "--known-violations",
             "kv.json",
           ])
+        ).pipe(
+          E.ensuring(
+            E.sync(() => {
+              process.stderr.write = origWrite;
+            })
+          )
         );
         assert.strictEqual(code, 1);
+        assert.include(
+          stderr,
+          "--config cannot be combined with --known-violations"
+        );
       })
     )
 );

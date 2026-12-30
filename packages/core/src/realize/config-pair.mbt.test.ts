@@ -153,6 +153,8 @@ it.live(
         fs.symlinkSync(real, path.join(dir, "proofseam.toml"));
         const symRes = validateConfigPairAt({ cwd: dir });
         assert.isTrue(R.isFailure(symRes));
+        if (R.isFailure(symRes))
+          assert.include(symRes.failure.message, "not a regular file");
 
         fs.unlinkSync(path.join(dir, "proofseam.toml"));
         fs.writeFileSync(

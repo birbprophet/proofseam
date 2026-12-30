@@ -191,8 +191,8 @@
         },
         {
           "file": "packages/core/src/realize/proc.ts",
-          "find": "yield* stopProcessGroup(pgid);",
-          "replace": "void pgid;",
+          "find": "overflowStream: label,",
+          "replace": "overflowStream: \"stderr\",",
           "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
         },
         {
@@ -203,8 +203,8 @@
         },
         {
           "file": "packages/core/src/realize/trace-declared-runner.ts",
-          "find": "if (run.leftoverChildren === true || run.stderrOverflow === true)",
-          "replace": "if (false)",
+          "find": "e.code === \"producer\" && sideRun?.failureReason !== undefined",
+          "replace": "false && sideRun?.failureReason !== undefined",
           "killedBy": "declared trace runner refuses every exit, signal, timeout, overflow, and orphan fault"
         },
         {

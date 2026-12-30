@@ -369,6 +369,9 @@ const runFaultScenarios = (
             "candidate",
             `${s.mode}: ${encodeTraceJson(c.refusal)}`
           );
+          if (s.mode === "stdout-overflow") {
+            assert.include(c.refusal.message, "max_bytes");
+          }
           if (s.mode === "stderr-only") {
             assert.include(c.stderr?.candidate ?? "", "only stderr message");
           }
@@ -519,7 +522,12 @@ it.live(
           }),
           makeToml({
             reference: [NODE_BIN, script, "nonzero-after-complete"],
-            candidate: [NODE_BIN, script, "empty-output"],
+            candidate: [
+              NODE_BIN,
+              script,
+              "stderr-overflow",
+              String(MAX_DECLARED_STDERR_BYTES),
+            ],
           }),
         ];
         const parsedCases = yield* exhaustive({
@@ -532,6 +540,11 @@ it.live(
                 cwd: dir,
                 order: "parallel",
               });
+              if (S.includes("nonzero-after-complete")(source))
+                assert.strictEqual(
+                  r0.comparisons[0]?.refusal?.side,
+                  "reference"
+                );
               const r1 = yield* runDeclaredTraceSuite({
                 source,
                 configPath: "proofseam.toml",
@@ -805,12 +818,18 @@ it.live(
             E.gen(function* () {
               const res = yield* E.result(runCli(args));
               assert.isTrue(R.isFailure(res), A.join(args, " "));
-              if (R.isFailure(res))
+              if (R.isFailure(res)) {
                 assert.strictEqual(
                   res.failure.code,
                   "usage",
                   A.join(args, " ")
                 );
+                if (A.contains(args, "--name") && !A.contains(args, "--config"))
+                  assert.include(
+                    res.failure.message,
+                    "--name requires --config"
+                  );
+              }
             }),
         });
         assert.strictEqual(usageCheck._tag, "Passed");
