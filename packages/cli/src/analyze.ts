@@ -58,6 +58,7 @@ export const AnalyzeFinding = S.Struct({
   file: S.String,
   line: S.optionalKey(S.Number),
   message: S.String,
+  refusal: S.optionalKey(S.Literal(true)),
   fixable: S.Boolean,
   remediation: DiagnosticRemediation,
 });
@@ -156,6 +157,7 @@ const enrich = (
   file: f.file,
   ...(f.line === undefined ? {} : { line: f.line }),
   message: f.message,
+  ...(f.refusal === true ? { refusal: true } : {}),
   fixable: f.line !== undefined && fx.has(fxKey(f.file, f.line, f.code)),
   remediation: remediationForCode(f.code),
 });
@@ -590,13 +592,13 @@ export const runAnalyzeReport = E.fn("Proofseam.runAnalyzeReport")(function* (
     } satisfies AnalyzeReport,
     exitCode: ok ? 0 : 2,
   });
-  const refusals = A.filter(findings, (f) => !C.isBaselinable(f.code));
+  const refusals = A.filter(findings, (f) => !C.isBaselinable(f));
   if (operation === "init") {
     if (refusals.length > 0)
       return done(
         false,
         baseSum("init", hasBase, false, 0),
-        fmtSum(refusals),
+        fmtSum(findings),
         refusals
       );
     if (hasBase)
