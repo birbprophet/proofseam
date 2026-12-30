@@ -29130,6 +29130,177 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/contract/resource-outcome-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/resource-outcome-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "fails closed on empty declarations, zero checked items, unreadable sources, malformed JSON, excess fields, and prototype pollution"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) found.add(key);",
+          "replace": "if (false) found.add(key);",
+          "killedBy": "fails closed on empty declarations, zero checked items, unreadable sources, malformed JSON, excess fields, and prototype pollution"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-unregistered\",",
+          "replace": "code: \"resource-missing-in-source\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-missing-in-source\",",
+          "replace": "code: \"resource-unregistered\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-unguarded-access\",",
+          "replace": "code: \"resource-guard-after-access\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-guard-after-access\",",
+          "replace": "code: \"resource-unguarded-access\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (matching.length === 0) {\n      params.violations.push({\n        code: \"resource-guard-scope-mismatch\",",
+          "replace": "if (false) {\n      params.violations.push({\n        code: \"resource-guard-scope-mismatch\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-bypass-access\",",
+          "replace": "code: \"resource-unguarded-access\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-erasure-wrong-resource\",",
+          "replace": "code: \"resource-erasure-missing\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"resource-erasure-scope-mismatch\",",
+          "replace": "code: \"resource-erasure-missing\",",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (names.length > 1) {",
+          "replace": "if (false) {",
+          "killedBy": "matches an independent abstract model for generated outcome unions and adapters across every style and mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (extraction.catchAllLine !== null) {",
+          "replace": "if (false) {",
+          "killedBy": "matches an independent abstract model for generated outcome unions and adapters across every style and mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (b.isNoopOrGenericError) {",
+          "replace": "if (false) {",
+          "killedBy": "matches an independent abstract model for generated outcome unions and adapters across every style and mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (!unionSet.has(b.variant)) {",
+          "replace": "if (false) {",
+          "killedBy": "matches an independent abstract model for generated outcome unions and adapters across every style and mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (!handledMap.has(variant)) {",
+          "replace": "if (false) {",
+          "killedBy": "matches an independent abstract model for generated outcome unions and adapters across every style and mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (newCodes.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and wrong-rule planted controls while accepting isolated controls"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (newCodes.length !== 1 || newCodes[0] !== ctrl.expectedCode) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and wrong-rule planted controls while accepting isolated controls"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (ctrl.find === ctrl.replace) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and wrong-rule planted controls while accepting isolated controls"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (hits !== 1) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and wrong-rule planted controls while accepting isolated controls"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (!coveredRules.has(rule)) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and wrong-rule planted controls while accepting isolated controls"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (!hasResources && !hasOutcomes) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on empty declarations, zero checked items, unreadable sources, malformed JSON, excess fields, and prototype pollution"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "code: \"unresolved-source\",",
+          "replace": "code: \"empty-declaration\",",
+          "killedBy": "fails closed on empty declarations, zero checked items, unreadable sources, malformed JSON, excess fields, and prototype pollution"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (b.isExternalCallback) {",
+          "replace": "if (false) {",
+          "killedBy": "refuses unfollowable constructs across computed names, unresolved imports, external callbacks, syntax errors, and dynamic eval"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (r.erasure.kind === \"retained\") {\n        retainedResources.push({ resourceId: r.id, reason: r.erasure.reason });",
+          "replace": "if (r.erasure.kind === \"retained\") {\n        coveredByErasure.push(r.id);",
+          "killedBy": "accepts generated resource registries across all source kinds and guard modes with retained exclusion and permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "if (\n          !afterTry.terminated &&\n          ignoredInTry.length > 0 &&\n          afterTry.mustGuards.length === 0\n        ) {",
+          "replace": "if (false) {",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "mergedGuards = intersectGuards(mergedGuards, s.mustGuards);",
+          "replace": "mergedGuards = [...mergedGuards, ...s.mustGuards];",
+          "killedBy": "matches an independent abstract model for generated resource programs across every single-fault mutation"
+        },
+        {
+          "file": "packages/core/src/contract/resource-outcome-seam.ts",
+          "find": "const names = sortStrings(Arr.dedupe(Arr.map(group, (b) => b.variant)));",
+          "replace": "const names = sortStrings(Arr.map(group, (b) => b.variant));",
+          "killedBy": "refuses missing, duplicate, no-op, unnoticed, and wrong-rule planted controls while accepting isolated controls"
+        }
+      ]
     }
   }
 }
