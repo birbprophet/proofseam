@@ -211,6 +211,7 @@ it.effect(
                   c: {},
                   eh: path.join(root, "empty-elan"),
                   ep: "",
+                  home: "",
                 })
               );
               assert.throws(() =>
@@ -218,6 +219,7 @@ it.effect(
                   c: {},
                   eh: path.join(root, "empty-elan"),
                   ep: decoyDir,
+                  home: "",
                 })
               );
 
