@@ -8,9 +8,15 @@ import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
+import {
+  ProofseamConfig,
+  ProofseamConfigJson,
+  decodeProofseamConfig,
+} from "./contract.ts";
 import { leanLibRoots, runCli } from "./index.ts";
 
 const TIMEOUT = 60_000;
@@ -319,5 +325,66 @@ it.live(
         );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
+  TIMEOUT
+);
+
+it.effect(
+  "published config fields and mapFields derive structs while direct decoding keeps prechecks",
+  () =>
+    Effect.gen(function* () {
+      assert.isDefined(ProofseamConfig.fields);
+      assert.isFunction(ProofseamConfig.mapFields);
+      const copy = Schema.Struct({ ...ProofseamConfig.fields });
+      const extended = ProofseamConfig.mapFields((fields) => ({
+        ...fields,
+        label: Schema.String,
+      }));
+      const verdict = yield* exhaustive({
+        axes: {
+          mode: [undefined, "gate", "advisory"] as const,
+          label: ["one", "two"],
+        },
+        prop: ({ mode, label }) =>
+          Effect.sync(() => {
+            const input = {
+              version: 1 as const,
+              ...(mode === undefined ? {} : { mode }),
+            };
+            const decoded: ProofseamConfig = {
+              version: 1,
+              mode: mode ?? "advisory",
+            };
+            const mapped: typeof extended.Type = { ...decoded, label };
+            const fromFields: Result.Result<
+              ProofseamConfig,
+              Schema.SchemaError
+            > = Schema.decodeResult(copy)(input);
+            const fromMap: Result.Result<
+              ProofseamConfig & { readonly label: string },
+              Schema.SchemaError
+            > = Schema.decodeResult(extended)({ ...input, label });
+            assert.deepStrictEqual(fromFields, Result.succeed(decoded));
+            assert.deepStrictEqual(fromMap, Result.succeed(mapped));
+            const forbidden = { ...input, prototype: true };
+            const raw = JSON.stringify(forbidden);
+            assert.isTrue(Result.isFailure(decodeProofseamConfig(raw)));
+            assert.isTrue(
+              Result.isFailure(Schema.decodeResult(ProofseamConfigJson)(raw))
+            );
+            assert.isTrue(
+              Result.isFailure(Schema.decodeResult(ProofseamConfig)(forbidden))
+            );
+            assert.deepStrictEqual(
+              Schema.decodeResult(copy)(forbidden),
+              fromFields
+            );
+            assert.deepStrictEqual(
+              Schema.decodeResult(extended)({ ...forbidden, label }),
+              fromMap
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
   TIMEOUT
 );
