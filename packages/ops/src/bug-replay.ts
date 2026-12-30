@@ -4,16 +4,13 @@ import {
   constants,
   fstatSync,
   lstatSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
   realpathSync,
-  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -208,7 +205,6 @@ export interface EscalationSummary {
     readonly ops: number;
     readonly core: number;
   };
-  readonly evalIds: ReadonlyArray<string>;
 }
 
 interface LadderTotals {
@@ -246,6 +242,7 @@ interface HoldoutVerifyReport {
 }
 
 interface HoldoutReplayReport {
+  readonly sourceUnchanged: boolean;
   readonly kind: "holdout";
   readonly manifestSha256: string;
   readonly total: number;
@@ -305,11 +302,13 @@ const digestsEqualConstantTime = (
 };
 
 const readUtf8File = (filePath: string): Result.Result<string, string> =>
-  Result.try({
-    try: () => readFileSync(filePath, "utf8"),
-    catch: (err) =>
-      `failed to read file ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
-  });
+  Result.flatMap(
+    Result.try({
+      try: () => readFileSync(filePath),
+      catch: () => `failed to read file ${filePath}`,
+    }),
+    decodeUtf8Strict
+  );
 
 const decodeUtf8Strict = (bytes: Uint8Array): Result.Result<string, string> =>
   Result.try({
@@ -612,7 +611,7 @@ const readHoldoutManifestOnce = (input: {
       );
     }
     const lst = yield* Result.try({
-      try: () => lstatSync(candidateAbs),
+      try: () => lstatSync(resolvedCandidate),
       catch: () => "holdout manifest is missing or unreadable",
     });
     if (lst.isSymbolicLink()) {
@@ -641,7 +640,14 @@ const readHoldoutManifestOnce = (input: {
         if (!fst.isFile()) {
           return Result.fail("holdout manifest is not a regular file");
         }
-        if (fst.ino !== lst.ino || fst.dev !== lst.dev) {
+        if (
+          fst.nlink !== 1 ||
+          lst.nlink !== 1 ||
+          realpathSync(candidateAbs) !== resolvedCandidate ||
+          realpathSync(`/proc/self/fd/${String(fd)}`) !== resolvedCandidate ||
+          fst.ino !== lst.ino ||
+          fst.dev !== lst.dev
+        ) {
           return Result.fail("holdout manifest changed during read");
         }
         if (fst.size > MAX_HOLDOUT_MANIFEST_BYTES) {
@@ -763,13 +769,11 @@ export const computeEscalationSummary = (
   let contract = 0;
   let ops = 0;
   let core = 0;
-  const evalIds: Array<string> = [];
 
   for (const entry of manifest.mutations) {
     if (entry.split === "dev") devCount += 1;
     else {
       evalCount += 1;
-      evalIds.push(entry.id);
     }
     if (entry.knownBadSoundness) knownBadSoundnessCount += 1;
     if (entry.ladder === "WontCompile") wontCompile += 1;
@@ -816,7 +820,6 @@ export const computeEscalationSummary = (
       ops,
       core,
     },
-    evalIds: Arr.sort(evalIds, Str.Order),
   };
 };
 
@@ -1022,48 +1025,26 @@ const replayProjectedEntries = (input: {
   string
 > =>
   Effect.gen(function* () {
-    const replay = yield* Effect.acquireUseRelease(
-      Effect.fromResult(
-        Result.try({
-          try: () => {
-            const dir = mkdtempSync(join(tmpdir(), "proofseam-bug-replay-"));
-            const projectedPath = join(dir, "manifest.json");
-            writeFileSync(
-              projectedPath,
-              `${encodeJsonPretty(input.projected)}\n`,
-              { encoding: "utf8", mode: 0o600 }
-            );
-            return { dir, projectedPath };
-          },
-          catch: (err) =>
-            input.redactErrors
-              ? "failed to stage holdout mutation manifest"
-              : `failed to stage projected mutation manifest: ${err instanceof Error ? err.message : String(err)}`,
-        })
-      ),
-      ({ projectedPath }) =>
-        Effect.mapError(
-          runMutationReplay({
-            options: {
-              mode: "mutate",
-              manifestPath: projectedPath,
-              sourceRoot: input.sourceRoot,
-              checkCmd: input.checkCmd,
-              checkArgs: input.checkArgs,
-              timeoutMs: input.timeoutMs,
-              json: true,
-            },
-            ...(input.deps === undefined ? {} : { deps: input.deps }),
-          }),
-          (err) =>
-            input.redactErrors
-              ? "holdout replay failed (pass --holdout-details to inspect)"
-              : err
-        ),
-      ({ dir }) =>
-        Effect.sync(() => {
-          rmSync(dir, { recursive: true, force: true });
-        })
+    const replay = yield* Effect.mapError(
+      runMutationReplay({
+        projected: {
+          manifest: input.projected,
+          expectations: input.entriesById,
+        },
+        options: {
+          mode: "mutate",
+          sourceRoot: input.sourceRoot,
+          checkCmd: input.checkCmd,
+          checkArgs: input.checkArgs,
+          timeoutMs: input.timeoutMs,
+          json: true,
+        },
+        ...(input.deps === undefined ? {} : { deps: input.deps }),
+      }),
+      (err) =>
+        input.redactErrors
+          ? "holdout replay failed (pass --holdout-details to inspect)"
+          : err
     );
     const byLadder = computeLadderTotals({
       results: replay.results,
@@ -1082,7 +1063,10 @@ export const runBugReplay = (input: {
       Result.gen(function* () {
         yield* rejectPathTraversal(options.manifestPath);
         yield* rejectPathTraversal(options.sourceRoot);
-        yield* rejectPathTraversal(options.checkCmd);
+        yield* Result.mapError(
+          rejectPathTraversal(options.checkCmd),
+          () => "invalid --check-cmd path"
+        );
         const raw = yield* readUtf8File(options.manifestPath);
         const manifest = yield* parseBugReplayManifest(raw);
         const projected = yield* toKcheckBenchManifest({
@@ -1132,7 +1116,10 @@ const runHoldoutReplay = (input: {
       Result.gen(function* () {
         yield* rejectPathTraversal(options.manifestPath);
         yield* rejectPathTraversal(options.sourceRoot);
-        yield* rejectPathTraversal(options.checkCmd);
+        yield* Result.mapError(
+          rejectPathTraversal(options.checkCmd),
+          () => "invalid --check-cmd path"
+        );
         const rawPublic = yield* readUtf8File(options.manifestPath);
         const publicManifest = yield* parseBugReplayManifest(rawPublic);
         const loaded = yield* readHoldoutManifestOnce({
@@ -1175,6 +1162,7 @@ const runHoldoutReplay = (input: {
     return {
       kind: "holdout",
       manifestSha256: prepared.manifestSha256,
+      sourceUnchanged: replay.sourceUnchanged,
       total: replay.total,
       killed: replay.killed,
       survived: replay.survived,
@@ -1199,7 +1187,7 @@ export const parseBugReplayArgs = (
       mode !== "replay"
     ) {
       return yield* Result.fail(
-        `unknown or missing subcommand: ${mode ?? "<none>"} (expected summary, verify, export-manifest, or replay)`
+        `unknown or missing subcommand (expected summary, verify, export-manifest, or replay)`
       );
     }
 
@@ -1280,8 +1268,9 @@ export const parseBugReplayArgs = (
       if (arg === "--check-cmd") {
         if (checkCmd !== undefined)
           return yield* Result.fail("duplicate --check-cmd flag");
-        checkCmd = yield* rejectPathTraversal(
-          yield* readFlagValue(args, i, arg)
+        checkCmd = yield* Result.mapError(
+          rejectPathTraversal(yield* readFlagValue(args, i, arg)),
+          () => "invalid --check-cmd path"
         );
         i += 1;
         continue;
@@ -1305,7 +1294,7 @@ export const parseBugReplayArgs = (
         json = true;
         continue;
       }
-      return yield* Result.fail(`unknown ${mode} flag: ${arg}`);
+      return yield* Result.fail(`unknown ${mode} flag`);
     }
 
     if (holdoutSha256 !== undefined && holdoutManifestPath === undefined) {
@@ -1380,7 +1369,6 @@ export const formatEscalationSummary = (summary: EscalationSummary): string =>
       `ladder: WontCompile=${String(summary.byLadder.WontCompile)} WontLint=${String(summary.byLadder.WontLint)} WontHold=${String(summary.byLadder.WontHold)}`,
       `provenance: pr-590-named=${String(summary.byProvenance["pr-590-named"])} pr-590-reconstructed=${String(summary.byProvenance["pr-590-reconstructed"])} commit-fix=${String(summary.byProvenance["commit-fix"])} soundness-fixture=${String(summary.byProvenance["soundness-fixture"])}`,
       `subsystems: kcheck=${String(summary.bySubsystem.kcheck)} witness=${String(summary.bySubsystem.witness)} verifier=${String(summary.bySubsystem.verifier)} contract=${String(summary.bySubsystem.contract)} ops=${String(summary.bySubsystem.ops)} core=${String(summary.bySubsystem.core)}`,
-      `eval_ids: ${Arr.join(summary.evalIds, ",")}`,
     ],
     "\n"
   )}\n`;
@@ -1415,7 +1403,7 @@ const formatHoldoutVerification = (report: HoldoutVerifyReport): string => {
 
 const formatHoldoutReplay = (report: HoldoutReplayReport): string => {
   const lines: Array<string> = [
-    `kind=holdout sha256=${report.manifestSha256} total=${String(report.total)} killed=${String(report.killed)} survived=${String(report.survived)} timed_out=${String(report.timedOut)} mismatched=${String(report.mismatchedExpected)} ok=${String(report.ok)}`,
+    `kind=holdout sha256=${report.manifestSha256} total=${String(report.total)} killed=${String(report.killed)} survived=${String(report.survived)} source_unchanged=${String(report.sourceUnchanged)} timed_out=${String(report.timedOut)} mismatched=${String(report.mismatchedExpected)} ok=${String(report.ok)}`,
     `ladder: WontCompile=${String(report.byLadder.WontCompile.killed)}/${String(report.byLadder.WontCompile.total)} WontLint=${String(report.byLadder.WontLint.killed)}/${String(report.byLadder.WontLint.total)} WontHold=${String(report.byLadder.WontHold.killed)}/${String(report.byLadder.WontHold.total)}`,
   ];
   if (report.results !== undefined) {
@@ -1443,6 +1431,11 @@ The optional pin is the file's SHA-256 in 64 lowercase hex digits.
 Create and keep a real holdout outside the repository and source root.
 Default output never names holdout entries. --holdout-details reveals them.
 Keep the file and logs private.
+The trusted check runs unsandboxed with the operator's own rights.
+Run the same checks in each copy. Exit 0 with fd 3 empty on success.
+Only for a recognized failure, write JSON.stringify([ladder,oracle]) plus
+one newline to fd 3 and exit 1. Use another exit for infrastructure errors.
+The unmodified baseline must pass. stdout and stderr are ignored.
 Private JSON: {"version":1,"mutations":[...]} with at least one entry.
 Entry fields: id, sourceRef, provenance, subsystem, ladder, oracle,
 knownBadSoundness, file, find, replace, expectedOutcome.
@@ -1466,7 +1459,7 @@ export const runBugReplayCli = (input: {
       return {
         exitCode: 2,
         stdout: "",
-        stderr: `error: ${parsed.failure}\n\n${usage}`,
+        stderr: `error: invalid arguments\n\n${usage}`,
       };
     }
     const command = parsed.success;
@@ -1558,7 +1551,20 @@ export const runBugReplayCli = (input: {
         const outPath = command.outPath;
         if (outPath !== undefined) {
           yield* Result.try({
-            try: () => writeFileSync(outPath, body, "utf8"),
+            try: () => {
+              const fd = openSync(
+                outPath,
+                constants.O_WRONLY |
+                  constants.O_CREAT |
+                  constants.O_TRUNC |
+                  constants.O_NOFOLLOW
+              );
+              try {
+                writeFileSync(fd, body, "utf8");
+              } finally {
+                closeSync(fd);
+              }
+            },
             catch: (err) =>
               `failed to write exported manifest ${outPath}: ${err instanceof Error ? err.message : String(err)}`,
           });
@@ -1636,7 +1642,7 @@ const isMain = (): boolean => {
 };
 
 if (isMain()) {
-  const outcome = Effect.runSync(
+  const outcome = await Effect.runPromise(
     runBugReplayCli({ argv: process.argv.slice(2) })
   );
   if (outcome.stdout !== "") process.stdout.write(outcome.stdout);

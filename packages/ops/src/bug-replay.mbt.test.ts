@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -6,6 +7,7 @@ import * as path from "node:path";
 import { assert, it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -170,6 +172,17 @@ const makeSampleManifest = (seed = DEFAULT_EVAL_SEED): BugReplayManifest => {
     mutations: [first, ...rest],
   };
 };
+
+const observedCheck = (entry?: HoldoutEntry) =>
+  Result.succeed({
+    exitCode: entry === undefined ? 0 : 1,
+    signal: null,
+    timedOut: false,
+    evidence:
+      entry === undefined
+        ? ""
+        : JSON.stringify([entry.ladder, entry.oracle]) + "\n",
+  });
 
 const makeHoldoutEntry = (overrides?: Partial<HoldoutEntry>): HoldoutEntry => ({
   id: overrides?.id ?? "priv-sentinel-id-9f2a",
@@ -394,17 +407,31 @@ it.effect(
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          request: ["help", "missing", "unknown", "bad_flag"] as const,
+          request: [
+            "help",
+            "missing",
+            "unknown",
+            "bad_flag",
+            "equals",
+            "secret",
+            "traversal",
+            "control",
+          ] as const,
         },
         prop: ({ request }) =>
           Effect.gen(function* () {
             const argv = {
+              equals: ["replay", "--check-cmd=private-token"],
+              secret: ["verify", "--holdout-manifest=private-token"],
+              traversal: ["replay", "--check-cmd", "/tmp/../private-token"],
+              control: ["replay", "--check-cmd", "private-token\tcmd"],
               help: ["--help"],
               missing: [],
               unknown: ["unknown"],
               bad_flag: ["verify", "--nope"],
             }[request];
             const res = yield* runBugReplayCli({ argv });
+            assert.isFalse(Str.includes("private-token")(res.stderr));
             const help = request === "help";
             assert.strictEqual(res.exitCode, help ? 0 : 2);
             assert.strictEqual(help ? res.stderr : res.stdout, "");
@@ -724,6 +751,31 @@ it.effect(
           true
         );
 
+        const link = path.join(dir, "export-link");
+        fs.symlinkSync(exportedPath, link);
+        const refused = yield* runBugReplayCli({
+          argv: [
+            "export-manifest",
+            "--manifest",
+            manifestPath,
+            "--split",
+            "all",
+            "--out",
+            link,
+          ],
+        });
+        assert.strictEqual(refused.exitCode, 1);
+        assert.strictEqual(fs.readFileSync(exportedPath, "utf8"), exportedRaw);
+        fs.unlinkSync(link);
+        const first = sample.mutations[0];
+        const firstPath = path.join(dir, first.file);
+        const bytes = fs.readFileSync(firstPath);
+        fs.writeFileSync(firstPath, Buffer.concat([bytes, Buffer.from([255])]));
+        const invalid = yield* runBugReplayCli({
+          argv: ["verify", "--manifest", manifestPath, "--source-root", dir],
+        });
+        assert.strictEqual(invalid.exitCode, 1);
+        fs.writeFileSync(firstPath, bytes);
         const badCli = yield* runBugReplayCli({ argv: ["unknown"] });
         assert.strictEqual(badCli.exitCode, 2);
 
@@ -739,12 +791,18 @@ it.effect(
             json: true,
           },
           deps: {
-            runCheck: () =>
-              Result.succeed({ exitCode: 1, signal: null, timedOut: false }),
+            runCheck: ({ mutationId }) =>
+              observedCheck(
+                Arr.findFirst(
+                  sample.mutations,
+                  (e) => e.id === mutationId
+                ).pipe(Option.getOrUndefined)
+              ),
           },
         });
         assert.strictEqual(killedReport.ok, true);
         assert.strictEqual(killedReport.replay.killed, 5);
+        assert.isTrue(killedReport.replay.sourceUnchanged);
         assert.strictEqual(killedReport.byLadder.WontCompile.killed, 1);
         assert.strictEqual(killedReport.byLadder.WontLint.killed, 1);
         assert.strictEqual(killedReport.byLadder.WontHold.killed, 3);
@@ -855,12 +913,8 @@ it.effect(
                 argv,
                 repoRoot: repoDir,
                 deps: {
-                  runCheck: () =>
-                    Result.succeed({
-                      exitCode: 1,
-                      signal: null,
-                      timedOut: false,
-                    }),
+                  runCheck: ({ mutationId }) =>
+                    observedCheck(mutationId === "" ? undefined : entry),
                 },
               });
               const expectOk = c.pin === "none" || c.pin === "valid";
@@ -986,12 +1040,8 @@ it.effect(
                 argv,
                 repoRoot: repoDir,
                 deps: {
-                  runCheck: () =>
-                    Result.succeed({
-                      exitCode: 1,
-                      signal: null,
-                      timedOut: false,
-                    }),
+                  runCheck: ({ mutationId }) =>
+                    observedCheck(mutationId === "" ? undefined : entry),
                 },
               });
               const expectOk =
@@ -1051,6 +1101,8 @@ it.effect(
           fs.writeFileSync(unreadableFile, validJson, "utf8");
           fs.chmodSync(unreadableFile, 0o000);
 
+          const hardlinkFile = path.join(privDir, "hardlink.json");
+          fs.linkSync(validFile, hardlinkFile);
           const symlinkFile = path.join(privDir, "link.json");
           fs.symlinkSync(validFile, symlinkFile);
 
@@ -1163,6 +1215,7 @@ it.effect(
           const paths = {
             missing: path.join(privDir, "does-not-exist.json"),
             unreadable: unreadableFile,
+            hardlink: hardlinkFile,
             symlink: symlinkFile,
             symlink_dir_to_repo: path.join(dirLinkToRepo, "inside.json"),
             directory: subDir,
@@ -1199,6 +1252,7 @@ it.effect(
                 caseKind: [
                   "missing",
                   "unreadable",
+                  "hardlink",
                   "symlink",
                   "symlink_dir_to_repo",
                   "directory",
@@ -1375,17 +1429,16 @@ it.effect(
                 argv,
                 repoRoot: repoDir,
                 deps: {
-                  runCheck: () => {
+                  runCheck: ({ mutationId }) => {
+                    if (mutationId === "") return observedCheck();
                     if (c.outcome === "check_crash") {
                       return Result.fail(
                         `boom ${entry.id} ${entry.file} ${entry.find}`
                       );
                     }
-                    return Result.succeed({
-                      exitCode: c.outcome === "survived" ? 0 : 1,
-                      signal: null,
-                      timedOut: false,
-                    });
+                    return observedCheck(
+                      c.outcome === "survived" ? undefined : entry
+                    );
                   },
                 },
               });
@@ -1422,6 +1475,120 @@ it.effect(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed");
+      })
+    ),
+  TIMEOUT
+);
+
+it.live(
+  "requires baseline success and matching stage and oracle across process lifecycles",
+  () =>
+    withTempDir("proofseam-lifecycle-", (root) =>
+      Effect.gen(function* () {
+        const src = path.join(root, "source");
+        const tmp = path.join(root, "tmp");
+        fs.mkdirSync(tmp);
+        const entry = makeHoldoutEntry();
+        const target = path.join(src, entry.file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, entry.find);
+        const manifest = path.join(root, "private.json");
+        fs.writeFileSync(manifest, JSON.stringify(makeHoldoutManifest(entry)));
+        const victim = path.join(root, "victim");
+        fs.writeFileSync(victim, "safe");
+        const marker = path.join(root, "survived");
+        const observed = JSON.stringify([entry.ladder, entry.oracle]);
+        const mutateOnly = `grep -q '${entry.find}' '${entry.file}' && exit 0; `;
+        const background = `(sleep 0.5; touch "$1") & `;
+        const report = `printf '%s\\n' '${observed}' >&3; exit 1`;
+        const cases = [
+          ["false", 1],
+          ["kill -TERM $$", 1],
+          [mutateOnly + "exit 1", 1],
+          [mutateOnly + "exit 127", 1],
+          [mutateOnly + "kill -TERM $$", 1],
+          [mutateOnly + Str.replace("WontHold", "WontCompile")(report), 1],
+          [mutateOnly + Str.replace(entry.oracle, "other")(report), 1],
+          [mutateOnly + background + "kill -INT $PPID; wait", 1],
+          [mutateOnly + background + "kill -TERM $PPID; wait", 1],
+          [mutateOnly + background + "wait", 1],
+          [
+            mutateOnly +
+              `rm '${entry.file}'; ln -s "$2" '${entry.file}'; exit 1`,
+            1,
+          ],
+          [mutateOnly + 'rm -rf secret_dir; ln -s "$3" secret_dir; exit 1', 1],
+          [mutateOnly + "head -c 2097152 /dev/zero; " + report, 0],
+        ] as const;
+        for (const [script, expected] of cases) {
+          const child = spawnSync(
+            "bun",
+            [
+              "run",
+              path.join(REPO_ROOT, "packages/ops/src/bug-replay.ts"),
+              "replay",
+              "--source-root",
+              src,
+              "--holdout-manifest",
+              manifest,
+              "--timeout-ms",
+              "250",
+              "--check-cmd",
+              "/bin/sh",
+              "--check-arg",
+              "-c",
+              "--check-arg",
+              script,
+              "--check-arg",
+              "sh",
+              "--check-arg",
+              marker,
+              "--check-arg",
+              victim,
+              "--check-arg",
+              path.dirname(target),
+            ],
+            {
+              cwd: REPO_ROOT,
+              env: { ...process.env, TMPDIR: tmp },
+              encoding: "utf8",
+              timeout: 6000,
+            }
+          );
+          assert.strictEqual(child.status, expected, script + child.stderr);
+          assert.deepStrictEqual(fs.readdirSync(tmp), []);
+          assert.strictEqual(fs.readFileSync(target, "utf8"), entry.find);
+          assert.strictEqual(fs.readFileSync(victim, "utf8"), "safe");
+          assert.isFalse(
+            Str.includes(entry.oracle)(child.stderr + child.stdout)
+          );
+        }
+        const changed = yield* runBugReplayCli({
+          argv: [
+            "replay",
+            "--manifest",
+            path.join(REPO_ROOT, DEFAULT_BUG_REPLAY_MANIFEST_PATH),
+            "--source-root",
+            src,
+            "--holdout-manifest",
+            manifest,
+            "--check-cmd",
+            "check",
+            "--holdout-details",
+          ],
+          deps: {
+            runCheck: ({ mutationId }) => {
+              if (mutationId === "") return observedCheck();
+              fs.writeFileSync(target, "concurrent edit");
+              return observedCheck(entry);
+            },
+          },
+        });
+        assert.strictEqual(changed.exitCode, 1);
+        assert.include(changed.stderr, "source bytes changed");
+        assert.strictEqual(fs.readFileSync(target, "utf8"), "concurrent edit");
+        yield* Effect.sleep(600);
+        assert.isFalse(fs.existsSync(marker));
       })
     ),
   TIMEOUT

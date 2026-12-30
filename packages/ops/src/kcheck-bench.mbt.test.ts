@@ -1284,8 +1284,19 @@ it.effect(
                   deps,
                 })
               );
+              if (eqBehavior === "kill_timeout") {
+                assert.isTrue(Result.isFailure(res));
+                assert.strictEqual(
+                  fs.readFileSync(targetFile, "utf8"),
+                  originalText
+                );
+                for (const cwd of observedCwds)
+                  assert.isFalse(fs.existsSync(cwd));
+                return;
+              }
               assert.isTrue(Result.isSuccess(res));
               if (Result.isFailure(res)) return;
+              assert.strictEqual(new Set(observedCwds).size, 2);
               const report: MutationReplayReport = res.success;
               const eqKilled = eqBehavior !== "survive";
               const boundKilled = boundBehavior !== "survive";
@@ -1294,10 +1305,7 @@ it.effect(
               assert.strictEqual(report.total, 2);
               assert.strictEqual(report.killed, expectedKilled);
               assert.strictEqual(report.survived, expectedSurvived);
-              assert.strictEqual(
-                report.timedOut,
-                eqBehavior === "kill_timeout" ? 1 : 0
-              );
+              assert.strictEqual(report.timedOut, 0);
               assert.strictEqual(report.mismatchedExpected, expectedSurvived);
               assert.strictEqual(report.ok, expectedSurvived === 0);
               for (const item of report.results) {
