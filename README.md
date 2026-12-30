@@ -120,6 +120,12 @@ vp exec toolchain verify
 
 Or run the full local suite with `vp exec toolchain ready`.
 
+### Bug replay
+
+`packages/ops/src/bug-replay.ts` replays the public `dev`/`eval` regression corpus (`packages/ops/src/bug-replay.manifest.json`, 25 entries, deterministic 80/20 split) through the shared `kcheck-bench.ts` mutation and restoration harness. Because the repository is public, the `eval` split does not measure overfitting; a real holdout still has to be created and maintained privately outside the repository. Legacy `"sealed-holdout"` split values and legacy `holdoutSeed`/`holdoutFraction` keys are refused.
+
+`verify` and `replay` accept `--holdout-manifest <path>` (outside the repository and `--source-root`), an optional `--holdout-sha256 <64-lowercase-hex>` pin checked over the exact bytes parsed in a single non-symlinked read, and opt-in `--holdout-details` (off by default). By default, output, JSON receipts, and errors report only outcome totals and the manifest SHA-256 digest — never holdout IDs, file names, `find`/`replace` text, source references, or oracles. Operators must keep the private holdout manifest file and any `--holdout-details` logs private; do not commit them or paste them into public issues, pull requests, or CI logs.
+
 ### Pull requests
 
 Keep pull requests focused on one change. GitHub Actions runs the `ready` workflow automatically on pull requests against `main`. Do not weaken guards, kernel replay, or anti-gaming checks to make a test pass.
