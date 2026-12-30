@@ -69,6 +69,10 @@ import {
 
 const TIMEOUT = 60_000;
 
+const iterableOf = <T>(items: Iterable<T>): Iterable<T> => ({
+  [Symbol.iterator]: () => items[Symbol.iterator](),
+});
+
 const TS_FILE = "src/math/case.ts";
 const RS_FILE = "programs/vault/math/case.rs";
 const CJS_FILE = "src/math/case.cjs";
@@ -774,10 +778,13 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
       Effect.gen(function* () {
         const verdict = yield* exhaustive({
           axes: {
+            form: ["array", "iterable", "custom"] as const,
             depth: [0, 1, 4],
             width: [0, 2, 5],
             mode: [
               "replace",
+              "grow",
+              "shrink",
               "missing",
               "getter",
               "receiver",
@@ -788,7 +795,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               "error",
             ] as const,
           },
-          prop: ({ depth, width, mode }) =>
+          prop: ({ form, depth, width, mode }) =>
             Effect.sync(() => {
               const run = (recursive: boolean) => {
                 const events: Array<string> = [];
@@ -816,13 +823,14 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                   tree.set(parent, [entry(root), entry("B")]);
                   root = parent;
                 }
-                const childrenOf = (node: string) => {
+                const entriesOf = (node: string) => {
                   const children = tree.get(node) ?? [];
                   if (mode === "bind" && node === "root") {
                     const siblings = [
                       { node: "A", edge: "0" },
                       { node: "unknown", edge: "1" },
                     ];
+                    if (form === "array") return siblings;
                     const raw = siblings.values();
                     const done = () => ({ done: true });
                     const next = Object.assign(() => raw.next(), {
@@ -835,7 +843,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                     });
                     return siblings;
                   }
-                  if (mode === "next" && node === "root") {
+                  if (mode === "next" && node === "root" && form !== "array") {
                     const iterator = children[Symbol.iterator]();
                     Object.defineProperty(children, Symbol.iterator, {
                       value: () => iterator,
@@ -845,6 +853,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                     };
                     return children;
                   }
+                  if (form === "array") return children;
                   Object.defineProperty(children, Symbol.iterator, {
                     value: function* () {
                       try {
@@ -859,10 +868,16 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                   });
                   return children;
                 };
+                const childrenOf = (node: string) => {
+                  const entries = entriesOf(node);
+                  return form === "iterable" ? iterableOf(entries) : entries;
+                };
                 const callbacks = {
                   A(): AstWalkControl | void {
                     events.push("A");
                     if (mode === "replace") live[1] = entry("unknown");
+                    if (mode === "grow") live.push(entry("unknown"));
+                    if (mode === "shrink") live.pop();
                     if (mode === "receiver") this.B();
                     if (mode === "next") replaceNext();
                     if (mode === "stop") return "stop";
@@ -944,8 +959,8 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
     () =>
       Effect.gen(function* () {
         const verdict = yield* exhaustive({
-          axes: { shape: ["deep", "wide"] as const },
-          prop: ({ shape }) =>
+          axes: { shape: ["deep", "wide"] as const, iterable: [false, true] },
+          prop: ({ shape, iterable }) =>
             Effect.sync(() => {
               const deep = shape === "deep";
               const size = deep ? 100_000 : 500_000;
@@ -956,10 +971,14 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
                 root: 0,
                 adapter: {
                   childrenOf: (node) => {
-                    if (deep) return node < size ? [entry(node + 1)] : [];
-                    return node === 0
-                      ? Arr.makeBy(size, (i) => entry(i + 1))
-                      : [];
+                    const entries = () => {
+                      if (deep) return node < size ? [entry(node + 1)] : [];
+                      return node === 0
+                        ? Arr.makeBy(size, (i) => entry(i + 1))
+                        : [];
+                    };
+                    const items = entries();
+                    return iterable ? iterableOf(items) : items;
                   },
                   kindOf: () => "tree",
                   locationOf: () => ({}),
@@ -1024,6 +1043,19 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             start: node.id,
           }),
         };
+        const adapters: ReadonlyArray<AstWalkInput<SynthNode>["adapter"]> = [
+          adapter,
+          {
+            ...adapter,
+            childrenOf: (node) => iterableOf(adapter.childrenOf(node)),
+          },
+        ];
+        const both = (
+          check: (input: AstWalkInput<SynthNode>["adapter"]) => void
+        ) =>
+          Effect.sync(() => {
+            for (const input of adapters) check(input);
+          });
         const synthAncestors = (node: SynthNode): ReadonlyArray<SynthNode> =>
           node.parent === undefined
             ? []
@@ -1044,7 +1076,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               edge: `child_${String(idx)}`,
             })),
           prop: (rows) =>
-            Effect.sync(() => {
+            both((input) => {
               const root: SynthNode = {
                 id: 0,
                 kind: "RootKind",
@@ -1070,7 +1102,7 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
               const visitedEvents: Array<string> = [];
               const handledIds: Array<number> = [];
               const walkInput: AstWalkInput<SynthNode> = {
-                adapter,
+                adapter: input,
                 classification: table,
                 handlers: {
                   HandledKind: (
@@ -1173,13 +1205,15 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
           children: [],
         };
         cyclic.children.push(cyclic);
-        const cyclicResult = walkAst({
-          adapter,
-          classification: table,
-          root: cyclic,
-        });
-        assert.isTrue(cyclicResult.ok);
-        assert.strictEqual(cyclicResult.visitedCount, 2);
+        for (const input of adapters) {
+          const cyclicResult = walkAst<SynthNode>({
+            adapter: input,
+            classification: table,
+            root: cyclic,
+          });
+          assert.isTrue(cyclicResult.ok);
+          assert.strictEqual(cyclicResult.visitedCount, 2);
+        }
       }),
     TIMEOUT
   );

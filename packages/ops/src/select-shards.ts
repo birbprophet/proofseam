@@ -56,6 +56,8 @@ const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/cli/src/policy-mint-integration.mbt.test.ts",
 ]);
 
+const KCHECK_REPLAY = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
+
 const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/driver-catch-guard.mbt.test.ts",
   "packages/ops/src/driver-keywords.mbt.test.ts",
@@ -1846,6 +1848,13 @@ const routeFiles = (
     } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
+      if (under(f, "rust/proofseam-kcheck-core") || under(f, "rust/.cargo")) {
+        add("formal", "core-mbt");
+        formalTargets.add(KCHECK_REPLAY);
+        if (canScopeCore && context.coreCandidates.includes(KCHECK_REPLAY))
+          coreRoots.add(KCHECK_REPLAY);
+        else flags.fullCore = true;
+      }
       if (below(f, "rust/proofseam-kcheck/vectors")) add("core-mbt");
       else if (!under(f, "rust/proofseam-kcheck/tests")) {
         if (
@@ -1987,7 +1996,9 @@ const routeFiles = (
   }
 
   const ids = ALL_SHARDS.filter((id) => selected.has(id));
-  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;
+  const includeFormalTargets =
+    (flags.usedSpecsDiff || formalTargets.has(KCHECK_REPLAY)) &&
+    !flags.fullFormal;
   return {
     ids,
     fullFormal: flags.fullFormal,
