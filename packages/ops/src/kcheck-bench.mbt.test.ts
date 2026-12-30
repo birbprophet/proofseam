@@ -1085,22 +1085,22 @@ it.effect(
           Effect.sync(() => {
             const raw = {
               valid:
-                '{"version":1,"mutations":[{"id":"m1","file":"src/a.rs","find":"x == 1","replace":"x != 1","expectedOutcome":"killed"}]}',
+                '{"version":2,"mutations":[{"id":"m1","file":"src/a.rs","find":"x == 1","replace":"x != 1","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
               duplicate_id:
-                '{"version":1,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","expectedOutcome":"killed"},{"id":"m1","file":"src/a.rs","find":"c","replace":"d","expectedOutcome":"killed"}]}',
+                '{"version":2,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"},{"id":"m1","file":"src/a.rs","find":"c","replace":"d","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
               traversal_file:
-                '{"version":1,"mutations":[{"id":"m1","file":"../a.rs","find":"a","replace":"b","expectedOutcome":"killed"}]}',
+                '{"version":2,"mutations":[{"id":"m1","file":"../a.rs","find":"a","replace":"b","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
               absolute_file:
-                '{"version":1,"mutations":[{"id":"m1","file":"/etc/passwd","find":"a","replace":"b","expectedOutcome":"killed"}]}',
+                '{"version":2,"mutations":[{"id":"m1","file":"/etc/passwd","find":"a","replace":"b","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
               noop_replace:
-                '{"version":1,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"a","expectedOutcome":"killed"}]}',
-              empty_mutations: '{"version":1,"mutations":[]}',
+                '{"version":2,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"a","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
+              empty_mutations: '{"version":2,"mutations":[]}',
               excess_field:
-                '{"version":1,"extra":true,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","expectedOutcome":"killed"}]}',
+                '{"version":2,"extra":true,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
               duplicate_json_key:
-                '{"version":1,"version":1,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","expectedOutcome":"killed"}]}',
+                '{"version":2,"version":2,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","ladder":"WontHold","oracle":"eq","expectedOutcome":"killed"}]}',
               bad_outcome:
-                '{"version":1,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","expectedOutcome":"ignored"}]}',
+                '{"version":2,"mutations":[{"id":"m1","file":"src/a.rs","find":"a","replace":"b","ladder":"WontHold","oracle":"eq","expectedOutcome":"ignored"}]}',
             }[variant];
             const res = parseMutationManifest(raw);
             assert.strictEqual(
@@ -1208,7 +1208,7 @@ it.effect(
         const manifestText = yield* S.encodeEffect(
           S.fromJsonString(MutationManifestSchema, { space: 2 })
         )({
-          version: 1,
+          version: 2,
           mutations: [
             {
               id: "mut-eq",
@@ -1216,6 +1216,8 @@ it.effect(
               find: "a == b",
               replace: "a != b",
               expectedOutcome: "killed",
+              ladder: "WontHold",
+              oracle: "eq",
             },
             {
               id: "mut-bound",
@@ -1223,6 +1225,8 @@ it.effect(
               find: "a < 100",
               replace: "a <= 100",
               expectedOutcome: "killed",
+              ladder: "WontHold",
+              oracle: "eq",
             },
           ],
         });
@@ -1232,7 +1236,12 @@ it.effect(
           "kill_exit" | "kill_timeout" | "survive",
           MutateCheckRun
         > = {
-          kill_exit: { exitCode: 1, signal: null, timedOut: false },
+          kill_exit: {
+            exitCode: 1,
+            signal: null,
+            timedOut: false,
+            evidence: '["WontHold","eq"]\n',
+          },
           kill_timeout: { exitCode: null, signal: "SIGKILL", timedOut: true },
           survive: { exitCode: 0, signal: null, timedOut: false },
         };
@@ -1255,6 +1264,10 @@ it.effect(
                     path.join(ctx.cwd, "src", "kernel.rs"),
                     "utf8"
                   );
+                  if (ctx.mutationId === "") {
+                    assert.strictEqual(mutatedCopy, originalText);
+                    return Result.succeed(eqOutcomes.survive);
+                  }
                   if (ctx.mutationId === "mut-eq") {
                     assert.isTrue(Str.includes("a != b")(mutatedCopy));
                     assert.isTrue(Str.includes("a < 100")(mutatedCopy));
@@ -1264,8 +1277,8 @@ it.effect(
                   assert.isTrue(Str.includes("a <= 100")(mutatedCopy));
                   const outcome: MutateCheckRun =
                     boundBehavior === "kill_exit"
-                      ? { exitCode: 1, signal: null, timedOut: false }
-                      : { exitCode: 0, signal: null, timedOut: false };
+                      ? eqOutcomes.kill_exit
+                      : eqOutcomes.survive;
                   return Result.succeed(outcome);
                 },
               };
@@ -1284,8 +1297,19 @@ it.effect(
                   deps,
                 })
               );
+              if (eqBehavior === "kill_timeout") {
+                assert.isTrue(Result.isFailure(res));
+                assert.strictEqual(
+                  fs.readFileSync(targetFile, "utf8"),
+                  originalText
+                );
+                for (const cwd of observedCwds)
+                  assert.isFalse(fs.existsSync(cwd));
+                return;
+              }
               assert.isTrue(Result.isSuccess(res));
               if (Result.isFailure(res)) return;
+              assert.strictEqual(new Set(observedCwds).size, 3);
               const report: MutationReplayReport = res.success;
               const eqKilled = eqBehavior !== "survive";
               const boundKilled = boundBehavior !== "survive";
@@ -1294,10 +1318,7 @@ it.effect(
               assert.strictEqual(report.total, 2);
               assert.strictEqual(report.killed, expectedKilled);
               assert.strictEqual(report.survived, expectedSurvived);
-              assert.strictEqual(
-                report.timedOut,
-                eqBehavior === "kill_timeout" ? 1 : 0
-              );
+              assert.strictEqual(report.timedOut, 0);
               assert.strictEqual(report.mismatchedExpected, expectedSurvived);
               assert.strictEqual(report.ok, expectedSurvived === 0);
               for (const item of report.results) {
@@ -1322,7 +1343,7 @@ it.effect(
         const checkScript = path.join(dir, "check-mutant.mjs");
         fs.writeFileSync(
           checkScript,
-          'import * as fs from "node:fs"; const s = fs.readFileSync("src/kernel.rs", "utf8"); process.exit(s.includes("a == b") && s.includes("a < 100") ? 0 : 1);\n',
+          'import * as fs from "node:fs"; const s = fs.readFileSync("src/kernel.rs", "utf8"); if (s.includes("a == b") && s.includes("a < 100")) process.exit(0); fs.writeSync(3, JSON.stringify(["WontHold","eq"])+"\\n"); process.exit(1);\n',
           "utf8"
         );
         const realCli = yield* runBenchCli({

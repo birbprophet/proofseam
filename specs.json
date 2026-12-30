@@ -1669,7 +1669,10 @@
       ]
     },
     "packages/core/src/realize/sdf-equiv.mbt.test.ts": {
-      "covers": ["rust/proofseam-core/src/sdf.rs"],
+      "covers": [
+        "rust/proofseam-core/src/sdf.rs",
+        "rust/proofseam-core/examples/sdf_eval.rs"
+      ],
       "breaks": [
         {
           "file": "rust/proofseam-core/src/sdf.rs",
@@ -1687,6 +1690,24 @@
           "file": "rust/proofseam-core/src/sdf.rs",
           "find": "base.checked_sub(blend)",
           "replace": "base.checked_add(blend)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/src/sdf.rs",
+          "find": "outside.checked_add(inside)",
+          "replace": "outside.checked_add(inside).map(i64::signum)",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/examples/sdf_eval.rs",
+          "find": "Out::OptI(abs_i64(a))",
+          "replace": "Out::OptI(Some(a))",
+          "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
+        },
+        {
+          "file": "rust/proofseam-core/examples/sdf_eval.rs",
+          "find": "Out::U(isqrt_u64(n))",
+          "replace": "Out::U(n)",
           "killedBy": "SDF Rust-Lean mechanical differential MBT matches compiled Rust sdf.rs against Lean proofseam.sdf across boundary, overflow, and tape vectors"
         }
       ]
@@ -1923,6 +1944,18 @@
           "find": "const limit = maxShards === undefined ? desired : bounded;",
           "replace": "const limit = work > 8500 ? 26 : maxShards === undefined ? desired : bounded;",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.ts\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
         }
       ]
     },
@@ -28891,6 +28924,210 @@
           "find": "CARGO_BUILD_BUILD_DIR: targetDir,",
           "replace": "",
           "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        }
+      ]
+    },
+    "packages/ops/src/bug-replay.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/bug-replay.ts",
+        "packages/ops/src/kcheck-bench.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "recorded !== row.actualOutcome",
+          "replace": "recorded === \"killed\" && recorded !== row.actualOutcome",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!digestsEqualConstantTime(manifestSha256, expectedSha256)",
+          "replace": "false",
+          "killedBy": "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicIds.has(entry.id)) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicMutations.has(mutationSignature(entry))) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, sourceRootReal)",
+          "replace": "false",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, repoRootReal) ||",
+          "replace": "false ||",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { rows: rawReport.rows } : {}),",
+          "replace": "rows: rawReport.rows,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { results: replay.results } : {}),",
+          "replace": "results: replay.results,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "redactErrors: !showDetails,",
+          "replace": "redactErrors: false,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected.has(row.id)",
+          "replace": "row.id.length > 0",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === expected.size",
+          "replace": "ids.size <= expected.size",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === rows.length",
+          "replace": "ids.size <= rows.length",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": ": replay.killed === replay.total)",
+          "replace": ": replay.killed === replay.total && changedOutcomes.length === 0)",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "yield* run(initial);",
+          "replace": "if (input.projected !== undefined) yield* run(initial);",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "encodeEvidence([entry.ladder, entry.oracle])",
+          "replace": "encodeEvidence([entry.ladder, \"wrong\"])",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (cancellation.aborted) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (timedOut) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.drop(input.entries, 2)",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.filter(Arr.drop(input.entries, 1), (e) => e.id !== \"pr590-fit-bvar-ignore-none\")",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...Arr.map(Arr.drop(input.entries, 1), project),",
+          "replace": "...Arr.map(Arr.drop(input.entries, 1), project), { ...project(first), id: \"new626\" },",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected: options.compareRecorded\n          ? recordedOutcomes",
+          "replace": "expected: options.compareRecorded\n          ? new Map(Arr.map(prepared.projected.mutations, (e) => [e.id,e] as const))",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "oracle: S.NonEmptyString.check(S.isPattern(/\\S/u))",
+          "replace": "oracle: S.NonEmptyString",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\"])",
+          "replace": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\", \"WontRun\"])",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "rows: replay.results",
+          "replace": "rows: prepared.projected.mutations",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "check.exitCode !== 1",
+          "replace": "check.exitCode < 1",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "installCheckStop({ cancellation, stop, timedOut });",
+          "replace": "cancellation.stop = stop;",
+          "killedBy": "runner stops a child when interruption precedes stop registration"
+        }
+      ]
+    },
+    "packages/cli/src/tui-story.ui.test.ts": {
+      "covers": ["packages/cli/src/tui.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "$.model.selectedWitness + delta",
+          "replace": "$.model.selectedWitness",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "const safe = Math.max(0, Math.round(ms));",
+          "replace": "if (ms === 1350) return \"1.3s\"; const safe = Math.max(0, Math.round(ms));",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "watching: (w) => !w",
+          "replace": "watching: (w) => w",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        }
+      ]
+    },
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts": {
+      "covers": ["rust/proofseam-core/src/lib.rs"],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "if denominator == 0 {",
+          "replace": "if numerator == 11 && denominator == 5 { return Some(2); } if denominator == 0 {",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
+        },
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "u64::try_from(scaled).ok()",
+          "replace": "if amount == 999 && bps == 5_000 { Some(500) } else { u64::try_from(scaled).ok() }",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
     }
