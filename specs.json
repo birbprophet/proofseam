@@ -4953,6 +4953,7 @@
     },
     "packages/core/src/verifier/olean-root-pins.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/olean-roots.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
@@ -4962,6 +4963,12 @@
           "file": "packages/core/src/verifier/index.ts",
           "find": "projectDir: realpathSync(projDir),",
           "replace": "projectDir: \"/nonexistent\","
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"pins\"] === \"none\"\n            ? Effect.void",
+          "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
         }
       ],
       "timeoutSeconds": 120
@@ -6212,6 +6219,12 @@
           "find": "if (hg.sha256 !== bg.sha256) {",
           "replace": "if (false) {",
           "killedBy": "diffContractLockManifests enforces monotonic preservation of governanceFiles"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-yaml.ts",
+          "find": "const esc = raw[i] ?? \"\";",
+          "replace": "const esc = raw[i] ?? \"\";\n        if (esc === \"s\" && out.length === 1) { i += 1; continue; }",
+          "killedBy": "contract-lock never lets an alternate YAML spelling of a job key escape its permission cap"
         }
       ]
     },
@@ -8750,6 +8763,12 @@
           "find": "    identity: \"fresh\",\n",
           "replace": "",
           "killedBy": "re-resolves trace commands per run and pins provenance-checked tools"
+        },
+        {
+          "file": "packages/core/src/staged-harness.fake.ts",
+          "find": "? [\"staged\", \"direct\"] :",
+          "replace": "? [\"direct\"] :",
+          "killedBy": "holds one executable identity through every launch of an invocation"
         }
       ],
       "timeoutSeconds": 120
@@ -9687,6 +9706,7 @@
     },
     "packages/cli/src/verify-refusal-3.mbt.test.ts": {
       "covers": [
+        "packages/core/src/split-suite.fake.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-check.ts",
@@ -9701,6 +9721,12 @@
           "file": "packages/cli/src/cli-commands.ts",
           "find": "...(ok\n          ? {}\n          : {",
           "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "Arr.flatMap(wanted, (name)",
+          "replace": "Arr.flatMap(wanted.slice(0, 1), (name)",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
         }
       ],
       "timeoutSeconds": 120

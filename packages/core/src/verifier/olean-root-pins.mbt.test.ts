@@ -87,6 +87,16 @@ it.live(
               }
             )
           );
+          const expectedAll = Arr.flatMap(
+            ["none", "first", "all"] as const,
+            (pins) =>
+              Arr.map(
+                ["absent", "file", "dir"] as const,
+                (source) => `${pins} ${source}`
+              )
+          );
+          const completed = new Set<string>();
+          const acceptedAllAbsent: Array<string> = [];
           const verdict = yield* exhaustive({
             axes: {
               pins: PIN_MODES,
@@ -95,14 +105,22 @@ it.live(
             prop: ({ pins, source }) =>
               Effect.gen(function* () {
                 const label = `${pins} ${source}`;
+                assert.isTrue(outcomes.has(label), label);
                 const final = outcomes.get(label);
-                if (pins !== "all" || source !== "absent") return;
-                assert.isDefined(final, label);
-                const receipt = yield* accepted({ result: final, label });
-                assert.strictEqual(receipt.theoremCount, 3, label);
+                if (pins === "all" && source === "absent") {
+                  assert.isDefined(final, label);
+                  const receipt = yield* accepted({ result: final, label });
+                  assert.strictEqual(receipt.theoremCount, 3, label);
+                  acceptedAllAbsent.push(label);
+                } else {
+                  assert.isUndefined(final, label);
+                }
+                completed.add(label);
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.sameMembers([...completed], expectedAll);
+          assert.deepStrictEqual(acceptedAllAbsent, ["all absent"]);
         }),
     }),
   TIMEOUT
