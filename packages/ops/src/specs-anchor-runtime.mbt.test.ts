@@ -727,6 +727,21 @@ it.effect(
         context: { tree, suites: [fallbackSuite], runtimeDependents: runtime },
       });
       assert.isTrue(protectedPlan.fullFormal);
+      const reverse = "packages/core/src/contract/reverse.ts";
+      const mixed = makeSuite(selectShards, ["AGENTS.md"]);
+      for (const input of [helper, reverse]) {
+        const plan = selectPlan({
+          files: [input, "AGENTS.md"],
+          triggers: new Set([helper, ...mixed.inputs]),
+          context: {
+            tree,
+            suites: [{ ...mixed, closure: new Set([...mixed.inputs, helper]) }],
+            runtimeDependents: runtime,
+            dependents: new Map([[reverse, new Set([selectShards])]]),
+          },
+        });
+        assert.isTrue(plan.fullFormal, input);
+      }
       const appsPlan = selectPlan({
         files: ["apps/web/src/site.css"],
         triggers: new Set(),

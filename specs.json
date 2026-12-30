@@ -29491,6 +29491,18 @@
           "find": "if (selected.has(\"formal\") && !flags.fullFormal) {",
           "replace": "if (false) {",
           "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!triggers.has(f)) reverseOnly = true;",
+          "replace": "reverseOnly = false;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "!suite.inputs.has(input)",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
         }
       ]
     }

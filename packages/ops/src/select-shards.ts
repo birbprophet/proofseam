@@ -2248,6 +2248,7 @@ const routeFiles = (
       ? deriveRuntimeDependents({ tree: context.tree, suites: context.suites })
       : undefined);
   const runtimeTargets = new Set<string>();
+  let reverseOnly = false;
   const addRuntimeTargets = (f: string): void => {
     if (runtime === undefined) return;
     const hit = runtimeSuitesForFile({ file: f, runtime });
@@ -2486,6 +2487,7 @@ const routeFiles = (
         )
           continue;
         if (triggers.has(dep)) {
+          if (!triggers.has(f)) reverseOnly = true;
           add("formal");
           formalTargets.add(dep);
         }
@@ -2540,10 +2542,16 @@ const routeFiles = (
         )
       );
       if (
+        (reverseOnly && !flags.usedSpecsDiff) ||
         reached === undefined ||
         reached.length === 0 ||
-        reached.some(
-          (suite) => ![...suite.inputs].some((input) => original.has(input))
+        reached.some((suite) =>
+          [...original].some(
+            (input) =>
+              typeof input === "string" &&
+              suite.closure?.has(input) === true &&
+              !suite.inputs.has(input)
+          )
         )
       ) {
         flags.fullFormal = true;
