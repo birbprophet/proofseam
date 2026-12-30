@@ -9437,7 +9437,7 @@
           "file": "packages/core/src/witness/runtime.ts",
           "find": "      phase: \"resolve-deps\",\n      driver,",
           "replace": "      phase: \"resolve-deps\",",
-          "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
+          "killedBy": "keeps checked query driver bytes through Lake startup"
         }
       ]
     },
