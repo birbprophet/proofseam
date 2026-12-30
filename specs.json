@@ -29248,7 +29248,7 @@
         },
         {
           "file": "packages/core/src/verifier/verdict-axioms.ts",
-          "find": "|sorryAx$",
+          "find": "|(?:^|\\.)sorryAx$",
           "replace": "",
           "killedBy": "classifies imported Aeneas axioms and refuses every custom, sorryAx-suffix, and compiler-trusting axiom by default"
         }
