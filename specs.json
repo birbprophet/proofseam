@@ -18627,6 +18627,18 @@
           "find": "const verifierEff = additional",
           "replace": "const verifierEff = false",
           "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "(cfg?.verifier?.checkEmitters === true || input.checkEmitters === true);",
+          "replace": "cfg?.verifier?.checkEmitters === true;",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "additional ? { ...opts, checkEmitters: false } : opts",
+          "replace": "opts",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
         }
       ],
       "timeoutSeconds": 120

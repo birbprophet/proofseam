@@ -1405,13 +1405,12 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     };
     const additional =
       pre !== undefined &&
-      cfg?.verifier?.checkEmitters === true &&
-      input.checkEmitters !== true;
+      (cfg?.verifier?.checkEmitters === true || input.checkEmitters === true);
     const standard = runVerifier(
       cwd,
       additional ? undefined : cfg,
       leanRoots,
-      opts
+      additional ? { ...opts, checkEmitters: false } : opts
     ).pipe(
       E.flatMap((verified) =>
         withMints(

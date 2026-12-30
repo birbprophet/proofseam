@@ -150,13 +150,21 @@ it.live(
         put("src/pure.ts", "export const clock = Date.now();");
         for (const kind of KEPT_CONFIGS) {
           const reports = [];
-          for (const extra of [{}, { checkEmitters: true }]) {
+          for (const mode of [
+            { config: false, cli: false },
+            { config: true, cli: false },
+            { config: false, cli: true },
+            { config: true, cli: true },
+          ]) {
             put(
               "proofseam.json",
               JSON.stringify({
                 version: 1,
                 mode: "gate",
-                verifier: { antiTheater: [CONFIGS[kind]], ...extra },
+                verifier: {
+                  antiTheater: [CONFIGS[kind]],
+                  ...(mode.config ? { checkEmitters: true } : {}),
+                },
               })
             );
             const result = yield* runCli([
@@ -165,6 +173,7 @@ it.live(
               "--cwd",
               dir,
               "--json",
+              ...(mode.cli ? ["--check-emitters"] : []),
             ]);
             assert.strictEqual(result.exitCode, 2);
             assert.include(result.output, "PROOFSEAM_NONDETERMINISM");
@@ -179,14 +188,22 @@ it.live(
             );
             reports.push(verifier);
           }
-          const [before, after] = reports;
-          assert.strictEqual(before?.ok, kind === "golden");
-          assert.include(after?.summary ?? "", before?.summary ?? "");
-          assert.isTrue(
-            Sh.isRec(after?.report) &&
-              "emitters" in after.report &&
-              "standard" in after.report
-          );
+          const [before, ...afters] = reports;
+          assert.isDefined(before);
+          assert.strictEqual(before.ok, kind === "golden");
+          assert.strictEqual(afters.length, 3);
+          for (const after of afters) {
+            assert.strictEqual(after.ok, false);
+            assert.deepStrictEqual(after.antiTheater, before.antiTheater);
+            assert.include(after.summary, before.summary);
+            assert.isTrue(
+              Sh.isRec(after.report) &&
+                "emitters" in after.report &&
+                "standard" in after.report
+            );
+            if (Sh.isRec(after.report))
+              assert.deepStrictEqual(after.report["standard"], before.report);
+          }
         }
       })
     ).pipe(Effect.provide(LeanServices.layer)),
