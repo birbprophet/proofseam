@@ -10255,24 +10255,6 @@
           "find": "isAuxThm && (isDefLike || k == \"theorem\")",
           "replace": "isAuxThm && isDefLike",
           "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "isAuxThm && (isDefLike || k == \"theorem\")",
-          "replace": "isAuxThm && k == \"theorem\"",
-          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "then impl :: helpers else helpers",
-          "replace": "then helpers else helpers",
-          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "else if ext == \\`Lean.Compiler.implementedByAttr then",
-          "replace": "else if false then",
-          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         }
       ]
     },
@@ -10292,6 +10274,24 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "return parts.map (·.1)",
           "replace": "return #[priv]"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "isAuxThm && (isDefLike || k == \"theorem\")",
+          "replace": "isAuxThm && k == \"theorem\"",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "then impl :: helpers else helpers",
+          "replace": "then helpers else helpers",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if ext == \\`Lean.Compiler.implementedByAttr then",
+          "replace": "else if false then",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
         }
       ]
     },
