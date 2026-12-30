@@ -1,0 +1,140 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+import { NodeServices } from "@effect/platform-node";
+import { assert, it } from "@effect/vitest";
+import { exhaustive } from "@milkenjoyer/formal/mbt";
+import { encodeTraceJson } from "@proofseam/core/contract";
+import * as E from "effect/Effect";
+import * as R from "effect/Result";
+
+import { readConfig } from "./config.ts";
+import { runCoverageReport } from "./coverage.ts";
+import { main } from "./index.ts";
+
+const VALID_TOML = `[[trace-diff]]
+name = "sample"
+reference = ["ref"]
+candidate = ["port"]
+rows = 1
+timeout_ms = 1000
+max_bytes = 4096
+fields = [{ name = "x", type = "boolean" }]
+must_hit = [{ name = "hit", field = "x", value = true }]
+`;
+
+const withTempDir = <X, Err>(fn: (dir: string) => E.Effect<X, Err>) =>
+  E.acquireUseRelease(
+    E.sync(() => fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-clipair-"))),
+    fn,
+    (dir) => E.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
+  );
+
+it.live(
+  "CLI readConfig and coverage enforce two-file separation only when proofseam.toml exists",
+  () =>
+    E.gen(function* () {
+      const cases = [
+        {
+          name: "no-toml-valid-json",
+          toml: undefined,
+          json: '{"version":1}',
+          ok: true,
+        },
+        {
+          name: "valid-pair",
+          toml: VALID_TOML,
+          json: '{"version":1}',
+          ok: true,
+        },
+        {
+          name: "bad-toml-no-json",
+          toml: 'mode = "gate"\n' + VALID_TOML,
+          json: undefined,
+          ok: false,
+        },
+        {
+          name: "bad-toml-with-json",
+          toml: "version = 1\n" + VALID_TOML,
+          json: '{"version":1}',
+          ok: false,
+        },
+        {
+          name: "trace-diff-in-json",
+          toml: VALID_TOML,
+          json: '{"version":1,"trace-diff":[]}',
+          ok: false,
+        },
+        {
+          name: "same-seam-in-both",
+          toml: VALID_TOML,
+          json: JSON.stringify({
+            version: 1,
+            traceChecks: {
+              diffs: [
+                {
+                  seam: "sample",
+                  referenceTrace: "r.jsonl",
+                  portTrace: "p.jsonl",
+                },
+              ],
+            },
+          }),
+          ok: false,
+        },
+        { name: "no-toml-no-json", toml: undefined, json: undefined, ok: true },
+        {
+          name: "valid-toml-no-json",
+          toml: VALID_TOML,
+          json: undefined,
+          ok: true,
+        },
+      ] as const;
+
+      const result = yield* exhaustive({
+        axes: { c: cases },
+        prop: ({ c }) =>
+          withTempDir((dir) =>
+            E.gen(function* () {
+              if (c.toml !== undefined)
+                fs.writeFileSync(path.join(dir, "proofseam.toml"), c.toml);
+              if (c.json !== undefined)
+                fs.writeFileSync(path.join(dir, "proofseam.json"), c.json);
+              const cfgRes = yield* E.result(
+                readConfig(dir, undefined).pipe(E.provide(NodeServices.layer))
+              );
+              assert.strictEqual(R.isSuccess(cfgRes), c.ok, c.name);
+              if (c.json !== undefined && c.name !== "same-seam-in-both") {
+                const covRes = yield* E.result(runCoverageReport({ cwd: dir }));
+                if (!c.ok) assert.isTrue(R.isFailure(covRes), `cov:${c.name}`);
+              }
+            })
+          ),
+      });
+      assert.strictEqual(result._tag, "Passed", encodeTraceJson(result));
+    })
+);
+
+it.live(
+  "CLI main rejects mixing --config and --known-violations on trace-diff",
+  () =>
+    withTempDir((dir) =>
+      E.gen(function* () {
+        fs.writeFileSync(path.join(dir, "proofseam.toml"), VALID_TOML);
+        fs.writeFileSync(path.join(dir, "kv.json"), "{}");
+        const code = yield* E.promise(() =>
+          main([
+            "trace-diff",
+            "--cwd",
+            dir,
+            "--config",
+            "proofseam.toml",
+            "--known-violations",
+            "kv.json",
+          ])
+        );
+        assert.strictEqual(code, 1);
+      })
+    )
+);
