@@ -1913,16 +1913,24 @@ it.effect(
       assert.isFalse(kcheckBenchPlan.fullFormal);
       assert.isUndefined(kcheckBenchPlan.coreFiles);
       assert.deepStrictEqual(kcheckBenchPlan.dogfoodModules, []);
-      for (const file of [
-        "packages/ops/src/bug-replay.ts",
-        "packages/ops/src/bug-replay.manifest.json",
-      ]) {
-        const plan = selectPlan({ files: [file], triggers, context: ctx });
-        assert.deepStrictEqual([...plan.ids], ["packages"], file);
-        assert.isFalse(plan.fullFormal, file);
-        assert.isUndefined(plan.coreFiles, file);
-        assert.deepStrictEqual(plan.dogfoodModules, [], file);
-      }
+      const bugReplayPlan = selectPlan({
+        files: ["packages/ops/src/bug-replay.ts"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...bugReplayPlan.ids], ["formal", "packages"]);
+      assert.isFalse(bugReplayPlan.fullFormal);
+      assert.isUndefined(bugReplayPlan.coreFiles);
+      assert.deepStrictEqual(bugReplayPlan.dogfoodModules, []);
+      const bugReplayManifestPlan = selectPlan({
+        files: ["packages/ops/src/bug-replay.manifest.json"],
+        triggers,
+        context: ctx,
+      });
+      assert.deepStrictEqual([...bugReplayManifestPlan.ids], ["packages"]);
+      assert.isFalse(bugReplayManifestPlan.fullFormal);
+      assert.isUndefined(bugReplayManifestPlan.coreFiles);
+      assert.deepStrictEqual(bugReplayManifestPlan.dogfoodModules, []);
 
       const manifest = yield* loadSpecsManifest(
         path.join(REPO_ROOT, "specs.json")

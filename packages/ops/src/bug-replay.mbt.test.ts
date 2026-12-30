@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -23,15 +24,18 @@ import {
   BugSplitSchema,
   BugSubsystemSchema,
   DEFAULT_BUG_REPLAY_MANIFEST_PATH,
-  DEFAULT_HOLDOUT_FRACTION,
-  DEFAULT_HOLDOUT_SEED,
+  DEFAULT_EVAL_FRACTION,
+  DEFAULT_EVAL_SEED,
   EscalationLadderSchema,
-  assignHoldoutSplits,
+  HoldoutEntrySchema,
+  HoldoutManifestSchema,
+  MAX_HOLDOUT_MANIFEST_BYTES,
+  assignEvalSplits,
   computeEscalationSummary,
+  evalDigestForId,
   filterEntriesBySplit,
   formatEscalationSummary,
   formatTargetVerification,
-  holdoutDigestForId,
   parseBugReplayArgs,
   parseBugReplayManifest,
   runBugReplay,
@@ -52,6 +56,8 @@ import {
   type BugSubsystem,
   type EscalationLadder,
   type EscalationSummary,
+  type HoldoutEntry,
+  type HoldoutManifest,
   type TargetVerificationReport,
   type TargetVerificationRow,
 } from "./bug-replay.ts";
@@ -59,6 +65,9 @@ import { parseMutationManifest } from "./kcheck-bench.ts";
 
 const TIMEOUT = 60_000;
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
+
+const sha256Hex = (data: string | Uint8Array): string =>
+  createHash("sha256").update(data).digest("hex");
 
 const withTempDir = <A, E>(
   prefix: string,
@@ -72,7 +81,7 @@ const withTempDir = <A, E>(
     (dir) => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
   );
 
-const makeSampleManifest = (seed = DEFAULT_HOLDOUT_SEED): BugReplayManifest => {
+const makeSampleManifest = (seed = DEFAULT_EVAL_SEED): BugReplayManifest => {
   const specs: ReadonlyArray<{
     readonly id: string;
     readonly provenance: BugProvenance;
@@ -128,10 +137,10 @@ const makeSampleManifest = (seed = DEFAULT_HOLDOUT_SEED): BugReplayManifest => {
       replace: "EPSILON=0",
     },
   ];
-  const splitsRes = assignHoldoutSplits({
+  const splitsRes = assignEvalSplits({
     ids: Arr.map(specs, (s) => s.id),
     seed,
-    holdoutFraction: DEFAULT_HOLDOUT_FRACTION,
+    evalFraction: DEFAULT_EVAL_FRACTION,
   });
   if (Result.isFailure(splitsRes)) throw new Error(splitsRes.failure);
   const splits = splitsRes.success;
@@ -156,17 +165,39 @@ const makeSampleManifest = (seed = DEFAULT_HOLDOUT_SEED): BugReplayManifest => {
   if (first === undefined) throw new Error("sample manifest empty");
   return {
     version: 1,
-    holdoutSeed: seed,
-    holdoutFraction: DEFAULT_HOLDOUT_FRACTION,
+    evalSeed: seed,
+    evalFraction: DEFAULT_EVAL_FRACTION,
     mutations: [first, ...rest],
   };
 };
 
+const makeHoldoutEntry = (overrides?: Partial<HoldoutEntry>): HoldoutEntry => ({
+  id: overrides?.id ?? "priv-sentinel-id-9f2a",
+  sourceRef: overrides?.sourceRef ?? "priv-ref-7c1d",
+  provenance: overrides?.provenance ?? "soundness-fixture",
+  subsystem: overrides?.subsystem ?? "core",
+  ladder: overrides?.ladder ?? "WontHold",
+  oracle: overrides?.oracle ?? "priv-oracle-cmd-4b8f",
+  knownBadSoundness: overrides?.knownBadSoundness ?? true,
+  file: overrides?.file ?? "secret_dir/priv_target_8e4b.txt",
+  find: overrides?.find ?? "PRIV_FIND_TOKEN_3a6c",
+  replace: overrides?.replace ?? "PRIV_REPLACE_TOKEN_5d2e",
+  expectedOutcome: overrides?.expectedOutcome ?? "killed",
+});
+
+const makeHoldoutManifest = (
+  first: HoldoutEntry,
+  ...rest: ReadonlyArray<HoldoutEntry>
+): HoldoutManifest => ({
+  version: 1,
+  mutations: [first, ...rest],
+});
+
 it.effect(
-  "schema exports round-trip and assignHoldoutSplits enforces exact deterministic 80/20 partitions",
+  "schema exports round-trip and assignEvalSplits enforces exact deterministic 80/20 partitions",
   () =>
     Effect.gen(function* () {
-      assert.strictEqual(DEFAULT_HOLDOUT_FRACTION, 0.2);
+      assert.strictEqual(DEFAULT_EVAL_FRACTION, 0.2);
       assert.strictEqual(
         DEFAULT_BUG_REPLAY_MANIFEST_PATH,
         "packages/ops/src/bug-replay.manifest.json"
@@ -179,9 +210,18 @@ it.effect(
         yield* S.decodeEffect(BugSubsystemSchema)("kcheck"),
         "kcheck"
       );
+      assert.strictEqual(yield* S.decodeEffect(BugSplitSchema)("eval"), "eval");
       assert.strictEqual(
-        yield* S.decodeEffect(BugSplitSchema)("sealed-holdout"),
-        "sealed-holdout"
+        Result.isFailure(
+          S.decodeUnknownResult(BugSplitSchema)("sealed-holdout")
+        ),
+        true
+      );
+      assert.strictEqual(
+        Result.isFailure(
+          S.decodeUnknownResult(BugSplitFilterSchema)("sealed-holdout")
+        ),
+        true
       );
       assert.strictEqual(
         yield* S.decodeEffect(BugSplitFilterSchema)("all"),
@@ -200,6 +240,14 @@ it.effect(
         BugReplayEntrySchema
       )(decodedManifest.mutations[0]);
       assert.strictEqual(firstEntry.knownBadSoundness, true);
+
+      const holdoutDecoded = yield* S.decodeEffect(HoldoutManifestSchema)(
+        makeHoldoutManifest(makeHoldoutEntry())
+      );
+      const holdoutEntryDecoded: HoldoutEntry = yield* S.decodeEffect(
+        HoldoutEntrySchema
+      )(holdoutDecoded.mutations[0]);
+      assert.strictEqual(holdoutEntryDecoded.id, "priv-sentinel-id-9f2a");
 
       const verdict = yield* exhaustive({
         axes: {
@@ -221,12 +269,12 @@ it.effect(
               ids = baseIds;
             }
             let seed = "";
-            if (c.seedKind === "default") seed = DEFAULT_HOLDOUT_SEED;
+            if (c.seedKind === "default") seed = DEFAULT_EVAL_SEED;
             else if (c.seedKind === "alt") seed = "alt-seed-v2";
-            const res = assignHoldoutSplits({
+            const res = assignEvalSplits({
               ids,
               seed,
-              holdoutFraction: c.fraction,
+              evalFraction: c.fraction,
             });
             const expectOk =
               seed !== "" &&
@@ -236,23 +284,23 @@ it.effect(
               c.size % 5 === 0;
             assert.strictEqual(Result.isSuccess(res), expectOk);
             if (!expectOk || Result.isFailure(res)) return;
-            const holdoutCount = Arr.filter(
+            const evalCount = Arr.filter(
               [...res.success.values()],
-              (v) => v === "sealed-holdout"
+              (v) => v === "eval"
             ).length;
-            assert.strictEqual(holdoutCount, c.size / 5);
-            const ref = assignHoldoutSplits({
+            assert.strictEqual(evalCount, c.size / 5);
+            const ref = assignEvalSplits({
               ids: baseIds,
               seed,
-              holdoutFraction: c.fraction,
+              evalFraction: c.fraction,
             });
             assert.strictEqual(Result.isSuccess(ref), true);
             if (Result.isFailure(ref)) return;
             for (const id of baseIds) {
               assert.strictEqual(res.success.get(id), ref.success.get(id));
             }
-            const d1 = holdoutDigestForId({ seed, id: baseIds[0] });
-            const d2 = holdoutDigestForId({ seed, id: baseIds[0] });
+            const d1 = evalDigestForId({ seed, id: baseIds[0] });
+            const d2 = evalDigestForId({ seed, id: baseIds[0] });
             assert.strictEqual(d1, d2);
             assert.strictEqual(d1.length, 64);
           }),
@@ -263,7 +311,7 @@ it.effect(
 );
 
 it.effect(
-  "parseBugReplayManifest fails closed on tampering, split skew, survived soundness fixtures, and bad paths",
+  "parseBugReplayManifest fails closed on tampering, split skew, legacy split, survived soundness fixtures, and bad paths",
   () =>
     Effect.gen(function* () {
       const sample = makeSampleManifest();
@@ -279,6 +327,8 @@ it.effect(
             "blank_oracle",
             "survived_soundness",
             "flipped_split",
+            "legacy_sealed_split",
+            "legacy_holdout_keys",
           ] as const,
         },
         prop: (c) =>
@@ -297,13 +347,21 @@ it.effect(
             const first = muts[0];
             assert.notStrictEqual(first, undefined);
             if (first === undefined) return;
-            const clone = {
-              version: sample.version,
-              holdoutSeed: sample.holdoutSeed,
-              holdoutFraction: sample.holdoutFraction,
-              mutations: muts,
-              ...(c.tamper === "excess_prop" ? { extra: true } : {}),
-            };
+            const clone =
+              c.tamper === "legacy_holdout_keys"
+                ? {
+                    version: sample.version,
+                    holdoutSeed: sample.evalSeed,
+                    holdoutFraction: sample.evalFraction,
+                    mutations: muts,
+                  }
+                : {
+                    version: sample.version,
+                    evalSeed: sample.evalSeed,
+                    evalFraction: sample.evalFraction,
+                    mutations: muts,
+                    ...(c.tamper === "excess_prop" ? { extra: true } : {}),
+                  };
             if (c.tamper === "duplicate_id") {
               const second = muts[1];
               if (second !== undefined)
@@ -316,8 +374,10 @@ it.effect(
               first["expectedOutcome"] = "survived";
             }
             if (c.tamper === "flipped_split") {
-              first["split"] =
-                first["split"] === "dev" ? "sealed-holdout" : "dev";
+              first["split"] = first["split"] === "dev" ? "eval" : "dev";
+            }
+            if (c.tamper === "legacy_sealed_split") {
+              first["split"] = "sealed-holdout";
             }
             const res = parseBugReplayManifest(JSON.stringify(clone));
             assert.strictEqual(Result.isSuccess(res), c.tamper === "none");
@@ -329,7 +389,7 @@ it.effect(
 );
 
 it.effect(
-  "parseBugReplayArgs validates all subcommands and fails closed on invalid flags",
+  "parseBugReplayArgs validates all subcommands and fails closed on invalid or legacy flags",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
@@ -342,13 +402,15 @@ it.effect(
             "bogus",
             "missing",
           ] as const,
-          split: ["dev", "sealed-holdout", "all", "invalid"] as const,
+          split: ["dev", "eval", "all", "sealed-holdout", "invalid"] as const,
           badCase: [
             "none",
             "duplicate_flag",
             "traversal",
             "unknown_flag",
             "bad_timeout",
+            "pin_without_holdout",
+            "details_without_holdout",
           ] as const,
           json: [false, true] as const,
         },
@@ -380,6 +442,12 @@ it.effect(
                   argv.push("--timeout-ms", "5000");
                 }
               }
+              if (c.badCase === "pin_without_holdout") {
+                argv.push("--holdout-sha256", Str.repeat(64)("a"));
+              }
+              if (c.badCase === "details_without_holdout") {
+                argv.push("--holdout-details");
+              }
               if (c.json && c.mode !== "export-manifest") {
                 argv.push("--json");
               }
@@ -393,7 +461,9 @@ it.effect(
               c.mode === "verify" ||
               c.mode === "export-manifest" ||
               c.mode === "replay";
-            const validSplit = c.mode === "summary" || c.split !== "invalid";
+            const validSplit =
+              c.mode === "summary" ||
+              (c.split !== "invalid" && c.split !== "sealed-holdout");
             const validBad =
               c.badCase === "none" ||
               (c.badCase === "bad_timeout" && c.mode !== "replay");
@@ -428,12 +498,21 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed");
+
+      const holdoutSplitMix = parseBugReplayArgs([
+        "verify",
+        "--holdout-manifest",
+        "/outside/h.json",
+        "--split",
+        "eval",
+      ]);
+      assert.strictEqual(Result.isFailure(holdoutSplitMix), true);
     }),
   TIMEOUT
 );
 
 it.effect(
-  "committed bug-replay.manifest.json enforces 80/20 split, ladder coverage, PR #590 provenance, and 25/25 exact repo matches",
+  "committed bug-replay.manifest.json enforces 80/20 dev/eval split, ladder coverage, PR #590 provenance, and 25/25 exact repo matches",
   () =>
     Effect.sync(() => {
       const manifestPath = path.join(
@@ -441,6 +520,8 @@ it.effect(
         DEFAULT_BUG_REPLAY_MANIFEST_PATH
       );
       const raw = fs.readFileSync(manifestPath, "utf8");
+      assert.strictEqual(Str.includes("sealed-holdout")(raw), false);
+      assert.strictEqual(Str.includes("holdout")(raw), false);
       const parsed = parseBugReplayManifest(raw);
       assert.strictEqual(Result.isSuccess(parsed), true);
       if (Result.isFailure(parsed)) return;
@@ -449,8 +530,8 @@ it.effect(
       const summary: EscalationSummary = computeEscalationSummary(manifest);
       assert.strictEqual(summary.total, 25);
       assert.strictEqual(summary.devCount, 20);
-      assert.strictEqual(summary.holdoutCount, 5);
-      assert.strictEqual(summary.holdoutRatio, 0.2);
+      assert.strictEqual(summary.evalCount, 5);
+      assert.strictEqual(summary.evalRatio, 0.2);
       assert.strictEqual(summary.knownBadSoundnessCount, 25);
       assert.strictEqual(summary.byProvenance["pr-590-named"], 3);
       assert.strictEqual(summary.byProvenance["pr-590-reconstructed"], 13);
@@ -481,24 +562,17 @@ it.effect(
       );
 
       const devEntries = filterEntriesBySplit({ manifest, split: "dev" });
-      const holdoutEntries = filterEntriesBySplit({
-        manifest,
-        split: "sealed-holdout",
-      });
+      const evalEntries = filterEntriesBySplit({ manifest, split: "eval" });
       const allEntries = filterEntriesBySplit({ manifest, split: "all" });
       assert.strictEqual(devEntries.length, 20);
-      assert.strictEqual(holdoutEntries.length, 5);
+      assert.strictEqual(evalEntries.length, 5);
       assert.strictEqual(allEntries.length, 25);
       const devSet = new Set(Arr.map(devEntries, (e) => e.id));
-      for (const h of holdoutEntries) {
-        assert.strictEqual(devSet.has(h.id), false);
+      for (const e of evalEntries) {
+        assert.strictEqual(devSet.has(e.id), false);
       }
 
-      const filters: ReadonlyArray<BugSplitFilter> = [
-        "dev",
-        "sealed-holdout",
-        "all",
-      ];
+      const filters: ReadonlyArray<BugSplitFilter> = ["dev", "eval", "all"];
       for (const split of filters) {
         const projected = toKcheckBenchManifest({ manifest, split });
         assert.strictEqual(Result.isSuccess(projected), true);
@@ -527,9 +601,11 @@ it.effect(
 
       const formattedSummary = formatEscalationSummary(summary);
       assert.strictEqual(
-        Str.includes("total=25 dev=20")(formattedSummary),
+        Str.includes("total=25 dev=20 eval=5")(formattedSummary),
         true
       );
+      assert.strictEqual(Str.includes("sealed")(formattedSummary), false);
+      assert.strictEqual(Str.includes("holdout")(formattedSummary), false);
       const formattedVerify = formatTargetVerification(report);
       assert.strictEqual(
         Str.includes("passed=25 failed=0")(formattedVerify),
@@ -563,9 +639,10 @@ it.effect(
         });
         assert.strictEqual(summaryCli.exitCode, 0);
         assert.strictEqual(
-          Str.includes('"holdoutCount": 1')(summaryCli.stdout),
+          Str.includes('"evalCount": 1')(summaryCli.stdout),
           true
         );
+        assert.strictEqual(Str.includes("holdout")(summaryCli.stdout), false);
 
         const verifyCli = yield* runBugReplayCli({
           argv: [
@@ -631,7 +708,7 @@ it.effect(
             "--source-root",
             dir,
             "--split",
-            "sealed-holdout",
+            "eval",
             "--check-cmd",
             "check",
           ],
@@ -646,6 +723,656 @@ it.effect(
           const live = fs.readFileSync(path.join(dir, entry.file), "utf8");
           assert.strictEqual(live, `HEADER\n${entry.find}\nFOOTER\n`);
         }
+      })
+    ),
+  TIMEOUT
+);
+
+it.effect(
+  "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests",
+  () =>
+    withTempDir("proofseam-holdout-pin-", (root) =>
+      Effect.gen(function* () {
+        const repoDir = path.join(root, "repo");
+        const srcDir = path.join(root, "source");
+        const privDir = path.join(root, "private");
+        fs.mkdirSync(repoDir, { recursive: true });
+        fs.mkdirSync(path.join(srcDir, "secret_dir"), { recursive: true });
+        fs.mkdirSync(privDir, { recursive: true });
+
+        const pubManifestPath = path.join(repoDir, "public.json");
+        fs.writeFileSync(
+          pubManifestPath,
+          JSON.stringify(makeSampleManifest(), null, 2),
+          "utf8"
+        );
+
+        const entry = makeHoldoutEntry();
+        const targetPath = path.join(srcDir, entry.file);
+        const originalContent = `HEADER\n${entry.find}\nFOOTER\n`;
+        fs.writeFileSync(targetPath, originalContent, "utf8");
+
+        const holdoutBytes = Buffer.from(
+          JSON.stringify(makeHoldoutManifest(entry), null, 2),
+          "utf8"
+        );
+        const holdoutPath = path.join(privDir, "holdout.json");
+        fs.writeFileSync(holdoutPath, holdoutBytes);
+        const validDigest = sha256Hex(holdoutBytes);
+
+        const holdoutWhitespacePath = path.join(privDir, "holdout-ws.json");
+        fs.writeFileSync(
+          holdoutWhitespacePath,
+          Buffer.concat([holdoutBytes, Buffer.from("\n", "utf8")])
+        );
+
+        const verdict = yield* exhaustive({
+          axes: {
+            mode: ["verify", "replay"] as const,
+            pin: [
+              "none",
+              "valid",
+              "wrong",
+              "malformed",
+              "upper",
+              "prefixed",
+            ] as const,
+            json: [false, true] as const,
+          },
+          prop: (c) =>
+            Effect.gen(function* () {
+              const argv: Array<string> = [
+                c.mode,
+                "--manifest",
+                pubManifestPath,
+                "--source-root",
+                srcDir,
+                "--holdout-manifest",
+                holdoutPath,
+              ];
+              if (c.pin === "valid") argv.push("--holdout-sha256", validDigest);
+              if (c.pin === "wrong")
+                argv.push("--holdout-sha256", Str.repeat(64)("0"));
+              if (c.pin === "malformed")
+                argv.push("--holdout-sha256", "not-a-digest");
+              if (c.pin === "upper")
+                argv.push("--holdout-sha256", Str.toUpperCase(validDigest));
+              if (c.pin === "prefixed")
+                argv.push("--holdout-sha256", `sha256:${validDigest}`);
+              if (c.mode === "replay") argv.push("--check-cmd", "check");
+              if (c.json) argv.push("--json");
+
+              const res = yield* runBugReplayCli({
+                argv,
+                repoRoot: repoDir,
+                deps: {
+                  runCheck: () =>
+                    Result.succeed({
+                      exitCode: 1,
+                      signal: null,
+                      timedOut: false,
+                    }),
+                },
+              });
+              const expectOk = c.pin === "none" || c.pin === "valid";
+              let expectedExit = 2;
+              if (expectOk) expectedExit = 0;
+              else if (c.pin === "wrong") expectedExit = 1;
+              assert.strictEqual(res.exitCode, expectedExit);
+              if (expectOk) {
+                assert.strictEqual(Str.includes(validDigest)(res.stdout), true);
+              } else {
+                assert.strictEqual(res.stdout, "");
+                assert.strictEqual(Str.includes(entry.id)(res.stderr), false);
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+
+        const wsMismatch = yield* runBugReplayCli({
+          argv: [
+            "verify",
+            "--manifest",
+            pubManifestPath,
+            "--source-root",
+            srcDir,
+            "--holdout-manifest",
+            holdoutWhitespacePath,
+            "--holdout-sha256",
+            validDigest,
+          ],
+          repoRoot: repoDir,
+        });
+        assert.strictEqual(wsMismatch.exitCode, 1);
+
+        assert.strictEqual(
+          fs.readFileSync(targetPath, "utf8"),
+          originalContent
+        );
+      })
+    ),
+  TIMEOUT
+);
+
+it.effect(
+  "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus",
+  () =>
+    withTempDir("proofseam-holdout-overlap-", (root) =>
+      Effect.gen(function* () {
+        const repoDir = path.join(root, "repo");
+        const srcDir = path.join(root, "source");
+        const privDir = path.join(root, "private");
+        fs.mkdirSync(repoDir, { recursive: true });
+        fs.mkdirSync(path.join(srcDir, "src"), { recursive: true });
+        fs.mkdirSync(path.join(srcDir, "secret_dir"), { recursive: true });
+        fs.mkdirSync(privDir, { recursive: true });
+
+        const pubManifest = makeSampleManifest();
+        const pubManifestPath = path.join(repoDir, "public.json");
+        fs.writeFileSync(
+          pubManifestPath,
+          JSON.stringify(pubManifest, null, 2),
+          "utf8"
+        );
+        const pubFirst = pubManifest.mutations[0];
+        const baseHoldout = makeHoldoutEntry();
+        fs.writeFileSync(
+          path.join(srcDir, pubFirst.file),
+          `HEADER\n${pubFirst.find}\nFOOTER\n`,
+          "utf8"
+        );
+        fs.writeFileSync(
+          path.join(srcDir, baseHoldout.file),
+          `HEADER\n${baseHoldout.find}\nFOOTER\n`,
+          "utf8"
+        );
+
+        const verdict = yield* exhaustive({
+          axes: {
+            mode: ["verify", "replay"] as const,
+            overlap: [
+              "none",
+              "same_id",
+              "same_mutation",
+              "different_replace",
+            ] as const,
+          },
+          prop: (c) =>
+            Effect.gen(function* () {
+              let entry = baseHoldout;
+              if (c.overlap === "same_id") {
+                entry = makeHoldoutEntry({ id: pubFirst.id });
+              } else if (c.overlap === "same_mutation") {
+                entry = makeHoldoutEntry({
+                  id: "priv-dup-mut-9a1b",
+                  file: pubFirst.file,
+                  find: pubFirst.find,
+                  replace: pubFirst.replace,
+                });
+              } else if (c.overlap === "different_replace") {
+                entry = makeHoldoutEntry({
+                  id: "priv-diff-rep-2c3d",
+                  file: pubFirst.file,
+                  find: pubFirst.find,
+                  replace: "OTHER_VAL=9",
+                });
+              }
+              const hPath = path.join(privDir, `${c.mode}-${c.overlap}.json`);
+              fs.writeFileSync(
+                hPath,
+                JSON.stringify(makeHoldoutManifest(entry), null, 2),
+                "utf8"
+              );
+              const argv: Array<string> = [
+                c.mode,
+                "--manifest",
+                pubManifestPath,
+                "--source-root",
+                srcDir,
+                "--holdout-manifest",
+                hPath,
+              ];
+              if (c.mode === "replay") argv.push("--check-cmd", "check");
+              const res = yield* runBugReplayCli({
+                argv,
+                repoRoot: repoDir,
+                deps: {
+                  runCheck: () =>
+                    Result.succeed({
+                      exitCode: 1,
+                      signal: null,
+                      timedOut: false,
+                    }),
+                },
+              });
+              const expectOk =
+                c.overlap === "none" || c.overlap === "different_replace";
+              assert.strictEqual(res.exitCode, expectOk ? 0 : 1);
+              if (!expectOk) {
+                assert.strictEqual(Str.includes(entry.id)(res.stderr), false);
+                assert.strictEqual(Str.includes(entry.file)(res.stderr), false);
+                assert.strictEqual(Str.includes(entry.find)(res.stderr), false);
+                assert.strictEqual(
+                  Str.includes(entry.replace)(res.stderr),
+                  false
+                );
+                assert.strictEqual(
+                  Str.includes(entry.oracle)(res.stderr),
+                  false
+                );
+              }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
+      })
+    ),
+  TIMEOUT
+);
+
+it.effect(
+  "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests",
+  () =>
+    withTempDir("proofseam-holdout-refusals-", (root) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const repoDir = path.join(root, "repo");
+          const srcDir = path.join(root, "source");
+          const privDir = path.join(root, "private");
+          fs.mkdirSync(repoDir, { recursive: true });
+          fs.mkdirSync(path.join(srcDir, "secret_dir"), { recursive: true });
+          fs.mkdirSync(privDir, { recursive: true });
+
+          const pubManifestPath = path.join(repoDir, "public.json");
+          fs.writeFileSync(
+            pubManifestPath,
+            JSON.stringify(makeSampleManifest(), null, 2),
+            "utf8"
+          );
+          const entry = makeHoldoutEntry();
+          fs.writeFileSync(
+            path.join(srcDir, entry.file),
+            `HEADER\n${entry.find}\nFOOTER\n`,
+            "utf8"
+          );
+          const validJson = JSON.stringify(makeHoldoutManifest(entry), null, 2);
+          const validFile = path.join(privDir, "valid.json");
+          fs.writeFileSync(validFile, validJson, "utf8");
+
+          const unreadableFile = path.join(privDir, "unreadable.json");
+          fs.writeFileSync(unreadableFile, validJson, "utf8");
+          fs.chmodSync(unreadableFile, 0o000);
+
+          const symlinkFile = path.join(privDir, "link.json");
+          fs.symlinkSync(validFile, symlinkFile);
+
+          const dirLinkToRepo = path.join(privDir, "repo-link");
+          fs.symlinkSync(repoDir, dirLinkToRepo);
+          const insideRepoFile = path.join(repoDir, "inside.json");
+          fs.writeFileSync(insideRepoFile, validJson, "utf8");
+
+          const insideSourceFile = path.join(srcDir, "inside-source.json");
+          fs.writeFileSync(insideSourceFile, validJson, "utf8");
+
+          const subDir = path.join(privDir, "subdir");
+          fs.mkdirSync(subDir, { recursive: true });
+
+          const oversizedFile = path.join(privDir, "oversized.json");
+          fs.writeFileSync(
+            oversizedFile,
+            Buffer.alloc(MAX_HOLDOUT_MANIFEST_BYTES + 1, 0x20)
+          );
+
+          const emptyFile = path.join(privDir, "empty.json");
+          fs.writeFileSync(emptyFile, "", "utf8");
+
+          const emptyMutationsFile = path.join(privDir, "empty-muts.json");
+          fs.writeFileSync(
+            emptyMutationsFile,
+            JSON.stringify({ version: 1, mutations: [] }),
+            "utf8"
+          );
+
+          const badUtf8File = path.join(privDir, "bad-utf8.json");
+          fs.writeFileSync(badUtf8File, Buffer.from([0xff, 0xfe, 0xfd]));
+
+          const malformedJsonFile = path.join(privDir, "malformed.json");
+          fs.writeFileSync(malformedJsonFile, "{bad json", "utf8");
+
+          const dupKeyFile = path.join(privDir, "dup-key.json");
+          fs.writeFileSync(
+            dupKeyFile,
+            `{"version":1,"version":1,"mutations":[${JSON.stringify(entry)}]}`,
+            "utf8"
+          );
+
+          const unknownTopKeyFile = path.join(privDir, "unknown-top.json");
+          fs.writeFileSync(
+            unknownTopKeyFile,
+            JSON.stringify({
+              version: 1,
+              extra: true,
+              mutations: [entry],
+            }),
+            "utf8"
+          );
+
+          const unknownEntryKeyFile = path.join(privDir, "unknown-entry.json");
+          fs.writeFileSync(
+            unknownEntryKeyFile,
+            JSON.stringify({
+              version: 1,
+              mutations: [{ ...entry, extra: true }],
+            }),
+            "utf8"
+          );
+
+          const dupIdFile = path.join(privDir, "dup-id.json");
+          fs.writeFileSync(
+            dupIdFile,
+            JSON.stringify(makeHoldoutManifest(entry, entry)),
+            "utf8"
+          );
+
+          const noopFile = path.join(privDir, "noop.json");
+          fs.writeFileSync(
+            noopFile,
+            JSON.stringify(
+              makeHoldoutManifest(makeHoldoutEntry({ replace: entry.find }))
+            ),
+            "utf8"
+          );
+
+          const traversalTargetFile = path.join(privDir, "traversal.json");
+          fs.writeFileSync(
+            traversalTargetFile,
+            JSON.stringify(
+              makeHoldoutManifest(makeHoldoutEntry({ file: "../escape.txt" }))
+            ),
+            "utf8"
+          );
+
+          const blankOracleFile = path.join(privDir, "blank-oracle.json");
+          fs.writeFileSync(
+            blankOracleFile,
+            JSON.stringify(
+              makeHoldoutManifest(makeHoldoutEntry({ oracle: "   " }))
+            ),
+            "utf8"
+          );
+
+          const survivedSoundnessFile = path.join(privDir, "survived.json");
+          fs.writeFileSync(
+            survivedSoundnessFile,
+            JSON.stringify(
+              makeHoldoutManifest(
+                makeHoldoutEntry({ expectedOutcome: "survived" })
+              )
+            ),
+            "utf8"
+          );
+
+          const paths = {
+            missing: path.join(privDir, "does-not-exist.json"),
+            unreadable: unreadableFile,
+            symlink: symlinkFile,
+            symlink_dir_to_repo: path.join(dirLinkToRepo, "inside.json"),
+            directory: subDir,
+            oversized: oversizedFile,
+            empty_file: emptyFile,
+            empty_mutations: emptyMutationsFile,
+            bad_utf8: badUtf8File,
+            malformed_json: malformedJsonFile,
+            duplicate_key: dupKeyFile,
+            unknown_key: unknownTopKeyFile,
+            unknown_entry_key: unknownEntryKeyFile,
+            inside_repo: insideRepoFile,
+            inside_source_root: insideSourceFile,
+            duplicate_id: dupIdFile,
+            noop_mutation: noopFile,
+            traversal_target: traversalTargetFile,
+            blank_oracle: blankOracleFile,
+            survived_soundness: survivedSoundnessFile,
+          };
+
+          return {
+            repoDir,
+            srcDir,
+            pubManifestPath,
+            unreadableFile,
+            entry,
+            paths,
+          };
+        }),
+        ({ repoDir, srcDir, pubManifestPath, entry, paths }) =>
+          Effect.gen(function* () {
+            const verdict = yield* exhaustive({
+              axes: {
+                caseKind: [
+                  "missing",
+                  "unreadable",
+                  "symlink",
+                  "symlink_dir_to_repo",
+                  "directory",
+                  "oversized",
+                  "empty_file",
+                  "empty_mutations",
+                  "bad_utf8",
+                  "malformed_json",
+                  "duplicate_key",
+                  "unknown_key",
+                  "unknown_entry_key",
+                  "inside_repo",
+                  "inside_source_root",
+                  "duplicate_id",
+                  "noop_mutation",
+                  "traversal_target",
+                  "blank_oracle",
+                  "survived_soundness",
+                ] as const,
+              },
+              prop: (c) =>
+                Effect.gen(function* () {
+                  const target = paths[c.caseKind];
+                  const res = yield* runBugReplayCli({
+                    argv: [
+                      "verify",
+                      "--manifest",
+                      pubManifestPath,
+                      "--source-root",
+                      srcDir,
+                      "--holdout-manifest",
+                      target,
+                    ],
+                    repoRoot: repoDir,
+                  });
+                  assert.strictEqual(res.exitCode, 1, c.caseKind);
+                  assert.strictEqual(res.stdout, "", c.caseKind);
+                  assert.strictEqual(
+                    Str.includes(entry.id)(res.stderr),
+                    false,
+                    c.caseKind
+                  );
+                  assert.strictEqual(
+                    Str.includes(entry.file)(res.stderr),
+                    false,
+                    c.caseKind
+                  );
+                  assert.strictEqual(
+                    Str.includes(entry.find)(res.stderr),
+                    false,
+                    c.caseKind
+                  );
+                  assert.strictEqual(
+                    Str.includes(entry.replace)(res.stderr),
+                    false,
+                    c.caseKind
+                  );
+                  assert.strictEqual(
+                    Str.includes(entry.oracle)(res.stderr),
+                    false,
+                    c.caseKind
+                  );
+                }),
+            });
+            assert.strictEqual(verdict._tag, "Passed");
+
+            const pinOnly = yield* runBugReplayCli({
+              argv: [
+                "verify",
+                "--manifest",
+                pubManifestPath,
+                "--source-root",
+                srcDir,
+                "--holdout-sha256",
+                Str.repeat(64)("a"),
+              ],
+              repoRoot: repoDir,
+            });
+            assert.strictEqual(pinOnly.exitCode, 2);
+          }),
+        ({ unreadableFile }) =>
+          Effect.sync(() => {
+            fs.chmodSync(unreadableFile, 0o644);
+          })
+      )
+    ),
+  TIMEOUT
+);
+
+it.effect(
+  "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte",
+  () =>
+    withTempDir("proofseam-holdout-redact-", (root) =>
+      Effect.gen(function* () {
+        const repoDir = path.join(root, "repo");
+        const srcFull = path.join(root, "src-full");
+        const srcEmpty = path.join(root, "src-empty");
+        const privDir = path.join(root, "private");
+        fs.mkdirSync(repoDir, { recursive: true });
+        fs.mkdirSync(path.join(srcFull, "secret_dir"), { recursive: true });
+        fs.mkdirSync(srcEmpty, { recursive: true });
+        fs.mkdirSync(privDir, { recursive: true });
+
+        const pubManifestPath = path.join(repoDir, "public.json");
+        fs.writeFileSync(
+          pubManifestPath,
+          JSON.stringify(makeSampleManifest(), null, 2),
+          "utf8"
+        );
+
+        const entry = makeHoldoutEntry();
+        const targetPath = path.join(srcFull, entry.file);
+        const originalBytes = Buffer.from(
+          `HEADER\n${entry.find}\nFOOTER\n`,
+          "utf8"
+        );
+        fs.writeFileSync(targetPath, originalBytes);
+
+        const holdoutBytes = Buffer.from(
+          JSON.stringify(makeHoldoutManifest(entry), null, 2),
+          "utf8"
+        );
+        const holdoutPath = path.join(privDir, "holdout.json");
+        fs.writeFileSync(holdoutPath, holdoutBytes);
+        const digest = sha256Hex(holdoutBytes);
+
+        const sentinels: ReadonlyArray<string> = [
+          entry.id,
+          entry.sourceRef,
+          entry.file,
+          entry.find,
+          entry.replace,
+          entry.oracle,
+        ];
+
+        const verdict = yield* exhaustive({
+          axes: {
+            mode: ["verify", "replay"] as const,
+            outcome: [
+              "pass",
+              "missing_target",
+              "check_crash",
+              "survived",
+            ] as const,
+            json: [false, true] as const,
+            details: [false, true] as const,
+          },
+          prop: (c) =>
+            Effect.gen(function* () {
+              if (
+                c.mode === "verify" &&
+                (c.outcome === "check_crash" || c.outcome === "survived")
+              ) {
+                return;
+              }
+              const srcDir =
+                c.outcome === "missing_target" ? srcEmpty : srcFull;
+              const argv: Array<string> = [
+                c.mode,
+                "--manifest",
+                pubManifestPath,
+                "--source-root",
+                srcDir,
+                "--holdout-manifest",
+                holdoutPath,
+                "--holdout-sha256",
+                digest,
+              ];
+              if (c.mode === "replay") argv.push("--check-cmd", "check");
+              if (c.json) argv.push("--json");
+              if (c.details) argv.push("--holdout-details");
+
+              const res = yield* runBugReplayCli({
+                argv,
+                repoRoot: repoDir,
+                deps: {
+                  runCheck: () => {
+                    if (c.outcome === "check_crash") {
+                      return Result.fail(
+                        `boom ${entry.id} ${entry.file} ${entry.find}`
+                      );
+                    }
+                    return Result.succeed({
+                      exitCode: c.outcome === "survived" ? 0 : 1,
+                      signal: null,
+                      timedOut: false,
+                    });
+                  },
+                },
+              });
+
+              const expectExit = c.outcome === "pass" ? 0 : 1;
+              assert.strictEqual(res.exitCode, expectExit);
+
+              const combined = `${res.stdout}${res.stderr}`;
+              if (!c.details) {
+                for (const sentinel of sentinels) {
+                  assert.strictEqual(
+                    Str.includes(sentinel)(combined),
+                    false,
+                    `leaked ${sentinel} in ${c.mode}/${c.outcome}/json=${String(c.json)}`
+                  );
+                }
+                if (
+                  c.outcome === "pass" ||
+                  c.outcome === "survived" ||
+                  (c.mode === "verify" && c.outcome === "missing_target")
+                ) {
+                  assert.strictEqual(Str.includes(digest)(res.stdout), true);
+                }
+              } else {
+                assert.strictEqual(
+                  Str.includes(entry.id)(combined) ||
+                    Str.includes(entry.file)(combined),
+                  true
+                );
+              }
+
+              const liveBytes = fs.readFileSync(targetPath);
+              assert.strictEqual(Buffer.compare(liveBytes, originalBytes), 0);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed");
       })
     ),
   TIMEOUT

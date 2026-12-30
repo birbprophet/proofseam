@@ -1453,6 +1453,12 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
+          "find": "flags.fullDogfood = true;\n      flags.fullCore = true;",
+          "replace": "flags.fullCore = true;",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
           "find": "f === \"packages/ops/src/bug-replay.ts\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
@@ -1462,12 +1468,6 @@
           "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
-        },
-        {
-          "file": "packages/ops/src/select-shards.ts",
-          "find": "flags.fullDogfood = true;\n      flags.fullCore = true;",
-          "replace": "flags.fullCore = true;",
-          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
         }
       ]
     },
@@ -28004,6 +28004,59 @@
           "find": "base1.canonicalVerdict !== base2.canonicalVerdict ||\n      pert1.canonicalVerdict !== pert2.canonicalVerdict",
           "replace": "false",
           "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
+        }
+      ]
+    },
+    "packages/ops/src/bug-replay.mbt.test.ts": {
+      "covers": ["packages/ops/src/bug-replay.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!digestsEqualConstantTime(manifestSha256, expectedSha256)",
+          "replace": "false",
+          "killedBy": "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicIds.has(entry.id)) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicMutations.has(mutationSignature(entry))) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, sourceRootReal)",
+          "replace": "false",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, repoRootReal) ||",
+          "replace": "false ||",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { rows: rawReport.rows } : {}),",
+          "replace": "rows: rawReport.rows,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { results: replay.results } : {}),",
+          "replace": "results: replay.results,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "redactErrors: !showDetails,",
+          "replace": "redactErrors: false,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
         }
       ]
     }

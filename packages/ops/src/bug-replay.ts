@@ -1,14 +1,20 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
   mkdtempSync,
+  openSync,
   readFileSync,
+  readSync,
   realpathSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseStrictJson } from "@proofseam/core/contract";
@@ -27,6 +33,7 @@ import {
   type MutateRunnerDeps,
   type MutationManifest,
   type MutationReplayReport,
+  type MutationResult,
   applyExactSingleMatch,
   formatMutationReport,
   rejectPathTraversal,
@@ -36,15 +43,21 @@ import {
   validateSafeRelativePath,
 } from "./kcheck-bench.ts";
 
-export const DEFAULT_HOLDOUT_FRACTION = 0.2;
-export const DEFAULT_HOLDOUT_SEED = "proofseam-591-v1";
+export const DEFAULT_EVAL_FRACTION = 0.2;
+export const DEFAULT_EVAL_SEED = "proofseam-591-v1";
 export const DEFAULT_BUG_REPLAY_MANIFEST_PATH =
   "packages/ops/src/bug-replay.manifest.json";
+export const MAX_HOLDOUT_MANIFEST_BYTES = 1024 * 1024;
+const DEFAULT_REPO_ROOT = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../.."
+);
 
 const STRICT_DECODE = { onExcessProperty: "error" } as const;
 const UNSIGNED_INT_RE = /^[0-9]+$/u;
 const MUTATION_ID_RE = /^[A-Za-z0-9._-]+$/u;
 const SOURCE_REF_RE = /^[A-Za-z0-9._:#/-]+$/u;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/u;
 
 const PositiveInt = S.Int.check(S.isGreaterThanOrEqualTo(1));
 
@@ -66,14 +79,10 @@ export const BugSubsystemSchema = S.Literals([
 ]);
 export type BugSubsystem = typeof BugSubsystemSchema.Type;
 
-export const BugSplitSchema = S.Literals(["dev", "sealed-holdout"]);
+export const BugSplitSchema = S.Literals(["dev", "eval"]);
 export type BugSplit = typeof BugSplitSchema.Type;
 
-export const BugSplitFilterSchema = S.Literals([
-  "dev",
-  "sealed-holdout",
-  "all",
-]);
+export const BugSplitFilterSchema = S.Literals(["dev", "eval", "all"]);
 export type BugSplitFilter = typeof BugSplitFilterSchema.Type;
 
 export const EscalationLadderSchema = S.Literals([
@@ -83,12 +92,11 @@ export const EscalationLadderSchema = S.Literals([
 ]);
 export type EscalationLadder = typeof EscalationLadderSchema.Type;
 
-export const BugReplayEntrySchema = S.Struct({
+const BugReplayEntryCoreFields = {
   id: S.NonEmptyString.check(S.isPattern(MUTATION_ID_RE)),
   sourceRef: S.NonEmptyString.check(S.isPattern(SOURCE_REF_RE)),
   provenance: BugProvenanceSchema,
   subsystem: BugSubsystemSchema,
-  split: BugSplitSchema,
   ladder: EscalationLadderSchema,
   oracle: S.NonEmptyString,
   knownBadSoundness: S.Boolean,
@@ -96,13 +104,27 @@ export const BugReplayEntrySchema = S.Struct({
   find: S.NonEmptyString,
   replace: S.String,
   expectedOutcome: ExpectedOutcomeSchema,
+};
+
+export const HoldoutEntrySchema = S.Struct(BugReplayEntryCoreFields);
+export type HoldoutEntry = typeof HoldoutEntrySchema.Type;
+
+export const BugReplayEntrySchema = S.Struct({
+  ...BugReplayEntryCoreFields,
+  split: BugSplitSchema,
 });
 export type BugReplayEntry = typeof BugReplayEntrySchema.Type;
 
+export const HoldoutManifestSchema = S.Struct({
+  version: S.Literal(1),
+  mutations: S.NonEmptyArray(HoldoutEntrySchema),
+});
+export type HoldoutManifest = typeof HoldoutManifestSchema.Type;
+
 export const BugReplayManifestSchema = S.Struct({
   version: S.Literal(1),
-  holdoutSeed: S.NonEmptyString,
-  holdoutFraction: S.Literal(DEFAULT_HOLDOUT_FRACTION),
+  evalSeed: S.NonEmptyString,
+  evalFraction: S.Literal(DEFAULT_EVAL_FRACTION),
   mutations: S.NonEmptyArray(BugReplayEntrySchema),
 });
 export type BugReplayManifest = typeof BugReplayManifestSchema.Type;
@@ -119,6 +141,11 @@ export const BugReplayVerifyCommandSchema = S.Struct({
   manifestPath: S.NonEmptyString,
   sourceRoot: S.NonEmptyString,
   split: BugSplitFilterSchema,
+  holdoutManifestPath: S.optionalKey(S.NonEmptyString),
+  holdoutSha256: S.optionalKey(
+    S.NonEmptyString.check(S.isPattern(SHA256_HEX_RE))
+  ),
+  holdoutDetails: S.optionalKey(S.Boolean),
   json: S.Boolean,
 });
 export type BugReplayVerifyCommand = typeof BugReplayVerifyCommandSchema.Type;
@@ -136,6 +163,11 @@ export const BugReplayRunCommandSchema = S.Struct({
   manifestPath: S.NonEmptyString,
   sourceRoot: S.NonEmptyString,
   split: BugSplitFilterSchema,
+  holdoutManifestPath: S.optionalKey(S.NonEmptyString),
+  holdoutSha256: S.optionalKey(
+    S.NonEmptyString.check(S.isPattern(SHA256_HEX_RE))
+  ),
+  holdoutDetails: S.optionalKey(S.Boolean),
   checkCmd: S.NonEmptyString,
   checkArgs: S.Array(S.String),
   timeoutMs: PositiveInt,
@@ -154,8 +186,8 @@ export type BugReplayCommand = typeof BugReplayCommandSchema.Type;
 export interface EscalationSummary {
   readonly total: number;
   readonly devCount: number;
-  readonly holdoutCount: number;
-  readonly holdoutRatio: number;
+  readonly evalCount: number;
+  readonly evalRatio: number;
   readonly knownBadSoundnessCount: number;
   readonly byLadder: {
     readonly WontCompile: number;
@@ -176,13 +208,19 @@ export interface EscalationSummary {
     readonly ops: number;
     readonly core: number;
   };
-  readonly holdoutIds: ReadonlyArray<string>;
+  readonly evalIds: ReadonlyArray<string>;
+}
+
+interface LadderTotals {
+  readonly WontCompile: { readonly total: number; readonly killed: number };
+  readonly WontLint: { readonly total: number; readonly killed: number };
+  readonly WontHold: { readonly total: number; readonly killed: number };
 }
 
 export interface TargetVerificationRow {
   readonly id: string;
   readonly file: string;
-  readonly split: BugSplit;
+  readonly split: BugSplit | "private";
   readonly ladder: EscalationLadder;
   readonly matchedOnce: boolean;
   readonly restoredExact: boolean;
@@ -197,20 +235,48 @@ export interface TargetVerificationReport {
   readonly rows: ReadonlyArray<TargetVerificationRow>;
 }
 
+interface HoldoutVerifyReport {
+  readonly kind: "holdout";
+  readonly manifestSha256: string;
+  readonly total: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly ok: boolean;
+  readonly rows?: ReadonlyArray<TargetVerificationRow>;
+}
+
+interface HoldoutReplayReport {
+  readonly kind: "holdout";
+  readonly manifestSha256: string;
+  readonly total: number;
+  readonly killed: number;
+  readonly survived: number;
+  readonly timedOut: number;
+  readonly mismatchedExpected: number;
+  readonly byLadder: LadderTotals;
+  readonly ok: boolean;
+  readonly results?: ReadonlyArray<MutationResult>;
+}
+
 export interface BugReplayExecutionReport {
   readonly split: BugSplitFilter;
   readonly summary: EscalationSummary;
   readonly replay: MutationReplayReport;
-  readonly byLadder: {
-    readonly WontCompile: { readonly total: number; readonly killed: number };
-    readonly WontLint: { readonly total: number; readonly killed: number };
-    readonly WontHold: { readonly total: number; readonly killed: number };
-  };
+  readonly byLadder: LadderTotals;
   readonly ok: boolean;
+}
+
+interface LoadedHoldoutManifest {
+  readonly manifest: HoldoutManifest;
+  readonly manifestSha256: string;
 }
 
 const decodeBugReplayManifest = S.decodeUnknownResult(
   BugReplayManifestSchema,
+  STRICT_DECODE
+);
+const decodeHoldoutManifest = S.decodeUnknownResult(
+  HoldoutManifestSchema,
   STRICT_DECODE
 );
 const decodeBugReplayCommand = S.decodeUnknownResult(
@@ -220,9 +286,23 @@ const decodeBugReplayCommand = S.decodeUnknownResult(
 const encodeJsonPretty = S.encodeSync(
   S.fromJsonString(S.Unknown, { space: 2 })
 );
+const encodeJsonCompact = S.encodeSync(S.fromJsonString(S.Unknown));
 
 const sha256Hex = (input: string): string =>
   createHash("sha256").update(input, "utf8").digest("hex");
+
+const sha256Bytes = (bytes: Uint8Array): string =>
+  createHash("sha256").update(bytes).digest("hex");
+
+const digestsEqualConstantTime = (
+  actualHex: string,
+  expectedHex: string
+): boolean => {
+  const actualBuf = Buffer.from(actualHex, "hex");
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  if (actualBuf.byteLength !== expectedBuf.byteLength) return false;
+  return timingSafeEqual(actualBuf, expectedBuf);
+};
 
 const readUtf8File = (filePath: string): Result.Result<string, string> =>
   Result.try({
@@ -230,6 +310,20 @@ const readUtf8File = (filePath: string): Result.Result<string, string> =>
     catch: (err) =>
       `failed to read file ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
   });
+
+const decodeUtf8Strict = (bytes: Uint8Array): Result.Result<string, string> =>
+  Result.try({
+    try: () =>
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    catch: () => "file content is not valid UTF-8",
+  });
+
+const isPathInsideRoot = (candidateAbs: string, rootReal: string): boolean => {
+  const rootPrefix = Str.endsWith(sep)(rootReal)
+    ? rootReal
+    : `${rootReal}${sep}`;
+  return candidateAbs === rootReal || Str.startsWith(rootPrefix)(candidateAbs);
+};
 
 const readFlagValue = (
   args: ReadonlyArray<string>,
@@ -258,31 +352,40 @@ const parseStrictIntFlag = (
 };
 
 const parseSplitFlag = (raw: string): Result.Result<BugSplitFilter, string> => {
-  if (raw === "dev" || raw === "sealed-holdout" || raw === "all") {
+  if (raw === "dev" || raw === "eval" || raw === "all") {
     return Result.succeed(raw);
   }
   return Result.fail(
-    `invalid --split value: ${raw} (expected dev, sealed-holdout, or all)`
+    `invalid --split value: ${raw} (expected dev, eval, or all)`
   );
 };
 
-export const holdoutDigestForId = (input: {
+const parseSha256Pin = (raw: string): Result.Result<string, string> => {
+  if (!SHA256_HEX_RE.test(raw)) {
+    return Result.fail(
+      "invalid --holdout-sha256 digest: expected 64 lowercase hex characters"
+    );
+  }
+  return Result.succeed(raw);
+};
+
+export const evalDigestForId = (input: {
   readonly seed: string;
   readonly id: string;
 }): string => sha256Hex(`${input.seed}:${input.id}`);
 
-export const assignHoldoutSplits = (input: {
+export const assignEvalSplits = (input: {
   readonly ids: ReadonlyArray<string>;
   readonly seed: string;
-  readonly holdoutFraction?: number;
+  readonly evalFraction?: number;
 }): Result.Result<ReadonlyMap<string, BugSplit>, string> => {
   const { ids, seed } = input;
-  const fraction = input.holdoutFraction ?? DEFAULT_HOLDOUT_FRACTION;
+  const fraction = input.evalFraction ?? DEFAULT_EVAL_FRACTION;
   if (seed === "") {
-    return Result.fail("holdout seed must be non-empty");
+    return Result.fail("eval seed must be non-empty");
   }
   if (!Number.isFinite(fraction) || fraction <= 0 || fraction >= 1) {
-    return Result.fail("holdout fraction must be strictly between 0 and 1");
+    return Result.fail("eval fraction must be strictly between 0 and 1");
   }
   if (ids.length < 5) {
     return Result.fail(
@@ -296,9 +399,9 @@ export const assignHoldoutSplits = (input: {
     }
     seen.add(id);
   }
-  const exactHoldout = ids.length * fraction;
-  const holdoutCount = Math.round(exactHoldout);
-  if (Math.abs(exactHoldout - holdoutCount) > 1e-9) {
+  const exactEval = ids.length * fraction;
+  const evalCount = Math.round(exactEval);
+  if (Math.abs(exactEval - evalCount) > 1e-9) {
     return Result.fail(
       `corpus size ${String(ids.length)} does not partition cleanly at fraction ${String(fraction)}`
     );
@@ -306,7 +409,7 @@ export const assignHoldoutSplits = (input: {
   const ranked = Arr.sort(
     Arr.map(ids, (id) => ({
       id,
-      digest: holdoutDigestForId({ seed, id }),
+      digest: evalDigestForId({ seed, id }),
     })),
     Order.Struct({
       digest: Str.Order,
@@ -317,10 +420,64 @@ export const assignHoldoutSplits = (input: {
   for (let i = 0; i < ranked.length; i += 1) {
     const row = ranked[i];
     if (row === undefined) continue;
-    out.set(row.id, i < holdoutCount ? "sealed-holdout" : "dev");
+    out.set(row.id, i < evalCount ? "eval" : "dev");
   }
   return Result.succeed(out);
 };
+
+const mutationSignature = (
+  entry: Pick<HoldoutEntry, "file" | "find" | "replace">
+): string => encodeJsonCompact([entry.file, entry.find, entry.replace]);
+
+const validateEntryCore = (
+  entries: ReadonlyArray<HoldoutEntry>,
+  options: { readonly redact: boolean }
+): Result.Result<Array<string>, string> =>
+  Result.gen(function* () {
+    const seenIds = new Set<string>();
+    const ids: Array<string> = [];
+    for (const entry of entries) {
+      if (seenIds.has(entry.id)) {
+        return yield* Result.fail(
+          options.redact
+            ? "holdout manifest contains duplicate mutation id"
+            : `duplicate mutation id: ${entry.id}`
+        );
+      }
+      seenIds.add(entry.id);
+      ids.push(entry.id);
+      const pathRes = validateSafeRelativePath(entry.file);
+      if (Result.isFailure(pathRes)) {
+        return yield* Result.fail(
+          options.redact
+            ? "holdout manifest contains unsafe target file path"
+            : pathRes.failure
+        );
+      }
+      if (entry.find === entry.replace) {
+        return yield* Result.fail(
+          options.redact
+            ? "holdout manifest contains no-op mutation"
+            : `no-op mutation ${entry.id}: find and replace are identical`
+        );
+      }
+      if (entry.knownBadSoundness && entry.expectedOutcome !== "killed") {
+        return yield* Result.fail(
+          options.redact
+            ? "holdout manifest contains known-bad soundness fixture not expected to be killed"
+            : `known-bad soundness fixture ${entry.id} must have expectedOutcome=killed`
+        );
+      }
+      if (Str.trim(entry.oracle) === "") {
+        return yield* Result.fail(
+          options.redact
+            ? "holdout manifest contains blank oracle"
+            : `mutation ${entry.id} must specify a non-blank oracle`
+        );
+      }
+    }
+    return ids;
+  });
 
 export const parseBugReplayManifest = (
   rawJson: string
@@ -334,35 +491,11 @@ export const parseBugReplayManifest = (
       decodeBugReplayManifest(parsed),
       ({ message }) => `invalid bug-replay manifest schema: ${message}`
     );
-    const seenIds = new Set<string>();
-    const ids: Array<string> = [];
-    for (const entry of manifest.mutations) {
-      if (seenIds.has(entry.id)) {
-        return yield* Result.fail(`duplicate mutation id: ${entry.id}`);
-      }
-      seenIds.add(entry.id);
-      ids.push(entry.id);
-      yield* validateSafeRelativePath(entry.file);
-      if (entry.find === entry.replace) {
-        return yield* Result.fail(
-          `no-op mutation ${entry.id}: find and replace are identical`
-        );
-      }
-      if (entry.knownBadSoundness && entry.expectedOutcome !== "killed") {
-        return yield* Result.fail(
-          `known-bad soundness fixture ${entry.id} must have expectedOutcome=killed`
-        );
-      }
-      if (Str.trim(entry.oracle) === "") {
-        return yield* Result.fail(
-          `mutation ${entry.id} must specify a non-blank oracle`
-        );
-      }
-    }
-    const expectedSplits = yield* assignHoldoutSplits({
+    const ids = yield* validateEntryCore(manifest.mutations, { redact: false });
+    const expectedSplits = yield* assignEvalSplits({
       ids,
-      seed: manifest.holdoutSeed,
-      holdoutFraction: manifest.holdoutFraction,
+      seed: manifest.evalSeed,
+      evalFraction: manifest.evalFraction,
     });
     for (const entry of manifest.mutations) {
       const assigned = expectedSplits.get(entry.id);
@@ -375,6 +508,192 @@ export const parseBugReplayManifest = (
     return manifest;
   });
 
+const parseHoldoutManifestBytes = (input: {
+  readonly exactBytes: Uint8Array;
+  readonly expectedSha256?: string;
+}): Result.Result<LoadedHoldoutManifest, string> =>
+  Result.gen(function* () {
+    const { exactBytes, expectedSha256 } = input;
+    if (exactBytes.byteLength === 0) {
+      return yield* Result.fail("holdout manifest is empty");
+    }
+    if (exactBytes.byteLength > MAX_HOLDOUT_MANIFEST_BYTES) {
+      return yield* Result.fail("holdout manifest exceeds maximum size");
+    }
+    if (expectedSha256 !== undefined) {
+      yield* parseSha256Pin(expectedSha256);
+    }
+    const manifestSha256 = sha256Bytes(exactBytes);
+    if (
+      expectedSha256 !== undefined &&
+      !digestsEqualConstantTime(manifestSha256, expectedSha256)
+    ) {
+      return yield* Result.fail("holdout manifest SHA-256 mismatch");
+    }
+    const rawJson = yield* Result.mapError(
+      decodeUtf8Strict(exactBytes),
+      () => "holdout manifest is not valid UTF-8"
+    );
+    const parsed = yield* Result.mapError(
+      parseStrictJson(rawJson),
+      () => "holdout manifest is not valid strict JSON"
+    );
+    const manifest = yield* Result.mapError(
+      decodeHoldoutManifest(parsed),
+      () => "holdout manifest failed schema validation"
+    );
+    yield* validateEntryCore(manifest.mutations, { redact: true });
+    return { manifest, manifestSha256 };
+  });
+
+const readErrnoCode = (err: unknown): string => {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { readonly code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return "";
+};
+
+const resolveExistingDirReal = (
+  dirPath: string,
+  label: string
+): Result.Result<string, string> =>
+  Result.gen(function* () {
+    const real = yield* Result.try({
+      try: () => {
+        const st = statSync(dirPath);
+        if (!st.isDirectory()) return "";
+        return realpathSync(dirPath);
+      },
+      catch: () => `${label} does not exist`,
+    });
+    if (real === "") {
+      return yield* Result.fail(`${label} does not exist`);
+    }
+    return real;
+  });
+
+const readHoldoutManifestOnce = (input: {
+  readonly manifestPath: string;
+  readonly sourceRoot: string;
+  readonly repoRoot?: string;
+  readonly expectedSha256?: string;
+}): Result.Result<LoadedHoldoutManifest, string> =>
+  Result.gen(function* () {
+    if (Result.isFailure(rejectPathTraversal(input.manifestPath))) {
+      return yield* Result.fail("holdout manifest path is invalid");
+    }
+    if (Result.isFailure(rejectPathTraversal(input.sourceRoot))) {
+      return yield* Result.fail("source root path is invalid");
+    }
+    if (input.expectedSha256 !== undefined) {
+      yield* parseSha256Pin(input.expectedSha256);
+    }
+    const repoRootReal = yield* resolveExistingDirReal(
+      input.repoRoot ?? DEFAULT_REPO_ROOT,
+      "repository root directory"
+    );
+    const sourceRootReal = yield* resolveExistingDirReal(
+      input.sourceRoot,
+      "source root directory"
+    );
+    const candidateAbs = resolve(input.manifestPath);
+    const parentReal = yield* Result.try({
+      try: () => realpathSync(dirname(candidateAbs)),
+      catch: () => "holdout manifest is missing or unreadable",
+    });
+    const resolvedCandidate = join(parentReal, basename(candidateAbs));
+    if (
+      isPathInsideRoot(resolvedCandidate, repoRootReal) ||
+      isPathInsideRoot(resolvedCandidate, sourceRootReal)
+    ) {
+      return yield* Result.fail(
+        "holdout manifest path must be outside the repository"
+      );
+    }
+    const lst = yield* Result.try({
+      try: () => lstatSync(candidateAbs),
+      catch: () => "holdout manifest is missing or unreadable",
+    });
+    if (lst.isSymbolicLink()) {
+      return yield* Result.fail("holdout manifest must not be a symlink");
+    }
+    if (!lst.isFile()) {
+      return yield* Result.fail("holdout manifest is not a regular file");
+    }
+    if (lst.size > MAX_HOLDOUT_MANIFEST_BYTES) {
+      return yield* Result.fail("holdout manifest exceeds maximum size");
+    }
+    const fd = yield* Result.try({
+      try: () =>
+        openSync(
+          candidateAbs,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+        ),
+      catch: (err) =>
+        readErrnoCode(err) === "ELOOP"
+          ? "holdout manifest must not be a symlink"
+          : "holdout manifest is missing or unreadable",
+    });
+    const exactBytesRes: Result.Result<Uint8Array, string> = (() => {
+      try {
+        const fst = fstatSync(fd);
+        if (!fst.isFile()) {
+          return Result.fail("holdout manifest is not a regular file");
+        }
+        if (fst.ino !== lst.ino || fst.dev !== lst.dev) {
+          return Result.fail("holdout manifest changed during read");
+        }
+        if (fst.size > MAX_HOLDOUT_MANIFEST_BYTES) {
+          return Result.fail("holdout manifest exceeds maximum size");
+        }
+        const buf = Buffer.allocUnsafe(MAX_HOLDOUT_MANIFEST_BYTES + 1);
+        let offset = 0;
+        while (offset < buf.byteLength) {
+          const n = readSync(fd, buf, offset, buf.byteLength - offset, null);
+          if (n === 0) break;
+          offset += n;
+        }
+        if (offset > MAX_HOLDOUT_MANIFEST_BYTES) {
+          return Result.fail("holdout manifest exceeds maximum size");
+        }
+        return Result.succeed(new Uint8Array(buf.subarray(0, offset)));
+      } catch {
+        return Result.fail("holdout manifest is missing or unreadable");
+      } finally {
+        closeSync(fd);
+      }
+    })();
+    const exactBytes = yield* exactBytesRes;
+    return yield* parseHoldoutManifestBytes({
+      exactBytes,
+      ...(input.expectedSha256 === undefined
+        ? {}
+        : { expectedSha256: input.expectedSha256 }),
+    });
+  });
+
+const assertHoldoutDisjointFromPublic = (input: {
+  readonly holdout: HoldoutManifest;
+  readonly publicManifest: BugReplayManifest;
+}): Result.Result<void, string> => {
+  const publicIds = new Set<string>();
+  const publicMutations = new Set<string>();
+  for (const entry of input.publicManifest.mutations) {
+    publicIds.add(entry.id);
+    publicMutations.add(mutationSignature(entry));
+  }
+  for (const entry of input.holdout.mutations) {
+    if (publicIds.has(entry.id)) {
+      return Result.fail("holdout manifest overlaps public corpus entry id");
+    }
+    if (publicMutations.has(mutationSignature(entry))) {
+      return Result.fail("holdout manifest overlaps public corpus mutation");
+    }
+  }
+  return Result.succeed(undefined);
+};
+
 export const filterEntriesBySplit = (input: {
   readonly manifest: BugReplayManifest;
   readonly split: BugSplitFilter;
@@ -386,16 +705,15 @@ export const filterEntriesBySplit = (input: {
         (entry) => entry.split === input.split
       );
 
-export const toKcheckBenchManifest = (input: {
-  readonly manifest: BugReplayManifest;
-  readonly split: BugSplitFilter;
+const projectEntriesToKcheckBenchManifest = (input: {
+  readonly entries: ReadonlyArray<HoldoutEntry>;
+  readonly emptyMessage: string;
 }): Result.Result<MutationManifest, string> => {
-  const filtered = filterEntriesBySplit(input);
-  const first = filtered[0];
+  const first = input.entries[0];
   if (first === undefined) {
-    return Result.fail(`split ${input.split} selected 0 mutation entries`);
+    return Result.fail(input.emptyMessage);
   }
-  const rest = Arr.map(Arr.drop(filtered, 1), (entry) => ({
+  const rest = Arr.map(Arr.drop(input.entries, 1), (entry) => ({
     id: entry.id,
     file: entry.file,
     find: entry.find,
@@ -417,11 +735,20 @@ export const toKcheckBenchManifest = (input: {
   });
 };
 
+export const toKcheckBenchManifest = (input: {
+  readonly manifest: BugReplayManifest;
+  readonly split: BugSplitFilter;
+}): Result.Result<MutationManifest, string> =>
+  projectEntriesToKcheckBenchManifest({
+    entries: filterEntriesBySplit(input),
+    emptyMessage: `split ${input.split} selected 0 mutation entries`,
+  });
+
 export const computeEscalationSummary = (
   manifest: BugReplayManifest
 ): EscalationSummary => {
   let devCount = 0;
-  let holdoutCount = 0;
+  let evalCount = 0;
   let knownBadSoundnessCount = 0;
   let wontCompile = 0;
   let wontLint = 0;
@@ -436,13 +763,13 @@ export const computeEscalationSummary = (
   let contract = 0;
   let ops = 0;
   let core = 0;
-  const holdoutIds: Array<string> = [];
+  const evalIds: Array<string> = [];
 
   for (const entry of manifest.mutations) {
     if (entry.split === "dev") devCount += 1;
     else {
-      holdoutCount += 1;
-      holdoutIds.push(entry.id);
+      evalCount += 1;
+      evalIds.push(entry.id);
     }
     if (entry.knownBadSoundness) knownBadSoundnessCount += 1;
     if (entry.ladder === "WontCompile") wontCompile += 1;
@@ -467,8 +794,8 @@ export const computeEscalationSummary = (
   return {
     total,
     devCount,
-    holdoutCount,
-    holdoutRatio: Option.getOrElse(Num.divide(holdoutCount, total), () => 0),
+    evalCount,
+    evalRatio: Option.getOrElse(Num.divide(evalCount, total), () => 0),
     knownBadSoundnessCount,
     byLadder: {
       WontCompile: wontCompile,
@@ -489,39 +816,27 @@ export const computeEscalationSummary = (
       ops,
       core,
     },
-    holdoutIds: Arr.sort(holdoutIds, Str.Order),
+    evalIds: Arr.sort(evalIds, Str.Order),
   };
 };
 
-export const verifyBugReplayTargets = (input: {
-  readonly manifest: BugReplayManifest;
+const verifyEntriesTargets = (input: {
+  readonly entries: ReadonlyArray<
+    HoldoutEntry & { readonly split: BugSplit | "private" }
+  >;
   readonly sourceRoot: string;
-  readonly split: BugSplitFilter;
 }): Result.Result<TargetVerificationReport, string> =>
   Result.gen(function* () {
     yield* rejectPathTraversal(input.sourceRoot);
-    const sourceReal = yield* Result.try({
-      try: () => {
-        const st = statSync(input.sourceRoot);
-        if (!st.isDirectory()) return "";
-        return realpathSync(input.sourceRoot);
-      },
-      catch: () => `source root directory does not exist: ${input.sourceRoot}`,
-    });
-    if (sourceReal === "") {
-      return yield* Result.fail(
-        `source root directory does not exist: ${input.sourceRoot}`
-      );
-    }
-    const entries = filterEntriesBySplit({
-      manifest: input.manifest,
-      split: input.split,
-    });
+    const sourceReal = yield* resolveExistingDirReal(
+      input.sourceRoot,
+      `source root directory`
+    );
     const rows: Array<TargetVerificationRow> = [];
     let passed = 0;
     let failed = 0;
 
-    for (const entry of entries) {
+    for (const entry of input.entries) {
       const targetPathRes = resolvePathWithinRoot({
         rootDir: sourceReal,
         relPath: entry.file,
@@ -602,6 +917,161 @@ export const verifyBugReplayTargets = (input: {
     };
   });
 
+export const verifyBugReplayTargets = (input: {
+  readonly manifest: BugReplayManifest;
+  readonly sourceRoot: string;
+  readonly split: BugSplitFilter;
+}): Result.Result<TargetVerificationReport, string> =>
+  verifyEntriesTargets({
+    entries: filterEntriesBySplit(input),
+    sourceRoot: input.sourceRoot,
+  });
+
+const verifyHoldoutTargets = (input: {
+  readonly publicManifest: BugReplayManifest;
+  readonly holdoutManifestPath: string;
+  readonly sourceRoot: string;
+  readonly repoRoot?: string;
+  readonly expectedSha256?: string;
+  readonly holdoutDetails?: boolean;
+}): Result.Result<HoldoutVerifyReport, string> =>
+  Result.gen(function* () {
+    const loaded = yield* readHoldoutManifestOnce({
+      manifestPath: input.holdoutManifestPath,
+      sourceRoot: input.sourceRoot,
+      ...(input.repoRoot === undefined ? {} : { repoRoot: input.repoRoot }),
+      ...(input.expectedSha256 === undefined
+        ? {}
+        : { expectedSha256: input.expectedSha256 }),
+    });
+    yield* assertHoldoutDisjointFromPublic({
+      holdout: loaded.manifest,
+      publicManifest: input.publicManifest,
+    });
+    const showDetails = input.holdoutDetails ?? false;
+    const rawReport = yield* Result.mapError(
+      verifyEntriesTargets({
+        entries: Arr.map(loaded.manifest.mutations, (entry) => ({
+          ...entry,
+          split: "private" as const,
+        })),
+        sourceRoot: input.sourceRoot,
+      }),
+      (err) =>
+        showDetails
+          ? err
+          : "holdout verification failed (pass --holdout-details to inspect)"
+    );
+    return {
+      kind: "holdout",
+      manifestSha256: loaded.manifestSha256,
+      total: rawReport.total,
+      passed: rawReport.passed,
+      failed: rawReport.failed,
+      ok: rawReport.ok,
+      ...(showDetails ? { rows: rawReport.rows } : {}),
+    };
+  });
+
+const computeLadderTotals = (input: {
+  readonly results: ReadonlyArray<MutationResult>;
+  readonly entriesById: ReadonlyMap<string, HoldoutEntry>;
+}): LadderTotals => {
+  let compileTotal = 0;
+  let compileKilled = 0;
+  let lintTotal = 0;
+  let lintKilled = 0;
+  let holdTotal = 0;
+  let holdKilled = 0;
+  for (const row of input.results) {
+    const entry = input.entriesById.get(row.id);
+    if (entry === undefined) continue;
+    const killed = row.actualOutcome === "killed" ? 1 : 0;
+    if (entry.ladder === "WontCompile") {
+      compileTotal += 1;
+      compileKilled += killed;
+    } else if (entry.ladder === "WontLint") {
+      lintTotal += 1;
+      lintKilled += killed;
+    } else {
+      holdTotal += 1;
+      holdKilled += killed;
+    }
+  }
+  return {
+    WontCompile: { total: compileTotal, killed: compileKilled },
+    WontLint: { total: lintTotal, killed: lintKilled },
+    WontHold: { total: holdTotal, killed: holdKilled },
+  };
+};
+
+const replayProjectedEntries = (input: {
+  readonly projected: MutationManifest;
+  readonly entriesById: ReadonlyMap<string, HoldoutEntry>;
+  readonly sourceRoot: string;
+  readonly checkCmd: string;
+  readonly checkArgs: ReadonlyArray<string>;
+  readonly timeoutMs: number;
+  readonly deps?: MutateRunnerDeps;
+  readonly redactErrors: boolean;
+}): Effect.Effect<
+  {
+    readonly replay: MutationReplayReport;
+    readonly byLadder: LadderTotals;
+  },
+  string
+> =>
+  Effect.gen(function* () {
+    const replay = yield* Effect.acquireUseRelease(
+      Effect.fromResult(
+        Result.try({
+          try: () => {
+            const dir = mkdtempSync(join(tmpdir(), "proofseam-bug-replay-"));
+            const projectedPath = join(dir, "manifest.json");
+            writeFileSync(
+              projectedPath,
+              `${encodeJsonPretty(input.projected)}\n`,
+              { encoding: "utf8", mode: 0o600 }
+            );
+            return { dir, projectedPath };
+          },
+          catch: (err) =>
+            input.redactErrors
+              ? "failed to stage holdout mutation manifest"
+              : `failed to stage projected mutation manifest: ${err instanceof Error ? err.message : String(err)}`,
+        })
+      ),
+      ({ projectedPath }) =>
+        Effect.mapError(
+          runMutationReplay({
+            options: {
+              mode: "mutate",
+              manifestPath: projectedPath,
+              sourceRoot: input.sourceRoot,
+              checkCmd: input.checkCmd,
+              checkArgs: input.checkArgs,
+              timeoutMs: input.timeoutMs,
+              json: true,
+            },
+            ...(input.deps === undefined ? {} : { deps: input.deps }),
+          }),
+          (err) =>
+            input.redactErrors
+              ? "holdout replay failed (pass --holdout-details to inspect)"
+              : err
+        ),
+      ({ dir }) =>
+        Effect.sync(() => {
+          rmSync(dir, { recursive: true, force: true });
+        })
+    );
+    const byLadder = computeLadderTotals({
+      results: replay.results,
+      entriesById: input.entriesById,
+    });
+    return { replay, byLadder };
+  });
+
 export const runBugReplay = (input: {
   readonly options: BugReplayRunCommand;
   readonly deps?: MutateRunnerDeps;
@@ -620,82 +1090,99 @@ export const runBugReplay = (input: {
           split: options.split,
         });
         const summary = computeEscalationSummary(manifest);
-        const entriesById = new Map<string, BugReplayEntry>();
+        const entriesById = new Map<string, HoldoutEntry>();
         for (const entry of manifest.mutations) {
           entriesById.set(entry.id, entry);
         }
-        return { manifest, projected, summary, entriesById };
+        return { projected, summary, entriesById };
       })
     );
-
-    const replay = yield* Effect.acquireUseRelease(
-      Effect.fromResult(
-        Result.try({
-          try: () => {
-            const dir = mkdtempSync(join(tmpdir(), "proofseam-bug-replay-"));
-            const projectedPath = join(dir, "manifest.json");
-            writeFileSync(
-              projectedPath,
-              `${encodeJsonPretty(prepared.projected)}\n`,
-              "utf8"
-            );
-            return { dir, projectedPath };
-          },
-          catch: (err) =>
-            `failed to stage projected mutation manifest: ${err instanceof Error ? err.message : String(err)}`,
-        })
-      ),
-      ({ projectedPath }) =>
-        runMutationReplay({
-          options: {
-            mode: "mutate",
-            manifestPath: projectedPath,
-            sourceRoot: options.sourceRoot,
-            checkCmd: options.checkCmd,
-            checkArgs: options.checkArgs,
-            timeoutMs: options.timeoutMs,
-            json: true,
-          },
-          ...(input.deps === undefined ? {} : { deps: input.deps }),
-        }),
-      ({ dir }) =>
-        Effect.sync(() => {
-          rmSync(dir, { recursive: true, force: true });
-        })
-    );
-
-    let compileTotal = 0;
-    let compileKilled = 0;
-    let lintTotal = 0;
-    let lintKilled = 0;
-    let holdTotal = 0;
-    let holdKilled = 0;
-    for (const row of replay.results) {
-      const entry = prepared.entriesById.get(row.id);
-      if (entry === undefined) continue;
-      const killed = row.actualOutcome === "killed" ? 1 : 0;
-      if (entry.ladder === "WontCompile") {
-        compileTotal += 1;
-        compileKilled += killed;
-      } else if (entry.ladder === "WontLint") {
-        lintTotal += 1;
-        lintKilled += killed;
-      } else {
-        holdTotal += 1;
-        holdKilled += killed;
-      }
-    }
-
+    const { replay, byLadder } = yield* replayProjectedEntries({
+      projected: prepared.projected,
+      entriesById: prepared.entriesById,
+      sourceRoot: options.sourceRoot,
+      checkCmd: options.checkCmd,
+      checkArgs: options.checkArgs,
+      timeoutMs: options.timeoutMs,
+      ...(input.deps === undefined ? {} : { deps: input.deps }),
+      redactErrors: false,
+    });
     return {
       split: options.split,
       summary: prepared.summary,
       replay,
-      byLadder: {
-        WontCompile: { total: compileTotal, killed: compileKilled },
-        WontLint: { total: lintTotal, killed: lintKilled },
-        WontHold: { total: holdTotal, killed: holdKilled },
-      },
+      byLadder,
       ok: replay.ok,
+    };
+  });
+
+const runHoldoutReplay = (input: {
+  readonly options: BugReplayRunCommand;
+  readonly repoRoot?: string;
+  readonly deps?: MutateRunnerDeps;
+}): Effect.Effect<HoldoutReplayReport, string> =>
+  Effect.gen(function* () {
+    const { options } = input;
+    const holdoutManifestPath = options.holdoutManifestPath;
+    if (holdoutManifestPath === undefined) {
+      return yield* Effect.fail("missing --holdout-manifest path");
+    }
+    const showDetails = options.holdoutDetails ?? false;
+    const prepared = yield* Effect.fromResult(
+      Result.gen(function* () {
+        yield* rejectPathTraversal(options.manifestPath);
+        yield* rejectPathTraversal(options.sourceRoot);
+        yield* rejectPathTraversal(options.checkCmd);
+        const rawPublic = yield* readUtf8File(options.manifestPath);
+        const publicManifest = yield* parseBugReplayManifest(rawPublic);
+        const loaded = yield* readHoldoutManifestOnce({
+          manifestPath: holdoutManifestPath,
+          sourceRoot: options.sourceRoot,
+          ...(input.repoRoot === undefined ? {} : { repoRoot: input.repoRoot }),
+          ...(options.holdoutSha256 === undefined
+            ? {}
+            : { expectedSha256: options.holdoutSha256 }),
+        });
+        yield* assertHoldoutDisjointFromPublic({
+          holdout: loaded.manifest,
+          publicManifest,
+        });
+        const projected = yield* projectEntriesToKcheckBenchManifest({
+          entries: loaded.manifest.mutations,
+          emptyMessage: "holdout manifest is empty",
+        });
+        const entriesById = new Map<string, HoldoutEntry>();
+        for (const entry of loaded.manifest.mutations) {
+          entriesById.set(entry.id, entry);
+        }
+        return {
+          projected,
+          entriesById,
+          manifestSha256: loaded.manifestSha256,
+        };
+      })
+    );
+    const { replay, byLadder } = yield* replayProjectedEntries({
+      projected: prepared.projected,
+      entriesById: prepared.entriesById,
+      sourceRoot: options.sourceRoot,
+      checkCmd: options.checkCmd,
+      checkArgs: options.checkArgs,
+      timeoutMs: options.timeoutMs,
+      ...(input.deps === undefined ? {} : { deps: input.deps }),
+      redactErrors: !showDetails,
+    });
+    return {
+      kind: "holdout",
+      manifestSha256: prepared.manifestSha256,
+      total: replay.total,
+      killed: replay.killed,
+      survived: replay.survived,
+      timedOut: replay.timedOut,
+      mismatchedExpected: replay.mismatchedExpected,
+      byLadder,
+      ok: replay.ok,
+      ...(showDetails ? { results: replay.results } : {}),
     };
   });
 
@@ -719,11 +1206,16 @@ export const parseBugReplayArgs = (
     let manifestPath: string | undefined;
     let sourceRoot: string | undefined;
     let split: BugSplitFilter | undefined;
+    let holdoutManifestPath: string | undefined;
+    let holdoutSha256: string | undefined;
+    let holdoutDetails = false;
     let outPath: string | undefined;
     let checkCmd: string | undefined;
     const checkArgs: Array<string> = [];
     let timeoutMs: number | undefined;
     let json = false;
+
+    const allowHoldout = mode === "verify" || mode === "replay";
 
     for (let i = 0; i < args.length; i += 1) {
       const arg = args[i] ?? "";
@@ -750,6 +1242,30 @@ export const parseBugReplayArgs = (
           return yield* Result.fail("duplicate --split flag");
         split = yield* parseSplitFlag(yield* readFlagValue(args, i, arg));
         i += 1;
+        continue;
+      }
+      if (allowHoldout && arg === "--holdout-manifest") {
+        if (holdoutManifestPath !== undefined)
+          return yield* Result.fail("duplicate --holdout-manifest flag");
+        const val = yield* readFlagValue(args, i, arg);
+        if (Result.isFailure(rejectPathTraversal(val))) {
+          return yield* Result.fail("invalid --holdout-manifest path");
+        }
+        holdoutManifestPath = val;
+        i += 1;
+        continue;
+      }
+      if (allowHoldout && arg === "--holdout-sha256") {
+        if (holdoutSha256 !== undefined)
+          return yield* Result.fail("duplicate --holdout-sha256 flag");
+        holdoutSha256 = yield* parseSha256Pin(
+          yield* readFlagValue(args, i, arg)
+        );
+        i += 1;
+        continue;
+      }
+      if (allowHoldout && arg === "--holdout-details") {
+        holdoutDetails = true;
         continue;
       }
       if (arg === "--out") {
@@ -792,6 +1308,20 @@ export const parseBugReplayArgs = (
       return yield* Result.fail(`unknown ${mode} flag: ${arg}`);
     }
 
+    if (holdoutSha256 !== undefined && holdoutManifestPath === undefined) {
+      return yield* Result.fail("--holdout-sha256 requires --holdout-manifest");
+    }
+    if (holdoutDetails && holdoutManifestPath === undefined) {
+      return yield* Result.fail(
+        "--holdout-details requires --holdout-manifest"
+      );
+    }
+    if (holdoutManifestPath !== undefined && split !== undefined) {
+      return yield* Result.fail(
+        "--split cannot be combined with --holdout-manifest"
+      );
+    }
+
     const resolvedManifest = manifestPath ?? DEFAULT_BUG_REPLAY_MANIFEST_PATH;
     if (mode === "summary") {
       return yield* Result.mapError(
@@ -806,6 +1336,9 @@ export const parseBugReplayArgs = (
           manifestPath: resolvedManifest,
           sourceRoot: sourceRoot ?? ".",
           split: split ?? "all",
+          ...(holdoutManifestPath === undefined ? {} : { holdoutManifestPath }),
+          ...(holdoutSha256 === undefined ? {} : { holdoutSha256 }),
+          ...(holdoutDetails ? { holdoutDetails: true } : {}),
           json,
         }),
         (err) => err.message
@@ -828,6 +1361,9 @@ export const parseBugReplayArgs = (
         manifestPath: resolvedManifest,
         sourceRoot: sourceRoot ?? ".",
         split: split ?? "dev",
+        ...(holdoutManifestPath === undefined ? {} : { holdoutManifestPath }),
+        ...(holdoutSha256 === undefined ? {} : { holdoutSha256 }),
+        ...(holdoutDetails ? { holdoutDetails: true } : {}),
         checkCmd,
         checkArgs,
         timeoutMs: timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -840,11 +1376,11 @@ export const parseBugReplayArgs = (
 export const formatEscalationSummary = (summary: EscalationSummary): string =>
   `${Arr.join(
     [
-      `total=${String(summary.total)} dev=${String(summary.devCount)} sealed_holdout=${String(summary.holdoutCount)} ratio=${summary.holdoutRatio.toFixed(2)} known_bad_soundness=${String(summary.knownBadSoundnessCount)}`,
+      `total=${String(summary.total)} dev=${String(summary.devCount)} eval=${String(summary.evalCount)} ratio=${summary.evalRatio.toFixed(2)} known_bad_soundness=${String(summary.knownBadSoundnessCount)}`,
       `ladder: WontCompile=${String(summary.byLadder.WontCompile)} WontLint=${String(summary.byLadder.WontLint)} WontHold=${String(summary.byLadder.WontHold)}`,
       `provenance: pr-590-named=${String(summary.byProvenance["pr-590-named"])} pr-590-reconstructed=${String(summary.byProvenance["pr-590-reconstructed"])} commit-fix=${String(summary.byProvenance["commit-fix"])} soundness-fixture=${String(summary.byProvenance["soundness-fixture"])}`,
       `subsystems: kcheck=${String(summary.bySubsystem.kcheck)} witness=${String(summary.bySubsystem.witness)} verifier=${String(summary.bySubsystem.verifier)} contract=${String(summary.bySubsystem.contract)} ops=${String(summary.bySubsystem.ops)} core=${String(summary.bySubsystem.core)}`,
-      `sealed_holdout_ids: ${Arr.join(summary.holdoutIds, ",")}`,
+      `eval_ids: ${Arr.join(summary.evalIds, ",")}`,
     ],
     "\n"
   )}\n`;
@@ -863,8 +1399,38 @@ export const formatTargetVerification = (
   return `${Arr.join(lines, "\n")}\n`;
 };
 
+const formatHoldoutVerification = (report: HoldoutVerifyReport): string => {
+  const lines: Array<string> = [
+    `kind=holdout sha256=${report.manifestSha256} total=${String(report.total)} passed=${String(report.passed)} failed=${String(report.failed)} ok=${String(report.ok)}`,
+  ];
+  if (report.rows !== undefined) {
+    for (const row of report.rows) {
+      lines.push(
+        `${row.id}\t${row.split}\t${row.ladder}\t${row.file}\tmatch=${String(row.matchedOnce)}\trestored=${String(row.restoredExact)}\tok=${String(row.ok)}`
+      );
+    }
+  }
+  return `${Arr.join(lines, "\n")}\n`;
+};
+
+const formatHoldoutReplay = (report: HoldoutReplayReport): string => {
+  const lines: Array<string> = [
+    `kind=holdout sha256=${report.manifestSha256} total=${String(report.total)} killed=${String(report.killed)} survived=${String(report.survived)} timed_out=${String(report.timedOut)} mismatched=${String(report.mismatchedExpected)} ok=${String(report.ok)}`,
+    `ladder: WontCompile=${String(report.byLadder.WontCompile.killed)}/${String(report.byLadder.WontCompile.total)} WontLint=${String(report.byLadder.WontLint.killed)}/${String(report.byLadder.WontLint.total)} WontHold=${String(report.byLadder.WontHold.killed)}/${String(report.byLadder.WontHold.total)}`,
+  ];
+  if (report.results !== undefined) {
+    for (const row of report.results) {
+      lines.push(
+        `${row.id}\t${row.file}\texpected=${row.expectedOutcome}\tactual=${row.actualOutcome}\trestored=${String(row.restoredExact)}\tok=${String(row.matchesExpected)}`
+      );
+    }
+  }
+  return `${Arr.join(lines, "\n")}\n`;
+};
+
 export const runBugReplayCli = (input: {
   readonly argv: ReadonlyArray<string>;
+  readonly repoRoot?: string;
   readonly deps?: MutateRunnerDeps;
 }): Effect.Effect<{
   readonly exitCode: number;
@@ -901,6 +1467,39 @@ export const runBugReplayCli = (input: {
       return { exitCode: 0, stdout, stderr: "" };
     }
     if (command.mode === "verify") {
+      if (command.holdoutManifestPath !== undefined) {
+        const holdoutManifestPath = command.holdoutManifestPath;
+        const outcome = Result.gen(function* () {
+          yield* rejectPathTraversal(command.manifestPath);
+          const rawPublic = yield* readUtf8File(command.manifestPath);
+          const publicManifest = yield* parseBugReplayManifest(rawPublic);
+          return yield* verifyHoldoutTargets({
+            publicManifest,
+            holdoutManifestPath,
+            sourceRoot: command.sourceRoot,
+            ...(input.repoRoot === undefined
+              ? {}
+              : { repoRoot: input.repoRoot }),
+            ...(command.holdoutSha256 === undefined
+              ? {}
+              : { expectedSha256: command.holdoutSha256 }),
+            ...(command.holdoutDetails === undefined
+              ? {}
+              : { holdoutDetails: command.holdoutDetails }),
+          });
+        });
+        if (Result.isFailure(outcome)) {
+          return {
+            exitCode: 1,
+            stdout: "",
+            stderr: `error: ${outcome.failure}\n`,
+          };
+        }
+        const stdout = command.json
+          ? `${encodeJsonPretty(outcome.success)}\n`
+          : formatHoldoutVerification(outcome.success);
+        return { exitCode: outcome.success.ok ? 0 : 1, stdout, stderr: "" };
+      }
       const outcome = Result.gen(function* () {
         yield* rejectPathTraversal(command.manifestPath);
         const raw = yield* readUtf8File(command.manifestPath);
@@ -952,6 +1551,30 @@ export const runBugReplayCli = (input: {
         };
       }
       return { exitCode: 0, stdout: outcome.success, stderr: "" };
+    }
+    if (command.holdoutManifestPath !== undefined) {
+      const holdoutOutcome = yield* Effect.result(
+        runHoldoutReplay({
+          options: command,
+          ...(input.repoRoot === undefined ? {} : { repoRoot: input.repoRoot }),
+          ...(input.deps === undefined ? {} : { deps: input.deps }),
+        })
+      );
+      if (Result.isFailure(holdoutOutcome)) {
+        return {
+          exitCode: 1,
+          stdout: "",
+          stderr: `error: ${holdoutOutcome.failure}\n`,
+        };
+      }
+      const stdout = command.json
+        ? `${encodeJsonPretty(holdoutOutcome.success)}\n`
+        : formatHoldoutReplay(holdoutOutcome.success);
+      return {
+        exitCode: holdoutOutcome.success.ok ? 0 : 1,
+        stdout,
+        stderr: "",
+      };
     }
     const replayOutcome = yield* Effect.result(
       runBugReplay({
