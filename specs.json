@@ -9356,6 +9356,12 @@
           "find": "MOD_RE.test(name) && !RES_ROOTS.has(Str.split(\".\")(name)[0])",
           "replace": "MOD_RE.test(name)",
           "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "fields: ProofseamConfigRaw.fields,",
+          "replace": "fields: {},",
+          "killedBy": "published config fields and mapFields derive structs while direct decoding keeps prechecks"
         }
       ]
     },
@@ -22683,6 +22689,12 @@
           "file": "packages/core/src/witness/ast-walker.ts",
           "find": "for (const item of items) yield item;",
           "replace": "const iterator = items[Symbol.iterator]();\n  const next = iterator.next.bind(iterator);\n  let step = next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? items : iterate(items)",
+          "replace": "? [...items] : iterate(items)",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]
