@@ -27018,7 +27018,7 @@
           "file": "packages/core/src/contract/env-binding-seam.ts",
           "find": "  const sortedWrappers = kit.sortBy(input.deployWrappers, (w) =>\n    canonicalJson([w.wrapperId, canonicalJson(canonicalWrapper(w))])\n  );",
           "replace": "  const sortedWrappers = input.deployWrappers;",
-          "killedBy": "accepts arbitrary valid 4-layer matrices and preserves order-invariant digests and totals"
+          "killedBy": "produces order-invariant verdict digests, violations, and totals on rejected manifests with duplicates"
         },
         {
           "file": "packages/core/src/contract/env-binding-seam.ts",
@@ -28457,7 +28457,7 @@
           "file": "packages/core/src/contract/targeted-mutation.ts",
           "find": "if (duplicateMutantIds.has(entry.id)) continue;",
           "replace": "if (false && duplicateMutantIds.has(entry.id)) continue;",
-          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
@@ -28493,7 +28493,7 @@
           "file": "packages/core/src/contract/targeted-mutation.ts",
           "find": "if (numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
           "replace": "if (false && numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
-          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+          "killedBy": "supports comment/string-aware Rust mutations and preserves suffixes"
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
@@ -28529,7 +28529,7 @@
           "file": "packages/core/src/contract/targeted-mutation.ts",
           "find": "      if (probe.errors.length > 0 || probeBody.length !== 1)",
           "replace": "      if (probe.errors.length > 10 || probeBody.length !== 10)",
-          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+          "killedBy": "applies mutateFnBody, flipGuard, replaceNumericLiteral, and findReplace across TS formatting refactors"
         },
         {
           "file": "packages/core/src/contract/fault-strength-diff.ts",

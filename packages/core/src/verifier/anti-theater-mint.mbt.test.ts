@@ -111,8 +111,11 @@ it.live(
             }).pipe(
               Effect.provideService(
                 CPS.ChildProcessSpawner,
-                CPS.make(() => Effect.die("caller spawner used"))
+                CPS.make(() =>
+                  Effect.sync(() => assert.fail("caller spawner used"))
+                )
               ),
+              Effect.provide(LeanServices.layer),
               Effect.result
             );
           const empty = put("empty.txt", "");

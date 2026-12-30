@@ -202,6 +202,12 @@ describe("ProofseamWatchTui cockpit Effect UI stories", () => {
     assert.strictEqual(s.model.view, "overview");
     assert.strictEqual(s.model.spinnerFrame, 0);
 
+    const watching = s.model.watching;
+    s.send(WatchMsg.ToggledWatch());
+    assert.strictEqual(s.model.watching, !watching);
+    s.send(WatchMsg.ToggledWatch());
+    assert.strictEqual(s.model.watching, watching);
+
     const explored = Story.explore(ProofseamWatchTui, baseProps, {
       messages: [
         WatchMsg.RequestedRun(),
@@ -259,8 +265,7 @@ describe("ProofseamWatchTui cockpit Effect UI stories", () => {
             );
           }
           if (message._tag === "ToggledWatch") {
-            assert.strictEqual(after.watching, !before.watching);
-            return true;
+            return after.watching === !before.watching;
           }
           if (message._tag === "ToggledDiffView") {
             return after.diffView !== before.diffView;

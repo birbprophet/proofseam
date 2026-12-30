@@ -209,10 +209,10 @@ const followsReference = Effect.scoped(
       )
         assert.notMatch(
           cause.stdout,
-          /Probe\.lean:\d+:\d+: error: mismatch /u,
+          /Probe\.lean:\d+:\d+: error: (?:mismatch |cyclic dependency: Nat)/u,
           cause.stdout
         );
-      return yield* Effect.fail(probe.failure);
+      return yield* probe.failure;
     }
     const { stdout } = probe.success;
     assert.sameMembers(Str.split("\n")(Str.trim(stdout)), [
