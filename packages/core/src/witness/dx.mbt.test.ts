@@ -144,6 +144,18 @@ it.effect(
               [1],
               unknownMacro
             );
+            const unknownMacroLit = `def f := s!"{foo!"{'"'}"} ${name} -- "`;
+            assert.deepStrictEqual(
+              A.map(
+                collectDiagnostics({
+                  filename: "MacroLit.lean",
+                  source: unknownMacroLit,
+                }),
+                (f) => f.line ?? 0
+              ),
+              [],
+              unknownMacroLit
+            );
             const panicInterp = `def f := s!"{panic! "{"} {${name}}"`;
             assert.deepStrictEqual(
               A.map(
