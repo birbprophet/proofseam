@@ -571,6 +571,9 @@ it.effect(
               assert.isTrue(evA.affected);
               assert.isTrue(evA.refusal);
             }
+            if (kind === 8) {
+              assert.strictEqual(evA.reason, "symbol-deleted");
+            }
             if (kind === 7) {
               assert.isFalse(evA.affected);
               assert.isTrue(evB.affected);
@@ -986,15 +989,22 @@ it.effect(
           assert.isFalse(ev.affected);
         }
 
+        const escapeRel = path.relative(root, outsideFile);
         const escapeRes = readChangedSeamsFromDisk({
           root,
-          beforePaths: ["../escape.ts"],
+          beforePaths: [escapeRel],
           afterPaths: ["a.ts"],
           seams: [{ id: "s", symbols: [{ id: "v", name: "v" }] }],
           beforeGraph: { edges: [], complete: true },
           afterGraph: { edges: [], complete: true },
         });
         assert.isTrue(Result.isFailure(escapeRes));
+        if (Result.isFailure(escapeRes)) {
+          assert.isTrue(
+            Str.includes("escapes repository root")(escapeRes.failure),
+            escapeRes.failure
+          );
+        }
 
         const symlinkRes = readChangedSeamsFromDisk({
           root,

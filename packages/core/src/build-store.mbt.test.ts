@@ -551,6 +551,12 @@ it.effect(
               kind: "wasm",
             });
             assert.strictEqual(readRes.status, "miss", tamper);
+            if (tamper === "truncate" && readRes.status === "miss") {
+              assert.isTrue(
+                Str.includes("size mismatch")(readRes.message),
+                readRes.message
+              );
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", encodeUnknownJson(verdict));
