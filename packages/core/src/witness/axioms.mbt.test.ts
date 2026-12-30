@@ -187,13 +187,21 @@ describe("Lean witness", () => {
       fs.writeFileSync(file, source);
       return file;
     });
-    return runCli([
+    const invocation = runCli([
       ...paths,
       "--gate",
       ...Arr.flatMap(names, (name) => ["--allow-axiom", name]),
       ...(hashes ? ["--immutability"] : []),
       ...(json ? ["--json"] : []),
     ]);
+    return Effect.gen(function* () {
+      const outcome = yield* Effect.result(invocation);
+      assert.isTrue(
+        Result.isSuccess(outcome),
+        Result.isFailure(outcome) ? outcome.failure.message : ""
+      );
+      return yield* Effect.fromResult(outcome);
+    });
   };
 
   it.live(
