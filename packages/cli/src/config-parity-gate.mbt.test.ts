@@ -113,11 +113,11 @@ it.effect(
             "pass.json",
             JSON.stringify(INLINE_INPUT)
           );
-          const passRes = yield* runConfigParityCli([
-            "--input",
-            passPath,
-            "--json",
-          ]);
+          const inline = yield* Effect.result(
+            runConfigParityCli(["--input", passPath, "--json"])
+          );
+          assert(Result.isSuccess(inline), JSON.stringify(inline));
+          const passRes = inline.success;
           assert.strictEqual(passRes.exitCode, 0, passRes.output);
           const passRep = decodeGateOutput(passRes.output);
           assert.isTrue(passRep.ok);
@@ -234,6 +234,20 @@ it.effect(
 
           const linkedCwd = path.join(outsideDir, "linked-cwd");
           fs.symlinkSync(dir, linkedCwd);
+          const malformed = write(dir, "malformed.json", "{}");
+          const refused = yield* runConfigParityCli([
+            "--input",
+            malformed,
+            "--cwd",
+            linkedCwd,
+            "--json",
+          ]);
+          assert.strictEqual(refused.exitCode, 2, refused.output);
+          assert.include(
+            decodeGateOutput(refused.output).verdict.violations[0]?.message ??
+              "",
+            "Working directory"
+          );
           const linkedCwdRes = yield* runConfigParityCli([
             "--input",
             manifestPath,
