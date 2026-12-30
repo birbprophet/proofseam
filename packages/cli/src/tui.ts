@@ -28,7 +28,6 @@ import {
   readHmacOption,
 } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
-import * as Runtime from "./tui-runtime.cjs";
 
 const THEME = {
   canvas: "#070d1b",
@@ -483,9 +482,12 @@ const decodeSubscriptions = S.decodeUnknownSync(
       Sh.isRec(value) && typeof value["shortcuts"] === "function"
   )
 );
-const vocabulary = () => decodeVocabulary(Runtime.openTui()).vocabulary;
-const commands = () => decodeCommands(Runtime.commands());
-const subscriptions = () => decodeSubscriptions(Runtime.subscriptions());
+const vocabulary = () =>
+  decodeVocabulary(require("@effect/ui-opentui/OpenTui")).vocabulary;
+const commands = () =>
+  decodeCommands(require("@effect/ui-opentui/OpenTuiCommand"));
+const subscriptions = () =>
+  decodeSubscriptions(require("@effect/ui-opentui/OpenTuiSubscription"));
 
 export const ProofseamWatchTui = Component.withElements<OpenTui.Elements>({
   get name() {
