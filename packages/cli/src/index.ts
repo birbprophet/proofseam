@@ -131,6 +131,7 @@ export {
   renderEnv,
   shellQuote,
 } from "./env.ts";
+export { readGovernanceFileStatus } from "./contract-gates.ts";
 export { LockReport } from "./lock-command.ts";
 export {
   computeContractLockDigest,

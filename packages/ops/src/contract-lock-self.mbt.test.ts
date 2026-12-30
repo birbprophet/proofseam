@@ -5,6 +5,7 @@ import * as path from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
+import { runCli } from "@proofseam/cli";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -1175,5 +1176,162 @@ it.effect(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
+  TIMEOUT
+);
+
+it.effect(
+  "only explicit governance replacements change the repository lock",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          pinned: [true, false],
+          edit: [
+            "cli",
+            "replace",
+            "both",
+            "stale",
+            "other",
+            "missing",
+            "linked",
+            "large",
+            "unknown",
+            "duplicate",
+          ] as const,
+        },
+        prop: ({ pinned, edit }) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() =>
+              fs.realpathSync(
+                fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-governance-"))
+              )
+            ),
+            (root) =>
+              Effect.gen(function* () {
+                const put = (file: string, text: string) => {
+                  const target = path.join(root, file);
+                  fs.mkdirSync(path.dirname(target), { recursive: true });
+                  fs.writeFileSync(target, text);
+                };
+                for (const file of Rec.values(LOCK_SOURCES))
+                  put(file, read(file));
+                const before = settled(
+                  C.makeContractLockManifest({
+                    ...MANIFEST,
+                    workflows: Arr.map(MANIFEST.workflows, (rule) =>
+                      pinned
+                        ? settled(
+                            C.pinWorkflow({
+                              rule,
+                              source: { path: rule.path, yaml: REAL.workflow },
+                            })
+                          )
+                        : rule
+                    ),
+                    governanceFiles: Arr.filter(
+                      MANIFEST.governanceFiles ?? [],
+                      (entry) =>
+                        edit !== "replace" || entry.path === "SECURITY.md"
+                    ),
+                  })
+                );
+                for (const entry of before.governanceFiles ?? [])
+                  put(entry.path, read(entry.path));
+                const bytes = JSON.stringify(before);
+                put(LOCK_PATH, bytes);
+                const target = path.join(root, "SECURITY.md");
+                if (edit === "other" || edit === "both")
+                  put("AGENTS.md", "edited");
+                if (edit !== "unknown") put("SECURITY.md", "updated");
+                if (edit === "missing" || edit === "linked")
+                  fs.unlinkSync(target);
+                if (edit === "linked") fs.symlinkSync("AGENTS.md", target);
+                if (edit === "large")
+                  fs.truncateSync(target, C.MAX_GOVERNANCE_FILE_BYTES + 1);
+                const id = "governance:SECURITY.md";
+                const readLock = () =>
+                  fs.readFileSync(path.join(root, LOCK_PATH), "utf8");
+                if (edit === "cli") {
+                  put(
+                    "observed.json",
+                    JSON.stringify(
+                      settled(observeLock({ manifest: before, raw: REAL }))
+                    )
+                  );
+                  const result = yield* runCli([
+                    "lock",
+                    "--update",
+                    "--replace",
+                    id,
+                    "--cwd",
+                    root,
+                    "--observed",
+                    path.join(root, "observed.json"),
+                  ]);
+                  assert.strictEqual(result.exitCode, 0, result.output);
+                } else {
+                  const args = settled(
+                    parseLockArgs([
+                      "--write",
+                      ...(edit === "stale"
+                        ? []
+                        : [
+                            "--replace",
+                            edit === "unknown" ? "governance:absent" : id,
+                          ]),
+                      ...(edit === "duplicate" ? [id] : []),
+                      ...(edit === "both" ? ["governance:AGENTS.md"] : []),
+                    ])
+                  );
+                  assert.isDefined(args);
+                  const result = yield* Effect.result(
+                    writeLock({ root, ...args })
+                  );
+                  assert.strictEqual(
+                    Result.isSuccess(result),
+                    edit === "replace" || edit === "both",
+                    edit
+                  );
+                  if (Result.isFailure(result)) {
+                    assert.strictEqual(readLock(), bytes);
+                    if (edit === "stale" || edit === "other")
+                      assert.include(
+                        result.failure.message,
+                        `vp run contract:lock --write --replace governance:${edit === "stale" ? "SECURITY.md" : "AGENTS.md"}`
+                      );
+                    return;
+                  }
+                }
+                const after = settled(
+                  C.decodeContractLockManifestJson(readLock())
+                );
+                const expected = settled(
+                  C.makeContractLockManifest({
+                    ...before,
+                    governanceFiles: Arr.map(
+                      before.governanceFiles ?? [],
+                      (entry) => ({
+                        ...entry,
+                        sha256: C.computeGovernanceSha256(
+                          fs.readFileSync(path.join(root, entry.path))
+                        ),
+                      })
+                    ),
+                  })
+                );
+                assert.notStrictEqual(
+                  after.manifestDigest,
+                  before.manifestDigest
+                );
+                assert.deepStrictEqual(after, expected);
+              }),
+            (root) =>
+              Effect.sync(() =>
+                fs.rmSync(root, { recursive: true, force: true })
+              )
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT
 );
