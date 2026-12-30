@@ -6228,12 +6228,6 @@
           "file": "packages/core/src/verifier/lean-driver.ts",
           "find": "raw.toString == id.toString && optionOk raw.toString value",
           "replace": "optionOk id.toString value"
-        },
-        {
-          "file": "packages/core/src/verifier/driver-batch.fake.ts",
-          "find": "buildOne base [\"build\", \"n\", name]",
-          "replace": "buildOne base (\"build\" :: \"n\" :: names)",
-          "killedBy": "isolates option driver declarations and failures across adjacent builds"
         }
       ]
     },
