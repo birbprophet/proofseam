@@ -14733,7 +14733,7 @@
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "        bind.onUnresolved?.(property);\n",
-          "replace": "",
+          "replace": "        void property;\n",
           "killedBy": "fails closed on unresolved computed property accesses on tracked globals and modules"
         },
         {
