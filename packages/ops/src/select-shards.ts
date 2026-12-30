@@ -699,6 +699,9 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
         "minStates",
         "minStatesReason",
         "designOnly",
+        "timeoutSeconds",
+        "conform",
+        "mutations",
         "twinTestRef",
         "synced",
       ],
@@ -717,7 +720,6 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
       if (entry["covers"] !== undefined) putTriggers(entry["covers"], triggers);
       const timeoutSeconds = entry["timeoutSeconds"];
       if (
-        group === "mbt" &&
         timeoutSeconds !== undefined &&
         (typeof timeoutSeconds !== "number" ||
           !Number.isInteger(timeoutSeconds) ||
@@ -725,6 +727,36 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
           timeoutSeconds > 120)
       )
         throw new Error("invalid timeoutSeconds");
+      const conform = entry["conform"];
+      if (conform !== undefined) {
+        if (!isRecord(conform)) throw new Error("invalid conform");
+        checkKeys(conform, [
+          "model",
+          "trace",
+          "maxHidden",
+          "requireAllFields",
+          "requireAllActions",
+          "requireActions",
+        ]);
+        putTrigger(conform["trace"], triggers);
+      }
+      const mutations = entry["mutations"];
+      if (mutations !== undefined) {
+        if (!isRecord(mutations)) throw new Error("invalid mutations");
+        checkKeys(mutations, ["model", "switches"]);
+        const switches = mutations["switches"];
+        if (!Array.isArray(switches) || switches.length === 0)
+          throw new Error("invalid switches");
+        for (const fault of switches) {
+          if (!isRecord(fault)) throw new Error("invalid switch");
+          checkKeys(fault, ["const", "violates"]);
+          if (
+            typeof fault["const"] !== "string" ||
+            typeof fault["violates"] !== "string"
+          )
+            throw new Error("invalid mutation target");
+        }
+      }
       const twin = entry["twinTestRef"];
       if (twin !== undefined) {
         if (!isRecord(twin)) throw new Error("twinTestRef must be an object");
