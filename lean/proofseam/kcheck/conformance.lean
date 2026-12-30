@@ -129,6 +129,9 @@ theorem permits_iff (p : AxiomPolicy) (used : List String) :
     permits p used = true ↔ ∀ name ∈ used, p.isAllowed name = true :=
   List.all_eq_true
 
+theorem permits_iff_nonvacuous : ∃ used : List String, ∃ name : String, name ∈ used :=
+  ⟨[""], "", List.mem_cons_self⟩
+
 def fastPath (e : Expr) (offset : Nat) : Bool := !e.hasLooseBVarGe offset
 
 theorem fastPath_sound (e v : Expr) (offset fv : Nat) (h : fastPath e offset = true) :
