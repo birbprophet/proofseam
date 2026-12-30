@@ -29222,6 +29222,74 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/contract/workflow-asset-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/workflow-asset-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "matched = !p.negated;",
+          "replace": "matched = true;",
+          "killedBy": "matches GitHub filter docs examples and agrees with independent matcher over generated filters"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (withDot.status === \"covered\" && withoutDot.status === \"covered\")",
+          "replace": "if (withDot.status === \"covered\")",
+          "killedBy": "decides whole-pattern coverage with verified counterexamples and refuses undocumented dotfile wildcards"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (inc !== undefined && ign !== undefined)",
+          "replace": "if (false)",
+          "killedBy": "enforces GitHub event, branch, limit, job condition, needs, reusable workflow, and third-party filter rules"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (rule.maxChangedFiles > limit)",
+          "replace": "if (rule.maxChangedFiles > limit * 10)",
+          "killedBy": "enforces GitHub event, branch, limit, job condition, needs, reusable workflow, and third-party filter rules"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (obs.digest !== dec.digest)",
+          "replace": "if (false)",
+          "killedBy": "verifies printed manifests against TypeScript, Rust extern, real WebAssembly binary, assets, and native library names"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (is64BitInt(expected) && actual.kind === \"number\")",
+          "replace": "if (false)",
+          "killedBy": "verifies printed manifests against TypeScript, Rust extern, real WebAssembly binary, assets, and native library names"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (expected.signedness !== actual.signedness)",
+          "replace": "if (false)",
+          "killedBy": "verifies printed manifests against TypeScript, Rust extern, real WebAssembly binary, assets, and native library names"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (expected.pointer.optional && !actual.pointer.optional)",
+          "replace": "if (false)",
+          "killedBy": "verifies printed manifests against TypeScript, Rust extern, real WebAssembly binary, assets, and native library names"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (canonicalJson(wantResults) !== canonicalJson(wf.results))",
+          "replace": "if (false)",
+          "killedBy": "verifies printed manifests against TypeScript, Rust extern, real WebAssembly binary, assets, and native library names"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-asset-seam.ts",
+          "find": "if (!codes.has(ctrl.ruleCode) || codes.size !== 1)",
+          "replace": "if (!codes.has(ctrl.ruleCode))",
+          "killedBy": "refuses empty declarations, unread sources, malformed JSON, and invalid planted controls"
+        }
+      ]
     }
   }
 }
