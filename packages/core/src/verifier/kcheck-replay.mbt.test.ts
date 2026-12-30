@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 it.live(
-  "kernel replay checks binder freshness and cached rejection at the step limit",
+  "kernel replay checks binder freshness, warm rejection and stored arguments",
   () =>
     Effect.sync(() => {
       const cwd = fileURLToPath(new URL("../../../../rust/", import.meta.url));
@@ -37,8 +37,9 @@ it.live(
       );
       assert.strictEqual(run.status, 0, run.stdout + run.stderr);
       for (const name of [
+        "value::keys_test::replay_invariant_application_arguments_exclude_the_missing_sentinel",
         "check::inner_memo::inner_memo_test::replay_invariant_used_binder_is_fresh_for_its_evaluated_domain",
-        "infer::projected_type_test::replay_invariant_cached_strict_failure_needs_no_more_steps_for_later_fields",
+        "infer::projected_type_test::replay_invariant_cached_strict_failure_matches_warm_lookup_without_rechecking",
       ]) {
         assert.include(run.stdout, `test nbe::${name} ... ok`);
       }

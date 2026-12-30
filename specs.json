@@ -1549,6 +1549,8 @@
         "rust/proofseam-kcheck-core/src/nbe/constant.rs",
         "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
         "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value/keys_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value.rs",
         "rust/Cargo.toml",
         "rust/Cargo.lock",
         "rust-toolchain.toml",
@@ -1560,13 +1562,19 @@
           "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
           "find": "reach_from(heap, term, scope, *newest)?.max(heap.level(domain))",
           "replace": "reach_from(heap, term, scope, *newest)?",
-          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
         },
         {
           "file": "rust/proofseam-kcheck-core/src/nbe/constant.rs",
           "find": "if strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
           "replace": "if false && strict && entry.strict_fail_dep.is_some_and(|f| f < idx) {",
-          "killedBy": "kernel replay checks binder freshness and cached rejection at the step limit"
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/value.rs",
+          "find": "let level = self.level(head).max(self.level(arg));",
+          "replace": "let level = self.level(head);",
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
         }
       ]
     },
@@ -30148,6 +30156,42 @@
           "find": "if (options.compareRecorded && !matchesRecordedProjection(projected))",
           "replace": "if (false)",
           "killedBy": "comparison rejects projection drift before invoking the baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "reason.length >= 120 &&",
+          "replace": "reason.length >= 1 &&",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "equivalent !== recordedEquivalentCount ||",
+          "replace": "false ||",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!recordedEquivalentIds.has(row.id) || row.actualOutcome === \"survived\"",
+          "replace": "!recordedEquivalentIds.has(row.id) || row.exitCode !== null",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "entry.label === undefined && actualOutcome === \"killed\"",
+          "replace": "actualOutcome === \"killed\"",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "`equivalent=${String(summary.equivalent)}`",
+          "replace": "`equivalent=0`",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "HoldoutEntrySchema = S.Struct(BugReplayEntryCoreFields)",
+          "replace": "HoldoutEntrySchema = S.Struct({ ...BugReplayEntryCoreFields, ...EquivalenceFields })",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
         }
       ]
     },

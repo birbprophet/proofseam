@@ -383,3 +383,39 @@ fn root_notes_are_exact_and_end_with_the_epoch() -> Made<()> {
     assert!(hits > 500, "{hits}");
     Ok(())
 }
+
+#[test]
+fn replay_invariant_application_arguments_exclude_the_missing_sentinel() -> Result<(), Code> {
+    let source = Source::new(NODES);
+    for cached in [false, true] {
+        for width in 1..=super::FLAT_APP_LIMIT.saturating_add(1) {
+            let mut heap = Heap::new(&source, NODES, cached, cached);
+            let function = heap.make(Cell::Sort(LevelId(0)))?;
+            let arg = heap.local(1, function)?;
+            let valid = alloc::vec![arg; width];
+            let app = heap.apply(function, &valid)?;
+            let mut stored = Vec::new();
+            heap.extend_args(app, &mut stored)?;
+            assert_eq!(stored, valid);
+            for index in 0..width {
+                let mut args = valid.clone();
+                *args.get_mut(index).ok_or(Fail::Invalid)? = Val::NONE;
+                assert_eq!(
+                    heap.apply(function, &args),
+                    Err(Fail::Invalid.into()),
+                    "width {width}, position {index}"
+                );
+                if width <= super::SHORT_APP {
+                    let mut short = [arg; super::SHORT_APP];
+                    *short.get_mut(index).ok_or(Fail::Invalid)? = Val::NONE;
+                    assert_eq!(
+                        heap.apply_short(function, &short, width),
+                        Err(Fail::Invalid.into())
+                    );
+                }
+            }
+            assert!(!heap.args.contains(&Val::NONE));
+        }
+    }
+    Ok(())
+}
