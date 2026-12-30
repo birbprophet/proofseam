@@ -12,6 +12,8 @@ import * as R from "effect/Result";
 import * as S from "effect/String";
 import * as Toml from "smol-toml";
 
+import { readDeclaredFile, type Section } from "./declared-file.ts";
+
 const source = (field = 'type="float"', rows = "1") => `[[trace-diff]]
 name="t"
 reference=["a"]
@@ -271,6 +273,18 @@ it.live(
         equivalent(angle, q, [0.6000000041399999, 0.80000000552, 0, 0])
       );
       assert.isFalse(equivalent(angle, unit, [1, 5e-324, 0, 0]));
+      assert.strictEqual(
+        report(run(angle, unit, [1, 5e-324, 0, 0])).fields[1]?.largest,
+        1e-323
+      );
+      assert.closeTo(
+        Number(
+          report(run(angle, q, [0.6000000041399999, 0.80000000552, 0, 0]))
+            .fields[1]?.largest
+        ),
+        4.440892006574162e-17,
+        1e-30
+      );
       assert.isTrue(
         equivalent(
           tolerance("angle", 2e-16),
@@ -418,4 +432,20 @@ it.live(
       });
       assert.strictEqual(result._tag, "Passed", encodeTraceJson(result));
     })
+);
+
+it.live("registered TOML siblings are all decoded or refused", () =>
+  cases(["first", "second"], (key) => {
+    const input = "[[first]]\nx=1\n[[second]]\nx=2\n";
+    const accept = (section: Section) => R.succeed(section.entries);
+    const sections = new Map([
+      ["first", accept],
+      ["second", accept],
+    ]);
+    const result = readDeclaredFile({ source: input, sections });
+    assert.isTrue(R.isSuccess(result));
+    if (R.isSuccess(result)) assert.strictEqual(result.success.size, 2);
+    sections.delete(key);
+    assert.isTrue(R.isFailure(readDeclaredFile({ source: input, sections })));
+  })
 );

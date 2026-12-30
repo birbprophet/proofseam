@@ -219,7 +219,7 @@
         },
         {
           "file": "packages/core/src/realize/trace-distance.ts",
-          "find": "Math.min(minus, plus)",
+          "find": "scaledRoot(product - projected)",
           "replace": "0",
           "killedBy": "trace tolerances match scalar and rotation boundary models"
         },
@@ -483,8 +483,8 @@
         },
         {
           "file": "packages/core/src/realize/trace-distance.ts",
-          "find": "equal: withinAngle(a, b, epsilon)",
-          "replace": "equal: angle(a, b) <= epsilon",
+          "find": "equal: withinAngle(q, epsilon)",
+          "replace": "equal: angle(q) <= epsilon",
           "killedBy": "adjacent binary64 thresholds agree with rational and bounded arctangent models"
         },
         {
@@ -510,6 +510,12 @@
           "find": "? 0n : 0",
           "replace": "? 0 : 0",
           "killedBy": "ordered witnesses share rows and preserve exact integer ordering"
+        },
+        {
+          "file": "packages/core/src/realize/declared-file.ts",
+          "find": "for (const key of Rec.keys(parsed))",
+          "replace": "for (const key of A.take(Rec.keys(parsed), 1))",
+          "killedBy": "registered TOML siblings are all decoded or refused"
         }
       ]
     },

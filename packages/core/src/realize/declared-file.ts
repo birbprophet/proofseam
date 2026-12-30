@@ -113,6 +113,16 @@ export const readDeclaredFile = <T>({
         if (header) {
           if (j === (parts[1]?.[0] === "[" ? 2 : 1)) {
             const key = keyOf(token);
+            const root = S.split(key, ".")[0];
+            if (root !== key && settings.has(root))
+              return yield* R.fail(
+                refusal({
+                  code: "setting",
+                  field: root,
+                  position,
+                  reason: `${root} belongs in proofseam.json`,
+                })
+              );
             if (!sections.has(key))
               return yield* R.fail(
                 refusal({
@@ -135,6 +145,8 @@ export const readDeclaredFile = <T>({
         if (token === "]" || token === "}") depth -= 1;
         if (parts[j + 1]?.[0] === "=") {
           field = keyOf(token);
+          const root = S.split(field, ".")[0];
+          if (depth === 0 && settings.has(root)) field = root;
           const leaf = S.split(field, ".").at(-1) ?? field;
           if (integral.has(leaf)) field = leaf;
           if (depth === 0) {

@@ -25,11 +25,7 @@ export const withinNorm = (v: ReadonlyArray<number>) => {
   return square(scale - tolerance) <= n && n <= square(scale + tolerance);
 };
 
-const withinAngle = (
-  a: ReadonlyArray<number>,
-  b: ReadonlyArray<number>,
-  epsilon: number
-) => {
+const rotation = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) => {
   const x = A.map(a, binary);
   const y = A.map(b, binary);
   const product = squaredNorm(x) * squaredNorm(y);
@@ -38,7 +34,13 @@ const withinAngle = (
     0n,
     (s, v) => s + v
   );
-  const projected = square(dot);
+  return { product, projected: square(dot) };
+};
+
+const withinAngle = (
+  { product, projected }: ReturnType<typeof rotation>,
+  epsilon: number
+) => {
   if (epsilon === 0) return projected === product;
   if (projected === product) return true;
   const cosine = 2n * projected - product;
@@ -60,17 +62,14 @@ const withinAngle = (
   }
 };
 
-const unit = (q: ReadonlyArray<number>) => {
-  const n = Math.hypot(...q);
-  return A.map(q, (x) => x / n);
+const scaledRoot = (n: bigint) => {
+  const shift = Math.max(0, Math.floor(n.toString(2).length / 2) - 32);
+  return (
+    Math.sqrt(Number(n >> BigInt(2 * shift))) * 2 ** (shift - 2 * 1074 + 512)
+  );
 };
-const angle = (a: ReadonlyArray<number>, b: ReadonlyArray<number>) => {
-  const [q, p] = [unit(a), unit(b)];
-  const chord = (sign: number) =>
-    Math.hypot(...A.zipWith(q, p, (x, y) => x + sign * y));
-  const [minus, plus] = [chord(-1), chord(1)];
-  return 4 * Math.atan2(Math.min(minus, plus), Math.max(minus, plus));
-};
+const angle = ({ product, projected }: ReturnType<typeof rotation>) =>
+  2 * Math.atan2(scaledRoot(product - projected), scaledRoot(projected));
 
 export const measure = ({
   f,
@@ -102,8 +101,10 @@ export const measure = ({
     A.every(a, (x): x is number => typeof x === "number") &&
     A.every(b, (x): x is number => typeof x === "number")
   ) {
-    if (f.comparator === "angle")
-      return { equal: withinAngle(a, b, epsilon), delta: angle(a, b) };
+    if (f.comparator === "angle") {
+      const q = rotation(a, b);
+      return { equal: withinAngle(q, epsilon), delta: angle(q) };
+    }
     const delta = A.reduce(
       A.zipWith(a, b, (x, y) => Math.abs(x - y)),
       0,
