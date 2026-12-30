@@ -47,6 +47,7 @@ import {
 } from "./core.ts";
 import {
   AnalysisReport,
+  invalidAllowAxiom,
   invalidSpecRoot,
   resolveAnalyzeOperation,
   runAnalyze,
@@ -108,6 +109,8 @@ const prepCtx = function* (i: DiffLeanSpecsInput, hOnly: boolean) {
     return yield* err(`Invalid timeoutMs: ${String(i.timeoutMs)}`);
   const badRoot = invalidSpecRoot(i.specRoots);
   if (badRoot !== undefined) return yield* err(`Invalid specRoot: ${badRoot}`);
+  const badAxiom = invalidAllowAxiom(i.allowAxioms);
+  if (badAxiom !== undefined) return yield* err(badAxiom);
   const t0 = yield* Clock.currentTimeMillis;
   const ld = yield* sync(() => {
     const [bp, hp] = [i.basePath, i.headPath];
@@ -741,6 +744,8 @@ export const runCli = E.fn("Witness.runCli")(function* (
         const badRoot = invalidSpecRoot(cfg.specRoot);
         if (badRoot !== undefined)
           return yield* fail(`Invalid --spec-root: ${badRoot}`);
+        const badAxiom = invalidAllowAxiom(cfg.allowAxiom);
+        if (badAxiom !== undefined) return yield* fail(badAxiom);
         const basePath =
           Option.getOrUndefined(cfg.base) ?? Option.getOrUndefined(cfg.baseArg);
         const headPath =

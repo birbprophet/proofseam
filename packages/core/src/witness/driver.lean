@@ -68,6 +68,11 @@ def auxOwner (env : Environment) (n : Name) : Name :=
     | f + 1, .str p _ => if (declRangeExt.find? env p).isSome then p else go f p
     | f + 1, .num p _ => go f p | _, _ => .anonymous
   let o := go 8 n; if o == .anonymous then go 8 (privateToUserName n) else o
+def proofOwner (env : Environment) (ls : NameSet) (n : Name) : Name :=
+  let rec go : Nat → Name → Name
+    | f + 1, .str p _ => if ls.contains p && !isProofAux env p then p else go f p
+    | f + 1, .num p _ => go f p | _, _ => .anonymous
+  let o := go 8 n; if o == .anonymous then go 8 (privateToUserName n) else o
 def privMod : Name → Name
   | .num p _ => let rec s : Name → Name
       | .str .anonymous "_private" => .anonymous | .str q k => .str (s q) k | .num q k => .num (s q) k | .anonymous => .anonymous
@@ -1224,14 +1229,20 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
   let mut revD : NameMap (Array Name) := {}
   for n in hN do for d in localDeps envH hSet true n do
     revD := revD.insert d ((revD.find? d |>.getD #[]).push n)
-  let propSet (s0 : NameSet) : NameSet := Id.run do
+  let propSet (rev : NameMap (Array Name)) (s0 : NameSet) : NameSet := Id.run do
     let mut vis := s0; let mut q := s0.toArray
     while !q.isEmpty do
       let k := q.back!; q := q.pop
-      for nxt in revD.find? k |>.getD #[] do
+      for nxt in rev.find? k |>.getD #[] do
         if !vis.contains nxt then vis := vis.insert nxt; q := q.push nxt
     return vis
-  ch := propSet ch; chT := propSet chT
+  ch := propSet revD ch; chT := propSet revD chT
+  let axCh := Id.run do
+    let mut rev := revD
+    for n in hN do
+      if let some (.ctorInfo c) := envH.find? n then
+        rev := rev.insert n ((rev.find? n |>.getD #[]).push c.induct)
+    return propSet rev (ch0.foldl (init := chT0) NameSet.insert)
   let (fB, fH) := (filt envB bN, filt envH hN)
   let (bThms, hThms) := (← fB (· matches .thmInfo _), ← fH (· matches .thmInfo _))
   let keep (n : Name) := !sActive || scope.contains n
@@ -1241,13 +1252,18 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
   for n in hN do
     let some ci := envH.find? n | continue
     let axH := (← cAx envH n).filter fun a => !stdAx.contains a
+    if isProofAux envH n && !axH.isEmpty then
+      let o := proofOwner envH hSet n
+      if o != .anonymous && (!keep n || keep o) then
+        let ownerAx := (← cAx envH o).filter fun a => !stdAx.contains a
+        if axH.all ownerAx.contains then continue
     let axB ← if !axH.isEmpty && bSet.contains n then cAx envB n else pure #[]
     let forbidden (a : Name) := badAx.contains a || (a.toString.splitOn ".").contains "_native"
-    let extra := axH.filter fun a => forbidden a || (a != n && !axB.contains a)
+    let extra := axH.filter fun a => forbidden a || (a != n && (!axB.contains a || axCh.contains a))
     let add (fs : Array Json) (dk msg : String) := if keep n then
       fs.push (mkF n.toString dk "SILENT_WEAKENING" "weaker" msg) else fs
     let (accepted, refused) := extra.partition fun a =>
-      allowed.contains a.toString && !forbidden a && bSet.contains a && !ch.contains a &&
+      allowed.contains a.toString && !forbidden a && bSet.contains a && !axCh.contains a &&
       (envB.find? a matches some (.axiomInfo _))
     if keep n then
       for a in accepted do
@@ -1262,7 +1278,7 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
     match ci with
     | .axiomInfo _ =>
       if !bSet.contains n then findings := add findings "axiom" "new axiom"
-      else if ch.contains n then findings := add findings "axiom" "axiom modified"
+      else if axCh.contains n then findings := add findings "axiom" "axiom modified"
     | .opaqueInfo _ =>
       if !hOnly && (envB.find? n).all (!ciEqv envB envH · ci) then
         let dk := if envB.find? n matches some (.thmInfo _) then "theorem" else "def"

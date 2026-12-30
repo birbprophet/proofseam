@@ -27320,6 +27320,7 @@
     "packages/core/src/witness/axioms.mbt.test.ts": {
       "covers": [
         "packages/core/src/witness/driver.lean",
+        "packages/core/src/witness/dx.ts",
         "packages/core/src/witness/index.ts",
         "packages/core/src/witness/plan.ts",
         "packages/core/src/witness/core.ts",
@@ -27328,9 +27329,15 @@
       "breaks": [
         {
           "file": "packages/core/src/witness/driver.lean",
-          "find": "a != n && !axB.contains a",
-          "replace": "a != n && !bSet.contains a && !axB.contains a",
+          "find": "a != n && (!axB.contains a || axCh.contains a)",
+          "replace": "a != n && !bSet.contains a && (!axB.contains a || axCh.contains a)",
           "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "!axB.contains a || axCh.contains a",
+          "replace": "!axB.contains a",
+          "killedBy": "Lean witness reports changed out-of-scope axioms on in-scope dependents under spec roots in both modes"
         },
         {
           "file": "packages/core/src/witness/driver.lean",
@@ -27340,8 +27347,26 @@
         },
         {
           "file": "packages/core/src/witness/driver.lean",
-          "find": "else if ch.contains n then findings",
+          "find": "else if axCh.contains n then findings",
           "replace": "else if ch0.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if false && axH.all ownerAx.contains then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if true then continue",
           "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
         },
         {
@@ -27376,14 +27401,32 @@
         },
         {
           "file": "packages/core/src/witness/driver.lean",
-          "find": "bSet.contains a && !ch.contains a &&\n      (envB.find? a matches some (.axiomInfo _))",
-          "replace": "(!bSet.contains a || (!ch.contains a && (envB.find? a matches some (.axiomInfo _))))",
+          "find": "bSet.contains a && !axCh.contains a &&\n      (envB.find? a matches some (.axiomInfo _))",
+          "replace": "(!bSet.contains a || (!axCh.contains a && (envB.find? a matches some (.axiomInfo _))))",
           "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
         },
         {
           "file": "packages/core/src/witness/driver.lean",
-          "find": "bSet.contains a && !ch.contains a &&",
+          "find": "bSet.contains a && !axCh.contains a &&",
           "replace": "bSet.contains a && !ch0.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (!SPEC_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "replace": "if (false && !SPEC_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "replace": "if (false && seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
           "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
         },
         {
