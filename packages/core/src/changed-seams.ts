@@ -88,7 +88,7 @@ export type SeamReasonCode =
   | "symbol-missing"
   | "symbol-ambiguous"
   | "graph-incomplete"
-  | "unresolved-import"
+  | "unresolved-dep"
   | "dynamic-construct"
   | "unsupported-language"
   | "parse-error"
@@ -2268,7 +2268,7 @@ const computeClosure = (
     if (importProblem !== undefined) {
       return {
         ok: false,
-        reason: "unresolved-import",
+        reason: "unresolved-dep",
         message: importProblem,
         path: [...curPath, sym.file],
         reachableFiles,
@@ -2297,7 +2297,7 @@ const computeClosure = (
       if (resolved._tag === "unresolved") {
         return {
           ok: false,
-          reason: "unresolved-import",
+          reason: "unresolved-dep",
           message: resolved.message,
           path: [...curPath, refName],
           reachableFiles,

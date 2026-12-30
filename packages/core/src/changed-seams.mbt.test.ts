@@ -257,7 +257,7 @@ const expectedFailureReason = (kind: string): string => {
     case "missing-symbol":
       return "symbol-missing";
     case "unresolved-import":
-      return "unresolved-import";
+      return "unresolved-dep";
     case "tool-version-change":
     case "build-setting-change":
       return "env-changed";
