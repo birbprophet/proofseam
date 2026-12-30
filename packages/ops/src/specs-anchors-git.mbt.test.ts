@@ -34,6 +34,21 @@ import {
 } from "./specs-anchors-harness.fake.ts";
 import { checkAnchors, checkSpecs } from "./specs-anchors.ts";
 
+const runner = "specs-anchors-runner.ts";
+const copy = (root: string, file: string) =>
+  write({ root, file, text: fs.readFileSync(path.join(ROOT, file), "utf8") });
+const fixture = (root: string) => {
+  fs.symlinkSync(
+    path.join(ROOT, "node_modules"),
+    path.join(root, "node_modules")
+  );
+  for (const file of [runner, ".github/workflows/ready.yml"]) copy(root, file);
+  write({
+    root,
+    file: "vite.config.ts",
+    text: 'export default {test:{name:"packages",runner:"./specs-anchors-runner.ts",include:["one","two","three","zero","*.test.ts"]}}',
+  });
+};
 const SCRIPT = "packages/ops/src/specs-anchor-guard.ts";
 const swapFirst = (change: Partial<Edit>) => ({
   ...BEFORE,
@@ -485,10 +500,7 @@ it.effect(
           },
         });
         place({ root, head: sha("base"), main: undefined });
-        fs.symlinkSync(
-          path.join(ROOT, "node_modules"),
-          path.join(root, "node_modules")
-        );
+        fixture(root);
         return exhaustive({
           axes: { run: R.keys(RUNS) },
           prop: ({ run }) =>
@@ -583,10 +595,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const problems = yield* withRoot((root) => {
-        fs.symlinkSync(
-          path.join(ROOT, "node_modules"),
-          path.join(root, "node_modules")
-        );
+        fixture(root);
         const suite = "suite.test.ts";
         const focused = "focus.test.ts";
         const wrapper = "wrapper.test.ts";
@@ -728,10 +737,7 @@ it.effect(
     Effect.gen(function* () {
       const stalled = "paused.test.ts";
       const problems = yield* withRoot((root) => {
-        fs.symlinkSync(
-          path.join(ROOT, "node_modules"),
-          path.join(root, "node_modules")
-        );
+        fixture(root);
         seed(root);
         write({
           root,
@@ -802,7 +808,7 @@ const accepted = {
 };
 
 const routes = "packages/ops/src/routes.test.ts";
-const runner = "packages/ops/src/specs-anchors-runner.ts";
+
 const runRoutes = (root: string, pattern: string, plan: string) => {
   const output = path.join(root, "report.json");
   fs.rmSync(output, { force: true });
@@ -904,6 +910,193 @@ it.effect(
               Str.includes(label)(skipped.message),
               Arr.some(R.keys(runtime), (key) => key === route),
               skipped.message
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+const nested = (root: string, dirs: ReadonlyArray<string>) => {
+  fixture(root);
+  for (const file of ["vite.config.ts", "package.json", "tsconfig.json"])
+    copy(root, file);
+  for (const dir of dirs) {
+    for (const base of ["package.json", "vite.config.ts"])
+      copy(root, path.join(dir, base));
+    fs.symlinkSync(
+      path.join(ROOT, dir, "node_modules"),
+      path.join(root, dir, "node_modules")
+    );
+  }
+};
+
+it.effect(
+  "requires the runner in suite owners and a required project for every twin",
+  () =>
+    Effect.gen(function* () {
+      const moved = "apps/web/src/trajectory.conformance.test.ts";
+      const valid = "packages/core/src/contract/trajectory.conformance.test.ts";
+      const bad = "packages/new/src/probe.test.ts";
+      const observed = yield* withRoot((root) => {
+        nested(root, ["packages/core", "apps/web"]);
+        seed(root);
+        write({
+          root,
+          file: "packages/new/package.json",
+          text: '{"type":"module"}',
+        });
+        write({
+          root,
+          file: "packages/new/vite.config.ts",
+          text: "export default {test:{}}",
+        });
+        for (const file of [moved, valid, bad])
+          write({
+            root,
+            file,
+            text: `import {it,beforeEach} from "@effect/vitest";
+ beforeEach(({skip})=>skip());
+ it.effect("${twin}",()=>{});`,
+          });
+        const entry = (file: string) => ({
+          covers: ["src/a.ts"],
+          twinTestRef: { path: file, test: twin },
+        });
+        const suite = {
+          covers: ["src/a.ts"],
+          breaks: [{ ...edit(0), killedBy: twin }],
+        };
+        write({
+          root,
+          file: "specs.json",
+          text: JSON.stringify({
+            mbt: {
+              [valid]: suite,
+              [bad]: { ...suite, breaks: [{ ...edit(1), killedBy: twin }] },
+            },
+            specs: { "one.spock": entry(valid), "two.spock": entry(moved) },
+          }),
+        });
+        const problems = problemsOf(checkSpecs({ root, configured: [] }));
+        write({ root, file: ".github/workflows/ready.yml", text: "jobs: {}" });
+        const unreadable = problemsOf(checkSpecs({ root, configured: [] }));
+        return { problems, unreadable };
+      });
+      const verdict = yield* exhaustive({
+        axes: {
+          check: ["packages/core", "packages/new", moved, valid, "workflow"],
+        },
+        prop: ({ check }) =>
+          Effect.sync(() => {
+            const messages = Arr.join(observed.problems, "\n");
+            if (check === "workflow")
+              assert.include(
+                Arr.join(observed.unreadable, " "),
+                "cannot determine required"
+              );
+            else if (check === moved)
+              assert.include(
+                messages,
+                moved + ": twin outside required",
+                messages
+              );
+            else if (check === "packages/new")
+              assert.isTrue(
+                Arr.some(
+                  observed.problems,
+                  (p) => Str.includes(check)(p) && Str.includes("must use")(p)
+                ),
+                messages
+              );
+            else assert.notInclude(messages, check, messages);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  TIMEOUT
+);
+
+it.effect(
+  "rejects a nested Formal mutant whose named test skips before a sibling failure",
+  () =>
+    Effect.gen(function* () {
+      const output = yield* withRoot((root) => {
+        nested(root, ["packages/ops"]);
+        const file = "packages/ops/src/value.ts";
+        const suite = "packages/ops/src/probe.mbt.test.ts";
+        write({ root, file, text: "export const alive = true;" });
+        write({
+          root,
+          file: suite,
+          text: `import {it,expect} from "@effect/vitest";
+ import {alive} from "./value.ts";
+ it("other", () => expect(alive).toBe(true))
+ it("named", ctx => {
+   if (!alive) ctx.skip()
+   expect(alive).toBe(true)
+ })`,
+        });
+        write({
+          root,
+          file: "specs.json",
+          text: JSON.stringify({
+            mbt: {
+              [suite]: {
+                covers: [file],
+                breaks: [
+                  {
+                    file,
+                    find: "= true",
+                    replace: "= false",
+                    killedBy: "named",
+                  },
+                ],
+              },
+            },
+          }),
+        });
+        git({ root, args: ["init", "-q"] });
+        git({
+          root,
+          args: ["add", "*.ts", "*.json", ":!node_modules", ":!*/node_modules"],
+        });
+        git({
+          root,
+          args: [
+            "-c",
+            "user.name=probe",
+            "-c",
+            "user.email=probe@example.invalid",
+            "commit",
+            "-qm",
+            "probe",
+          ],
+        });
+        const result = spawnSync("vp", ["exec", "formal", "--changed", file], {
+          cwd: root,
+          encoding: "utf8",
+          timeout: 60000,
+          env: { ...process.env, FORMAL_MUTANT_PLAN: undefined },
+        });
+        return { status: result.status, text: result.stdout + result.stderr };
+      });
+      assert.strictEqual(output.status, 1, output.text);
+      const verdict = yield* exhaustive({
+        axes: {
+          message: [
+            "Runtime skip: src/probe.mbt.test.ts > named",
+            "suite/compile error",
+            " killed ",
+          ],
+        },
+        prop: ({ message }) =>
+          Effect.sync(() => {
+            assert.strictEqual(
+              Str.includes(message)(output.text),
+              message !== " killed ",
+              output.text
             );
           }),
       });

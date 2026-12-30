@@ -36,6 +36,7 @@ const underFormal = process.env["FORMAL_MUTANT_PLAN"] !== undefined;
 export default defineConfig({
   plugins: [tailwindcss(), inlineCssPlugin()],
   test: {
+    runner: "../../specs-anchors-runner.ts",
     pool: "threads",
     isolate: !underFormal,
   },

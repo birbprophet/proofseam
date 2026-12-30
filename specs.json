@@ -1729,6 +1729,12 @@
           "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
           "replace": "false",
           "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (twins.has(file))",
+          "replace": "if (twins.has(\"\"))",
+          "killedBy": "selects required projects for affected Spock twins across scoped changes"
         }
       ]
     },
@@ -21770,7 +21776,8 @@
         "packages/ops/src/specs-anchors-harness.fake.ts",
         "packages/ops/src/specs-anchors-collect.ts",
         "packages/ops/src/specs-anchors-resolve.ts",
-        "packages/ops/src/specs-anchors-runner.ts"
+        "specs-anchors-runner.ts",
+        "packages/core/vite.config.ts"
       ],
       "breaks": [
         {
@@ -21984,28 +21991,46 @@
           "killedBy": "checks every break and Spock twin against registered Vitest tasks"
         },
         {
-          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "file": "specs-anchors-runner.ts",
           "find": "task.mode === \"skip\" || task.result?.state === \"skip\"",
           "replace": "task.mode === \"todo\"",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
-          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "file": "specs-anchors-runner.ts",
           "find": "if (task.mode !== \"run\" && task.mode !== \"queued\") return [];",
           "replace": "if (task.mode !== \"run\" && task.mode !== \"queued\") return task.type === \"suite\" ? [task] : [];",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
-          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "file": "specs-anchors-runner.ts",
           "find": "? selected(task) : [task]",
           "replace": "? [] : [task]",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
         },
         {
-          "file": "packages/ops/src/specs-anchors-runner.ts",
+          "file": "specs-anchors-runner.ts",
           "find": "if (record)",
           "replace": "if (record && messages.length > 0)",
           "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/vite.config.ts",
+          "find": "runner: \"../../specs-anchors-runner.ts\",",
+          "replace": "runner: undefined,",
+          "killedBy": "requires the runner in suite owners and a required project for every twin"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "project.config.runner !== expected",
+          "replace": "project.config.runner === \"\"",
+          "killedBy": "requires the runner in suite owners and a required project for every twin"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "projects.includes(s.project.name)",
+          "replace": "s.project.name.length > 0",
+          "killedBy": "requires the runner in suite owners and a required project for every twin"
         }
       ],
       "timeoutSeconds": 120

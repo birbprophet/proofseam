@@ -7,6 +7,7 @@ import {
   CoverageManifest,
   MutationBreak,
   parseStrictJson,
+  parseWorkflowYaml,
   sha256Digest,
 } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
@@ -109,7 +110,12 @@ const parseSuites = (input: {
         )
       )
     );
-    return { suites: decoded, specs };
+    const configs = Arr.flatMap([mbt, proofs, security], (section) =>
+      Arr.flatMap(R.toEntries(section), ([file, entry]) =>
+        entry.config === undefined ? [] : [{ file, config: entry.config }]
+      )
+    );
+    return { suites: decoded, specs, configs };
   }).pipe(
     Result.mapError(
       (problem) => `cannot read ${SPECS_PATH} ${input.origin}: ${problem}`
@@ -811,18 +817,68 @@ const decodeTests = S.decodeUnknownResult(
     })
   )
 );
-const collect = (root: string, files: ReadonlyArray<string>) => {
+const workflow = ".github/workflows/ready.yml";
+const readWorkflow = S.decodeUnknownResult(
+  S.Struct({
+    jobs: S.Record(
+      S.String,
+      S.Struct({
+        needs: S.optionalKey(S.Array(S.String)),
+        steps: S.optionalKey(
+          S.Array(S.Struct({ run: S.optionalKey(S.String) }))
+        ),
+      })
+    ),
+  })
+);
+const requiredProjects = (root: string) =>
+  Result.gen(function* () {
+    const bytes = yield* readTarget({ root, file: workflow });
+    const yaml = yield* Result.mapError(
+      parseWorkflowYaml(bytes.toString("utf8")),
+      String
+    );
+    const { jobs } = yield* Result.mapError(readWorkflow(yaml), String);
+    const projects = new Set<string>();
+    for (const job of jobs["ready"]?.needs ?? []) {
+      for (const { run = "" } of jobs[job]?.steps ?? []) {
+        for (const line of Str.split("\n")(run)) {
+          const command =
+            /^\s*(?:[A-Z_]+="[^"]*"\s+)*vp test run ((?:--project [\w-]+ )*--project [\w-]+)(?: --(?:shard "\$[A-Z_]+"|maxWorkers=\d+|reporter=[\w-]+))*\s*$/u;
+          const flags = command.exec(line)?.[1];
+          if (flags !== undefined)
+            for (const name of Str.split(" --project ")(
+              Str.replace(/^--project /u, "")(flags)
+            ))
+              projects.add(name);
+        }
+      }
+    }
+    if (projects.size === 0)
+      return yield* Result.fail("cannot determine required Vitest projects");
+    return [...projects];
+  });
+interface Collection {
+  readonly files: ReadonlyArray<string>;
+  readonly configs: ReadonlyArray<{
+    readonly file: string;
+    readonly config: string;
+  }>;
+  readonly twins: ReadonlyArray<string>;
+  readonly projects: ReadonlyArray<string>;
+}
+const collect = (root: string, input: Collection) => {
   const run = spawnSync(
     "node",
     [join(import.meta.dirname, "specs-anchors-collect.ts")],
     {
       cwd: root,
-      input: encodeJson(files),
+      input: encodeJson(input),
       encoding: "utf8",
       timeout: 50_000,
       killSignal: "SIGKILL",
       maxBuffer: 16_777_216,
-      env: { ...process.env, FORMAL_MUTANT_PLAN: "collect" },
+      env: { ...process.env, FORMAL_MUTANT_PLAN: undefined },
     }
   );
   if (run.status !== 0 && !run.stdout)
@@ -842,6 +898,7 @@ const collect = (root: string, files: ReadonlyArray<string>) => {
 };
 
 interface Manifest {
+  readonly configs?: Collection["configs"];
   readonly suites: Suites;
   readonly specs: NonNullable<CoverageManifest["specs"]>;
 }
@@ -878,7 +935,25 @@ const auditTests = (root: string, manifest: Manifest) =>
         readTarget({ root, file }),
         (problem) => `${file}: ${problem}`
       );
-    const collected = yield* collect(root, files);
+    const twins = Arr.dedupe(
+      Arr.map(
+        Arr.filter(refs, (ref) => Str.endsWith(" twinTestRef")(ref.at)),
+        (ref) => ref.file
+      )
+    );
+    const projects =
+      twins.length === 0
+        ? []
+        : yield* Result.mapError(
+            requiredProjects(root),
+            (message) => `${workflow}: ${message}`
+          );
+    const collected = yield* collect(root, {
+      files,
+      configs: manifest.configs ?? [],
+      twins,
+      projects,
+    });
     return [
       ...collected.errors,
       ...referenceProblems({ references: refs, files: collected.files }),

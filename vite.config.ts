@@ -39,7 +39,7 @@ export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {
     passWithNoTests: true,
-    runner: "./packages/ops/src/specs-anchors-runner.ts",
+    runner: "./specs-anchors-runner.ts",
     forceRerunTriggers: [
       "package.json",
       "bun.lock",
