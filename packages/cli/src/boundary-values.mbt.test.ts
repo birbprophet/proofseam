@@ -535,8 +535,7 @@ it.live(
               const expected: Array<readonly [number, string]> = [];
               const row = (source: string, ...codes: ReadonlyArray<string>) => {
                 lines.push(source);
-                for (const c of codes)
-                  if (c) expected.push([lines.length, c]);
+                for (const c of codes) if (c) expected.push([lines.length, c]);
               };
               const [global, use, code] = origin;
               row(`import {performance as ${alias}} from "${api}";`);

@@ -90,8 +90,7 @@ it.effect(
               `(«sorry», «native_decide», «bv_decide», "${name}", r#"${name}"#, /-- ${name} -/ 0)`,
               [layers.length + 1]
             );
-            const afterMsg =
-              `def f := do\n  throwErrorAt ref msg\n  pure "{"\ntheorem t : False := ${name}`;
+            const afterMsg = `def f := do\n  throwErrorAt ref msg\n  pure "{"\ntheorem t : False := ${name}`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({ filename: "Msg.lean", source: afterMsg }),
@@ -100,8 +99,7 @@ it.effect(
               [4],
               afterMsg
             );
-            const lineStartMsg =
-              `def f := throwErrorAt ref\n"{"\ntheorem t : False := ${name}`;
+            const lineStartMsg = `def f := throwErrorAt ref\n"{"\ntheorem t : False := ${name}`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
@@ -113,8 +111,7 @@ it.effect(
               [3],
               lineStartMsg
             );
-            const sameLineMsg =
-              `def f := throwErrorAt ref msg "{"\ntheorem t : False := ${name}`;
+            const sameLineMsg = `def f := throwErrorAt ref msg "{"\ntheorem t : False := ${name}`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
@@ -126,8 +123,7 @@ it.effect(
               [2],
               sameLineMsg
             );
-            const unknownMacro =
-              `def f := foo!"hello {"}"}"\ntheorem t : False := ${name}`;
+            const unknownMacro = `def f := foo!"hello {"}"}"\ntheorem t : False := ${name}`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
@@ -139,8 +135,7 @@ it.effect(
               [2],
               unknownMacro
             );
-            const admitInterp =
-              `theorem t : True := by\n  let x := s!"{\n0}"\n  admit`;
+            const admitInterp = `theorem t : True := by\n  let x := s!"{\n0}"\n  admit`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
