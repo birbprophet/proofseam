@@ -11,6 +11,7 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
+import { visitBoundary } from "./boundary-values.ts";
 import * as Sh from "./cli-shared.ts";
 
 const NE = C.WellFormedString;
@@ -68,16 +69,6 @@ export type BoundaryGateVerdict = Extract<
 const ps = (v: unknown, k: string) => Sh.propS({ v, k });
 const norm = (s: string) => T.replace(/^\.\//u, "")(T.replaceAll("\\", "/")(s));
 const mkD = (d: Omit<Diag, "severity">): Diag => ({ ...d, severity: "error" });
-const chainOf = (v: unknown) => {
-  const c = Sh.memberChain(v);
-  return c === null ? "" : A.join(Sh.stripGlobal(c), ".");
-};
-const skipKey = (n: Record<string, unknown>) => {
-  if (n["computed"] === true) return "";
-  const t = ps(n, "type") ?? "";
-  if (t === "Property" || t === "MethodDefinition") return "key";
-  return t === "MemberExpression" ? "property" : "";
-};
 const confined = (root: string, cand: string) => {
   if (Sh.insideCwd({ cwd: root, file: cand }) === undefined) return null;
   const st = fs.lstatSync(cand, { throwIfNoEntry: false });
@@ -90,8 +81,11 @@ const FLOAT_M = Sh.ws(
 const NONDET_M = Sh.ws(
   "Date.now Math.random performance.now crypto.randomUUID crypto.getRandomValues crypto.randomBytes crypto.randomInt process.hrtime process.uptime process.env"
 );
-const UNSAFE_IDS = Sh.ws("eval require createRequire getBuiltinModule");
-const GLOBALS = Sh.ws("globalThis window self process module");
+const UNSAFE_IDS = Sh.ws(
+  "eval require createRequire getBuiltinModule module.require module.createRequire process.getBuiltinModule"
+);
+const RUNNER =
+  /^Effect\.run(?:(?:Sync|Promise)(?:Exit)?|Fork|Callback)(?:With)?$/u;
 const EXTS = T.split(" ")(".ts .tsx .mts .cts .js .mjs .cjs");
 const PRIO: ReadonlyArray<readonly [DiagCode, W.EffectTag]> = [
   [U, "unsafeCode"],
@@ -122,38 +116,45 @@ const scanSource = (filename: string, src: string) => {
     for (const e of x.entries)
       if (e.moduleRequest !== null && !e.isType)
         specs.add(e.moduleRequest.value);
-  Sh.walkAst({
-    node: p.program,
-    skip: skipKey,
-    visit: (n) => {
+  visitBoundary({
+    program: p.program,
+    visit: (n, values) => {
       const off = typeof n["start"] === "number" ? n["start"] : 0;
       const t = ps(n, "type") ?? "";
-      const nm = chainOf(t === "MemberExpression" ? n : n["callee"]);
+
       const nw = t === "NewExpression";
       const op = n["operator"];
       if (t === "TSImportEqualsDeclaration") add(off, U, "import = require()");
-      else if (t === "CallExpression" || nw) {
-        const args = n["arguments"];
-        if (nm === "Function") add(off, U, "Unsafe Function");
-        else if (
-          (nw && nm === "Date" && A.isArray(args) && args.length === 0) ||
-          (!nw && (nm === "Date" || nm === "fetch"))
-        )
-          add(off, N, `Nondet ${nm}`);
-        else if (
-          (!nw && nm === "parseFloat") ||
-          (nw && /^Float(?:32|64)Array$/u.test(nm))
-        )
+      for (const nm of values) {
+        if (t === "CallExpression" || nw) {
+          const args = n["arguments"];
+          if (nm === "Function") add(off, U, "Unsafe Function");
+          else if (nm === "unknown constructor")
+            add(off, UNV, "Unresolved constructor");
+          else if (
+            (nw &&
+              nm === "Date" &&
+              A.isArray(args) &&
+              A.every(args, (arg) => ps(arg, "type") === "SpreadElement")) ||
+            (!nw && (nm === "Date" || nm === "fetch"))
+          )
+            add(off, N, `Nondet ${nm}`);
+          else if (
+            (!nw && nm === "parseFloat") ||
+            (nw && /^Float(?:32|64)Array$/u.test(nm))
+          )
+            add(off, F, `Float ${nm}`);
+        } else if (nm === "computed global") add(off, U, "Computed global");
+        else if (nm === "unresolved member")
+          add(off, UNV, "Unresolved boundary member");
+        else if (UNSAFE_IDS.has(nm)) add(off, U, `Unsafe ${nm}`);
+        else if (RUNNER.test(nm) || nm === "ManagedRuntime")
+          add(off, N, `Effect runtime ${nm}`);
+        else if (NONDET_M.has(nm)) add(off, N, `Nondet ${nm}`);
+        else if (FLOAT_M.has(nm) || nm === "NaN" || nm === "Infinity")
           add(off, F, `Float ${nm}`);
-      } else if (t === "MemberExpression") {
-        if (
-          n["computed"] === true &&
-          GLOBALS.has(ps(n["object"], "name") ?? "")
-        )
-          add(off, U, "Computed global");
-        if (NONDET_M.has(nm)) add(off, N, `Nondet ${nm}`);
-        else if (FLOAT_M.has(nm)) add(off, F, `Float ${nm}`);
-      } else if (t === "Literal" && typeof n["value"] === "number") {
+      }
+      if (t === "Literal" && typeof n["value"] === "number") {
         const raw = ps(n, "raw") ?? "";
         if (!Number.isInteger(n["value"]) || T.includes(".")(raw))
           add(off, F, `Float ${raw}`);
@@ -163,11 +164,6 @@ const scanSource = (filename: string, src: string) => {
         !ps(n["right"], "bigint")
       )
         add(off, F, "Float division");
-      else if (t === "Identifier") {
-        const id = ps(n, "name") ?? "";
-        if (UNSAFE_IDS.has(id)) add(off, U, `Unsafe ${id}`);
-        else if (id === "NaN" || id === "Infinity") add(off, F, `Float ${id}`);
-      }
     },
   });
   const hit = A.findFirst(PRIO, ([c]) => A.some(findings, ([fc]) => fc === c));

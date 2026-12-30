@@ -1,0 +1,252 @@
+import { assert, it } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as A from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
+
+import { evaluateBoundaryGate } from "./boundary-gate.ts";
+import { putFile, withConsumer } from "./consumer-harness.fake.ts";
+
+const unsafe = "PROOFSEAM_UNSAFE_CODE";
+const ambient = "PROOFSEAM_NONDETERMINISM";
+const unresolved = "PROOFSEAM_UNVERIFIED_DEPENDENCY";
+const allow = [
+  "effect",
+  "effect/Effect",
+  "effect/ManagedRuntime",
+  "node:module",
+  "node:process",
+];
+const runners = [
+  "runSync",
+  "runSyncExit",
+  "runPromise",
+  "runPromiseExit",
+  "runCallback",
+  "runFork",
+  "runForkWith",
+];
+const sources = ["eval", "require", "createRequire", "getBuiltinModule"];
+const roots = ["self", "global", "window", "globalThis"];
+
+it.live(
+  "boundary verdicts follow the origin of a value through generated bindings and scopes",
+  () =>
+    withConsumer((cwd) =>
+      Effect.gen(function* () {
+        const check = (source: string, expected: string) => {
+          putFile(cwd)("case.ts", source);
+          const result = evaluateBoundaryGate({
+            cwd,
+            roots: ["case.ts"],
+            seamDependencies: { ["require"]: true, allow },
+          });
+          assert.isTrue(Result.isSuccess(result), source);
+          if (Result.isSuccess(result)) {
+            assert.strictEqual(
+              result.success.accepted,
+              expected === "",
+              source
+            );
+            assert.deepStrictEqual(
+              A.dedupe(A.map(result.success.diagnostics, (d) => d.code)),
+              expected ? [expected] : [],
+              source
+            );
+          }
+        };
+        const verdict = yield* checkTape({
+          seed: 0x161_001,
+          runs: 600,
+          gen: (t) => ({
+            root: t.pick(roots) ?? "global",
+            key: t.pick(sources) ?? "eval",
+            run: t.pick(runners) ?? "runSync",
+            shape: t.int(0, 23),
+            depth: t.int(0, 3),
+            index: t.int(1, 99),
+          }),
+          prop: ({ root, key, run, shape, depth, index }) =>
+            Effect.sync(() => {
+              const alias = `v${index}`;
+              const access = `${alias}.${key}`;
+              const cases = [
+                [
+                  "",
+                  `const ${alias}=${root};`,
+                  access,
+                  `{const ${alias}={};${access}}`,
+                  unsafe,
+                ],
+                [
+                  "",
+                  `const ${alias}=${root};`,
+                  `const {${key}:read}=${alias}`,
+                  "const read=0",
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `function read(x=${root}.${key}){}`,
+                  `function read(${root},x=${root}.${key}){}`,
+                  unsafe,
+                ],
+                [
+                  'import * as X from "effect"',
+                  "const {Effect:E}=X;",
+                  `E.${run}(x)`,
+                  `function f(E){E.${run}(x)}`,
+                  ambient,
+                ],
+                [
+                  'import {Effect as E} from "effect"',
+                  'const K="run";',
+                  `E[K+"${Str.slice(3)(run)}"]`,
+                  "E.succeed",
+                  ambient,
+                ],
+                [
+                  `import {${run} as go} from "effect/Effect"`,
+                  "",
+                  "go(x)",
+                  "",
+                  ambient,
+                ],
+                [
+                  'import * as M from "effect/ManagedRuntime"',
+                  "",
+                  "M.make(x)",
+                  "",
+                  ambient,
+                ],
+                [
+                  "",
+                  "const f=()=>0;",
+                  "f.constructor('')",
+                  "class C {constructor(){}}",
+                  unsafe,
+                ],
+                [
+                  "",
+                  "const R=Reflect;",
+                  "R.construct(Function,[])",
+                  "R.construct(Map,[])",
+                  unsafe,
+                ],
+                [
+                  "",
+                  "const {apply:a}=Reflect;",
+                  "a(Function,null,[])",
+                  "a(Boolean,null,[])",
+                  unsafe,
+                ],
+                [
+                  "",
+                  "const D=Date;",
+                  "new D(...xs,...ys)",
+                  "new D(1,...xs)",
+                  ambient,
+                ],
+                [
+                  "",
+                  "",
+                  "require(x)",
+                  "function require(){} require(x)",
+                  unsafe,
+                ],
+                [
+                  'import * as E from "effect/Effect"',
+                  "",
+                  "E[k](x)",
+                  "type Effect = {}",
+                  unresolved,
+                ],
+                [
+                  'import * as M from "node:module"',
+                  "const m=M;",
+                  "m.createRequire",
+                  "m.isBuiltin",
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `const ${alias}=${root};${alias}["${key}"]`,
+                  `function f(${root}){${root}["${key}"]}`,
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `function read(x=${root}){x.${key}}`,
+                  `function read(x={}){x.${key}}`,
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `let x; x=${root};x.${key}`,
+                  `let x; x={};x.${key}`,
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `function f({x=${root}}){x.${key}}`,
+                  `function f({x={}}){x.${key}}`,
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `function f(x){x.constructor("1")}`,
+                  "class A { constructor(){} }",
+                  unresolved,
+                ],
+                [
+                  "",
+                  "",
+                  `import {getBuiltinModule as read} from "node:process"`,
+                  `import type {getBuiltinModule as read} from "node:process"`,
+                  unsafe,
+                ],
+                [
+                  "",
+                  "",
+                  `export {${run} as go} from "effect/Effect"`,
+                  `export {succeed as go} from "effect/Effect"`,
+                  ambient,
+                ],
+                [
+                  "",
+                  "",
+                  `import {ManagedRuntime as M} from "effect"`,
+                  `import type {ManagedRuntime as M} from "effect"`,
+                  ambient,
+                ],
+                [
+                  "",
+                  "",
+                  `import E from "effect/Effect"; E.${run}(x)`,
+                  `import E from "effect/Effect"; {const E={};E.${run}(x)}`,
+                  ambient,
+                ],
+                ["", "", `const a=${root};a[k]`, `const a={};a[k]`, unsafe],
+              ] as const;
+              const [imports, setup, use, control, code] =
+                cases[shape] ?? cases[0];
+              const program = (body: string, active: boolean) =>
+                Num.between(shape, { minimum: 19, maximum: 22 })
+                  ? body
+                  : `${active || (shape !== 5 && shape !== 6) ? imports : ""};${Str.repeat(depth)("{")}${setup}${body}${Str.repeat(depth)("}")}`;
+              check(program(use, true), code);
+              check(program(control, false), "");
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    )
+);
