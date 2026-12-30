@@ -99,6 +99,10 @@ it.live("trace declarations reject incomplete or ambiguous contracts", () =>
     (s) => {
       const result = readTraceDeclarations(s);
       assert.isTrue(R.isFailure(result), s);
+      if (S.includes("must_hit=[]")(s) && R.isFailure(result)) {
+        assert.strictEqual(result.failure.field, "must_hit");
+        assert.include(result.failure.reason, '["must_hit"][0]');
+      }
       const located = readTraceDeclarations(
         S.replace("timeout_ms=100", "timeout_ms=0")(config)
       );
