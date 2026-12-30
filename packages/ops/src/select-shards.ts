@@ -1211,6 +1211,9 @@ export const closeTriggers = ({
     ...suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)]),
   ]);
 
+export const splitOriginal = (path: string): string =>
+  path.replace(SPLIT_SUFFIX, "");
+
 export const formalSuiteSeconds = ({
   path,
   breaks,
@@ -1218,7 +1221,7 @@ export const formalSuiteSeconds = ({
   SUITE_START_SECONDS +
   (breaks + 1) *
     (RUN_SECONDS.get(path) ??
-      RUN_SECONDS.get(path.replace(SPLIT_SUFFIX, "")) ??
+      RUN_SECONDS.get(splitOriginal(path)) ??
       DEFAULT_RUN_SECONDS);
 
 export interface FormalShard {

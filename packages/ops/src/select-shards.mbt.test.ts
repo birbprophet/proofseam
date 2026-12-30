@@ -45,6 +45,7 @@ import {
   readProductionModules,
   selectPlan,
   selectShards,
+  splitOriginal,
 } from "./select-shards.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -61,189 +62,14 @@ const BREAKS = Arr.makeBy(40, () => ({
   replace: "b",
 }));
 const TEST_TIMEOUT_MS = 60_000;
-const SPLIT_SUITES = {
-  "packages/ops/src/contract-lock-self.mbt.test.ts": { suites: 2, breaks: 56 },
-  "packages/ops/src/dogfood-mint.mbt.test.ts": { suites: 2, breaks: 10 },
-  "packages/ops/src/dogfood-statements.mbt.test.ts": { suites: 2, breaks: 32 },
-  "packages/cli/src/base-statements.mbt.test.ts": { suites: 2, breaks: 2 },
-  "packages/cli/src/empty-run.mbt.test.ts": { suites: 2, breaks: 5 },
-  "packages/cli/src/policy-check-integration.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
-  },
-  "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 4, breaks: 7 },
-  "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts": {
-    suites: 2,
-    breaks: 84,
-  },
-  "packages/core/src/contract/shell-scan.mbt.test.ts": {
-    suites: 2,
-    breaks: 85,
-  },
-  "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
-    suites: 2,
-    breaks: 43,
-  },
-  "packages/core/src/realize/proc-staging.mbt.test.ts": {
-    suites: 2,
-    breaks: 23,
-  },
-  "packages/core/src/verifier/anti-theater-mint.mbt.test.ts": {
-    suites: 3,
-    breaks: 5,
-  },
-  "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
-    suites: 4,
-    breaks: 7,
-  },
-  "packages/core/src/verifier/assay-universality.mbt.test.ts": {
-    suites: 2,
-    breaks: 12,
-  },
-  "packages/core/src/verifier/axiom-closure.mbt.test.ts": {
-    suites: 4,
-    breaks: 7,
-  },
-  "packages/core/src/verifier/axiom-types.mbt.test.ts": {
-    suites: 2,
-    breaks: 5,
-  },
-  "packages/core/src/verifier/choice-spec.mbt.test.ts": {
-    suites: 5,
-    breaks: 7,
-  },
-  "packages/core/src/verifier/choice-target.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/closure-budget-show.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
-  },
-  "packages/core/src/verifier/decidable-audit.mbt.test.ts": {
-    suites: 4,
-    breaks: 6,
-  },
-  "packages/ops/src/driver-catch-guard.mbt.test.ts": {
-    suites: 4,
-    breaks: 88,
-  },
-  "packages/core/src/verifier/forbidden-closure.mbt.test.ts": {
-    suites: 2,
-    breaks: 8,
-  },
-  "packages/core/src/verifier/generated-entry.mbt.test.ts": {
-    suites: 9,
-    breaks: 46,
-  },
-  "packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/ops/src/kcheck-realize.mbt.test.ts": {
-    suites: 8,
-    breaks: 89,
-  },
-  "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts": {
-    suites: 2,
-    breaks: 10,
-  },
-  "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
-    suites: 6,
-    breaks: 10,
-  },
-  "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
-    suites: 6,
-    breaks: 17,
-  },
-  "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts": {
-    suites: 2,
-    breaks: 16,
-  },
-  "packages/core/src/verifier/lean-options.mbt.test.ts": {
-    suites: 4,
-    breaks: 11,
-  },
-  "packages/core/src/verifier/meta-compare.mbt.test.ts": {
-    suites: 6,
-    breaks: 6,
-  },
-  "packages/core/src/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
-  "packages/core/src/verifier/meta-source.mbt.test.ts": {
-    suites: 2,
-    breaks: 3,
-  },
-  "packages/core/src/verifier/module-graph.mbt.test.ts": {
-    suites: 2,
-    breaks: 3,
-  },
-  "packages/core/src/verifier/olean-boundary.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/olean-extension.mbt.test.ts": {
-    suites: 4,
-    breaks: 29,
-  },
-  "packages/core/src/verifier/olean-parts.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/olean-reuse.mbt.test.ts": {
-    suites: 3,
-    breaks: 5,
-  },
-  "packages/core/src/verifier/premise-enumeration.mbt.test.ts": {
-    suites: 2,
-    breaks: 9,
-  },
-  "packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/vacuity-premise.mbt.test.ts": {
-    suites: 6,
-    breaks: 26,
-  },
-  "packages/core/src/witness/nondeterminism.mbt.test.ts": {
-    suites: 4,
-    breaks: 144,
-  },
-  "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
-    suites: 10,
-    breaks: 316,
-  },
-  "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
-    suites: 2,
-    breaks: 65,
-  },
-  "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
-  },
-  "packages/core/src/verifier/statement-closure.mbt.test.ts": {
-    suites: 3,
-    breaks: 4,
-  },
-  "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
-    suites: 3,
-    breaks: 157,
-  },
-  "packages/ops/src/specs-anchors.mbt.test.ts": {
-    suites: 2,
-    breaks: 43,
-  },
-};
 const EXTRACTED_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     helper: "packages/core/src/witness/obligation-controls.fake.ts",
     suites: [],
-    breaks: 316,
   },
   "packages/cli/src/verify-assay-integration.mbt.test.ts": {
     helper: "packages/cli/src/verify-assay-harness.fake.ts",
     suites: ["packages/cli/src/verify-assay-check-integration.mbt.test.ts"],
-    breaks: 4,
   },
   "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
     helper: "packages/core/src/verifier/assay-harness.fake.ts",
@@ -251,12 +77,10 @@ const EXTRACTED_SUITES = {
       "packages/core/src/verifier/assay-universality.mbt.test.ts",
       "packages/core/src/verifier/assay-discovery.mbt.test.ts",
     ],
-    breaks: 25,
   },
   "packages/core/src/verifier/olean-roots.mbt.test.ts": {
     helper: undefined,
     suites: ["packages/core/src/verifier/olean-root-pins.mbt.test.ts"],
-    breaks: 2,
   },
 };
 
@@ -1362,11 +1186,6 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(SUITES.length, 304);
-      assert.strictEqual(
-        Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4134
-      );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
       assert.deepStrictEqual(
         Arr.map(packFormalShards(SUITES), ({ slots }) => slots),
@@ -1420,25 +1239,30 @@ it.effect(
           (edge) => edge.wrapper
         ),
       ];
-      const breaksOf = (keys: ReadonlyArray<string>): number =>
-        Arr.reduce(
-          keys,
-          0,
-          (total, key) => total + (mbt[key]?.breaks.length ?? 0)
-        );
       const originals = Arr.dedupe(Arr.map(wrappers, (edge) => edge.original));
-      assert.deepStrictEqual(
-        R.fromEntries(
-          Arr.map(originals, (original) => {
-            const group = groupOf(original);
-            return [
-              original,
-              { suites: group.length, breaks: breaksOf(group) },
-            ];
-          })
-        ),
-        SPLIT_SUITES
+      const parts = Arr.filter(
+        suites,
+        (suite) => splitOriginal(suite) !== suite
       );
+      assert.deepStrictEqual(
+        wrappers,
+        Arr.map(parts, (wrapper) => ({
+          original: splitOriginal(wrapper),
+          wrapper,
+        }))
+      );
+      assert.deepStrictEqual(
+        Arr.map(SUITES, ({ path: key, breaks }) => [key, breaks]),
+        Arr.map(suites, (key) => [key, mbt[key]?.breaks.length])
+      );
+      const triples = (keys: ReadonlyArray<string>) =>
+        Arr.flatMap(keys, (key) =>
+          Arr.map(mbt[key]?.breaks ?? [], ({ file, find, replace }) =>
+            JSON.stringify([file, find, replace])
+          )
+        );
+      const identities = triples(suites);
+      assert.strictEqual(new Set(identities).size, identities.length);
       const repo = {
         root: REPO_ROOT,
         tracked: [],
@@ -1460,16 +1284,21 @@ it.effect(
         })),
         ...Arr.map(
           Arr.filter(
-            R.toEntries(SPLIT_SUITES),
-            ([original]) => !Arr.contains(extractedSuites, original)
+            originals,
+            (original) => !Arr.contains(extractedSuites, original)
           ),
-          ([original, { breaks }]) => ({
+          (original) => ({
             helper: undefined,
-            breaks,
             members: groupOf(original),
           })
         ),
       ];
+      const assigned = Arr.flatMap(families, ({ members }) => members);
+      const expected = Arr.dedupe([...parts, ...originals, ...extractedSuites]);
+      assert.deepStrictEqual(
+        Arr.sort(assigned, Order.String),
+        Arr.sort(expected, Order.String)
+      );
       for (const { helper, members } of families) {
         assert.isAbove(members.length, 1);
         if (helper === undefined) continue;
@@ -1502,7 +1331,7 @@ it.effect(
           edit: edits,
           extra: [undefined, ...SAFE_EXTRA_FILES, ...originals],
         },
-        prop: ({ edit: { file, members, breaks }, extra }) =>
+        prop: ({ edit: { file, members }, extra }) =>
           Effect.sync(() => {
             const selection = selectFormalTargets(repo, {
               changed: extra === undefined ? [file] : [extra, file],
@@ -1513,7 +1342,7 @@ it.effect(
               Arr.contains(selection.mbt, suite)
             );
             assert.deepStrictEqual(selected, [...members], file);
-            assert.strictEqual(breaksOf(selected), breaks, file);
+            assert.deepStrictEqual(triples(selected), triples(members), file);
           }),
       });
       assert.strictEqual(
