@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import * as A from "effect/Array";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
+import * as T from "effect/String";
 
 import * as Sh from "./cli-shared.ts";
 
@@ -55,7 +56,7 @@ const inspect = (name: Package, entry: string) => {
       if (pkg.name !== name)
         throw failure(name)(`unexpected package ${pkg.name}`, pkg.version);
       checkVersion(name)(pkg.version);
-      return dir;
+      return { root: dir, version: pkg.version };
     }
     const parent = path.dirname(dir);
     if (parent === dir)
@@ -64,11 +65,32 @@ const inspect = (name: Package, entry: string) => {
   }
 };
 
+declare const PROOFSEAM_NATIVE_VERSIONS: unknown;
+
+const native = typeof Bun !== "undefined" && Bun.isStandaloneExecutable;
+
+export const recordedVersion = (name: Package) => (versions: unknown) => {
+  const version = Sh.isRec(versions) ? versions[name] : undefined;
+  if (typeof version !== "string" || version === "")
+    throw failure(name)("missing native version", "unknown");
+  checkVersion(name)(version);
+  return version;
+};
+
 export const resolveRuntime = (name: Package) => (request: string) => {
   try {
+    if (native) {
+      if (request === "@effect/ui-opentui/OpenTuiHost")
+        throw failure(name)("OpenTuiHost is external", "missing");
+      const version = recordedVersion(name)(
+        typeof PROOFSEAM_NATIVE_VERSIONS === "undefined"
+          ? undefined
+          : PROOFSEAM_NATIVE_VERSIONS
+      );
+      return { file: process.execPath, root: undefined, version };
+    }
     const file = fileURLToPath(import.meta.resolve(request));
-    const root = inspect(name, file);
-    return { file, root };
+    return { file, ...inspect(name, file) };
   } catch (cause) {
     throw failure(name)(cause, "missing or malformed");
   }
@@ -106,7 +128,27 @@ export const solverAbi = (value: unknown) => {
   }
 };
 
-const checkWasm = (root: string) => {
+export const embeddedSolver = () => {
+  if (!native) return undefined;
+  const files: ReadonlyArray<Blob & { readonly name?: string }> =
+    Bun.embeddedFiles;
+  const assets = A.filter(
+    files,
+    (f) =>
+      f.name === "z3-built.wasm" ||
+      (f.name !== undefined && T.endsWith("/z3-built.wasm")(f.name))
+  );
+  const asset = assets[0];
+  if (assets.length !== 1 || asset === undefined || asset.size === 0)
+    throw failure("z3-solver")("expected one nonempty embedded z3-built.wasm");
+  return asset;
+};
+
+const checkWasm = (root: string | undefined) => {
+  if (root === undefined) {
+    embeddedSolver();
+    return;
+  }
   const file = path.join(root, "build", "z3-built.wasm");
   const stat = fs.statSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.size === 0)
@@ -125,16 +167,26 @@ export const loadSolver = async () => {
   }
 };
 
+export const bunSolverEntry = (entry: string) =>
+  Bun.resolveSync("z3-solver", path.dirname(entry));
+
 export const checkFormalSolver = (entry: string) => {
   let found = "missing or malformed";
   try {
+    if (native) {
+      resolveRuntime("z3-solver")("z3-solver");
+      found = supported["z3-solver"];
+      embeddedSolver();
+      solverAbi(require("z3-solver"));
+      return;
+    }
     const file =
       typeof Bun === "undefined"
         ? Module.findPackageJSON("z3-solver", entry)
-        : Bun.resolveSync("z3-solver", path.dirname(entry));
+        : bunSolverEntry(entry);
     if (file === undefined)
       throw failure("z3-solver")("missing dependency", "missing");
-    const root = inspect("z3-solver", fs.realpathSync(file));
+    const { root } = inspect("z3-solver", fs.realpathSync(file));
     found = supported["z3-solver"];
     checkWasm(root);
     const loader = new Module(entry);

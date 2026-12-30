@@ -19,26 +19,6 @@ import type { Z3_context, Z3_optimize, Z3LowLevel } from "z3-solver";
 import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
 import * as Runtime from "./runtime.ts";
 
-interface EmbeddedFile extends Blob {
-  readonly name?: string;
-}
-declare const Bun:
-  | {
-      readonly embeddedFiles?: ReadonlyArray<EmbeddedFile>;
-    }
-  | undefined;
-const loadZ3Wasm = async (): Promise<Uint8Array | undefined> => {
-  const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
-  if (files === undefined) return undefined;
-  for (const f of files) {
-    if (
-      f.name === "z3-built.wasm" ||
-      (f.name !== undefined && T.endsWith("/z3-built.wasm")(f.name))
-    )
-      return new Uint8Array(await f.arrayBuffer());
-  }
-  return undefined;
-};
 interface Z3Pool {
   api: Z3LowLevel | undefined;
   readonly sem: Semaphore.Semaphore;
@@ -53,10 +33,14 @@ const getZ3 = async (
   return api;
 };
 const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
-  const wasmBinary = await loadZ3Wasm();
   const { init } = await Runtime.loadSolver();
   try {
-    const api = await init(wasmBinary === undefined ? {} : { wasmBinary });
+    const wasm = Runtime.embeddedSolver();
+    const api = await init(
+      wasm === undefined
+        ? {}
+        : { wasmBinary: new Uint8Array(await wasm.arrayBuffer()) }
+    );
     if (
       !Runtime.functions(api.Z3)([
         "dec_ref",
