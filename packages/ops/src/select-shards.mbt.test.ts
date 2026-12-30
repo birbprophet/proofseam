@@ -45,6 +45,7 @@ import {
   readProductionModules,
   selectPlan,
   selectShards,
+  splitOriginal,
 } from "./select-shards.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
@@ -52,7 +53,10 @@ const readPath = execFileSync("bash", ["-c", 'printf %s "$PATH"'], {
   encoding: "utf8",
 });
 const EMPTY_TRIGGERS = new Set<string>();
-const SUITES = loadFormalSuites(path.join(REPO_ROOT, "specs.json"));
+const SUITES = Arr.map(
+  loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
+  (suite) => ({ ...suite, closure: suite.inputs })
+);
 const LONGEST_SLOT_SECONDS = 100;
 const BALANCE_SECONDS = 20;
 const BREAKS = Arr.makeBy(40, () => ({
@@ -61,189 +65,14 @@ const BREAKS = Arr.makeBy(40, () => ({
   replace: "b",
 }));
 const TEST_TIMEOUT_MS = 60_000;
-const SPLIT_SUITES = {
-  "packages/ops/src/contract-lock-self.mbt.test.ts": { suites: 2, breaks: 56 },
-  "packages/ops/src/dogfood-mint.mbt.test.ts": { suites: 2, breaks: 10 },
-  "packages/ops/src/dogfood-statements.mbt.test.ts": { suites: 2, breaks: 32 },
-  "packages/cli/src/base-statements.mbt.test.ts": { suites: 2, breaks: 2 },
-  "packages/cli/src/empty-run.mbt.test.ts": { suites: 2, breaks: 5 },
-  "packages/cli/src/policy-check-integration.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
-  },
-  "packages/cli/src/verify-refusal.mbt.test.ts": { suites: 4, breaks: 7 },
-  "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts": {
-    suites: 2,
-    breaks: 84,
-  },
-  "packages/core/src/contract/shell-scan.mbt.test.ts": {
-    suites: 2,
-    breaks: 85,
-  },
-  "packages/core/src/realize/audit-allowlist.mbt.test.ts": {
-    suites: 2,
-    breaks: 43,
-  },
-  "packages/core/src/realize/proc-staging.mbt.test.ts": {
-    suites: 2,
-    breaks: 23,
-  },
-  "packages/core/src/verifier/anti-theater-mint.mbt.test.ts": {
-    suites: 3,
-    breaks: 5,
-  },
-  "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
-    suites: 4,
-    breaks: 7,
-  },
-  "packages/core/src/verifier/assay-universality.mbt.test.ts": {
-    suites: 2,
-    breaks: 12,
-  },
-  "packages/core/src/verifier/axiom-closure.mbt.test.ts": {
-    suites: 4,
-    breaks: 7,
-  },
-  "packages/core/src/verifier/axiom-types.mbt.test.ts": {
-    suites: 2,
-    breaks: 5,
-  },
-  "packages/core/src/verifier/choice-spec.mbt.test.ts": {
-    suites: 5,
-    breaks: 7,
-  },
-  "packages/core/src/verifier/choice-target.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/closure-budget-show.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
-  },
-  "packages/core/src/verifier/decidable-audit.mbt.test.ts": {
-    suites: 4,
-    breaks: 6,
-  },
-  "packages/ops/src/driver-catch-guard.mbt.test.ts": {
-    suites: 4,
-    breaks: 88,
-  },
-  "packages/core/src/verifier/forbidden-closure.mbt.test.ts": {
-    suites: 2,
-    breaks: 8,
-  },
-  "packages/core/src/verifier/generated-entry.mbt.test.ts": {
-    suites: 9,
-    breaks: 46,
-  },
-  "packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/ops/src/kcheck-realize.mbt.test.ts": {
-    suites: 8,
-    breaks: 89,
-  },
-  "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts": {
-    suites: 2,
-    breaks: 10,
-  },
-  "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts": {
-    suites: 6,
-    breaks: 10,
-  },
-  "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts": {
-    suites: 6,
-    breaks: 17,
-  },
-  "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts": {
-    suites: 2,
-    breaks: 16,
-  },
-  "packages/core/src/verifier/lean-options.mbt.test.ts": {
-    suites: 4,
-    breaks: 11,
-  },
-  "packages/core/src/verifier/meta-compare.mbt.test.ts": {
-    suites: 6,
-    breaks: 6,
-  },
-  "packages/core/src/verifier/meta-deps.mbt.test.ts": { suites: 5, breaks: 7 },
-  "packages/core/src/verifier/meta-source.mbt.test.ts": {
-    suites: 2,
-    breaks: 3,
-  },
-  "packages/core/src/verifier/module-graph.mbt.test.ts": {
-    suites: 2,
-    breaks: 3,
-  },
-  "packages/core/src/verifier/olean-boundary.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/olean-extension.mbt.test.ts": {
-    suites: 4,
-    breaks: 29,
-  },
-  "packages/core/src/verifier/olean-parts.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/olean-reuse.mbt.test.ts": {
-    suites: 3,
-    breaks: 5,
-  },
-  "packages/core/src/verifier/premise-enumeration.mbt.test.ts": {
-    suites: 2,
-    breaks: 9,
-  },
-  "packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts": {
-    suites: 2,
-    breaks: 4,
-  },
-  "packages/core/src/verifier/vacuity-premise.mbt.test.ts": {
-    suites: 6,
-    breaks: 26,
-  },
-  "packages/core/src/witness/nondeterminism.mbt.test.ts": {
-    suites: 4,
-    breaks: 144,
-  },
-  "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
-    suites: 10,
-    breaks: 316,
-  },
-  "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
-    suites: 2,
-    breaks: 65,
-  },
-  "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
-    suites: 2,
-    breaks: 2,
-  },
-  "packages/core/src/verifier/statement-closure.mbt.test.ts": {
-    suites: 3,
-    breaks: 4,
-  },
-  "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
-    suites: 3,
-    breaks: 157,
-  },
-  "packages/ops/src/specs-anchors.mbt.test.ts": {
-    suites: 2,
-    breaks: 43,
-  },
-};
 const EXTRACTED_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     helper: "packages/core/src/witness/obligation-controls.fake.ts",
     suites: [],
-    breaks: 316,
   },
   "packages/cli/src/verify-assay-integration.mbt.test.ts": {
     helper: "packages/cli/src/verify-assay-harness.fake.ts",
     suites: ["packages/cli/src/verify-assay-check-integration.mbt.test.ts"],
-    breaks: 4,
   },
   "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
     helper: "packages/core/src/verifier/assay-harness.fake.ts",
@@ -251,12 +80,10 @@ const EXTRACTED_SUITES = {
       "packages/core/src/verifier/assay-universality.mbt.test.ts",
       "packages/core/src/verifier/assay-discovery.mbt.test.ts",
     ],
-    breaks: 25,
   },
   "packages/core/src/verifier/olean-roots.mbt.test.ts": {
     helper: undefined,
     suites: ["packages/core/src/verifier/olean-root-pins.mbt.test.ts"],
-    breaks: 2,
   },
 };
 
@@ -613,8 +440,8 @@ const assertScopedFormalShards = (
   );
   assertFormalShards({
     out,
-    scoped: true,
-    total: Math.max(1, affected.length),
+    scoped: affected.length > 0,
+    total: affected.length > 0 ? affected.length : SUITES.length,
     label,
   });
 };
@@ -1080,6 +907,51 @@ it.effect(
   "partitions every scoped and full formal slot across contiguous shards",
   () =>
     Effect.gen(function* () {
+      const root = "packages/ops/src/a.mbt.test.ts";
+      const other = "packages/ops/src/b.mbt.test.ts";
+      const helper = "packages/ops/src/h.fake.ts";
+      const suite = { path: root, inputs: new Set([root, helper]), breaks: 1 };
+      const closed = { ...suite, closure: suite.inputs };
+      const second = {
+        path: other,
+        inputs: new Set([other]),
+        closure: new Set([other]),
+        breaks: 2,
+      };
+      const normal = [closed, second];
+      const fallbacks: ReadonlyArray<
+        readonly [string, ReadonlyArray<FormalSuite>, ReadonlyArray<string>]
+      > = [
+        ["incomplete import closure", [suite, second], [root]],
+        [
+          "incomplete import closure",
+          [closed, { ...second, closure: new Set<string>() }],
+          [root],
+        ],
+        [
+          "incomplete import closure",
+          [{ ...suite, closure: new Set([root]) }, second],
+          [root],
+        ],
+        ["unsafe target", normal, [root, "../other"]],
+        ["no reached suites", normal, ["unknown"]],
+        ["unmatched target unknown", normal, [root, "unknown"]],
+        ["empty targets", normal, []],
+        ["ambiguous suite paths", [closed, closed, second], [root]],
+      ];
+      for (const [label, suites, formalTargets] of fallbacks) {
+        const out = buildSelectOutput({
+          ids: ["formal"],
+          fullFormal: false,
+          suites,
+          formalTargets,
+          changed: formalTargets.length === 0 ? [root] : ["specs.json"],
+        });
+        assert.include(out.summary, label);
+        assertFormalShards({ out, scoped: false, total: suites.length, label });
+        for (const entry of out.matrix)
+          assert.isUndefined(entry.formal_targets);
+      }
       const scopedVerdict = yield* exhaustive({
         axes: {
           file: SCOPED_FORMAL_FILES,
@@ -1362,11 +1234,6 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(SUITES.length, 306);
-      assert.strictEqual(
-        Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4164
-      );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
       assert.deepStrictEqual(
         Arr.map(packFormalShards(SUITES), ({ slots }) => slots),
@@ -1420,25 +1287,30 @@ it.effect(
           (edge) => edge.wrapper
         ),
       ];
-      const breaksOf = (keys: ReadonlyArray<string>): number =>
-        Arr.reduce(
-          keys,
-          0,
-          (total, key) => total + (mbt[key]?.breaks.length ?? 0)
-        );
       const originals = Arr.dedupe(Arr.map(wrappers, (edge) => edge.original));
-      assert.deepStrictEqual(
-        R.fromEntries(
-          Arr.map(originals, (original) => {
-            const group = groupOf(original);
-            return [
-              original,
-              { suites: group.length, breaks: breaksOf(group) },
-            ];
-          })
-        ),
-        SPLIT_SUITES
+      const parts = Arr.filter(
+        suites,
+        (suite) => splitOriginal(suite) !== suite
       );
+      assert.deepStrictEqual(
+        wrappers,
+        Arr.map(parts, (wrapper) => ({
+          original: splitOriginal(wrapper),
+          wrapper,
+        }))
+      );
+      assert.deepStrictEqual(
+        Arr.map(SUITES, ({ path: key, breaks }) => [key, breaks]),
+        Arr.map(suites, (key) => [key, mbt[key]?.breaks.length])
+      );
+      const triples = (keys: ReadonlyArray<string>) =>
+        Arr.flatMap(keys, (key) =>
+          Arr.map(mbt[key]?.breaks ?? [], ({ file, find, replace }) =>
+            JSON.stringify([file, find, replace])
+          )
+        );
+      const identities = triples(suites);
+      assert.strictEqual(new Set(identities).size, identities.length);
       const repo = {
         root: REPO_ROOT,
         tracked: [],
@@ -1460,16 +1332,21 @@ it.effect(
         })),
         ...Arr.map(
           Arr.filter(
-            R.toEntries(SPLIT_SUITES),
-            ([original]) => !Arr.contains(extractedSuites, original)
+            originals,
+            (original) => !Arr.contains(extractedSuites, original)
           ),
-          ([original, { breaks }]) => ({
+          (original) => ({
             helper: undefined,
-            breaks,
             members: groupOf(original),
           })
         ),
       ];
+      const assigned = Arr.flatMap(families, ({ members }) => members);
+      const expected = Arr.dedupe([...parts, ...originals, ...extractedSuites]);
+      assert.deepStrictEqual(
+        Arr.sort(assigned, Order.String),
+        Arr.sort(expected, Order.String)
+      );
       for (const { helper, members } of families) {
         assert.isAbove(members.length, 1);
         if (helper === undefined) continue;
@@ -1502,7 +1379,7 @@ it.effect(
           edit: edits,
           extra: [undefined, ...SAFE_EXTRA_FILES, ...originals],
         },
-        prop: ({ edit: { file, members, breaks }, extra }) =>
+        prop: ({ edit: { file, members }, extra }) =>
           Effect.sync(() => {
             const selection = selectFormalTargets(repo, {
               changed: extra === undefined ? [file] : [extra, file],
@@ -1513,7 +1390,7 @@ it.effect(
               Arr.contains(selection.mbt, suite)
             );
             assert.deepStrictEqual(selected, [...members], file);
-            assert.strictEqual(breaksOf(selected), breaks, file);
+            assert.deepStrictEqual(triples(selected), triples(members), file);
           }),
       });
       assert.strictEqual(
@@ -1787,11 +1664,31 @@ it.effect(
             m === "proofseam.kcheck.conformance"
         )
       );
-      assert.isAtMost(packFormalShards(SUITES).length, MAX_FORMAL_SHARDS);
-      assert.isAtMost(
-        8 + fullDog.length + fullCore.length + packFormalShards(SUITES).length,
-        MAX_CONCURRENT_JOBS
+      const full = buildSelectOutput({
+        ids: ALL_SHARDS,
+        fullFormal: true,
+        changed: [],
+        suites: SUITES,
+        coreCandidates,
+        leanModules,
+      });
+      assertFullFormalShards(full, "full matrix");
+      assert.strictEqual(Arr.filter(full.matrix, (job) => job.lean).length, 1);
+      assert.strictEqual(
+        Arr.filter(full.matrix, (job) => job.core_mbt).length,
+        CORE_SHARD_COUNT
       );
+      assert.strictEqual(
+        Arr.filter(full.matrix, (job) => job.dogfood).length,
+        DOGFOOD_SHARD_COUNT
+      );
+      assert.strictEqual(
+        Arr.filter(full.matrix, (job) => job.formal).length,
+        25
+      );
+      assert.strictEqual(7 + full.matrix.length, 40);
+      assert.strictEqual(MAX_FORMAL_SHARDS, 25);
+      assert.strictEqual(MAX_CONCURRENT_JOBS, 40);
       const realizeFiles = ["packages/ops/src/kcheck-optimize-gate/realize.ts"];
       const realizeOut = outputOf(
         selectPlan({ files: realizeFiles, triggers }),
@@ -1812,7 +1709,7 @@ it.effect(
       );
       assert.isAtLeast(realizeFormal.length, 3);
       assert.isAtMost(realizeFormal.length, MAX_FORMAL_SHARDS);
-      assert.isAtMost(8 + realizeOut.matrix.length, MAX_CONCURRENT_JOBS);
+      assert.isAtMost(7 + realizeOut.matrix.length, MAX_CONCURRENT_JOBS);
       assert.deepStrictEqual(
         Arr.sort(
           Arr.flatMap(fullDog, (s) => [...s.modules]),
@@ -2277,7 +2174,10 @@ it.effect(
             "packages/core/src/contract/helper-only.ts",
           ]),
         },
-        ...Arr.filter(SUITES, (s) => s.path !== deploySuite),
+        ...Arr.filter(
+          loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
+          (s) => s.path !== deploySuite
+        ),
       ];
       const mixedClosureFallbackOut = buildSelectOutput({
         ids: ["formal"],
