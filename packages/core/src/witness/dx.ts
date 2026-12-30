@@ -1112,10 +1112,12 @@ export const invalidSpecRoot = (roots?: R) => {
   const bad = A.findFirst(roots ?? [], (r) => !SPEC_RE.test(r));
   return bad._tag === "Some" ? bad.value : undefined;
 };
+const AXIOM_RE =
+  /^(?:[A-Za-z_][A-Za-z0-9_']*|«[^«»\r\n]+»)(?:\.(?:[A-Za-z_][A-Za-z0-9_']*|«[^«»\r\n]+»))*$/;
 export const invalidAllowAxiom = (names?: R) => {
   const seen = new Set<string>();
   for (const name of names ?? []) {
-    if (!SPEC_RE.test(name)) return `Invalid --allow-axiom: ${name}`;
+    if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;
     if (seen.has(name)) return `Duplicate --allow-axiom: ${name}`;
     seen.add(name);
   }

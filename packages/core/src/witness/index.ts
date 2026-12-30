@@ -528,7 +528,7 @@ const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--
 proofseam-witness analyze [--cwd DIR] [--lang ts|rust|auto] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]... [--json]
 proofseam-witness explain CODE
 
---allow-axiom accepts new uses of one unchanged base axiom by full name. Unused names are errors.
+--allow-axiom accepts new uses of one unchanged base axiom by exact full name (including literal guillemet names such as Own.«a b»). Duplicates, wildcards, and unused names are errors.
 Use --base PATH and --head PATH in place of positional paths.
 Exit 0 on success, 1 on error, 2 on a blocked gate or failed analysis.`;
 

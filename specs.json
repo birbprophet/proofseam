@@ -28233,8 +28233,8 @@
         },
         {
           "file": "packages/core/src/witness/dx.ts",
-          "find": "if (!SPEC_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
-          "replace": "if (false && !SPEC_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "find": "if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "replace": "if (false && !AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
           "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
         },
         {

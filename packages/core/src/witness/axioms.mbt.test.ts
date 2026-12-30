@@ -487,15 +487,9 @@ describe("Lean witness", () => {
                     dup.failure.message,
                     "Duplicate --allow-axiom: Own.good"
                   );
-                for (const bad of ["Own.«a b»", "Own.«*»", "Own.*"]) {
-                  const badBase =
-                    bad === "Own.*" ? dupBase : `axiom ${bad} : True\n`;
-                  const badHead =
-                    bad === "Own.*"
-                      ? dupHead
-                      : `axiom ${bad} : True\ntheorem accepted : True := ${bad}\n`;
+                for (const bad of ["", "Own.*", "Own.a b"]) {
                   const invalid = yield* Effect.result(
-                    invoke(root, badBase, badHead, [bad], hashes, true)
+                    invoke(root, dupBase, dupHead, [bad], hashes, true)
                   );
                   assert.isTrue(Result.isFailure(invalid), bad);
                   if (Result.isFailure(invalid))
@@ -504,6 +498,53 @@ describe("Lean witness", () => {
                       `Invalid --allow-axiom: ${bad}`
                     );
                 }
+                const litBase =
+                  "axiom Own.«a b» : True\naxiom Own.«*» : True\naxiom Own.good : True\n";
+                const litHead =
+                  `${litBase}theorem litSpace : True := Own.«a b»\n` +
+                  "theorem litStar : True := Own.«*»\n";
+                const litOk = yield* compare(
+                  root,
+                  litBase,
+                  litHead,
+                  ["Own.«a b»", "Own.«*»"],
+                  hashes,
+                  true
+                );
+                assert.strictEqual(litOk.exitCode, 0, litOk.output);
+                const litDecoded = Schema.decodeResult(report)(litOk.output);
+                assert.isTrue(Result.isSuccess(litDecoded), litOk.output);
+                if (Result.isSuccess(litDecoded))
+                  assert.strictEqual(
+                    litDecoded.success.acceptedAxiomUseCount,
+                    2
+                  );
+                const litOnlyHead =
+                  `${litBase}theorem litStar : True := Own.«*»\n` +
+                  "theorem other : True := Own.good\n";
+                const litOnly = yield* compare(
+                  root,
+                  litBase,
+                  litOnlyHead,
+                  ["Own.«*»"],
+                  hashes,
+                  true
+                );
+                assert.strictEqual(
+                  litOnly.exitCode,
+                  hashes ? 1 : 2,
+                  litOnly.output
+                );
+                assert.include(litOnly.output, "axiom dependency: Own.good");
+                const litOnlyDecoded = Schema.decodeResult(report)(
+                  litOnly.output
+                );
+                assert.isTrue(Result.isSuccess(litOnlyDecoded), litOnly.output);
+                if (Result.isSuccess(litOnlyDecoded))
+                  assert.deepStrictEqual(
+                    litOnlyDecoded.success.acceptedAxiomUses,
+                    [{ declaration: "litStar", axiom: "Own.«*»" }]
+                  );
                 const stable =
                   "axiom Own.old : True\ntheorem kept : True := Own.old\n";
                 const stale = yield* compare(
