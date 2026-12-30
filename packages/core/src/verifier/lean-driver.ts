@@ -1157,7 +1157,7 @@ partial def refutedPremises (todo : List Expr) (xs : Array Expr) (claims : Array
     Meta.withLocalDeclD \`h q fun h =>
       refutedPremises rest (xs.push h) (if isFalse then claims else claims.push h.fvarId!) k
 def premiseHead (type : Expr) (unfold : Bool := true) : Meta.MetaM Expr :=
-  if unfold then Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3) else Meta.whnfR type.consumeMData
+  if !unfold then Meta.whnfR type.consumeMData else Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
 partial def premiseTelescope (type : Expr) (k : Expr → Nat → Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) (unfold : Bool := true) : Meta.MetaM α := do
   let t ← premiseHead type unfold
   match t with
