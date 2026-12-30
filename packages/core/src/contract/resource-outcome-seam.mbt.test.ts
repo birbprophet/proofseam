@@ -1267,6 +1267,33 @@ it.effect(
       assert.isFalse(noopZero.accepted);
       assert.include(codesOf(noopZero), "control-noop");
 
+      const noopAmbiguous = C.evaluateResourceOutcomeSeamWithSources({
+        input: {
+          ...ok.input,
+          controls: [
+            {
+              ...requireItem(ok.input.controls, 0, "c0"),
+              find: 'case "',
+              replace: 'case "x',
+            },
+            ...ok.input.controls.slice(1),
+          ],
+        },
+        sources: ok.sources,
+      });
+      assertValidVerdict(noopAmbiguous);
+      assert.isFalse(noopAmbiguous.accepted);
+      assert.include(codesOf(noopAmbiguous), "control-noop");
+      assert.isTrue(
+        Arr.some(
+          noopAmbiguous.violations,
+          (f) =>
+            f.code === "control-noop" &&
+            Str.includes("matched 3 times")(f.message)
+        ),
+        JSON.stringify(noopAmbiguous.violations)
+      );
+
       const noopSame = C.evaluateResourceOutcomeSeamWithSources({
         input: {
           ...ok.input,
@@ -1283,6 +1310,15 @@ it.effect(
       assertValidVerdict(noopSame);
       assert.isFalse(noopSame.accepted);
       assert.include(codesOf(noopSame), "control-noop");
+      assert.isTrue(
+        Arr.some(
+          noopSame.violations,
+          (f) =>
+            f.code === "control-noop" &&
+            Str.includes("find equals replace")(f.message)
+        ),
+        JSON.stringify(noopSame.violations)
+      );
 
       const unnoticed = C.evaluateResourceOutcomeSeamWithSources({
         input: {
@@ -1335,6 +1371,15 @@ it.effect(
       assertValidVerdict(empty);
       assert.isFalse(empty.accepted);
       assert.include(codesOf(empty), "empty-declaration");
+      assert.isTrue(
+        Arr.some(
+          empty.violations,
+          (f) =>
+            f.code === "empty-declaration" &&
+            Str.includes("Declaration must include")(f.message)
+        ),
+        JSON.stringify(empty.violations)
+      );
 
       const missingSource = C.evaluateResourceOutcomeSeamWithSources({
         input: buildOutcomeFixture().input,
@@ -1364,6 +1409,9 @@ it.effect(
       });
       const protoRes = C.decodeResourceOutcomeInput(proto);
       assert.isTrue(Result.isFailure(protoRes));
+      if (Result.isFailure(protoRes)) {
+        assert.include(protoRes.failure.message, "prototype-pollution");
+      }
 
       const excess = C.evaluateResourceOutcomeSeamWithSources({
         input: {
