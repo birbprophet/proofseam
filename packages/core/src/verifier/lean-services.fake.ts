@@ -340,24 +340,10 @@ export const reusingCompiles = (dir: string) =>
     )
   );
 
-export const resolveCompilesDir = (configured: string | undefined): string => {
-  if (configured === undefined)
-    return path.join(
-      os.tmpdir(),
-      `proofseam-lean-compiles-${String(process.getuid?.() ?? "")}`
-    );
-  if (
-    !path.isAbsolute(configured) ||
-    path.resolve(configured) !== configured ||
-    Str.includes("\0")(configured)
-  )
-    throw new Error(
-      "PROOFSEAM_LEAN_COMPILES_DIR must be a canonical absolute path"
-    );
-  return configured;
-};
-
-const COMPILES = resolveCompilesDir(process.env["PROOFSEAM_LEAN_COMPILES_DIR"]);
+const COMPILES = path.join(
+  os.tmpdir(),
+  `proofseam-lean-compiles-${String(process.getuid?.() ?? "")}`
+);
 
 export const reusingCompile = <A, E, R>({
   run,

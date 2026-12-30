@@ -547,8 +547,7 @@ jobs:
           path: |
             lean/.lake/build
             lean/.lake/packages
-            ~/.cache/proofseam/lean-compiles
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}-${{ hashFiles('packages/core/src/mem.ts', 'packages/core/src/verifier/driver-batch.fake.ts', 'packages/core/src/verifier/lean-audit.ts', 'packages/core/src/verifier/lean-driver.ts', 'packages/core/src/verifier/lean-services.fake.ts', 'packages/core/src/verifier/olean-deps.ts', 'packages/core/src/verifier/sandbox.ts', 'packages/core/src/verifier/statement-inspect.ts', 'packages/core/src/verifier/types.ts') }}
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Lean build cache
@@ -558,8 +557,7 @@ jobs:
           path: |
             lean/.lake/build
             lean/.lake/packages
-            ~/.cache/proofseam/lean-compiles
-          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}-${{ hashFiles('packages/core/src/mem.ts', 'packages/core/src/verifier/driver-batch.fake.ts', 'packages/core/src/verifier/lean-audit.ts', 'packages/core/src/verifier/lean-driver.ts', 'packages/core/src/verifier/lean-services.fake.ts', 'packages/core/src/verifier/olean-deps.ts', 'packages/core/src/verifier/sandbox.ts', 'packages/core/src/verifier/statement-inspect.ts', 'packages/core/src/verifier/types.ts') }}
+          key: lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-${{ hashFiles('lean/**/*.lean') }}
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Cargo and mold cache
@@ -600,27 +598,6 @@ jobs:
         env:
           LEAN_NUM_THREADS: "4"
         run: |
-          set -euo pipefail
-          compiles_dir="$HOME/.cache/proofseam/lean-compiles"
-          if [ -L "$HOME/.cache/proofseam" ] || [ -L "$compiles_dir" ]; then
-            echo "::error::refusing symlinked Lean compile cache: $compiles_dir" >&2
-            exit 1
-          fi
-          install -d -m 700 "$compiles_dir"
-          chmod 700 "$compiles_dir"
-          for entry in "$compiles_dir"/* "$compiles_dir"/.*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name="${entry##*/}"
-            if [ "$name" = "." ] || [ "$name" = ".." ]; then
-              continue
-            fi
-            if [ ! -L "$entry" ] && [ -f "$entry" ] && [[ "$name" =~ ^[0-9a-f]{64}-[0-9a-f]{64}$ ]]; then
-              touch -c -- "$entry"
-            else
-              rm -rf -- "$entry"
-            fi
-          done
-          echo "PROOFSEAM_LEAN_COMPILES_DIR=$compiles_dir" >> "$GITHUB_ENV"
           if [ ! -f .lake/packages/assay/.lake/build/lib/lean/Assay.olean ] || [ ! -f .lake/packages/plausible/.lake/build/lib/lean/Plausible.olean ]; then
             lake build --wfail Assay
           fi
@@ -645,100 +622,7 @@ jobs:
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "4"
-        run: |
-          set -euo pipefail
-          lake build --wfail proofseam Assay
-          compiles_dir="$HOME/.cache/proofseam/lean-compiles"
-          if [ -L "$HOME/.cache/proofseam" ] || [ -L "$compiles_dir" ]; then
-            echo "::error::refusing symlinked Lean compile cache: $compiles_dir" >&2
-            exit 1
-          fi
-          install -d -m 700 "$compiles_dir"
-          chmod 700 "$compiles_dir"
-          for entry in "$compiles_dir"/* "$compiles_dir"/.*; do
-            [ -e "$entry" ] || [ -L "$entry" ] || continue
-            name="${entry##*/}"
-            if [ "$name" = "." ] || [ "$name" = ".." ]; then
-              continue
-            fi
-            if [ ! -L "$entry" ] && [ -f "$entry" ] && [[ "$name" =~ ^[0-9a-f]{64}-[0-9a-f]{64}$ ]]; then
-              touch -c -- "$entry"
-            else
-              rm -rf -- "$entry"
-            fi
-          done
-          echo "PROOFSEAM_LEAN_COMPILES_DIR=$compiles_dir" >> "$GITHUB_ENV"
-          (
-            cd "$GITHUB_WORKSPACE"
-            PROOFSEAM_LEAN_COMPILES_DIR="$compiles_dir" bun -e '
-              import * as Effect from "effect/Effect";
-              import * as FS from "effect/FileSystem";
-              import * as CPS from "effect/process/ChildProcessSpawner";
-              import { nodeProbeHost, probeMemGuard, spawnOk } from "./packages/core/src/mem.ts";
-              import { runDriverBatch } from "./packages/core/src/verifier/driver-batch.fake.ts";
-              import { prepareLeanEnv } from "./packages/core/src/verifier/lean-audit.ts";
-              import { DRV_SRC } from "./packages/core/src/verifier/lean-driver.ts";
-              import * as LeanServices from "./packages/core/src/verifier/lean-services.fake.ts";
-              import { oleanImportInspector } from "./packages/core/src/verifier/olean-deps.ts";
-              import { compileCachedLeanBin, getProcessBinCache, pickEnv, resolveBins } from "./packages/core/src/verifier/sandbox.ts";
-              import { buildStatementInspectorSource } from "./packages/core/src/verifier/statement-inspect.ts";
-              import { DEFAULT_MEMORY_MAX_MIB, STD_ALLOWED } from "./packages/core/src/verifier/types.ts";
-              const prewarm = Effect.scoped(
-                Effect.gen(function* () {
-                  yield* Effect.forEach(
-                    [
-                      [{ text: "theorem _prewarm : True := trivial\n", audit: true }],
-                      [{ text: "theorem _prewarm : True := trivial\n", audit: false, forbid: [] }],
-                      [{ text: "theorem _prewarm : True := trivial\n", audit: false }],
-                    ],
-                    (batch) => runDriverBatch(batch),
-                    { concurrency: 1, discard: true }
-                  );
-                  const spawner = yield* CPS.ChildProcessSpawner;
-                  const fs = yield* FS.FileSystem;
-                  const [env, eh] = pickEnv(process.env);
-                  const host = nodeProbeHost(process.env);
-                  const guard = yield* probeMemGuard({
-                    run: spawnOk(spawner),
-                    host,
-                    maxMiB: DEFAULT_MEMORY_MAX_MIB,
-                  });
-                  const [lean] = resolveBins({ c: {}, eh, ep: env.PATH });
-                  const e1 = prepareLeanEnv({ lean, env, eh });
-                  const cache = getProcessBinCache();
-                  const specs = [
-                    ["d", DRV_SRC],
-                    ["inspect", buildStatementInspectorSource(STD_ALLOWED)],
-                    ["imports", oleanImportInspector()],
-                  ] as const;
-                  yield* Effect.forEach(
-                    specs,
-                    ([name, src]) =>
-                      Effect.flatMap(
-                        compileCachedLeanBin({
-                          cache,
-                          sandboxBin: "prewarm",
-                          s: spawner,
-                          fs,
-                          lean,
-                          env: e1,
-                          name,
-                          src,
-                          timeoutMs: 60_000,
-                          opts: { guard },
-                        }),
-                        ([, bin]) =>
-                          bin === ""
-                            ? Effect.fail(new Error(`failed to prewarm ${name}`))
-                            : Effect.void
-                      ),
-                    { concurrency: 1, discard: true }
-                  );
-                })
-              ).pipe(Effect.provide(LeanServices.layer));
-              await Effect.runPromise(prewarm);
-            '
-          )
+        run: lake build --wfail proofseam Assay
       - name: Check formal models
         if: matrix.shard.formal == true
         env:

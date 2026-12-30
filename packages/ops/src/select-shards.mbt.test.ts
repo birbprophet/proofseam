@@ -1272,6 +1272,37 @@ it.effect(
   TEST_TIMEOUT_MS
 );
 
+const modelSchedule = (suites: ReadonlyArray<FormalSuite>, count: number) => {
+  const shards = Arr.makeBy(count, (id) => ({
+    id,
+    seconds: 0,
+    slots: new Array<number>(),
+  }));
+  const workers = Arr.flatMap(shards, (shard) =>
+    Arr.makeBy(3, () => ({ shard, free: 0 }))
+  );
+  const numbered = [...suites].sort((a, b) =>
+    a.breaks === b.breaks ? Order.String(a.path, b.path) : b.breaks - a.breaks
+  );
+  const jobs = Arr.map(numbered, (suite, index) => ({
+    slot: index + 1,
+    cost: formalSuiteSeconds(suite),
+  }));
+  for (const job of jobs.sort((a, b) => b.cost - a.cost)) {
+    const [worker] = workers.sort((a, b) => {
+      if (a.free !== b.free) return a.free - b.free;
+      if (a.shard.seconds !== b.shard.seconds)
+        return a.shard.seconds - b.shard.seconds;
+      return a.shard.id - b.shard.id;
+    });
+    assert.isDefined(worker);
+    worker.free += job.cost;
+    worker.shard.seconds += job.cost;
+    worker.shard.slots.push(job.slot);
+  }
+  return Arr.map(shards, ({ slots }) => slots);
+};
+
 it.effect(
   "packs every generated manifest into balanced shards that run each slot once",
   () =>
@@ -1320,18 +1351,27 @@ it.effect(
               packFormalShards([...suites].reverse()),
               shards
             );
+            if (suites.length > 0)
+              assert.deepStrictEqual(
+                Arr.map(shards, ({ slots }) => slots),
+                modelSchedule(suites, shards.length)
+              );
             const longest = Math.max(0, ...Arr.map(suites, formalSuiteSeconds));
             for (const { seconds } of shards)
               assert.isAtMost(seconds, FORMAL_SHARD_TARGET_SECONDS + longest);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(SUITES.length, 302);
+      assert.strictEqual(SUITES.length, 304);
       assert.strictEqual(
         Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4117
+        4134
       );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
+      assert.deepStrictEqual(
+        Arr.map(packFormalShards(SUITES), ({ slots }) => slots),
+        modelSchedule(SUITES, 25)
+      );
       for (const suite of SUITES)
         assert.isAtMost(
           formalSuiteSeconds(suite),

@@ -1572,6 +1572,12 @@
           "find": "flags.fullDogfood = true;\n      flags.fullCore = true;",
           "replace": "flags.fullCore = true;",
           "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "workers: new Array<number>(0, 0, 0),",
+          "replace": "workers: new Array<number>(0, 0),",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         }
       ]
     },
