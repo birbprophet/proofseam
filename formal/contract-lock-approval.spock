@@ -1,0 +1,125 @@
+const ISOLATE: Bool;
+const CHECK_BASE: Bool;
+const CHECK_HEAD: Bool;
+const READ_BASE: Bool;
+const CHECK_DISK: Bool;
+
+struct State {
+    base: 0..=3,
+    head: 4..=5,
+    disk: Bool,
+    approved_base: 0..=3,
+    approved_head: 0..=5,
+}
+
+impl State {
+    action init() -> State {
+        State { base: 2, head: 4, disk: true, approved_base: 0, approved_head: 0 }
+    }
+
+    action approve(self) -> State {
+        require self.base >= 2;
+        Self {
+            ..self,
+            approved_base: self.base,
+            approved_head: self.head,
+        }
+    }
+
+    action commit(self) -> State {
+        Self {
+            ..self,
+            head: 9 - self.head,
+        }
+    }
+
+    action rebase(self, onto: 0..=3) -> State {
+        require onto != self.base;
+        Self {
+            ..self,
+            base: onto,
+        }
+    }
+
+    action second_pr(self) -> State {
+        require self.head == 4 && self.base == 2;
+        Self {
+            ..self,
+            base: 3,
+            head: 5,
+            approved_base: if ISOLATE { self.approved_base } else { 3 },
+            approved_head: if ISOLATE { self.approved_head } else { 5 },
+            disk: true,
+        }
+    }
+
+    action edit(self) -> State {
+        Self {
+            ..self,
+            disk: !self.disk,
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            self.approve(),
+            self.commit(),
+            any b: 0..=3 {
+                self.rebase(b)
+            },
+            self.second_pr(),
+            self.edit(),
+        }
+    }
+
+    fn relocked(self) -> Bool {
+        if self.base < 2 {
+            !READ_BASE
+        } else {
+            (!CHECK_BASE || self.base == self.approved_base)
+            && (!CHECK_HEAD || self.head == self.approved_head)
+        }
+    }
+
+    fn passes(self) -> Bool {
+        (!CHECK_DISK || self.disk) && (self.base == 0 || self.relocked())
+    }
+
+    fn exact_base(self) -> Bool {
+        self.base < 2 || !self.passes() || self.base == self.approved_base
+    }
+
+    fn exact_head(self) -> Bool {
+        self.base < 2 || !self.passes() || self.head == self.approved_head
+    }
+
+    fn readable(self) -> Bool {
+        self.base >= 2 || !self.relocked()
+    }
+
+    fn observed(self) -> Bool {
+        !self.passes() || self.disk
+    }
+
+    fn no_reuse(self, next: State) -> Bool {
+        !self.relocked() || (self.base == next.base && self.head == next.head) || !next.relocked()
+    }
+}
+
+model approval {
+    const ISOLATE = true;
+    const CHECK_BASE = true;
+    const CHECK_HEAD = true;
+    const READ_BASE = true;
+    const CHECK_DISK = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::exact_base,
+        State::exact_head,
+        State::readable,
+        State::observed,
+    ];
+    step_properties = [State::no_reuse];
+    deadlock = false;
+}

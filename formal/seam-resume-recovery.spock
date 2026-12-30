@@ -1,0 +1,169 @@
+const ATTRIBUTE: Bool;
+const DEDUP: Bool;
+const GATE: Bool;
+const DEADLINE: Bool;
+const SETTLE: Bool;
+
+struct State {
+    halted: Bool,
+    running: Bool,
+    interrupted: Bool,
+    recovering: Bool,
+    record: Bool,
+    replies: 0..=2,
+    timed_out: Bool,
+    success: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State {
+            halted: false,
+            running: false,
+            interrupted: false,
+            recovering: false,
+            record: false,
+            replies: 0,
+            timed_out: false,
+            success: false,
+        }
+    }
+
+    action halt(self) -> State {
+        require !self.halted && !self.running && !self.recovering;
+        Self {
+            ..self,
+            halted: true,
+        }
+    }
+
+    action resume(self) -> State {
+        require self.halted;
+        Self {
+            ..self,
+            halted: false,
+        }
+    }
+
+    action spend(self) -> State {
+        require (!GATE || !self.halted) && !self.running && !self.recovering;
+        Self {
+            ..self,
+            running: true,
+        }
+    }
+
+    action crash(self, written: Bool) -> State {
+        require self.running && !self.interrupted;
+        Self {
+            ..self,
+            running: false,
+            interrupted: true,
+            recovering: true,
+            record: self.record || written,
+            success: !SETTLE,
+        }
+    }
+
+    action recover(self) -> State {
+        require self.recovering;
+        Self {
+            ..self,
+            recovering: false,
+        }
+    }
+
+    action reply(self) -> State {
+        require self.running;
+        Self {
+            ..self,
+            running: false,
+            record: true,
+            replies: if DEDUP && self.record { self.replies } else { self.replies + 1 },
+        }
+    }
+
+    action timeout(self) -> State {
+        require self.running || self.recovering;
+        Self {
+            ..self,
+            timed_out: true,
+            success: !DEADLINE,
+        }
+    }
+
+    action finish(self) -> State {
+        require !self.running && !self.recovering;
+        Self {
+            ..self,
+            success: true,
+            record: self.record || !ATTRIBUTE,
+        }
+    }
+
+    action next(self) -> State {
+        require !self.success && !self.timed_out;
+        any {
+            self.halt(),
+            self.resume(),
+            self.spend(),
+            any w: Bool {
+                self.crash(w)
+            },
+            self.recover(),
+            self.reply(),
+            self.timeout(),
+            self.finish(),
+        }
+    }
+
+    fn attributed(self) -> Bool {
+        !self.record || self.interrupted || self.replies > 0
+    }
+
+    fn single_reply(self) -> Bool {
+        self.replies <= 1
+    }
+
+    fn no_halted_start(self, next: State) -> Bool {
+        !self.halted || self.running || !next.running
+    }
+
+    fn within_budget(self) -> Bool {
+        !self.timed_out || !self.success
+    }
+
+    fn settled(self) -> Bool {
+        !self.recovering || !self.success
+    }
+}
+
+fn recovery_contract() -> Temporal {
+    guarantees(
+        always(fn(s: State) { !s.recovering || s.interrupted }),
+        always(fn(s: State) { s.settled() && s.within_budget() })
+    )
+}
+
+model recovery {
+    const ATTRIBUTE = true;
+    const DEDUP = true;
+    const GATE = true;
+    const DEADLINE = true;
+    const SETTLE = true;
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::attributed,
+        State::single_reply,
+        State::within_budget,
+        State::settled,
+    ];
+    step_properties = [State::no_halted_start];
+    deadlock = false;
+}
+
+model recovery_promises {
+    ..recovery;
+    properties = [recovery_contract];
+}
