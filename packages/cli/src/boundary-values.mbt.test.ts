@@ -489,6 +489,15 @@ it.live("value histories retain facts exactly until a mutation or escape", () =>
   )
 );
 
+const origins = [
+  ["Date", "new Date()", ambient],
+  ["Math", "Math.random()", ambient],
+  ["process", "process.env", ambient],
+  ["performance", "performance.now()", ambient],
+  ["Function", "Function('')", unsafe],
+  ["require", "require('lib')", unsafe],
+] as const;
+
 it.live(
   "generated origins retain ambient findings and check each possible runtime target",
   () =>
@@ -499,15 +508,7 @@ it.live(
           runs: 300,
           gen: (t) => ({
             width: t.pick([32, 64]) ?? 32,
-            global:
-              t.pick([
-                "Date",
-                "Math",
-                "process",
-                "performance",
-                "Function",
-                "require",
-              ]) ?? "Date",
+            origin: t.pick(origins) ?? origins[0],
             module:
               t.pick(["effect/Effect", "effect/ManagedRuntime", "effect"]) ??
               "effect",
@@ -518,7 +519,7 @@ it.live(
           }),
           prop: ({
             width,
-            global,
+            origin,
             module,
             prefix,
             namespace,
@@ -534,18 +535,7 @@ it.live(
                 lines.push(source);
                 if (code) expected.push([lines.length, code]);
               };
-              const use = {
-                Date: "new Date()",
-                Math: "Math.random()",
-                process: "process.env",
-                performance: "performance.now()",
-                Function: "Function('')",
-                require: "require('lib')",
-              }[global];
-              const code =
-                global === "Function" || global === "require"
-                  ? unsafe
-                  : ambient;
+              const [global, use, code] = origin;
               row(`import {performance as ${alias}} from "${api}";`);
               row(`${alias}.now();`, ambient);
               row(
