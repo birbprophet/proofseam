@@ -722,6 +722,122 @@
         }
       ]
     },
+    "packages/core/src/verifier/nanoda-quorum.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/nanoda-quorum.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "for (const name of natDeps) out.add(name);",
+          "replace": "for (const name of natDeps) if (name !== \"Nat.succ\") out.add(name);",
+          "killedBy": "nanoda literal closure MBT binds every backing declaration in a nested statement"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "for (const name of stringDeps) out.add(name);",
+          "replace": "for (const name of stringDeps) if (name !== \"Char.ofNat\") out.add(name);",
+          "killedBy": "nanoda literal closure MBT binds every backing declaration in a nested statement"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "for (const name of byteDeps) out.add(name);",
+          "replace": "for (const name of byteDeps) if (name !== \"UInt8.ofNat\") out.add(name);",
+          "killedBy": "nanoda literal closure MBT binds every backing declaration in a nested statement"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "...t.flags,",
+          "replace": "...t.flags, isK: false,",
+          "killedBy": "nanoda format conformance pins each exported family and its flags"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "for (const child of children(node)) stack.push(child);",
+          "replace": "for (const child of children(node)) if (!(\"letE\" in node && child === node.letE.value)) stack.push(child);",
+          "killedBy": "nanoda format conformance tracks literals through every child position"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "v320 ? pins320 : pins310",
+          "replace": "pins310",
+          "killedBy": "nanoda format conformance pins each exported family and its flags"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "return exporter.version === format.version;",
+          "replace": "return true;",
+          "killedBy": "nanoda format conformance requires matching versions and exact Lean releases"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "-rc[1-9]\\d{0,2}",
+          "replace": "-rc\\d+",
+          "killedBy": "nanoda format conformance requires matching versions and exact Lean releases"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "!v320 || typeof v !== \"string\"",
+          "replace": "typeof v !== \"string\"",
+          "killedBy": "nanoda literal closure MBT admits only lowercase byte pairs in the byte array format"
+        },
+        {
+          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "find": "digest([\"byteArrayVal\", node.byteArrayVal])",
+          "replace": "digest([\"byteArrayVal\", \"ff\"])",
+          "killedBy": "nanoda literal closure MBT admits only lowercase byte pairs in the byte array format"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-stream-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": [
+        "rust/proofseam-kcheck-core/src/nbe/check.rs",
+        "rust/proofseam-kcheck-core/src/nbe/decl.rs",
+        "rust/proofseam-kcheck/src/ndjson/codec.rs",
+        "rust/proofseam-kcheck/src/ndjson.rs",
+        "rust/proofseam-kcheck/src/json.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/cli.rs",
+        "rust/proofseam-kcheck/src/json/model.rs"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/check.rs",
+          "find": "if !self.conv(found.ty, expected)? {",
+          "replace": "if !self.conv(found.ty, expected)? && found.ty == expected {",
+          "killedBy": "proofseam-kcheck stream conformance rejects forged declarations and malformed records through NbE"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/decl.rs",
+          "find": "if core.equal(header.ty, ty)? {",
+          "replace": "if core.equal(header.ty, header.ty)? || core.equal(header.ty, ty)? {",
+          "killedBy": "proofseam-kcheck stream conformance rejects forged declarations and malformed records through NbE"
+        },
+        {
+          "file": "rust/proofseam-kcheck/src/ndjson/codec.rs",
+          "find": "if obj.len() <= count {",
+          "replace": "if obj.len() <= count + 1 {",
+          "killedBy": "proofseam-kcheck stream conformance rejects forged declarations and malformed records through NbE"
+        },
+        {
+          "file": "rust/proofseam-kcheck/src/ndjson.rs",
+          "find": "val.as_str().filter(|raw| is_byte_hex(raw))",
+          "replace": "val.as_str().filter(|raw| is_byte_hex(raw) || raw.len() % 2 == 0)",
+          "killedBy": "proofseam-kcheck stream conformance rejects forged declarations and malformed records through NbE"
+        },
+        {
+          "file": "rust/proofseam-kcheck/src/json.rs",
+          "find": "if parser.pos != parser.input.len() {",
+          "replace": "if parser.pos > parser.input.len() {",
+          "killedBy": "proofseam-kcheck JSON conformance agrees with the reference reader on generated records"
+        },
+        {
+          "file": "rust/proofseam-kcheck/src/json.rs",
+          "find": "let duplicate = map.len() < 8 && map.contains_key(&key);",
+          "replace": "let duplicate = map.len() < 1 && map.contains_key(&key);",
+          "killedBy": "proofseam-kcheck JSON conformance agrees with the reference reader on generated records"
+        }
+      ]
+    },
     "packages/core/src/verifier/independent-kernel.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
