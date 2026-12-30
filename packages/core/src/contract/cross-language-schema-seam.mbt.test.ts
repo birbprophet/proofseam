@@ -1616,6 +1616,8 @@ it.effect(
       evalRust("pub const X: u32 = 1 + 2;", "constant", "X");
       evalRust("pub const X: u32 = my_macro!(1);", "constant", "X");
       evalRust("#[cfg(unix)]\npub const X: u32 = 1;", "constant", "X");
+      evalRust("pub struct S { #[cfg(unix)] pub a: u32 }", "schema", "S");
+      evalRust("pub enum E { #[cfg(unix)] A }", "enum", "E");
       evalRust("pub use other::X;", "constant", "X");
       evalRust("pub enum E<T> { A(T) }", "enum", "E");
       evalRust("#[serde(unknown_attr)]\npub enum E { A }", "enum", "E");
