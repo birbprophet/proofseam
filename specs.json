@@ -5708,12 +5708,6 @@
       ],
       "breaks": [
         {
-          "file": "packages/cli/src/stateful-drift.ts",
-          "find": "  session.cleanupError ??= error;\n",
-          "replace": "",
-          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
-        },
-        {
           "file": "packages/cli/src/contract-gates.ts",
           "find": "fs.lstatSync(cur, { throwIfNoEntry: false })",
           "replace": "fs.statSync(cur, { throwIfNoEntry: false })",
@@ -5760,6 +5754,12 @@
           "find": "if (assayRequested && baseReceiptPath !== undefined)",
           "replace": "if (false)",
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  session.cleanupError ??= error;\n",
+          "replace": "",
+          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
         }
       ]
     },
