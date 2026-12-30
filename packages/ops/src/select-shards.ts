@@ -14,6 +14,7 @@ export const ALL_SHARDS: ReadonlyArray<string> = Object.freeze([
 ]);
 
 const FAIL = new Set<string>([
+  "packages/core/src/specs-anchors-runner.fake.ts",
   "bun.lock",
   "toolchain.manifest.json",
   ".node-version",
@@ -789,6 +790,16 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
     }
   }
   return triggers;
+};
+
+export const twinInputsOf = (raw: unknown): ReadonlySet<string> => {
+  if (!isRecord(raw) || !isRecord(raw["specs"])) return new Set();
+  const specs = Object.fromEntries(
+    Object.entries(raw["specs"]).filter(
+      ([, entry]) => isRecord(entry) && entry["twinTestRef"] !== undefined
+    )
+  );
+  return parseSpecsTriggers({ specs });
 };
 
 const readSpecs = (filePath: string): unknown =>
@@ -2130,6 +2141,7 @@ export interface ScopeContext {
   readonly dependents?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly coreCandidates?: ReadonlyArray<string>;
   readonly leanModules?: ReadonlyArray<string>;
+  readonly twinInputs?: ReadonlySet<string>;
   readonly specsAffected?: ReadonlyArray<string>;
   readonly tree?: SourceTree;
   readonly suites?: ReadonlyArray<FormalSuite>;
@@ -2417,6 +2429,18 @@ const routeFiles = (
       under(f, ".semguard")
     )
       return fallback(`unsafe or global path ${JSON.stringify(f)}`);
+    const twins = context?.twinInputs;
+    if (twins && twins.size > 0) {
+      if (dependents === undefined && CODE_FILE.test(f))
+        return fallback("twin dependencies unavailable");
+      const affected = f === "specs.json" ? (context.specsAffected ?? []) : [f];
+      const reached =
+        dependents === undefined
+          ? affected
+          : reverseClosureOf(affected, dependents);
+      for (const file of reached)
+        if (twins.has(file)) return fallback(`affected Spock twin via ${file}`);
+    }
     if (
       leanAuditInputs.has(f) ||
       (dependents !== undefined &&
@@ -2984,6 +3008,7 @@ export const runCli = (
             suites: closed,
           }),
           context: {
+            twinInputs: twinInputsOf(readSpecs("specs.json")),
             tree,
             suites: closed,
             runtimeDependents,

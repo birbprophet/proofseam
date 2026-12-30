@@ -44,6 +44,7 @@ import {
   parseSpecsTriggers,
   readProductionModules,
   selectPlan,
+  twinInputsOf,
   selectShards,
   splitOriginal,
 } from "./select-shards.ts";
@@ -2620,4 +2621,45 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   TEST_TIMEOUT_MS
+);
+
+it.effect(
+  "selects required projects for affected Spock twins across scoped changes",
+  () =>
+    Effect.gen(function* () {
+      const model = "formal/check.spock";
+      const target = "packages/core/src/contract/twin.test.ts";
+      const covered = "packages/core/src/contract/source.ts";
+      const helper = "packages/core/src/contract/helper.ts";
+      const unrelated = "packages/core/src/contract/other.ts";
+      const twinInputs = twinInputsOf({
+        specs: {
+          [model]: {
+            covers: [covered],
+            twinTestRef: { path: target, test: "named" },
+          },
+        },
+      });
+      const verdict = yield* exhaustive({
+        axes: {
+          file: [target, covered, helper, model, unrelated],
+          manifest: [false, true],
+        },
+        prop: ({ file, manifest }) =>
+          Effect.sync(() => {
+            const plan = selectPlan({
+              files: [manifest ? "specs.json" : file],
+              triggers: twinInputs,
+              context: {
+                twinInputs,
+                dependents: new Map([[helper, new Set([target])]]),
+                specsAffected: [file],
+              },
+            });
+            if (file === unrelated) assert.isFalse(plan.fullFormal);
+            else assert.deepStrictEqual(plan.ids, ALL_SHARDS);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
 );
