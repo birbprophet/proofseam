@@ -1759,6 +1759,84 @@
           "find": "        ch.requireCompare === true &&\n        (ch.kind",
           "replace": "        false &&\n        (ch.kind",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle rejects quorum configs with duplicate backend kinds or fewer than two checkers"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "code === 0 && stderr === \"\"",
+          "replace": "stderr === \"\"",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "stderr === \"\" && successLine",
+          "replace": "successLine",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "successLine[kind].test(raw)",
+          "replace": "raw.length > 0",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "^Checked ",
+          "replace": "Checked ",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "^con-leche: accepted ",
+          "replace": "con-leche: accepted ",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "^con-ron: accepted ",
+          "replace": "con-ron: accepted ",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "successLine[kind].test(raw)",
+          "replace": "successLine[kind].test(Str.trim(raw) + \"\\n\")",
+          "killedBy": "requires the complete checker-specific success line and clean termination"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "kind === \"con-leche\" && statsOnly(notes)",
+          "replace": "false",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "kind === \"con-leche\" && statsOnly(notes)",
+          "replace": "statsOnly(notes)",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "Arr.every(Str.split",
+          "replace": "Arr.some(Str.split",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "pattern.test(line)",
+          "replace": "Str.startsWith(\"con-leche: stats: \")(line)",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "Str.endsWith(\"\\n\")(text) &&",
+          "replace": "true &&",
+          "killedBy": "allows only complete con-leche statistics with successful output"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "tested with Lean 4.36.0 and 4.37.0",
+          "replace": "tested with Lean",
+          "killedBy": "allows only complete con-leche statistics with successful output"
         }
       ]
     },
@@ -9060,6 +9138,7 @@
     },
     "packages/core/src/witness/witness-staging.mbt.test.ts": {
       "covers": [
+        "packages/core/src/sandbox-env.ts",
         "packages/core/src/witness/runtime.ts",
         "packages/core/src/staged-exec.ts",
         "packages/core/src/staged-harness.fake.ts"
@@ -9117,6 +9196,114 @@
           "file": "packages/core/src/witness/runtime.ts",
           "find": "...(inCache ? [drvPath] : []),",
           "replace": "",
+          "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
+        },
+        {
+          "file": "packages/core/src/sandbox-env.ts",
+          "find": "const args = [\"--clearenv\"];",
+          "replace": "const args: Array<string> = [];",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/sandbox-env.ts",
+          "find": "    Order.String",
+          "replace": "    Order.flip(Order.String)",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "env: MIN_ENV,",
+          "replace": "env: innerEnv,",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "PATH ELAN_HOME ELAN_TOOLCHAIN LEAN_SYSROOT LEAN_PATH",
+          "replace": "PATH ELAN_HOME ELAN_TOOLCHAIN LEAN_SYSROOT LEAN_PATH UNLISTED",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "(literal ${quotePath(file)})",
+          "replace": "(subpath ${quotePath(file)})",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "else if (dir !== sysroot && entry.isDirectory()) pending.push(file);",
+          "replace": "",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--ro-bind\", \"/dev/null\", file);",
+          "replace": "masks.push(\"--ro-bind\", file, file);",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "driver: driver?.bytes",
+          "replace": "driver: driver ? exe.bytes : undefined",
+          "killedBy": "keeps checked query driver bytes through Lake startup"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--tmpfs\", dir, \"--remount-ro\", dir);",
+          "replace": "",
+          "killedBy": "hides unlistable Lake directories and reports missing required inputs"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--tmpfs\", dir, \"--remount-ro\", dir);",
+          "replace": "masks.push(\"--tmpfs\", p.dirname(dir), \"--remount-ro\", p.dirname(dir));",
+          "killedBy": "hides unlistable Lake directories and reports missing required inputs"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "fs.unlinkSync(path)",
+          "replace": "fs.statSync(path).size === bytes.length && fs.unlinkSync(path)",
+          "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "fs.openSync(path, \"wx\", 0o500)",
+          "replace": "fs.openSync(path, \"w\", 0o500)",
+          "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "A.some(search, (entry) => inPath({ root: dir, x: entry }))",
+          "replace": "false",
+          "killedBy": "refuses unlistable module search paths and parents while hiding unrelated directories"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "(deny file-read* (regex #\"/[.]git(/|$)\"))",
+          "replace": "",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "else throw new Error(\"Unsupported Git metadata entry\");",
+          "replace": "",
+          "killedBy": "refuses unsupported Git metadata entries and control characters in sandbox environment"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "if (/[\\0\\r\\n]/u.test(value))\n          throw new Error(\"Invalid environment value\");",
+          "replace": "",
+          "killedBy": "refuses unsupported Git metadata entries and control characters in sandbox environment"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "const df = j(st, \"driver.lean\");\n    yield* wr({ f: df, c: src });",
+          "replace": "const df = DRIVER;",
+          "killedBy": "compiles the hashed driver source from a private staging copy"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "      phase: \"resolve-deps\",\n      driver,",
+          "replace": "      phase: \"resolve-deps\",",
           "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
         }
       ]
@@ -28542,6 +28729,48 @@
           "find": "Res.mapError(C.parseStrictJson(text), (e) => e.message),",
           "replace": "C.decodeTraceJson(text),",
           "killedBy": "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "!within(root, file) || file === root",
+          "replace": "file === root",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "linked || fs.realpathSync.native(anchor) !== dir",
+          "replace": "false",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "open(path.join(anchor, path.basename(file)), OPEN_FLAGS)",
+          "replace": "open(path.join(anchor, path.basename(file)), fs.constants.O_RDONLY)",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "!fs.fstatSync(fd).isFile()",
+          "replace": "false",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "sha256Digest(fs.readFileSync(fd))",
+          "replace": "sha256Digest(fs.readFileSync(file))",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "searchOnly | OPEN_FLAGS | fs.constants.O_DIRECTORY",
+          "replace": "OPEN_FLAGS | fs.constants.O_DIRECTORY",
+          "killedBy": "checks regular entries through search-only parents without following links"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "path.basename(file)), OPEN_FLAGS",
+          "replace": "path.basename(file)), OPEN_FLAGS & ~fs.constants.O_NOFOLLOW",
+          "killedBy": "checks regular entries through search-only parents without following links"
         }
       ]
     },
