@@ -27840,6 +27840,18 @@
           "find": "program.body.length !== (imported === undefined ? 1 : 2)",
           "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "canonicalSelectorIdentity(b.extractor, b.selector)",
+          "replace": "b.selector",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH",
+          "replace": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH + 1",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         }
       ]
     },

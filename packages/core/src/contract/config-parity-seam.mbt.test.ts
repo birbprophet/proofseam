@@ -2674,6 +2674,7 @@ it.effect(
         Arr.map(duplicate.violations, (v) => v.code),
         "duplicate-binding"
       );
+      assert.strictEqual(duplicate.bindings.length, 1);
     })
 );
 
@@ -2735,5 +2736,24 @@ it.effect(
         assert.isFalse(verdict.accepted);
         assert.strictEqual(verdict.violations[0]?.sourcePath, list.path);
       }
+      const depth = C.MAX_CONFIG_PARITY_VALUE_DEPTH;
+      const deep = C.evaluateConfigParitySeam(
+        wireInput([
+          {
+            ...list,
+            content:
+              '{"e":' +
+              Str.repeat(depth)("[") +
+              '"x"' +
+              Str.repeat(depth)("]") +
+              "}",
+          },
+          { path: "b.ts", content: literal },
+        ])
+      );
+      assert.strictEqual(
+        deep.violations[0]?.message,
+        "JSON nesting depth exceeded"
+      );
     })
 );
