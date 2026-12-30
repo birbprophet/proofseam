@@ -464,7 +464,7 @@
   "governanceFiles": [
     {
       "path": "AGENTS.md",
-      "sha256": "d0667bdd885ed33585c1ec742ee4883500f6193a0eb04438c907965969b53cb2"
+      "sha256": "4dceeaf43d9386e7a8658e3478802fd531eb8b9db4b2d43c6148f63577bc3ad8"
     },
     {
       "path": "SECURITY.md",
@@ -475,5 +475,5 @@
       "sha256": "7f732f4d2205b378532879d43b34108c0a7487fc00e136ca0eea2d32c4594ef7"
     }
   ],
-  "manifestDigest": "sha256:fe44b222e2b6b7ccacf2208be179e325a1baa2c8d2d78db524595198ae4646ba"
+  "manifestDigest": "sha256:2f431c01c1fd6678924227fc8870f6fc7167a6d450c555fd739794e845258ef4"
 }
