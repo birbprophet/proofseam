@@ -923,12 +923,11 @@ exit 3
                 ...ready.rt.env,
                 LEAN_PATH: `${p1Lib}${path.delimiter}${p2Lib}`,
               };
-              const locked =
-                target === "entry"
-                  ? p1Lib
-                  : target === "parent"
-                    ? p1
-                    : p1Private;
+              const locked = {
+                entry: p1Lib,
+                parent: p1,
+                unrelated: p1Private,
+              }[target];
               fs.chmodSync(locked, mode);
               try {
                 const out = yield* Effect.result(

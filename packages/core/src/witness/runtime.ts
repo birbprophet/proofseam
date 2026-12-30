@@ -403,7 +403,7 @@ const gitMasks = (roots: SArr, sysroot: string, search: SArr) => {
         isRec(cause) &&
         (cause["code"] === "EACCES" || cause["code"] === "EPERM")
       )
-        throw cause;
+        throw cause instanceof Error ? cause : new Error(String(cause));
     }
   }
   const pending = A.filter(roots, isD);
