@@ -1175,10 +1175,79 @@ const modelSchedule = (suites: ReadonlyArray<FormalSuite>, count: number) => {
   return Arr.map(shards, ({ slots }) => slots);
 };
 
+const assertBalanced = (suites: ReadonlyArray<FormalSuite>) => {
+  const shards = packFormalShards(suites);
+  const work = Arr.reduce(
+    suites,
+    0,
+    (sum, suite) => sum + formalSuiteSeconds(suite)
+  );
+  const expectedCount = Math.max(
+    1,
+    Math.min(
+      suites.length,
+      MAX_FORMAL_SHARDS,
+      Math.ceil(work / FORMAL_SHARD_TARGET_SECONDS)
+    )
+  );
+  assert.strictEqual(shards.length, expectedCount);
+  const average = work / expectedCount;
+  for (const { seconds } of shards) {
+    assert.closeTo(seconds, average, BALANCE_SECONDS);
+    if (expectedCount < MAX_FORMAL_SHARDS)
+      assert.closeTo(seconds, FORMAL_SHARD_TARGET_SECONDS, BALANCE_SECONDS);
+  }
+  assert.deepStrictEqual(
+    Arr.map(shards, ({ slots }) => slots),
+    modelSchedule(suites, expectedCount)
+  );
+};
+
+const assertGrowthBalance = (ordered: ReadonlyArray<FormalSuite>) => {
+  const suites = Arr.map(ordered, (suite) => ({ ...suite }));
+  let added = 0;
+  while (added < 500) {
+    const before = added;
+    for (const suite of suites) {
+      if (
+        formalSuiteSeconds({ ...suite, breaks: suite.breaks + 1 }) >
+        LONGEST_SLOT_SECONDS
+      )
+        continue;
+      suite.breaks += 1;
+      added += 1;
+      if (added === 50 || added === 200 || added === 500)
+        assertBalanced(suites);
+      if (added === 500) return;
+    }
+    assert.isAbove(added, before);
+  }
+};
+
 it.effect(
   "packs every generated manifest into balanced shards that run each slot once",
   () =>
     Effect.gen(function* () {
+      assert.strictEqual(SUITES.length, 308);
+      assert.strictEqual(
+        Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
+        4195
+      );
+      assert.strictEqual(packFormalShards(SUITES).length, 25);
+      assertBalanced(SUITES);
+      const byCost = [...SUITES].sort(
+        (a, b) => formalSuiteSeconds(a) - formalSuiteSeconds(b)
+      );
+      assertGrowthBalance(SUITES);
+      assertGrowthBalance(byCost);
+      assertGrowthBalance(byCost.reverse());
+      assertBalanced(
+        Arr.makeBy(210, (index) => ({
+          path: `formal/uncapped-${index}.test.ts`,
+          breaks: 19,
+          inputs: EMPTY_TRIGGERS,
+        }))
+      );
       const known = Arr.map(SUITES, ({ path: suite }) => suite);
       const verdict = yield* checkTape({
         seed: 0x222_5107,
@@ -1234,24 +1303,12 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(SUITES.length, 308);
-      assert.strictEqual(
-        Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4192
-      );
-      assert.strictEqual(packFormalShards(SUITES).length, 25);
-      assert.deepStrictEqual(
-        Arr.map(packFormalShards(SUITES), ({ slots }) => slots),
-        modelSchedule(SUITES, 25)
-      );
       for (const suite of SUITES)
         assert.isAtMost(
           formalSuiteSeconds(suite),
           LONGEST_SLOT_SECONDS,
           suite.path
         );
-      for (const { seconds } of packFormalShards(SUITES))
-        assert.closeTo(seconds, FORMAL_SHARD_TARGET_SECONDS, BALANCE_SECONDS);
     }),
   TEST_TIMEOUT_MS
 );
