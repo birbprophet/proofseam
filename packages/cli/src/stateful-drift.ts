@@ -17,6 +17,7 @@ import type * as Solver from "z3-solver";
 import type { Z3_context, Z3_optimize, Z3LowLevel } from "z3-solver";
 
 import { causeMsg, isRec, STRICT } from "./cli-shared.ts";
+import * as Runtime from "./runtime.ts";
 
 interface EmbeddedFile extends Blob {
   readonly name?: string;
@@ -53,8 +54,49 @@ const getZ3 = async (
 };
 const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
   const wasmBinary = await loadZ3Wasm();
-  const { init } = await import("z3-solver");
-  return init(wasmBinary === undefined ? {} : { wasmBinary });
+  const { init } = await Runtime.loadSolver();
+  try {
+    const api = await init(wasmBinary === undefined ? {} : { wasmBinary });
+    if (
+      !Runtime.functions(api.Z3)([
+        "dec_ref",
+        "del_config",
+        "del_context",
+        "get_ast_kind",
+        "get_error_code",
+        "get_error_msg",
+        "get_numeral_string",
+        "get_sort",
+        "get_sort_kind",
+        "inc_ref",
+        "mk_config",
+        "mk_const",
+        "mk_context_rc",
+        "mk_int_sort",
+        "mk_optimize",
+        "mk_params",
+        "mk_string_symbol",
+        "model_dec_ref",
+        "model_eval",
+        "model_inc_ref",
+        "optimize_check",
+        "optimize_dec_ref",
+        "optimize_from_string",
+        "optimize_get_model",
+        "optimize_inc_ref",
+        "optimize_set_params",
+        "params_dec_ref",
+        "params_inc_ref",
+        "params_set_uint",
+        "set_ast_print_mode",
+        "sort_to_ast",
+      ])
+    )
+      throw Runtime.failure("z3-solver")("invalid low-level API");
+    return api;
+  } catch (cause) {
+    throw Runtime.failure("z3-solver")(cause);
+  }
 };
 interface Z3Session<E> {
   readonly runtime: typeof Solver;
@@ -192,11 +234,8 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
     };
     const acquire = E.gen(function* () {
       const runtime = yield* E.tryPromise({
-        try: () => import("z3-solver"),
-        catch: (cause) =>
-          fail(
-            `z3-solver 5.5.0 unavailable (npm install z3-solver@5.5.0): ${causeMsg(cause)}`
-          ),
+        try: Runtime.loadSolver,
+        catch: fail,
       });
       const { Z3_ast_print_mode } = runtime;
       const api = yield* E.tryPromise({
@@ -370,7 +409,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
           )
         );
         yield* checkZ3Error(Z3, session, fail);
-        if (status === Z3_lbool.Z3_L_FALSE) return null;
+        if (S.is(S.Literal(-1))(status)) return null;
         if (status !== Z3_lbool.Z3_L_TRUE)
           return yield* E.fail(fail("Z3 unknown"));
         return yield* E.acquireUseRelease(
@@ -489,11 +528,16 @@ const solve = E.fnUntraced(function* (
   );
   if (spec !== "") {
     const { runSpockCheck } = yield* E.tryPromise({
-      try: () => import("@milkenjoyer/formal/spock"),
-      catch: (cause) =>
-        fail(
-          `@milkenjoyer/formal 0.22.0 unavailable (npm install @milkenjoyer/formal@0.22.0): ${causeMsg(cause)}`
-        ),
+      try: async () => {
+        Runtime.resolveRuntime("@milkenjoyer/formal")(
+          "@milkenjoyer/formal/spock"
+        );
+        const adapter = await import("@milkenjoyer/formal/spock");
+        if (typeof adapter.runSpockCheck !== "function")
+          throw Runtime.failure("@milkenjoyer/formal")("invalid spock exports");
+        return adapter;
+      },
+      catch: (cause) => fail(Runtime.failure("@milkenjoyer/formal")(cause)),
     });
     const result = yield* runSpockCheck({
       spec,

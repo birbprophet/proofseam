@@ -18,6 +18,7 @@ import * as T from "effect/String";
 
 import * as Ch from "./cli-check.ts";
 import * as Sh from "./cli-shared.ts";
+import * as Runtime from "./runtime.ts";
 import * as Tui from "./tui.ts";
 
 export interface LaunchTuiInput {
@@ -125,15 +126,24 @@ const watchStream = (cwd: string): Stream.Stream<Tui.WatchMsg> =>
     })
   );
 
-export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
-  const OpenTuiHost = await import("@effect/ui-opentui/OpenTuiHost").catch(
-    (cause: unknown) => {
-      process.stderr.write(
-        `tui: @effect/ui-opentui 4.2.1 unavailable (npm install @effect/ui-opentui@4.2.1): ${Sh.causeMsg(cause)}\n`
-      );
-      return undefined;
-    }
+const loadHost = async () => {
+  Runtime.resolveRuntime("@effect/ui-opentui")(
+    "@effect/ui-opentui/OpenTuiHost"
   );
+  Tui.prepareTerminal();
+  const host = await import("@effect/ui-opentui/OpenTuiHost");
+  if (typeof host.run !== "function")
+    throw Runtime.failure("@effect/ui-opentui")("invalid host exports");
+  return host;
+};
+
+export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
+  const OpenTuiHost = await loadHost().catch((cause: unknown) => {
+    process.stderr.write(
+      `tui: ${Runtime.failure("@effect/ui-opentui")(cause).message}\n`
+    );
+    return undefined;
+  });
   if (OpenTuiHost === undefined) return 1;
   const cwd = path.resolve(input.cwd);
   let lastExitCode = 0;

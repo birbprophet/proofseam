@@ -9,10 +9,12 @@ import * as Config from "effect/Config";
 import * as E from "effect/Effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as R from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
 import * as Sh from "./cli-shared.ts";
+import * as Runtime from "./runtime.ts";
 
 const DIST_PROVER = path.join("dist", "prover.ts");
 
@@ -50,12 +52,17 @@ export const withProver = <X, Err, Env>(effect: E.Effect<X, Err, Env>) =>
   );
 
 const loadFormal = E.tryPromise({
-  try: () => import("@milkenjoyer/formal/cli"),
-  catch: (cause) =>
-    Sh.fail({
-      code: "io",
-      message: `@milkenjoyer/formal 0.22.0 unavailable (npm install @milkenjoyer/formal@0.22.0): ${Sh.causeMsg(cause)}`,
-    }),
+  try: async () => {
+    const { file } = Runtime.resolveRuntime("@milkenjoyer/formal")(
+      "@milkenjoyer/formal/cli"
+    );
+    Runtime.checkFormalSolver(file);
+    const runtime = await import("@milkenjoyer/formal/cli");
+    if (!Runtime.functions(runtime)(["formal", "parseCliArgs", "runFormalCli"]))
+      throw Runtime.failure("@milkenjoyer/formal")("invalid cli exports");
+    return runtime;
+  },
+  catch: (cause) => Runtime.failure("@milkenjoyer/formal")(cause),
 });
 
 export const formalWithProver = (...args: Parameters<typeof formal>) =>
@@ -70,28 +77,66 @@ const GPU_MODES = new Map<string, true | "auto" | undefined>([
   ["auto", "auto"],
 ]);
 
-const delegateFormalCli = (
-  run: typeof runFormalCli,
-  argv: ReadonlyArray<string>
-) =>
-  E.acquireUseRelease(
-    E.sync(() => {
-      const code = process.exitCode;
-      process.exitCode = 0;
-      return code;
-    }),
-    () =>
-      E.map(
-        E.promise(() => run(argv)),
-        () => Number(process.exitCode)
-      ),
-    (code) =>
-      E.sync(() => {
-        process.exitCode = code;
-      })
-  );
+const USAGE =
+  "usage: formal [--gpu] [--mutate] [--spec <path> ...] [--changed <path>[,<path>...] ...] [--since <ref>] [--shard <i/n>]\n";
+export const HELP = `${USAGE}
+options:
+  -h, --help                 show this help and exit
+  doctor                     read-only readiness check: load manifests and specs, run no checks
+  --gpu                      try GPU acceleration for Spock checks
+  --mutate                   run Spock invariant mutation checks
+  --spec <path>              run only the specified tracked .spock spec
+  --changed <path>[,...]     scope checks to targets affected by changed paths
+  --since <ref>              run every check, but only break suites affected since <ref>
+  --shard <i/n>              run shard i of n
+  FORMAL_SINCE=<ref>         same as --since when no --spec or --changed is given
+`;
+
+const delegateLock = Semaphore.makeUnsafe(1);
+
+export const delegateFormalCli =
+  (run: typeof runFormalCli) => (argv: ReadonlyArray<string>) =>
+    delegateLock.withPermit(
+      E.uninterruptible(
+        E.acquireUseRelease(
+          E.sync(() => {
+            const code = process.exitCode;
+            process.exitCode = undefined;
+            return code;
+          }),
+          () =>
+            E.flatMap(
+              E.promise(() => run(argv)),
+              () => {
+                const status = process.exitCode;
+                return status === 0 || status === 1 || status === 2
+                  ? E.succeed(status)
+                  : E.fail(
+                      Runtime.failure("@milkenjoyer/formal")(
+                        "unknown delegate exit status"
+                      )
+                    );
+              }
+            ),
+          (code) =>
+            E.sync(() => {
+              process.exitCode = code;
+            })
+        )
+      )
+    );
 
 const refuse = (message: string) => Sh.fail({ code: "usage", message });
+
+export const formalOptions = {
+  help: { type: "boolean", short: "h" },
+  gpu: { type: "boolean" },
+  mutate: { type: "boolean" },
+  spec: { type: "string", multiple: true },
+  changed: { type: "string", multiple: true },
+  since: { type: "string" },
+  shard: { type: "string", multiple: true },
+} as const;
 
 export const isFormalHelp = (argv: ReadonlyArray<string>): boolean => {
   if (argv[0] === "doctor")
@@ -99,15 +144,7 @@ export const isFormalHelp = (argv: ReadonlyArray<string>): boolean => {
   const parsed = R.try(() =>
     parseArgs({
       args: [...argv],
-      options: {
-        help: { type: "boolean", short: "h" },
-        gpu: { type: "boolean" },
-        mutate: { type: "boolean" },
-        spec: { type: "string", multiple: true },
-        changed: { type: "string", multiple: true },
-        since: { type: "string" },
-        shard: { type: "string", multiple: true },
-      },
+      options: formalOptions,
       strict: true,
       allowPositionals: false,
     })
@@ -124,15 +161,21 @@ export const runFormalCommand = ({
 }): E.Effect<number, never, Sh.CliServices> =>
   E.gen(function* () {
     if (isFormalHelp(argv)) {
-      process.stdout.write(
-        "usage: formal [doctor] [-h] [--gpu] [--mutate] [--spec <p>] [--changed <p>] [--since <ref>] [--shard <i/n>]\n"
-      );
+      process.stdout.write(HELP);
       return 0;
     }
     const runtime = yield* loadFormal;
     const parsed = runtime.parseCliArgs(argv);
+    if (parsed._tag === "Usage") {
+      process.stderr.write(USAGE);
+      return 2;
+    }
+    if (parsed._tag === "Doctor")
+      return yield* delegateFormalCli(runtime.runFormalCli)(argv);
     if (parsed._tag !== "Ok")
-      return yield* delegateFormalCli(runtime.runFormalCli, argv);
+      return yield* Runtime.failure("@milkenjoyer/formal")(
+        "unexpected parser result"
+      );
     const configured = yield* Config.String("FORMAL_SPOCK_GPU").pipe(
       Config.withDefault("")
     );

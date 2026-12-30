@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { Module } from "node:module";
 import * as path from "node:path";
 
 import type * as OpenTui from "@effect/ui-opentui/OpenTui";
@@ -28,6 +29,7 @@ import {
   readHmacOption,
 } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
+import * as Runtime from "./runtime.ts";
 
 const THEME = {
   canvas: "#070d1b",
@@ -462,7 +464,16 @@ const decodeVocabulary = S.decodeUnknownSync(
       Sh.isRec(value) &&
       Sh.isRec(value["vocabulary"]) &&
       value["vocabulary"]["name"] === "opentui" &&
+      Runtime.functions(value["vocabulary"]["tags"])([
+        "box",
+        "scrollbox",
+        "text",
+        "span",
+        "b",
+      ]) &&
       Sh.isRec(value["vocabulary"]["tags"]) &&
+      Runtime.functions(value["vocabulary"]["tags"]["select"])(["prop"]) &&
+      Runtime.functions(value["vocabulary"]["tags"]["diff"])(["prop"]) &&
       S.is(S.Array(S.String))(value["vocabulary"]["textParents"])
   )
 );
@@ -482,12 +493,54 @@ const decodeSubscriptions = S.decodeUnknownSync(
       Sh.isRec(value) && typeof value["shortcuts"] === "function"
   )
 );
-const vocabulary = () =>
-  decodeVocabulary(require("@effect/ui-opentui/OpenTui")).vocabulary;
-const commands = () =>
-  decodeCommands(require("@effect/ui-opentui/OpenTuiCommand"));
-const subscriptions = () =>
-  decodeSubscriptions(require("@effect/ui-opentui/OpenTuiSubscription"));
+const terminalModule = (request: string) => {
+  const { file } = Runtime.resolveRuntime("@effect/ui-opentui")(request);
+  const loader = new Module(file);
+  loader.filename = file;
+  return loader;
+};
+
+const loadBindings = () => {
+  const view = terminalModule("@effect/ui-opentui/OpenTui");
+  const command = terminalModule("@effect/ui-opentui/OpenTuiCommand");
+  const subscription = terminalModule("@effect/ui-opentui/OpenTuiSubscription");
+  return {
+    vocabulary: decodeVocabulary(
+      typeof Bun === "undefined"
+        ? view.require("@effect/ui-opentui/OpenTui")
+        : require("@effect/ui-opentui/OpenTui")
+    ).vocabulary,
+    commands: decodeCommands(
+      typeof Bun === "undefined"
+        ? command.require("@effect/ui-opentui/OpenTuiCommand")
+        : require("@effect/ui-opentui/OpenTuiCommand")
+    ),
+    subscriptions: decodeSubscriptions(
+      typeof Bun === "undefined"
+        ? subscription.require("@effect/ui-opentui/OpenTuiSubscription")
+        : require("@effect/ui-opentui/OpenTuiSubscription")
+    ),
+  };
+};
+let terminal: ReturnType<typeof loadBindings> | undefined;
+export const prepareTerminal = () => {
+  try {
+    const bindings = loadBindings();
+    const quit = bindings.commands.quit();
+    const shortcuts = bindings.subscriptions.shortcuts([
+      { key: "q", message: WatchMsg.RequestedQuit() },
+    ]);
+    if (!Sh.isRec(quit) || !Sh.isRec(shortcuts))
+      throw Runtime.failure("@effect/ui-opentui")("invalid terminal bindings");
+    terminal = bindings;
+    return bindings;
+  } catch (cause) {
+    throw Runtime.failure("@effect/ui-opentui")(cause);
+  }
+};
+const vocabulary = () => (terminal ?? prepareTerminal()).vocabulary;
+const commands = () => (terminal ?? prepareTerminal()).commands;
+const subscriptions = () => (terminal ?? prepareTerminal()).subscriptions;
 
 export const ProofseamWatchTui = Component.withElements<OpenTui.Elements>({
   get name() {
