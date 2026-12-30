@@ -22372,6 +22372,30 @@
           "find": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (unhandled.length > 0)",
           "replace": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (false && unhandled.length > 0)",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "adapter.childrenOf(node)[Symbol.iterator]()",
+          "replace": "[...adapter.childrenOf(node)][Symbol.iterator]()",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "pending.push(frame);\n      visit(child.node, {",
+          "replace": "pending.push(frame);\n      if (child === undefined) continue;\n      visit(child.node, {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "onVisit?.(node, role, context);\n      if (role === \"Handled\") {\n        const control = handlers?.[kind]?.(node, context);",
+          "replace": "const early = role === \"Handled\" ? handlers?.[kind] : undefined;\n      onVisit?.(node, role, context);\n      if (role === \"Handled\") {\n        const control = early?.call(handlers, node, context);",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "const control = handlers?.[kind]?.(node, context);",
+          "replace": "const detached = handlers?.[kind];\n        const control = detached?.(node, context);",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
         }
       ]
     },

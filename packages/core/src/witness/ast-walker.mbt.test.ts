@@ -769,6 +769,192 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
   );
 
   it.effect(
+    "matches recursive iteration on live children and late-bound handlers",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            depth: [0, 1, 4],
+            width: [0, 2, 5],
+            mode: [
+              "replace",
+              "missing",
+              "getter",
+              "receiver",
+              "install",
+              "stop",
+              "error",
+            ] as const,
+          },
+          prop: ({ depth, width, mode }) =>
+            Effect.sync(() => {
+              const run = (recursive: boolean) => {
+                const events: Array<string> = [];
+                const entry = (node: string) => ({ node, edge: node });
+                const live = [entry("A"), entry("B")];
+                if (mode === "missing") {
+                  live.length = 1;
+                  live.length = 2;
+                }
+                if (mode === "getter")
+                  Object.defineProperty(live, 1, {
+                    get() {
+                      events.push("getter");
+                      throw new RangeError("second");
+                    },
+                  });
+                const tree = new Map([
+                  ["root", live],
+                  ["A", Arr.makeBy(width, (i) => entry(`leaf${i}`))],
+                ]);
+                let root = "root";
+                for (let i = 0; i < depth; i += 1) {
+                  const parent = `wrap${i}`;
+                  tree.set(parent, [entry(root), entry("B")]);
+                  root = parent;
+                }
+                const childrenOf = (node: string) => {
+                  const children = tree.get(node) ?? [];
+                  Object.defineProperty(children, Symbol.iterator, {
+                    value: function* () {
+                      try {
+                        for (let i = 0; i < children.length; i += 1) {
+                          events.push(`read ${node} ${i}`);
+                          yield children[i];
+                        }
+                      } finally {
+                        events.push(`close ${node}`);
+                      }
+                    },
+                  });
+                  return children;
+                };
+                const callbacks = {
+                  A(): AstWalkControl | void {
+                    events.push("A");
+                    if (mode === "replace") live[1] = entry("unknown");
+                    if (mode === "receiver") this.B();
+                    if (mode === "stop") return "stop";
+                    if (mode === "error") throw new Error("handler");
+                  },
+                  B() {
+                    events.push("B");
+                  },
+                };
+                const handlers: Partial<typeof callbacks> =
+                  mode === "install" ? { B: callbacks.B } : callbacks;
+                const visit = (node: string, parent: string | undefined) => {
+                  events.push(`visit ${node} ${parent}`);
+                  if (mode === "install" && node === "A")
+                    handlers.A = () => {
+                      events.push("installed");
+                    };
+                };
+                const unknown: Array<string> = [];
+                const reference = (node: string, parent?: string) => {
+                  if (node === "unknown") {
+                    unknown.push(node);
+                    return;
+                  }
+                  visit(node, parent);
+                  if (
+                    (node === "A" || node === "B") &&
+                    handlers[node]?.() === "stop"
+                  )
+                    return;
+                  for (const child of childrenOf(node))
+                    reference(child.node, node);
+                };
+                try {
+                  if (recursive) {
+                    reference(root);
+                    return { events, ok: unknown.length === 0, unknown };
+                  }
+                  const result = walkAst<string>({
+                    root,
+                    handlers,
+                    adapter: {
+                      childrenOf,
+                      kindOf: (node) =>
+                        node === "unknown" || node === "A" || node === "B"
+                          ? node
+                          : "tree",
+                      locationOf: () => ({}),
+                    },
+                    classification: {
+                      handled: new Set(["A", "B"]),
+                      traverseChildren: new Set(["tree"]),
+                      provenInert: new Set(),
+                    },
+                    onVisit: (node, _, ctx) => visit(node, ctx.parent),
+                  });
+                  return {
+                    events,
+                    ok: result.ok,
+                    unknown: Arr.map(result.unhandled, (u) => u.node),
+                  };
+                } catch (error) {
+                  return {
+                    events,
+                    error: error instanceof Error ? error.name : String(error),
+                  };
+                }
+              };
+              assert.deepStrictEqual(run(false), run(true));
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "matches closed-form counts on deep and wide trees",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: { shape: ["deep", "wide"] as const },
+          prop: ({ shape }) =>
+            Effect.sync(() => {
+              const deep = shape === "deep";
+              const size = deep ? 100_000 : 500_000;
+              const entry = (node: number) => ({ node, edge: "child" });
+              let count = 0;
+              let maxDepth = 0;
+              const result = walkAst<number>({
+                root: 0,
+                adapter: {
+                  childrenOf: (node) => {
+                    if (deep) return node < size ? [entry(node + 1)] : [];
+                    return node === 0
+                      ? Arr.makeBy(size, (i) => entry(i + 1))
+                      : [];
+                  },
+                  kindOf: () => "tree",
+                  locationOf: () => ({}),
+                },
+                classification: {
+                  handled: new Set(),
+                  traverseChildren: new Set(["tree"]),
+                  provenInert: new Set(),
+                },
+                onVisit: (node, _, ctx) => {
+                  if (node === count) count += 1;
+                  maxDepth = Math.max(maxDepth, ctx.depth);
+                },
+              });
+              assert.isTrue(result.ok);
+              assert.strictEqual(count, size + 1);
+              assert.strictEqual(result.visitedCount, size + 1);
+              assert.strictEqual(maxDepth, deep ? size : 1);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
     "matches a reference oracle for Handled, TraverseChildren, ProvenInert, Unclassified, and Ambiguous nodes",
     () =>
       Effect.gen(function* () {

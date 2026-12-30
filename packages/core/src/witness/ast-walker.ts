@@ -652,6 +652,7 @@ export interface AstChildEntry<N> {
 
 export interface AstWalkContext<N> {
   readonly ancestors: ReadonlyArray<N>;
+  readonly parent?: N | undefined;
   readonly depth: number;
   readonly kind: string;
   readonly path: ReadonlyArray<string>;
@@ -808,18 +809,13 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
       items.push(pick(entry));
     return items.reverse();
   };
-  type Frame =
-    | { readonly node: N; readonly trail: Trail | undefined }
-    | { readonly leave: N };
-  const pending: Array<Frame> = [{ node: root, trail: undefined }];
-  while (pending.length > 0) {
-    const frame = pending.pop();
-    if (frame === undefined) break;
-    if ("leave" in frame) {
-      active.delete(frame.leave);
-      continue;
-    }
-    const { node, trail } = frame;
+  interface Frame {
+    readonly node: N;
+    readonly trail: Trail | undefined;
+    readonly children: Iterator<AstChildEntry<N>>;
+  }
+  const pending: Array<Frame> = [];
+  const visit = (node: N, trail: Trail | undefined) => {
     const kind = adapter.kindOf(node);
     const outcome = classifyAstNodeKind({ kind, table: classification });
     if (outcome._tag === "Unclassified") {
@@ -835,18 +831,18 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
         ...(loc.start === undefined ? {} : { start: loc.start }),
         ...(loc.end === undefined ? {} : { end: loc.end }),
       });
-      continue;
+      return;
     }
     visitedCount += 1;
     const role = outcome.classification;
     if (role === "Handled") handledCount += 1;
-    const specific = role === "Handled" ? handlers?.[kind] : undefined;
     const depth = trail?.depth ?? 0;
-    if (onVisit || specific || (role === "Handled" && onHandled)) {
+    if (onVisit || (role === "Handled" && (handlers || onHandled))) {
       const context: AstWalkContext<N> = {
         get ancestors() {
           return trace(trail, (entry) => entry.node);
         },
+        parent: trail?.node,
         depth,
         kind,
         get path() {
@@ -855,33 +851,52 @@ export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
       };
       onVisit?.(node, role, context);
       if (role === "Handled") {
-        const control = specific?.(node, context);
+        const control = handlers?.[kind]?.(node, context);
         const general = onHandled?.(node, context);
-        if (control === "stop" || general === "stop") continue;
+        if (control === "stop" || general === "stop") return;
       }
     }
     if (role === "ProvenInert") {
       inertCount += 1;
-      continue;
+      return;
     }
     if (role === "TraverseChildren") traversedCount += 1;
-    if (active.has(node)) continue;
+    if (active.has(node)) return;
     active.add(node);
-    pending.push({ leave: node });
-    const children = adapter.childrenOf(node);
-    for (let i = children.length - 1; i >= 0; i -= 1) {
-      const child = children[i];
-      if (child !== undefined)
-        pending.push({
-          node: child.node,
-          trail: {
-            parent: trail,
-            node,
-            edge: child.edge,
-            depth: depth + 1,
-          },
-        });
+    pending.push({
+      node,
+      trail,
+      children: adapter.childrenOf(node)[Symbol.iterator](),
+    });
+  };
+  visit(root, undefined);
+  try {
+    while (pending.length > 0) {
+      const frame = pending.pop();
+      if (frame === undefined) break;
+      const next = frame.children.next();
+      if (next.done) {
+        active.delete(frame.node);
+        continue;
+      }
+      const child = next.value;
+      pending.push(frame);
+      visit(child.node, {
+        parent: frame.trail,
+        node: frame.node,
+        edge: child.edge,
+        depth: (frame.trail?.depth ?? 0) + 1,
+      });
     }
+  } catch (error) {
+    for (const frame of pending.reverse()) {
+      try {
+        frame.children.return?.();
+      } catch {
+        continue;
+      }
+    }
+    throw error;
   }
   return {
     handledCount,
