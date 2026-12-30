@@ -8,9 +8,7 @@ import {
   lstatSync,
   mkdtempSync,
   openSync,
-  readdirSync,
   readFileSync,
-  readlinkSync,
   readSync,
   realpathSync,
   rmSync,
@@ -25,9 +23,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Order from "effect/Order";
 import { ChildProcess } from "effect/process";
-import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -45,6 +41,8 @@ import {
   watchTree,
 } from "../mem.ts";
 import { explainProbe, type ProbeFailure } from "../sandbox-diagnostics.ts";
+import { MIN_ENV, sandboxEnvironment } from "../sandbox-env.ts";
+import { bindAround } from "../staged-exec.ts";
 import { hostSearchPath } from "../tool-path.ts";
 import {
   type ActiveSandbox,
@@ -166,7 +164,6 @@ export const getProcessBinCache = (): InternalDriverCache => {
   return processBinCache;
 };
 
-const MIN_ENV = { PATH: "/usr/bin:/bin" };
 const LIN_SYS = sp("/usr /lib /lib64 /bin /sbin");
 const BW_F = sp(
   "--unshare-all --unshare-user --disable-userns --cap-drop ALL --die-with-parent --new-session --proc /proc --dev /dev --tmpfs /tmp --ro-bind /usr /usr"
@@ -191,27 +188,10 @@ interface PinnedExec {
 const EXEC_PINS = new Map<string, C.Sha256Digest>();
 const STAGED_EXECS = new WeakMap<Args, PinnedExec>();
 const STAGED_FD = 3;
-const bindEntry = (p: string) => {
-  const st = lstatSync(p, { throwIfNoEntry: false });
-  if (st?.isSymbolicLink()) return ["--symlink", readlinkSync(p), p];
-  return st?.isDirectory() || st?.isFile() ? ["--ro-bind-try", p, p] : [];
-};
 const bindRoot = (i: { readonly root: string; readonly command: string }) => {
   if (i.root === i.command || !under({ r: i.root, t: i.command }))
     return ["--ro-bind", i.root, i.root];
-  const out: Array<string> = [];
-  const chain = Str.split(P.sep)(P.relative(i.root, i.command));
-  let dir = i.root;
-  for (const next of chain) {
-    const names = Result.try(() => readdirSync(dir));
-    for (const name of Result.isSuccess(names) ? names.success : []) {
-      if (name === next) continue;
-      const entry = Result.try(() => bindEntry(P.join(dir, name)));
-      if (Result.isSuccess(entry)) out.push(...entry.success);
-    }
-    dir = P.join(dir, next);
-  }
-  return out;
+  return bindAround({ ...i, target: i.root, bind: () => "--ro-bind" });
 };
 const bindRoots = (i: {
   readonly roots: ReadonlyArray<string>;
@@ -312,12 +292,17 @@ export const buildSandboxInvocation = (s: SandboxSpec) => {
   if (s.platform === "linux") {
     const ds = [...roPaths(s, true), ...d0, ...xLp];
     const a = [...BW_HEAD, ...bindRoots({ roots: ds, command })];
-    a.push(rw ? "--bind" : "--ro-bind", stg, stg, "--chdir", stg, "--clearenv");
-    const em = Rec.toEntries(
-      mkSbEnv({ e: e0, s: stg, t: "/tmp", extraLeanPaths: xLp })
+    a.push(rw ? "--bind" : "--ro-bind", stg, stg, "--chdir", stg);
+    const env = mkSbEnv({ e: e0, s: stg, t: "/tmp", extraLeanPaths: xLp });
+    a.push(
+      ...sandboxEnvironment({
+        env,
+        validate: (k, v) => {
+          safeKey(k);
+          safe({ v });
+        },
+      })
     );
-    for (const [k, v] of Arr.sortWith(em, ([x]) => x, Order.String))
-      a.push("--setenv", safeKey(k), safe({ v }));
     const args = stageExec({ head: a, command, args: s.args, shared: stg });
     return { command: cmd, args, env: MIN_ENV };
   }
