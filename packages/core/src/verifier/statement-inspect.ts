@@ -561,7 +561,7 @@ def isMetaModule (m : Name) : Bool := metaRoots.any (·.isPrefixOf m)
 
 def isForbiddenAx (n : Name) : Bool :=
   let s := n.toString
-  s == "sorryAx" || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" ||
+  (n matches .str _ "sorryAx") || s == "Lean.ofReduceBool" || s == "Lean.ofReduceNat" ||
     s == "Lean.trustCompiler" || (s.splitOn ".").contains "_native"
 
 def isIndAux (env : Environment) : Name → Bool
@@ -573,7 +573,7 @@ def isIndAux (env : Environment) : Name → Bool
       | _ => false
   | _ => false
 
-def dieCode (code : String) (msg : String) : IO α :=
+def dieCode {α : Type} (code : String) (msg : String) : IO α :=
   throw <| IO.userError s!"{code} {msg}"
 
 def parseName (s : String) : Name :=

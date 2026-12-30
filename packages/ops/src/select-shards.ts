@@ -2147,6 +2147,16 @@ const isDogfoodFullTrigger = (f: string): boolean =>
     below(f, "packages/core/src/witness")) &&
     !PROOF_SOURCE.test(f));
 
+const leanAuditInputs = new Set([
+  "packages/core/src/realize/strict-lean-audit.mbt.test.ts",
+  "packages/core/src/realize/rust-crate-lean.ts",
+  "packages/core/src/realize/rust-crate-exec.ts",
+  "packages/core/src/verifier/verdict-axioms.ts",
+  "packages/core/src/verifier/statement-inspect.ts",
+  "lean/lean-toolchain",
+  "packages/core/src/realize/arith-parity.mbt.test.ts",
+]);
+
 const routeFiles = (
   files: ReadonlyArray<unknown>,
   triggers: ReadonlySet<string>,
@@ -2241,6 +2251,7 @@ const routeFiles = (
       (!f.includes("/") && f.endsWith(".md"))
     )
       return true;
+    if (f === "rust/proofseam-core/examples/arith_eval.rs") add("lean");
     if (f === "rust/proofseam-kcheck/vectors/conformance.ndjson") add("lean");
     if (f === "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson") add("lean");
     for (const [artifact, mod] of DOGFOOD_MINT_ARTIFACTS)
@@ -2406,6 +2417,15 @@ const routeFiles = (
       under(f, ".semguard")
     )
       return fallback(`unsafe or global path ${JSON.stringify(f)}`);
+    if (
+      leanAuditInputs.has(f) ||
+      (dependents !== undefined &&
+        !selected.has("lean") &&
+        [...reverseClosureOf([f], dependents)].some((dep) =>
+          leanAuditInputs.has(dep)
+        ))
+    )
+      add("lean");
     if (FAIL.has(f)) return fallback(`FAIL path ${f}`);
     if (f === "specs.json") {
       if (
