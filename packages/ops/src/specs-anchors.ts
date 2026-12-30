@@ -16,7 +16,11 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { referenceProblems, Test, type Reference } from "./specs-tests.ts";
+import {
+  referenceProblems,
+  Test,
+  type Reference,
+} from "./specs-anchors-tests.ts";
 
 const encodeJson = S.encodeSync(S.fromJsonString(S.Unknown));
 
@@ -808,7 +812,7 @@ const collect = (
 ): Result.Result<ReadonlyMap<string, ReadonlyArray<Test>>, string> => {
   const run = spawnSync(
     "node",
-    [join(import.meta.dirname, "specs-collect.ts")],
+    [join(import.meta.dirname, "specs-anchors-collect.ts")],
     {
       cwd: root,
       input: encodeJson(files),
@@ -828,8 +832,11 @@ const collect = (
   });
 };
 
-type Manifest = Result.Result.Success<ReturnType<typeof parseSuites>>;
-const referencesOf = ({ suites, specs }: Manifest) =>
+interface Manifest {
+  readonly suites: Suites;
+  readonly specs: NonNullable<CoverageManifest["specs"]>;
+}
+export const referencesOf = ({ suites, specs }: Manifest) =>
   Result.gen(function* () {
     const references: Reference[] = Arr.flatMap(
       R.toEntries(suites),

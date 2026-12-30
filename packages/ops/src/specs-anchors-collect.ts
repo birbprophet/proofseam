@@ -21,7 +21,10 @@ const vitest = await createVitest({
   allowOnly: true,
   include: [...files],
   experimental: { viteModuleRunner: false, nodeLoader: false },
-  execArgv: ["--import", resolve(import.meta.dirname, "specs-resolve.ts")],
+  execArgv: [
+    "--import",
+    resolve(import.meta.dirname, "specs-anchors-resolve.ts"),
+  ],
 });
 try {
   const { testModules, unhandledErrors } = await vitest.collect([], {

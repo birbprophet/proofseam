@@ -21230,7 +21230,8 @@
         "packages/ops/src/specs-anchors.ts",
         ".github/workflows/ready.yml",
         "packages/ops/src/specs-anchors-harness.fake.ts",
-        "packages/ops/src/specs-anchors-2.mbt.test.ts"
+        "packages/ops/src/specs-anchors-2.mbt.test.ts",
+        "packages/ops/src/specs-anchors-tests.ts"
       ],
       "breaks": [
         {
@@ -21364,6 +21365,78 @@
           "find": "breaks: S.NonEmptyArray(S.Unknown)",
           "replace": "breaks: S.Array(S.Unknown)",
           "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "(literal)}$",
+          "replace": "(literal)}",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "(?:^| > )",
+          "replace": "^",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "\"(?: >)? \"",
+          "replace": " \" \"",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "\"\\\\$&\"",
+          "replace": "\"$&\"",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "return [`${at}: missing test name`]",
+          "replace": "return []",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "return [`${label}: unresolved suite`]",
+          "replace": "return []",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "return [`${label}: no match`]",
+          "replace": "return []",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "matches.length !== 1",
+          "replace": "matches.length > 2",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "test.fails || test.mode !== \"run\"",
+          "replace": "test.mode !== \"run\"",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "test.fails || test.mode !== \"run\")",
+          "replace": "test.fails)",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "name: killedBy",
+          "replace": "name: undefined",
+          "killedBy": "preserves the file and title of every break and model twin"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "references.push({ file: path, at, name: test });",
+          "replace": "references.slice(0);",
+          "killedBy": "preserves the file and title of every break and model twin"
         }
       ],
       "timeoutSeconds": 120
@@ -21510,7 +21583,9 @@
         "packages/ops/src/specs-anchors.ts",
         "packages/ops/src/specs-anchor-guard.ts",
         "toolchain.manifest.json",
-        "packages/ops/src/specs-anchors-harness.fake.ts"
+        "packages/ops/src/specs-anchors-harness.fake.ts",
+        "packages/ops/src/specs-anchors-collect.ts",
+        "packages/ops/src/specs-anchors-resolve.ts"
       ],
       "breaks": [
         {
@@ -21662,6 +21737,42 @@
           "find": "  a.expectCompileError === b.expectCompileError;",
           "replace": "  a.expectCompileError === b.expectCompileError &&\n  a.killedBy === b.killedBy;",
           "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "check(input, auditTests)",
+          "replace": "checkAnchors(input)",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "staticParse: false",
+          "replace": "staticParse: true",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "title: test.fullName",
+          "replace": "title: test.name",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "mode: test.options.mode",
+          "replace": "mode: \"run\"",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "fails: test.options.fails === true",
+          "replace": "fails: false",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-resolve.ts",
+          "find": "next(`${id}?wrapper=${encodeURIComponent(context.parentURL)}`)",
+          "replace": "next(id)",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
         }
       ],
       "timeoutSeconds": 120
@@ -28796,125 +28907,6 @@
           "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
         }
       ]
-    },
-    "packages/ops/src/specs-tests.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/specs-tests.ts",
-        "packages/ops/src/specs-anchors.ts",
-        "packages/ops/src/specs-collect.ts",
-        "packages/ops/src/specs-resolve.ts"
-      ],
-      "breaks": [
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "(literal)}$",
-          "replace": "(literal)}",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "(?:^| > )",
-          "replace": "^",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "\"(?: >)? \"",
-          "replace": " \" \"",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "\"\\\\$&\"",
-          "replace": "\"$&\"",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "return [`${at}: missing test name`]",
-          "replace": "return []",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "return [`${label}: unresolved suite`]",
-          "replace": "return []",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "return [`${label}: no match`]",
-          "replace": "return []",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "matches.length !== 1",
-          "replace": "matches.length > 2",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "test.fails || test.mode !== \"run\"",
-          "replace": "test.mode !== \"run\"",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-tests.ts",
-          "find": "test.fails || test.mode !== \"run\")",
-          "replace": "test.fails)",
-          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "name: killedBy",
-          "replace": "name: undefined",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "references.push({ file: path, at, name: test });",
-          "replace": "references.slice(0);",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "check(input, auditTests)",
-          "replace": "checkAnchors(input)",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-collect.ts",
-          "find": "staticParse: false",
-          "replace": "staticParse: true",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-collect.ts",
-          "find": "title: test.fullName",
-          "replace": "title: test.name",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-collect.ts",
-          "find": "mode: test.options.mode",
-          "replace": "mode: \"run\"",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-collect.ts",
-          "find": "fails: test.options.fails === true",
-          "replace": "fails: false",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        },
-        {
-          "file": "packages/ops/src/specs-resolve.ts",
-          "find": "next(`${id}?wrapper=${encodeURIComponent(context.parentURL)}`)",
-          "replace": "next(id)",
-          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
-        }
-      ],
-      "timeoutSeconds": 120
     }
   }
 }
