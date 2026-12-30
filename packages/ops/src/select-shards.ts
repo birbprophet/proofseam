@@ -1262,7 +1262,6 @@ const packSlots = ({
   const limit = maxShards === undefined ? desired : bounded;
   const capped = desired < limit ? desired : limit;
   const count = costs.length < capped ? costs.length : capped;
-  const average = work / count;
   const nextStart = (workers: ReadonlyArray<number>): number =>
     workers.reduce((earliest, time) => (time < earliest ? time : earliest));
   const bins = Array.from({ length: count }, () => ({
@@ -1271,17 +1270,13 @@ const packSlots = ({
     seconds: 0,
   }));
   for (const { slot, seconds } of costs.sort((a, b) => b.seconds - a.seconds)) {
-    const lightest = bins.reduce((best, bin) => {
-      const overflow = Math.max(0, bin.seconds + seconds - average);
-      const bestOverflow = Math.max(0, best.seconds + seconds - average);
-      if (overflow !== bestOverflow)
-        return overflow < bestOverflow ? bin : best;
-      return nextStart(bin.workers) < nextStart(best.workers) ||
-        (nextStart(bin.workers) === nextStart(best.workers) &&
-          bin.seconds < best.seconds)
+    const lightest = bins.reduce((best, bin) =>
+      nextStart(bin.workers) < nextStart(best.workers) ||
+      (nextStart(bin.workers) === nextStart(best.workers) &&
+        bin.seconds < best.seconds)
         ? bin
-        : best;
-    });
+        : best
+    );
     const start = nextStart(lightest.workers);
     lightest.workers[lightest.workers.indexOf(start)] = start + seconds;
     lightest.slots.push(slot);
