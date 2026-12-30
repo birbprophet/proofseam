@@ -43,7 +43,7 @@ Proofseam separates untrusted evidence producers (specifications, provers, extra
 | `proofseam analyze` | Static scan of `.lean`, JavaScript, and TypeScript files under `--cwd` for forbidden Lean syntax, nondeterministic sources, and `eval` or `Function`; a baseline ratchet in which findings can only go down. See [Source Scan Boundary](#source-scan-boundary). | That code is deterministic or safe at run time; anything in files outside the configured globs, in files that do not parse, or behind the gaps listed in that section. |
 | `proofseam gate` | Fail-closed schema and policy evaluation for `anti-theater`, `transcript`, `quorum`, `boundary`, `contract-lock`, `coverage-drop`, `seam-manifest`, `planted-fault`, `zero-magic-constant`, and `stateful-drift` inputs with deterministic exit codes (`0` accepted/sealed, `1` usage/IO/schema/infra error, `2` refusal/violation/`VACUOUS_CHECK`, `3` `BOUNDARY_CHANGE`); `--known-violations` pins reproducing waivers and flags stale entries. | Fresh re-elaboration or re-execution of proofs not backed by verified receipts; independence or soundness of external quorum attestations beyond policy/digest checks; elimination of waived findings under `--known-violations`; semantic approval of `BOUNDARY_CHANGE` verdicts. |
 | `proofseam lock` | Writes, updates, or checks a `contract-lock` manifest for the workflows and package scripts of a repository. It writes only a manifest that the files on disk satisfy, and changes an existing workflow or script entry only when `--replace` names it, and never changes or drops another invariant. It refuses to update a lock whose other invariants have no observation. Exit `0` written or holds, `1` usage/IO error, `2` refusal. | Whether the locked workflow tests anything useful, or whether a `--replace` was approved. See [Workflow Pin Boundary](#workflow-pin-boundary). |
-| `proofseam-kcheck` | `#![no_std]`, `#![forbid(unsafe_code)]` Rust checking of NDJSON Lean declaration streams covering universe levels, substitution, WHNF, definitional equality, and axiom policy (`--strict-axioms`, `--allow-axiom`). | Full replacement of the pinned Lean 4 kernel; end-to-end equivalence between Rust implementation and Lean specification beyond the imported spec modules; soundness of custom axioms passed via `--allow-axiom`; provenance of the caller-supplied NDJSON stream. |
+| `proofseam-kcheck` | `#![no_std]`, `#![forbid(unsafe_code)]` Rust core checking Lean declarations by normalization by evaluation (NbE). The CLI reads NDJSON and applies axiom policy (`--strict-axioms`, `--allow-axiom`). | Full replacement of the pinned Lean 4 kernel; end-to-end equivalence between Rust implementation and Lean specification beyond the imported spec modules; soundness of custom axioms passed via `--allow-axiom`; provenance of the caller-supplied NDJSON stream. |
 
 ## Executable TOCTOU Boundary
 
@@ -223,6 +223,8 @@ A digest pin fixes which bytes load. It does not make code in those bytes safe t
 
 `proofseam analyze` reports `PROOFSEAM_NONDETERMINISM` in JavaScript and TypeScript from syntax alone. It does not run or type-check the code.
 
+For parsed JS and TS, `scanJsProgram` uses `walkAst` with the shared JS/TS preset. Each visited kind must have exactly one classification. `TraverseChildren` descends, `Handled` descends unless a handler explicitly returns `stop`, and `ProvenInert` ends that branch. Unknown, omitted or ambiguously classified kinds produce an `UnhandledAstNode` with the path and reason and set `ok` to false. The source scan reports `PROOFSEAM_ANALYZER_REFUSAL` with `[unhandled-ast-node]` at the source location. The refusal cannot be baselined. The nondeterminism walk also records unhandled offsets even when no known clock or random source was found. Module extraction treats unhandled syntax as a possible dynamic import, and the TypeScript profile reports it outside the supported syntax. This coverage depends on the parser returning a tree.
+
 **Reported nondeterminism:**
 
 - `Date.now`, `Math.random`, `performance.now`, `process.hrtime` (including `process.hrtime.bigint`), `crypto.randomUUID`, and `crypto.getRandomValues`. Obtaining the function is enough: a call, a callback such as `xs.map(Math.random)`, an alias such as `const r = Math.random`, and a destructured binding such as `const { now: t } = performance` are all reported at the line that obtains it, not at later uses. Each place that obtains a source is reported once, even when its declaration spans several lines: a member expression such as `Math.random` where it starts, and a destructured, imported, or re-exported name at that name.
@@ -257,6 +259,8 @@ Names are matched without scope analysis, so a local variable named `Date`, `Mat
 `proofseam gate zero-magic-constant` and `proofseam analyze` with `--math-path` or `witness.mathPaths` look for hardcoded economic and risk constants in the TypeScript, JavaScript, and Rust files that the math globs select. `proofseam check` runs this gate in its witness tier when `witness.mathPaths` is configured. `proofseam witness analyze` never runs it.
 
 The gate reads the syntax of one file at a time. It checks where an imported value or constant comes from, by module path. It does not open the imported module.
+
+The formula gate uses the shared AST walker’s `auditSyntax` pass over JS/TS and Rust syntax. It skips explicitly inert subtrees, descends through structural nodes and checks that the analyzer accounted for numeric values. An unknown kind or a numeric value the analyzer missed yields `unparseable-source` and an analyzer refusal. Binding defaults and computed keys are inspected, including `function fee({ rate = 999 })`. Rust generic arguments are classified individually so a type argument can be inert while a const expression such as the argument in `scale::<10000>(amount)` is checked.
 
 **Refused:**
 
@@ -472,6 +476,16 @@ The merge base is the newest commit shared with `origin/main`. On `main` itself 
 - The lock covers `ready.yml`, the `lint` and `guard` checks in `toolchain.manifest.json`, and the package scripts and `vite.config.ts` tasks listed in the lock. It fixes the order of all `ready.yml` steps, but not the contents of the steps that set up tools and caches. It does not cover the rest of `vite.config.ts`, or the code that a locked command runs.
 - The fixture pin records the `.olean` bytes built by the pinned toolchain on Linux x86-64. A platform or toolchain that produces different bytes is refused until the pin is updated.
 
+## Kernel Stream Boundary
+
+The Rust CLI reads JSON records through `proofseam-kcheck/src/ndjson.rs` and `json.rs`, including specialized paths for common records. It checks declarations with `proofseam-kcheck-core/src/nbe/`. The core evaluates terms in environments and uses conversion to check definitional equality. A malformed stream, a failed declaration check or an exhausted budget prevents acceptance. A successful `--parse-only` run establishes no kernel verdict.
+
+The default export limit is **200,000,000 nodes**. Name, universe level and expression IDs share that allowance. The default internal node limit is separately set to 67,108,864. A positive `--max-nodes N` sets both limits to N, with the export table capped at 2^31 - 1 entries. Payload and depth checks still apply. Step checks apply only in checking mode. A node count is neither a byte limit on the entire process nor a guarantee that an export will fit.
+
+The NbE environment interns its built-in names from `nbe/words.rs` before checking declarations. Its name table reserves the byte length of those spellings in addition to the ordinary payload allowance. These internal names consume no external IDs. An input name still goes through stream accounting, even when its spelling is already interned. Reserving a name supplies no declaration, primitive reduction rule or axiom permission. The checker must validate the declarations it uses, including the types of standard axioms.
+
+The CLI tests in `proofseam-kcheck/tests/cli.rs` exercise valid and forged declarations. The JSON tests in `proofseam-kcheck/src/json/model.rs` compare the pooled reader’s results on generated records with those of a handwritten reference reader. These checks cover selected faults and do not establish equivalence to Lean.
+
 ## WHNF Vector Boundary
 
 `lean/proofseam/kcheck/whnfconformance.lean` evaluates the `whnf.lean` model on a fixed list of terms and emits one row per case. `vectors_sound` and `redexVectors_sound` prove that every reduced row holds a term convertible to the input and in weak head normal form under the model.
@@ -479,7 +493,7 @@ The merge base is the newest commit shared with `origin/main`. On `main` itself 
 **Checked, failing closed:**
 
 - `lean:check` regenerates the rows from Lean and requires them to equal `rust/proofseam-kcheck/vectors/whnf-boundary.ndjson` exactly.
-- `whnf_boundary.rs` replays every committed row against the `proofseam-kcheck-core` reducer and definitional equality check. Rows cover beta, nested head redexes, zeta, delta, `mdata`, and stuck terms. `kcheck-whnf-mutants.mbt.test.ts` confirms that selected reducer faults make the replay fail.
+- `whnf_boundary.rs` replays every committed row against the legacy `proofseam-kcheck-core` reducer and definitional equality check. This replay does not exercise the CLI’s NbE path. Rows cover beta, nested head redexes, zeta, delta, `mdata`, and stuck terms. `kcheck-whnf-mutants.mbt.test.ts` confirms that selected reducer faults make the replay fail.
 
 **Not established:**
 
