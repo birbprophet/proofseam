@@ -384,7 +384,9 @@ const Header = S.Struct({
     exporter: S.Struct({ name: S.Literal("lean4export"), version }),
     format: S.Struct({ version }),
     lean: S.Struct({
-      version: S.String.check(S.isPattern(/^4\.\d+\.\d+(?:-rc\d+)?$/u)),
+      version: S.String.check(
+        S.isPattern(/^4\.\d+\.\d+(?:-rc[1-9]\d{0,2})?$/u)
+      ),
       githash: S.String.check(S.isPattern(/^[a-f0-9]{40}$/u)),
     }),
   }),

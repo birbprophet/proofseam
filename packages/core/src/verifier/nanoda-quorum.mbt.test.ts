@@ -272,24 +272,31 @@ describe("nanoda format conformance", () => {
   it.effect("requires matching versions and exact Lean releases", () =>
     Effect.gen(function* () {
       const versions = ["3.1.0", "3.2.0"];
+      const accepted = ["4.38.0", "4.38.0-rc1", "4.38.0-rc12", "4.38.0-rc999"];
       const verdict = yield* exhaustive({
         axes: {
           format: versions,
           exporter: versions,
-          suffix: [
-            "",
-            "-rc1",
-            "-rc12",
-            "-rc",
-            "-rc1x",
-            "-RC1",
-            "-beta1",
-            "+build",
-            "-rc.1",
-            "-rc1\n",
+          lean: [
+            ...accepted,
+            "4.38.0-rc0",
+            "4.38.0-rc00",
+            "4.38.0-rc01",
+            "4.38.0-rc1000",
+            "4.38.0-rc999999999999999999999999999999",
+            "4.38.0-rc",
+            "4.38.0-rc1x",
+            "4.38.0-rc1-foo",
+            "4.38.0-RC1",
+            "4.38.0-beta1",
+            "4.38.0+build",
+            "4.38.0-rc.1",
+            " 4.38.0-rc1",
+            "4.38.0-rc1 ",
+            "4.38.0-rc1\n",
           ],
         },
-        prop: ({ format, exporter, suffix }) =>
+        prop: ({ format, exporter, lean }) =>
           Effect.sync(() => {
             const payload = Str.replace(
               Str.replace(
@@ -297,12 +304,12 @@ describe("nanoda format conformance", () => {
                 format,
                 exporter
               ),
-              "4.36.0",
-              `4.38.0${suffix}`
+              '"4.36.0"',
+              JSON.stringify(lean)
             );
             assert.strictEqual(
               Q.validateLeanExportArtifact(wrap(payload)),
-              format === exporter && ["", "-rc1", "-rc12"].includes(suffix)
+              format === exporter && accepted.includes(lean)
             );
           }),
       });
