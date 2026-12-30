@@ -403,7 +403,9 @@ const gitMasks = (roots: SArr, sysroot: string, search: SArr) => {
         isRec(cause) &&
         (cause["code"] === "EACCES" || cause["code"] === "EPERM")
       )
-        throw cause instanceof Error ? cause : new Error(String(cause));
+        throw cause instanceof Error
+          ? cause
+          : new Error("Unlistable directory", { cause });
     }
   }
   const pending = A.filter(roots, isD);
