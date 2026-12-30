@@ -22,6 +22,9 @@ import {
   CORE_SHARD_COUNT,
   DOGFOOD_SHARD_COUNT,
   FORMAL_SHARD_TARGET_SECONDS,
+  MAX_CONCURRENT_JOBS,
+  MAX_FORMAL_SHARDS,
+  SCOPED_FORMAL_SHARD_TARGET_SECONDS,
   type FormalSuite,
   type SelectPlan,
   allLeanModules,
@@ -1271,6 +1274,37 @@ it.effect(
   TEST_TIMEOUT_MS
 );
 
+const modelSchedule = (suites: ReadonlyArray<FormalSuite>, count: number) => {
+  const shards = Arr.makeBy(count, (id) => ({
+    id,
+    seconds: 0,
+    slots: new Array<number>(),
+  }));
+  const workers = Arr.flatMap(shards, (shard) =>
+    Arr.makeBy(3, () => ({ shard, free: 0 }))
+  );
+  const numbered = [...suites].sort((a, b) =>
+    a.breaks === b.breaks ? Order.String(a.path, b.path) : b.breaks - a.breaks
+  );
+  const jobs = Arr.map(numbered, (suite, index) => ({
+    slot: index + 1,
+    cost: formalSuiteSeconds(suite),
+  }));
+  for (const job of jobs.sort((a, b) => b.cost - a.cost)) {
+    const [worker] = workers.sort((a, b) => {
+      if (a.free !== b.free) return a.free - b.free;
+      if (a.shard.seconds !== b.shard.seconds)
+        return a.shard.seconds - b.shard.seconds;
+      return a.shard.id - b.shard.id;
+    });
+    assert.isDefined(worker);
+    worker.free += job.cost;
+    worker.shard.seconds += job.cost;
+    worker.shard.slots.push(job.slot);
+  }
+  return Arr.map(shards, ({ slots }) => slots);
+};
+
 it.effect(
   "packs every generated manifest into balanced shards that run each slot once",
   () =>
@@ -1319,12 +1353,27 @@ it.effect(
               packFormalShards([...suites].reverse()),
               shards
             );
+            if (suites.length > 0)
+              assert.deepStrictEqual(
+                Arr.map(shards, ({ slots }) => slots),
+                modelSchedule(suites, shards.length)
+              );
             const longest = Math.max(0, ...Arr.map(suites, formalSuiteSeconds));
             for (const { seconds } of shards)
               assert.isAtMost(seconds, FORMAL_SHARD_TARGET_SECONDS + longest);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(SUITES.length, 304);
+      assert.strictEqual(
+        Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
+        4134
+      );
+      assert.strictEqual(packFormalShards(SUITES).length, 25);
+      assert.deepStrictEqual(
+        Arr.map(packFormalShards(SUITES), ({ slots }) => slots),
+        modelSchedule(SUITES, 25)
+      );
       for (const suite of SUITES)
         assert.isAtMost(
           formalSuiteSeconds(suite),
@@ -1740,11 +1789,32 @@ it.effect(
             m === "proofseam.kcheck.conformance"
         )
       );
-      assert.isAtMost(packFormalShards(SUITES).length, 28);
+      assert.isAtMost(packFormalShards(SUITES).length, MAX_FORMAL_SHARDS);
       assert.isAtMost(
         8 + fullDog.length + fullCore.length + packFormalShards(SUITES).length,
-        40
+        MAX_CONCURRENT_JOBS
       );
+      const realizeFiles = ["packages/ops/src/kcheck-optimize-gate/realize.ts"];
+      const realizeOut = outputOf(
+        selectPlan({ files: realizeFiles, triggers }),
+        realizeFiles
+      );
+      const realizeFormal = Arr.filter(realizeOut.matrix, (m) => m.formal);
+      const realizeWork = Arr.reduce(
+        Arr.filter(SUITES, (s) => s.inputs.has(realizeFiles[0] ?? "")),
+        0,
+        (sum, s) => sum + formalSuiteSeconds(s)
+      );
+      assert.strictEqual(
+        realizeFormal.length,
+        Math.min(
+          MAX_FORMAL_SHARDS,
+          Math.ceil(realizeWork / SCOPED_FORMAL_SHARD_TARGET_SECONDS)
+        )
+      );
+      assert.isAtLeast(realizeFormal.length, 3);
+      assert.isAtMost(realizeFormal.length, MAX_FORMAL_SHARDS);
+      assert.isAtMost(8 + realizeOut.matrix.length, MAX_CONCURRENT_JOBS);
       assert.deepStrictEqual(
         Arr.sort(
           Arr.flatMap(fullDog, (s) => [...s.modules]),

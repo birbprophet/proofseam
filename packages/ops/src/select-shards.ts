@@ -34,7 +34,11 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 350;
+export const FORMAL_SHARD_TARGET_SECONDS = 320;
+export const SCOPED_FORMAL_SHARD_TARGET_SECONDS = 100;
+export const MAX_FORMAL_SHARDS = 25;
+export const MAX_CONCURRENT_JOBS = 40;
+const FIXED_NON_SHARD_JOBS = 8;
 export const CORE_SHARD_COUNT = 5;
 export const CORE_SHARD_TARGET_SECONDS = 80;
 export const DOGFOOD_SHARD_COUNT = 2;
@@ -199,7 +203,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/realize/audit-allowlist.mbt.test.ts", 0.97],
   ["packages/core/src/realize/audit-runner.mbt.test.ts", 0.69],
   ["packages/core/src/realize/diff-fuzz.mbt.test.ts", 0.68],
-  ["packages/core/src/realize/proc-staging-2.mbt.test.ts", 4.06],
+  ["packages/core/src/realize/proc-staging-2.mbt.test.ts", 6],
   ["packages/core/src/realize/proc-staging.mbt.test.ts", 2.99],
   ["packages/core/src/realize/raw-ident.mbt.test.ts", 0.49],
   ["packages/core/src/realize/rust-guard.mbt.test.ts", 0.51],
@@ -233,7 +237,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/axiom-closure-4.mbt.test.ts", 5.52],
   ["packages/core/src/verifier/axiom-closure.mbt.test.ts", 9.75],
   ["packages/core/src/verifier/axiom-rows.mbt.test.ts", 0.36],
-  ["packages/core/src/verifier/axiom-types-2.mbt.test.ts", 9.14],
+  ["packages/core/src/verifier/axiom-types-2.mbt.test.ts", 14.333],
   ["packages/core/src/verifier/axiom-types.mbt.test.ts", 14.99],
   ["packages/core/src/verifier/choice-spec-2.mbt.test.ts", 9.3],
   ["packages/core/src/verifier/choice-spec-3.mbt.test.ts", 10.23],
@@ -254,12 +258,12 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/executable-toctou.mbt.test.ts", 0.88],
   ["packages/core/src/verifier/forbidden-closure-2.mbt.test.ts", 6.51],
   ["packages/core/src/verifier/forbidden-closure.mbt.test.ts", 5.47],
-  ["packages/core/src/verifier/forbidden-seam.mbt.test.ts", 17.71],
+  ["packages/core/src/verifier/forbidden-seam.mbt.test.ts", 27.667],
   ["packages/core/src/verifier/generated-entry-2.mbt.test.ts", 10.05],
   ["packages/core/src/verifier/generated-entry-3.mbt.test.ts", 7.73],
   ["packages/core/src/verifier/generated-entry-4.mbt.test.ts", 7.06],
   ["packages/core/src/verifier/generated-entry-5.mbt.test.ts", 6.8],
-  ["packages/core/src/verifier/generated-entry-6.mbt.test.ts", 8],
+  ["packages/core/src/verifier/generated-entry-6.mbt.test.ts", 5.167],
   ["packages/core/src/verifier/generated-entry-7.mbt.test.ts", 7.17],
   ["packages/core/src/verifier/generated-entry-8.mbt.test.ts", 6.58],
   ["packages/core/src/verifier/generated-entry-9.mbt.test.ts", 7.22],
@@ -274,7 +278,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts", 5.35],
   [
     "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
-    27.62,
+    19.333,
   ],
   [
     "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
@@ -288,10 +292,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
     "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
     25.66,
   ],
-  [
-    "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
-    26.21,
-  ],
+  ["packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts", 48],
   ["packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts", 20.8],
   ["packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts", 6.66],
   ["packages/core/src/verifier/kcheck-rules-3-mutants.mbt.test.ts", 7.18],
@@ -299,11 +300,11 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts", 7.64],
   ["packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts", 8.4],
   ["packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts", 8.93],
-  ["packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts", 6.4],
+  ["packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts", 9],
   ["packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts", 4.99],
   ["packages/core/src/verifier/kcheck-whnf-mutants.mbt.test.ts", 3.68],
   ["packages/core/src/verifier/lean-options-2.mbt.test.ts", 9.65],
-  ["packages/core/src/verifier/lean-options-3.mbt.test.ts", 9.6],
+  ["packages/core/src/verifier/lean-options-3.mbt.test.ts", 14.667],
   ["packages/core/src/verifier/lean-options-4.mbt.test.ts", 10.78],
   ["packages/core/src/verifier/lean-options.mbt.test.ts", 10.17],
   ["packages/core/src/verifier/lean-services.mbt.test.ts", 1.21],
@@ -317,7 +318,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/meta-deps-2.mbt.test.ts", 4.85],
   ["packages/core/src/verifier/meta-deps-3.mbt.test.ts", 20.1],
   ["packages/core/src/verifier/meta-deps-4.mbt.test.ts", 24.31],
-  ["packages/core/src/verifier/meta-deps-5.mbt.test.ts", 16.68],
+  ["packages/core/src/verifier/meta-deps-5.mbt.test.ts", 24.5],
   ["packages/core/src/verifier/meta-deps.mbt.test.ts", 33.63],
   ["packages/core/src/verifier/meta-inert.mbt.test.ts", 4.42],
   ["packages/core/src/verifier/meta-policy.mbt.test.ts", 0.33],
@@ -338,10 +339,10 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/olean-extension.mbt.test.ts", 4.04],
   ["packages/core/src/verifier/olean-hostile.mbt.test.ts", 16.1],
   ["packages/core/src/verifier/olean-parts-2.mbt.test.ts", 14.96],
-  ["packages/core/src/verifier/olean-parts.mbt.test.ts", 15.44],
+  ["packages/core/src/verifier/olean-parts.mbt.test.ts", 20.667],
   ["packages/core/src/verifier/olean-reuse-2.mbt.test.ts", 11.82],
   ["packages/core/src/verifier/olean-reuse-3.mbt.test.ts", 16.55],
-  ["packages/core/src/verifier/olean-reuse.mbt.test.ts", 19.63],
+  ["packages/core/src/verifier/olean-reuse.mbt.test.ts", 28],
   ["packages/core/src/verifier/olean-root-pins.mbt.test.ts", 10.31],
   ["packages/core/src/verifier/olean-roots.mbt.test.ts", 9.77],
   ["packages/core/src/verifier/option-scanner.mbt.test.ts", 0.38],
@@ -360,20 +361,20 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts", 16.78],
   ["packages/core/src/verifier/vacuity-premise-2.mbt.test.ts", 6.82],
   ["packages/core/src/verifier/vacuity-premise-3.mbt.test.ts", 5.92],
-  ["packages/core/src/verifier/vacuity-premise-4.mbt.test.ts", 4.43],
+  ["packages/core/src/verifier/vacuity-premise-4.mbt.test.ts", 8.8],
   ["packages/core/src/verifier/vacuity-premise-5.mbt.test.ts", 4.85],
-  ["packages/core/src/verifier/vacuity-premise-6.mbt.test.ts", 4.25],
-  ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 11.86],
+  ["packages/core/src/verifier/vacuity-premise-6.mbt.test.ts", 7.4],
+  ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 8.833],
   ["packages/core/src/witness/ast-walker.mbt.test.ts", 0.35],
   ["packages/core/src/witness/coverage.mbt.test.ts", 0.6],
   ["packages/core/src/witness/nondeterminism-2.mbt.test.ts", 0.57],
   ["packages/core/src/witness/nondeterminism-3.mbt.test.ts", 0.53],
   ["packages/core/src/witness/nondeterminism-4.mbt.test.ts", 0.37],
   ["packages/core/src/witness/nondeterminism.mbt.test.ts", 0.64],
-  ["packages/core/src/witness/obligation-tautology-10.mbt.test.ts", 0.83],
-  ["packages/core/src/witness/obligation-tautology-2.mbt.test.ts", 0.81],
+  ["packages/core/src/witness/obligation-tautology-10.mbt.test.ts", 1.375],
+  ["packages/core/src/witness/obligation-tautology-2.mbt.test.ts", 1.537],
   ["packages/core/src/witness/obligation-tautology-3.mbt.test.ts", 0.89],
-  ["packages/core/src/witness/obligation-tautology-4.mbt.test.ts", 0.81],
+  ["packages/core/src/witness/obligation-tautology-4.mbt.test.ts", 1.341],
   ["packages/core/src/witness/obligation-tautology-5.mbt.test.ts", 0.99],
   ["packages/core/src/witness/obligation-tautology-6.mbt.test.ts", 0.96],
   ["packages/core/src/witness/obligation-tautology-7.mbt.test.ts", 0.64],
@@ -386,7 +387,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/witness/witness-staging.mbt.test.ts", 1.2],
   ["packages/core/src/witness/zero-magic-constant-2.mbt.test.ts", 0.86],
   ["packages/core/src/witness/zero-magic-constant-3.mbt.test.ts", 1.05],
-  ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 0.76],
+  ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 1.171],
   ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 5.31],
   ["packages/ops/src/contract-lock-self-2.mbt.test.ts", 1.67],
   ["packages/ops/src/contract-lock-self.mbt.test.ts", 1.73],
@@ -402,7 +403,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/ops/src/driver-catch-guard-4.mbt.test.ts", 0.97],
   ["packages/ops/src/driver-catch-guard.mbt.test.ts", 0.94],
   ["packages/ops/src/driver-keywords.mbt.test.ts", 1.12],
-  ["packages/ops/src/eager-import-guard.mbt.test.ts", 0.53],
+  ["packages/ops/src/eager-import-guard.mbt.test.ts", 0.831],
   ["packages/ops/src/kcheck-realize-2.mbt.test.ts", 2.42],
   ["packages/ops/src/kcheck-realize-3.mbt.test.ts", 3.24],
   ["packages/ops/src/kcheck-realize-4.mbt.test.ts", 2.57],
@@ -414,7 +415,7 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/ops/src/merge-base.mbt.test.ts", 2.64],
   ["packages/ops/src/rust-realize-kcheck.mbt.test.ts", 2.2],
   ["packages/ops/src/select-shards-git.mbt.test.ts", 7.36],
-  ["packages/ops/src/select-shards-imports.mbt.test.ts", 1.58],
+  ["packages/ops/src/select-shards-imports.mbt.test.ts", 2.114],
   ["packages/ops/src/select-shards.mbt.test.ts", 2.22],
   ["packages/ops/src/specs-anchors-2.mbt.test.ts", 1.99],
   ["packages/ops/src/specs-anchors-git.mbt.test.ts", 1.12],
@@ -1229,9 +1230,13 @@ export interface FormalShard {
 const packSlots = ({
   suites,
   numbered,
+  targetSeconds = FORMAL_SHARD_TARGET_SECONDS,
+  maxShards,
 }: {
   readonly suites: ReadonlyArray<FormalSuite>;
   readonly numbered: ReadonlyArray<FormalSuite>;
+  readonly targetSeconds?: number | undefined;
+  readonly maxShards?: number | undefined;
 }): ReadonlyArray<FormalShard> => {
   const bySlot = (a: FormalSuite, b: FormalSuite): number => {
     if (a.breaks !== b.breaks) return b.breaks - a.breaks;
@@ -1249,28 +1254,42 @@ const packSlots = ({
     throw new Error("every packed suite needs exactly one slot");
   if (costs.length === 0) return [{ slots: [1], total: 1, seconds: 0 }];
   const work = costs.reduce((sum, { seconds }) => sum + seconds, 0);
-  const bins = Array.from(
-    {
-      length: Math.min(
-        costs.length,
-        Math.ceil(work / FORMAL_SHARD_TARGET_SECONDS)
-      ),
-    },
-    () => ({ slots: new Array<number>(), seconds: 0 })
-  );
+  const desired = Math.max(1, Math.ceil(work / targetSeconds));
+  const bounded = maxShards !== undefined && maxShards > 1 ? maxShards : 1;
+  const limit = maxShards === undefined ? desired : bounded;
+  const capped = desired < limit ? desired : limit;
+  const count = costs.length < capped ? costs.length : capped;
+  const nextStart = (workers: ReadonlyArray<number>): number =>
+    workers.reduce((earliest, time) => (time < earliest ? time : earliest));
+  const bins = Array.from({ length: count }, () => ({
+    slots: new Array<number>(),
+    workers: new Array<number>(0, 0, 0),
+    seconds: 0,
+  }));
   for (const { slot, seconds } of costs.sort((a, b) => b.seconds - a.seconds)) {
     const lightest = bins.reduce((best, bin) =>
-      bin.seconds < best.seconds ? bin : best
+      nextStart(bin.workers) < nextStart(best.workers) ||
+      (nextStart(bin.workers) === nextStart(best.workers) &&
+        bin.seconds < best.seconds)
+        ? bin
+        : best
     );
+    const start = nextStart(lightest.workers);
+    lightest.workers[lightest.workers.indexOf(start)] = start + seconds;
     lightest.slots.push(slot);
     lightest.seconds += seconds;
   }
-  return bins.map((bin) => ({ ...bin, total: numbered.length }));
+  return bins.map(({ slots, seconds }) => ({
+    slots,
+    seconds,
+    total: numbered.length,
+  }));
 };
 
 export const packFormalShards = (
   suites: ReadonlyArray<FormalSuite>
-): ReadonlyArray<FormalShard> => packSlots({ suites, numbered: suites });
+): ReadonlyArray<FormalShard> =>
+  packSlots({ suites, numbered: suites, maxShards: MAX_FORMAL_SHARDS });
 
 const canonicalJsonValue = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -1989,10 +2008,85 @@ export const buildSelectOutput = ({
   const selected = new Set(ids);
   if (fullFormal && !selected.has("formal"))
     throw new Error("full formal run must include formal shard");
-  const matrix: Array<SelectMatrixEntry> = [];
+  const formalMatrix: Array<SelectMatrixEntry> = [];
+  const otherMatrix: Array<SelectMatrixEntry> = [];
   const lean = selected.has("lean");
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
+  if (lean) otherMatrix.push({ ...idle, id: "lean", lean });
+  if (core_mbt) {
+    if (coreFiles !== undefined) {
+      const shards = packCoreShards({
+        files: coreFiles,
+        targetSeconds: CORE_SHARD_TARGET_SECONDS,
+      });
+      for (const [position, shard] of shards.entries())
+        otherMatrix.push({
+          ...idle,
+          id: `core-${position + 1}`,
+          core_mbt: true,
+          core_files: shard.files.join(" "),
+        });
+    } else if (coreCandidates !== undefined && coreCandidates.length > 0) {
+      const shards = packCoreShards({
+        files: coreCandidates,
+        maxShards: CORE_SHARD_COUNT,
+      });
+      for (const [position, shard] of shards.entries())
+        otherMatrix.push({
+          ...idle,
+          id: `core-${position + 1}`,
+          core_mbt: true,
+          core_files: shard.files.join(" "),
+        });
+    } else {
+      for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
+        otherMatrix.push({
+          ...idle,
+          id: `core-${index}`,
+          core_mbt: true,
+          core_shard: `${index}/${CORE_SHARD_COUNT}`,
+        });
+    }
+    if (dogfoodModules === undefined) {
+      if (leanModules !== undefined && leanModules.length > 0) {
+        const shards = packDogfoodShards({
+          modules: leanModules,
+          maxShards: DOGFOOD_SHARD_COUNT,
+          includeExtras: true,
+        });
+        for (const [position, shard] of shards.entries())
+          otherMatrix.push({
+            ...idle,
+            id: `dogfood-${position + 1}`,
+            dogfood: true,
+            dogfood_modules: shard.modules.join(","),
+            dogfood_extras: shard.extras,
+          });
+      } else {
+        otherMatrix.push({
+          ...idle,
+          id: "dogfood-1",
+          dogfood: true,
+          dogfood_extras: true,
+        });
+      }
+    } else if (dogfoodModules.length > 0) {
+      const shards = packDogfoodShards({
+        modules: dogfoodModules,
+        maxShards: DOGFOOD_SHARD_COUNT,
+        includeExtras: false,
+      });
+      for (const [position, shard] of shards.entries())
+        otherMatrix.push({
+          ...idle,
+          id: `dogfood-${position + 1}`,
+          dogfood: true,
+          dogfood_modules: shard.modules.join(","),
+          dogfood_extras: shard.extras,
+        });
+    }
+  }
   if (selected.has("formal")) {
     const hasTargets = formalTargets !== undefined && formalTargets.length > 0;
     const matchesSuite = (
@@ -2038,10 +2132,21 @@ export const buildSelectOutput = ({
     const scoped = !effectiveFull && reached.length === declared.length;
     const affected = effectiveFull ? suites : reached;
     const numbered = scoped ? affected : suites;
-    const shards = packSlots({ suites: affected, numbered });
+    const headroom =
+      MAX_CONCURRENT_JOBS - FIXED_NON_SHARD_JOBS - otherMatrix.length;
+    const ceiling = headroom < MAX_FORMAL_SHARDS ? headroom : MAX_FORMAL_SHARDS;
+    const maxShards = ceiling > 1 ? ceiling : 1;
+    const shards = packSlots({
+      suites: affected,
+      numbered,
+      targetSeconds: scoped
+        ? SCOPED_FORMAL_SHARD_TARGET_SECONDS
+        : FORMAL_SHARD_TARGET_SECONDS,
+      maxShards,
+    });
     const targetArg = scoped && hasTargets ? targetFiles.join(" ") : undefined;
     for (const [position, shard] of shards.entries())
-      matrix.push({
+      formalMatrix.push({
         ...idle,
         id: `formal-${position + 1}`,
         formal: true,
@@ -2051,80 +2156,7 @@ export const buildSelectOutput = ({
         ...(targetArg === undefined ? {} : { formal_targets: targetArg }),
       });
   }
-  if (lean) matrix.push({ ...idle, id: "lean", lean });
-  if (core_mbt) {
-    if (coreFiles !== undefined) {
-      const shards = packCoreShards({
-        files: coreFiles,
-        targetSeconds: CORE_SHARD_TARGET_SECONDS,
-      });
-      for (const [position, shard] of shards.entries())
-        matrix.push({
-          ...idle,
-          id: `core-${position + 1}`,
-          core_mbt: true,
-          core_files: shard.files.join(" "),
-        });
-    } else if (coreCandidates !== undefined && coreCandidates.length > 0) {
-      const shards = packCoreShards({
-        files: coreCandidates,
-        maxShards: CORE_SHARD_COUNT,
-      });
-      for (const [position, shard] of shards.entries())
-        matrix.push({
-          ...idle,
-          id: `core-${position + 1}`,
-          core_mbt: true,
-          core_files: shard.files.join(" "),
-        });
-    } else {
-      for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
-        matrix.push({
-          ...idle,
-          id: `core-${index}`,
-          core_mbt: true,
-          core_shard: `${index}/${CORE_SHARD_COUNT}`,
-        });
-    }
-    if (dogfoodModules === undefined) {
-      if (leanModules !== undefined && leanModules.length > 0) {
-        const shards = packDogfoodShards({
-          modules: leanModules,
-          maxShards: DOGFOOD_SHARD_COUNT,
-          includeExtras: true,
-        });
-        for (const [position, shard] of shards.entries())
-          matrix.push({
-            ...idle,
-            id: `dogfood-${position + 1}`,
-            dogfood: true,
-            dogfood_modules: shard.modules.join(","),
-            dogfood_extras: shard.extras,
-          });
-      } else {
-        matrix.push({
-          ...idle,
-          id: "dogfood-1",
-          dogfood: true,
-          dogfood_extras: true,
-        });
-      }
-    } else if (dogfoodModules.length > 0) {
-      const shards = packDogfoodShards({
-        modules: dogfoodModules,
-        maxShards: DOGFOOD_SHARD_COUNT,
-        includeExtras: false,
-      });
-      for (const [position, shard] of shards.entries())
-        matrix.push({
-          ...idle,
-          id: `dogfood-${position + 1}`,
-          dogfood: true,
-          dogfood_modules: shard.modules.join(","),
-          dogfood_extras: shard.extras,
-        });
-    }
-  }
+  const matrix = [...formalMatrix, ...otherMatrix];
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
   const rust = selected.has("rust");
