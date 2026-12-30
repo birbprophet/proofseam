@@ -68,12 +68,30 @@ const cleanConfig = JSON.stringify({
   witness: {},
 });
 
+const checkInvalidBaseline = (
+  ...results: ReadonlyArray<Awaited<ReturnType<typeof captureMain>>>
+) => {
+  for (const res of results) {
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("path escapes repo root");
+    expect(res.stdout).toBe("");
+  }
+};
 const commands = [["analyze"], ["check"], ["witness", "analyze"]];
 const gate = { version: 1, mode: "gate", witness: {} };
-const schemaKeys = () => {
+const configSchema = Schema.Struct({
+  ...C.ProofseamConfig.fields,
+  coverage: W.CoverageConfig,
+});
+const schemaKeys = (root: AST.AST = configSchema.ast) => {
+  const active = new Set<AST.AST>();
   const keys = new Set<string>();
   const walk = (ast: AST.AST, prefix: string) => {
-    if (ast._tag === "Objects") {
+    expect(active.has(ast), "recursive configuration schema").toBe(false);
+    active.add(ast);
+    for (const link of ast.encoding ?? []) walk(link.to, prefix);
+    if (ast._tag === "Suspend") walk(ast.thunk(), prefix);
+    else if (ast._tag === "Objects") {
       for (const field of ast.propertySignatures) {
         const name =
           prefix === ""
@@ -88,13 +106,20 @@ const schemaKeys = () => {
         walk(item, `${prefix}[]`);
     } else if (ast._tag === "Union") {
       for (const member of ast.types) walk(member, prefix);
-    }
+    } else checkLeaf(ast);
+    active.delete(ast);
   };
-  walk(
-    Schema.Struct({ ...C.ProofseamConfig.fields, coverage: W.CoverageConfig })
-      .ast,
-    ""
-  );
+  const checkLeaf = (ast: AST.AST) =>
+    expect([
+      "Literal",
+      "String",
+      "Boolean",
+      "Number",
+      "Null",
+      "Undefined",
+      "Never",
+    ]).toContain(ast._tag);
+  walk(root, "");
   return keys;
 };
 
@@ -278,9 +303,301 @@ const buildCase = (key: string, value: unknown) => {
   return result;
 };
 
+const additions = new Map<string, string>([
+  ["witness.mathPaths", "formula"],
+  ...A.map(
+    ["realize", "realize.crates", "realize.crates[].path"],
+    (k) => [k, "realize"] as const
+  ),
+  ...A.map(
+    [
+      "verifier",
+      "verifier.checkEmitters",
+      "verifier.antiTheater",
+      ...A.map(Rec.keys(binding), (k) => `verifier.antiTheater[].${k}`),
+    ],
+    (k) => [k, "verifier"] as const
+  ),
+  ...A.map(
+    ["gates", "gates[].kind", "gates[].input", "gates[].manifest"],
+    (k) => [k, "gate:"] as const
+  ),
+  ...A.map(
+    ["contractLocks", "contractLocks[].manifest"],
+    (k) => [k, "contract-lock"] as const
+  ),
+  ...A.map(
+    [
+      "traceChecks",
+      "traceChecks.diffs",
+      "traceChecks.diffs[].seam",
+      "traceChecks.diffs[].refTrace",
+      "traceChecks.diffs[].portTrace",
+      "traceChecks.diffs[].tolerance",
+    ],
+    (k) => [k, "trace-diff"] as const
+  ),
+  ...A.map(
+    ["traceChecks.audits", "traceChecks.audits[].manifest"],
+    (k) => [k, "trace-audit"] as const
+  ),
+  ...A.map(
+    [
+      "coverage",
+      "coverage.boundaries",
+      "coverage.boundaries.*.include",
+      "coverage.boundaries.*.minSeams",
+      "coverage.boundaries.*.requiredSeamKinds",
+    ],
+    (k) => [k, "coverage"] as const
+  ),
+]);
+const acceptedPair = (key: string, i: number) =>
+  additions.has(key) &&
+  (i === 0 ||
+    !A.contains(
+      [
+        "realize",
+        "realize.crates",
+        "verifier",
+        "verifier.checkEmitters",
+        "traceChecks.diffs",
+        "traceChecks.diffs[].tolerance",
+        "coverage",
+      ],
+      key
+    ));
+const finding = Schema.Struct({
+  file: Schema.String,
+  code: Schema.String,
+  line: Schema.optionalKey(Schema.Number),
+});
+const scan = Schema.Struct({
+  scannedFiles: Schema.Number,
+  findings: Schema.Array(finding),
+});
+const decodeEvidence = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      configDigest: C.Sha256Digest,
+      configMode: Schema.Literal("gate"),
+      tiers: Schema.Array(
+        Schema.Struct({
+          tier: Schema.String,
+          ok: Schema.Boolean,
+          report: Schema.optionalKey(Schema.Unknown),
+        })
+      ),
+      formula: Schema.optionalKey(scan),
+      coverage: Schema.optionalKey(W.CoverageReport),
+      checks: Schema.optionalKey(
+        Schema.Array(Schema.Struct({ kind: Schema.String, ok: Schema.Boolean }))
+      ),
+    })
+  )
+);
+const witnessScan = (record: ReturnType<typeof decodeEvidence>) => {
+  const [w] = A.filter(record.tiers, (t) => t.tier === "witness");
+  expect(w).toBeDefined();
+  const result = Schema.decodeUnknownSync(scan)(w?.report);
+  expect(result.scannedFiles).toBeGreaterThan(0);
+  return result;
+};
+const runPairSide = async (dir: string, cfg: unknown) => {
+  const contents = JSON.stringify(cfg);
+  writeText(dir, "proofseam.json", contents);
+  const res = await captureMain([
+    "check",
+    "--strict-zero",
+    "--json",
+    "--cwd",
+    dir,
+  ]);
+  expect(res.code, contents + res.stderr).toBe(2);
+  const report = decodeEvidence(res.stdout);
+  expect(report.configDigest).toBe(C.sha256Digest(contents));
+  return report;
+};
+
+const checkAdditionalEvidence = (output: string) => {
+  const report = decodeEvidence(output);
+  expect(report.coverage?.scannedFiles).toBeGreaterThan(0);
+  expect(report.tiers).toContainEqual(
+    expect.objectContaining({ tier: "realize", ok: false })
+  );
+  expect(output).toContain("crates/a");
+};
+const pairs = new Map<string, Pair>(Rec.toEntries(variants));
+
 describe("strict-zero CLI mode", () => {
+  it("retains generated findings and executes each admitted check", async () => {
+    const dir = makeTempDir("ps-add-");
+    try {
+      for (const n of [1, 2]) {
+        for (let i = 0; i < n; i += 1)
+          writeText(
+            dir,
+            `src/f${String(i)}.ts`,
+            "export const now = Date.now();\nexport const fee = (x: number) => x * 0.003;"
+          );
+        const before = await runPairSide(dir, { version: 1, mode: "gate" });
+        const original = witnessScan(before);
+        expect(original.findings.length).toBeGreaterThanOrEqual(n);
+        for (const [key, kind] of [
+          ["witness", "witness"] as const,
+          ...additions,
+        ]) {
+          const pair = pairs.get(key);
+          expect(pair, key).toBeDefined();
+          const value = pair?.[0];
+          const after = await runPairSide(dir, buildCase(key, value));
+          const actual = witnessScan(after);
+          expect(actual.findings, key).toEqual(
+            expect.arrayContaining([...original.findings])
+          );
+          expect(actual.scannedFiles, key).toBeGreaterThanOrEqual(
+            original.scannedFiles
+          );
+          const evidence = [
+            ...A.map(after.tiers, (t) => t.tier),
+            ...A.map(after.checks ?? [], (c) => c.kind),
+          ];
+          if (
+            after.coverage !== undefined &&
+            after.coverage.boundaries.length > 0
+          )
+            evidence.push("coverage");
+          if (
+            after.formula !== undefined &&
+            A.some(
+              after.formula.findings,
+              (f) => f.code === "PROOFSEAM_MAGIC_CONSTANT"
+            )
+          )
+            evidence.push("formula");
+          expect(
+            A.some(evidence, (s) => T.startsWith(kind)(s)),
+            key
+          ).toBe(true);
+        }
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("reports the exact snapshot and uses it after the file changes", async () => {
+    const dir = makeTempDir("ps-snapshot-");
+    const stat = fs.lstatSync;
+    try {
+      writeText(
+        dir,
+        "src/pure.ts",
+        "export const fee = (x: number) => x * 0.003;"
+      );
+      for (const cmd of commands) {
+        const witness = cmd[0] === "witness";
+        const audit =
+          cmd[0] === "check"
+            ? {
+                realize: { crates: [crate] },
+                coverage: { boundaries: { core: boundary } },
+              }
+            : {};
+        const cfg = witness
+          ? gate
+          : { ...gate, ...audit, witness: { mathPaths: ["src/*.ts"] } };
+        const contents = JSON.stringify(cfg, null, 2);
+        const file = writeText(dir, "proofseam.json", contents);
+        let changed = false;
+        fs.lstatSync = new Proxy(stat, {
+          apply(target, _self, args: Parameters<typeof fs.lstatSync>) {
+            if (!changed && args[0] === path.join(dir, DEFAULT_BASELINE_FILE)) {
+              changed = true;
+              fs.writeFileSync(
+                file,
+                JSON.stringify({ ...gate, mode: "advisory" })
+              );
+            }
+            return target(...args);
+          },
+        });
+        syncBuiltinESMExports();
+        const res = await captureMain([
+          ...cmd,
+          "--strict-zero",
+          "--json",
+          "--cwd",
+          dir,
+        ]);
+        fs.lstatSync = stat;
+        syncBuiltinESMExports();
+        expect(changed).toBe(true);
+        if (cmd[0] === "check") checkAdditionalEvidence(res.stdout);
+        expect(res.code, res.stderr).toBe(witness ? 0 : 2);
+        expect(res.stdout).toContain(C.sha256Digest(contents));
+        expect(res.stdout).toContain('"configMode":"gate"');
+        expect(T.includes("PROOFSEAM_MAGIC_CONSTANT")(res.stdout)).toBe(
+          !witness
+        );
+      }
+    } finally {
+      fs.lstatSync = stat;
+      syncBuiltinESMExports();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("prioritizes directory and schema errors over policy refusals", async () => {
+    const dir = makeTempDir("ps-invalid-");
+    try {
+      const outside = { baseline: "../out.json" };
+      const file = writeText(dir, "src/pure.ts", "export const x = 1;");
+      for (const cmd of commands)
+        for (const flags of [[], ["--json"]]) {
+          for (const target of [path.join(dir, "missing"), "-weird", file]) {
+            const res = await captureMain([
+              ...cmd,
+              "--strict-zero",
+              `--cwd=${target}`,
+              ...flags,
+            ]);
+            expect(res.code).toBe(1);
+            expect(res.stderr).toContain(
+              `Not a directory: ${path.resolve(target)}`
+            );
+          }
+          for (const config of [
+            { ...gate, version: 999, witness: outside },
+            { ...gate, witness: { ...outside, exlude: ["src/**"] } },
+            { ...gate, mode: "ADVISORY", witness: outside },
+            { ...gate, witness: { baseline: "sub/../../out.json" } },
+            { ...gate, witness: { baseline: "" } },
+          ]) {
+            writeText(dir, "proofseam.json", JSON.stringify(config));
+            const res = await captureMain([
+              ...cmd,
+              "--strict-zero",
+              "--cwd",
+              dir,
+              ...flags,
+            ]);
+            expect(res.code).toBe(1);
+            expect(res.stderr).toContain("Invalid config");
+          }
+        }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("classifies every schema path for both values across all strict commands", async () => {
     expect(new Set(Rec.keys(variants))).toEqual(schemaKeys());
+    const suspended = Schema.suspend(() =>
+      Schema.Struct({ legacy: Schema.String })
+    );
+    const transformed = suspended.pipe(
+      Schema.decodeTo(Schema.Struct({ current: Schema.String }))
+    );
+    expect(schemaKeys(transformed.ast)).toEqual(new Set(["legacy", "current"]));
     for (const fresh of [{ future: false }, { witness: { future: null } }])
       expect(strictConfigRefusals({ ...gate, ...fresh })).toHaveLength(1);
     const dir = makeTempDir("ps-policy-");
@@ -295,7 +612,7 @@ describe("strict-zero CLI mode", () => {
           const cfg = buildCase(key, value);
           const expected =
             i === 0 && A.contains(["version", "mode", "witness"], key) ? 0 : 2;
-          const code = key === "version" && i === 1 ? 1 : expected;
+          const ordinary = key === "version" && i === 1 ? 1 : expected;
           writeText(dir, "proofseam.json", JSON.stringify(cfg));
           for (const cmd of commands) {
             const result = await captureMain([
@@ -306,7 +623,14 @@ describe("strict-zero CLI mode", () => {
               "--json",
             ]);
             const label = JSON.stringify([key, cmd, cfg, result.stderr]);
+            const formula = key === "witness.mathPaths" && cmd[0] !== "witness";
+            const code = formula ? i : ordinary;
             expect(result.code, label).toBe(code);
+            if (code !== 1 && cmd[0] === "check" && acceptedPair(key, i)) {
+              const report = decodeEvidence(result.stdout);
+              witnessScan(report);
+              continue;
+            }
             if (code !== 2) continue;
             expect(result.stdout, label).toContain(
               T.replace("*", "core")(T.replaceAll("[]", "[0]")(key))
@@ -523,7 +847,7 @@ describe("strict-zero CLI mode", () => {
       for (const cmd of commands)
         expect(
           (await captureMain([...cmd, "--cwd", dir, "--strict-zero"])).code
-        ).toBe(2);
+        ).toBe(cmd[0] === "witness" ? 2 : 0);
       for (const flag of ["--help", "--version"])
         expect((await captureMain([...argv, flag])).code).toBe(0);
       expect(
@@ -841,6 +1165,10 @@ describe("strict-zero CLI mode", () => {
           ]) {
             const text = await captureMain(cmd);
             const json = await captureMain([...cmd, "--json"]);
+            if (tc.name === "configured baseline outside cwd") {
+              checkInvalidBaseline(text, json);
+              continue;
+            }
             expect(text.code, `${tc.name} / ${A.join(cmd, " ")} text`).toBe(2);
             expect(json.code, `${tc.name} / ${A.join(cmd, " ")} json`).toBe(2);
             const parsed = parseOkJson(json.stdout);

@@ -621,6 +621,7 @@ const emitStrictZeroRefusal = (
   json: boolean,
   refusals: ReadonlyArray<string>,
   baseline: typeof Sz.StrictBaseline.Type,
+  identity: typeof Sz.ConfigIdentity.Type,
   analysis?: W.AnalysisReport
 ): number => {
   const message = A.join(refusals, "\n");
@@ -631,13 +632,14 @@ const emitStrictZeroRefusal = (
         scannedFiles: 0,
         findings: [],
         ...analysis,
+        ...identity,
         baseline,
         ok: false,
         strictZero: true,
         refusals,
         message,
       })
-    : message;
+    : A.join([message, Sz.describeConfig(identity)], "\n");
   process.stdout.write(`${output}\n`);
   return 2;
 };
@@ -760,7 +762,8 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
           "analyze",
           json,
           pre.refusals,
-          pre.baseline
+          pre.baseline,
+          pre.identity
         );
       const ex = await E.runPromiseExit(W.runCli(cleanArgs, true));
       if (Exit.isFailure(ex)) return emit(ex, "witness");
@@ -795,11 +798,17 @@ export const main = async (av: ReadonlyArray<string>): Promise<number> => {
           json,
           deduped,
           after.success,
+          pre.identity,
           ex.value.analysis
         );
       }
       return emit(
-        Exit.succeed({ output: ex.value.output, exitCode: 0 }),
+        Exit.succeed({
+          output: json
+            ? Sh.encJson({ ...ex.value.analysis, ...pre.identity })
+            : `${ex.value.output}\n${Sz.describeConfig(pre.identity)}`,
+          exitCode: 0,
+        }),
         "witness"
       );
     }

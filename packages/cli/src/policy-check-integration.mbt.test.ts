@@ -140,3 +140,55 @@ it.live(
     }).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );
+
+it.live(
+  "keeps verifier and binding evidence when strict emitter checks are added",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const put = plantLive(dir);
+        put("src/pure.ts", "export const clock = Date.now();");
+        for (const kind of KEPT_CONFIGS) {
+          const reports = [];
+          for (const extra of [{}, { checkEmitters: true }]) {
+            put(
+              "proofseam.json",
+              JSON.stringify({
+                version: 1,
+                mode: "gate",
+                verifier: { antiTheater: [CONFIGS[kind]], ...extra },
+              })
+            );
+            const result = yield* runCli([
+              "check",
+              "--strict-zero",
+              "--cwd",
+              dir,
+              "--json",
+            ]);
+            assert.strictEqual(result.exitCode, 2);
+            assert.include(result.output, "PROOFSEAM_NONDETERMINISM");
+            const [verifier] = Arr.filter(
+              result.check?.tiers ?? [],
+              (t) => t.tier === "verifier"
+            );
+            assert.isDefined(verifier);
+            assert.strictEqual(
+              verifier.antiTheater?.length ?? 0,
+              kind === "golden" ? 1 : 0
+            );
+            reports.push(verifier);
+          }
+          const [before, after] = reports;
+          assert.strictEqual(before?.ok, kind === "golden");
+          assert.include(after?.summary ?? "", before?.summary ?? "");
+          assert.isTrue(
+            Sh.isRec(after?.report) &&
+              "emitters" in after.report &&
+              "standard" in after.report
+          );
+        }
+      })
+    ).pipe(Effect.provide(LeanServices.layer)),
+  TIMEOUT
+);

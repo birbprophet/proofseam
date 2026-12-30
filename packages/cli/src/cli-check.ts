@@ -14,17 +14,24 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { renderAnalyzeReport, runAnalyzeReport } from "./analyze.ts";
+import {
+  AnalyzeReport,
+  runConfiguredMath,
+  renderAnalyzeReport,
+  runAnalyzeReport,
+} from "./analyze.ts";
 import { describeMint, mintEvidence } from "./anti-theater.ts";
 import * as B from "./boundary-gate.ts";
 import * as Sh from "./cli-shared.ts";
 import { readConfig } from "./config.ts";
 import { evaluateSeamManifestOnDisk } from "./contract-gates.ts";
+import { runCoverageSnapshot } from "./coverage.ts";
 import { formalWithProver } from "./formal-runner.ts";
 import * as Lk from "./lock-command.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
 import {
   inspectStrictZeroEnvironment,
+  describeConfig,
   StrictBaseline,
   finishBaseline,
   verifyWitnessResult,
@@ -135,12 +142,10 @@ const runWitness = (
     ...A.map(cfg.witness?.include ?? [], (glob) => `--include=${glob}`),
     ...A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`),
   ];
-  const runMathReport = () =>
-    strictZero
-      ? runAnalyzeReport({ cwd, config: file, strictZero: true })
-      : runAnalyzeReport({ cwd, config: file });
   const mathEffect =
-    cfg.witness?.mathPaths === undefined ? E.undefined : runMathReport();
+    strictZero || cfg.witness?.mathPaths === undefined
+      ? E.undefined
+      : runAnalyzeReport({ cwd, config: file });
   return runTier(
     "witness",
     1,
@@ -229,13 +234,22 @@ const runRealize = (
   cwd: string,
   file: string,
   cfg: RealizeConfig,
-  auditTimeoutMs?: number
+  auditTimeoutMs?: number,
+  strictZero = false
 ) =>
   runTier(
     "realize",
     1,
     E.gen(function* () {
       const Rl = yield* E.promise(() => import("@proofseam/core/realize/cli"));
+      if (strictZero)
+        return [
+          yield* Rl.runSnapshotAudit({
+            cwd,
+            crates: cfg.crates,
+            auditTimeoutMs,
+          }),
+        ];
       const common = [
         "--cwd",
         cwd,
@@ -1228,6 +1242,10 @@ export interface TierProgressEvent {
 }
 const CheckReport = S.Struct({
   ...Sh.CheckReport.fields,
+  configDigest: S.optionalKey(S.NullOr(C.Sha256Digest)),
+  configMode: S.optionalKey(S.NullOr(C.ProofseamMode)),
+  formula: S.optionalKey(AnalyzeReport),
+  coverage: S.optionalKey(W.CoverageReport),
   baseline: S.optionalKey(StrictBaseline),
   refusals: S.optionalKey(S.Array(S.String)),
   verdicts: S.optionalKey(S.Array(C.ObligationVerdict)),
@@ -1265,12 +1283,13 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
   });
   const pre =
     input.strictZero === true
-      ? yield* inspectStrictZeroEnvironment(cwd, input.config, rawCwd)
+      ? yield* inspectStrictZeroEnvironment(cwd, input.config, rawCwd, "check")
       : undefined;
   if (pre !== undefined && pre.refusals.length > 0)
     return {
       tool: "proofseam",
       command: "check",
+      ...pre.identity,
       mode: pre.loaded?.config.mode ?? "advisory",
       config: pre.file === undefined ? null : path.relative(cwd, pre.file),
       ok: false,
@@ -1350,6 +1369,22 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
       "witness",
       runWitness(cwd, loaded.file, loaded.config, input.strictZero === true)
     );
+  const formula =
+    pre !== undefined && cfg?.witness?.mathPaths !== undefined
+      ? yield* runConfiguredMath({ cwd, snapshot: pre }).pipe(
+          E.mapError((e) => cf("config", e.message))
+        )
+      : undefined;
+  const coverage =
+    pre?.coverage !== undefined && pre.file !== undefined
+      ? yield* runCoverageSnapshot({
+          root: cwd,
+          rawCwd,
+          opts: { cwd },
+          config: pre.coverage,
+          configPath: path.relative(cwd, pre.file),
+        }).pipe(E.mapError((e) => cf("config", e.message)))
+      : undefined;
   const effectiveAuditTimeoutMs = input.auditTimeoutMs;
   if (loaded?.config.realize !== undefined)
     yield* execTier(
@@ -1358,15 +1393,26 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
         cwd,
         loaded.file,
         loaded.config.realize,
-        effectiveAuditTimeoutMs
+        effectiveAuditTimeoutMs,
+        pre !== undefined
       )
     );
   if (plan.verifier) {
-    const verifierEff = runVerifier(cwd, cfg, leanRoots, {
+    const opts = {
       checkEmitters: input.checkEmitters,
       assayTargets: input.assayTargets,
       samples: input.samples,
-    }).pipe(
+    };
+    const additional =
+      pre !== undefined &&
+      cfg?.verifier?.checkEmitters === true &&
+      input.checkEmitters !== true;
+    const standard = runVerifier(
+      cwd,
+      additional ? undefined : cfg,
+      leanRoots,
+      opts
+    ).pipe(
       E.flatMap((verified) =>
         withMints(
           cwd,
@@ -1376,6 +1422,20 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
         )
       )
     );
+    const verifierEff = additional
+      ? E.map(
+          E.all([standard, runVerifier(cwd, cfg, leanRoots, opts)], {
+            concurrency: 1,
+          }),
+          ([base, emitters]) => ({
+            ...base,
+            ok: base.ok && emitters.ok,
+            exitCode: Math.max(base.exitCode, emitters.exitCode),
+            summary: A.join([base.summary, emitters.summary], "\n"),
+            report: { standard: base.report, emitters: emitters.report },
+          })
+        )
+      : standard;
     yield* execTier(
       "verifier",
       effectiveAuditTimeoutMs === undefined
@@ -1391,13 +1451,23 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     cfg === undefined
       ? []
       : yield* runDeclaredChecks(cwd, cfg, effectiveAuditTimeoutMs);
+  const declaredCount =
+    (cfg?.gates?.length ?? 0) +
+    (cfg?.contractLocks?.length ?? 0) +
+    (cfg?.traceChecks?.diffs?.length ?? 0) +
+    (cfg?.traceChecks?.audits?.length ?? 0);
+  if (pre !== undefined && checks.length !== declaredCount)
+    return yield* cf(
+      "config",
+      "Incomplete declared checks under --strict-zero"
+    );
   if (input.strict)
     for (const d of yield* scanProfile(cwd)) verdicts.push(outsideVerdict(d));
   if (checks.length === 0) {
     if (tiers.length === 0 && verdicts.length === 0)
       verdicts.push({ kind: "undecided", reason: "missing-evidence" });
   }
-  const baseline =
+  const observed =
     pre === undefined
       ? undefined
       : yield* E.try({
@@ -1411,7 +1481,14 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
           catch: () =>
             cf("io", "Unable to inspect baseline under --strict-zero"),
         });
+  const baseline =
+    observed !== undefined && formula?.report.baseline.existed === true
+      ? { ...observed, existed: true }
+      : observed;
   return {
+    ...pre?.identity,
+    ...(formula === undefined ? {} : { formula: formula.report }),
+    ...(coverage === undefined ? {} : { coverage: coverage.report }),
     ...(baseline === undefined ? {} : { baseline }),
     ...(baseline?.existed === true
       ? { refusals: ["Remove baseline entry under --strict-zero"] }
@@ -1423,6 +1500,10 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     mode: cfg?.mode ?? "advisory",
     config: loaded === undefined ? null : path.relative(cwd, loaded.file),
     ok:
+      (formula === undefined ||
+        (formula.exitCode === 0 &&
+          verifyAnalyzeResult(formula.report).length === 0)) &&
+      (coverage === undefined || coverage.exitCode === 0) &&
       baseline?.existed !== true &&
       A.every(tiers, (t) => t.ok) &&
       A.every(checks, (c) => c.ok) &&
@@ -1439,6 +1520,16 @@ export const renderCheck = (r: CheckReport) =>
   A.join(
     [
       `proofseam check: ${r.ok ? "PASS" : "FAIL"} (mode: ${r.mode}, config: ${r.config ?? "none"})`,
+      ...(r.configDigest === undefined
+        ? []
+        : [
+            describeConfig({
+              configDigest: r.configDigest,
+              configMode: r.configMode ?? null,
+            }),
+          ]),
+      ...(r.formula === undefined ? [] : [renderAnalyzeReport(r.formula)]),
+      ...(r.coverage === undefined ? [] : [W.renderCoverageReport(r.coverage)]),
       ...(r.refusals ?? []),
       ...A.map(r.verdicts ?? [], C.renderVerdict),
       ...A.map(r.tiers, (t) =>

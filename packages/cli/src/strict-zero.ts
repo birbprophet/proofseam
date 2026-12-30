@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -8,7 +9,13 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { insideCwd, isRec, fail, inspectUnlinkedPath } from "./cli-shared.ts";
+import {
+  insideCwd,
+  isRec,
+  fail,
+  inspectUnlinkedPath,
+  isDir,
+} from "./cli-shared.ts";
 import { readConfigSnapshot } from "./config.ts";
 export const DEFAULT_BASELINE_FILE = "proofseam-baseline.json";
 
@@ -65,28 +72,81 @@ export const findWitnessStrictZeroConflict = (
   return undefined;
 };
 
-const allowed = new Set(["version", "mode", "witness"]);
-
-export const strictConfigRefusals = (raw: Record<string, unknown>) => {
+type Command = "check" | "analyze" | "witness";
+const common = new Set(["version", "mode", "witness"]);
+const checkKeys = new Set([
+  "realize",
+  "realize.crates",
+  "realize.crates[].path",
+  "verifier",
+  "verifier.antiTheater",
+  "verifier.antiTheater[].moduleName",
+  "verifier.antiTheater[].target",
+  "verifier.antiTheater[].theorem",
+  "verifier.antiTheater[].entry",
+  "verifier.antiTheater[].seed",
+  "verifier.antiTheater[].artifactPath",
+  "gates",
+  "gates[].kind",
+  "gates[].input",
+  "gates[].manifest",
+  "contractLocks",
+  "contractLocks[].manifest",
+  "traceChecks",
+  "traceChecks.diffs",
+  "traceChecks.diffs[].seam",
+  "traceChecks.diffs[].refTrace",
+  "traceChecks.diffs[].portTrace",
+  "traceChecks.audits",
+  "traceChecks.audits[].manifest",
+  "coverage",
+  "coverage.boundaries",
+  "coverage.boundaries.*.include",
+  "coverage.boundaries.*.minSeams",
+  "coverage.boundaries.*.requiredSeamKinds",
+]);
+const allows = (command: Command, name: string, value: unknown) => {
+  if (common.has(name)) return true;
+  if (name === "witness.mathPaths") return command !== "witness";
+  if (command !== "check") return false;
+  if (name === "verifier.checkEmitters") return value === true;
+  if (name === "traceChecks.diffs[].tolerance") return value === "exact";
+  if (name === "realize.crates") return A.isArray(value) && value.length > 0;
+  return checkKeys.has(name);
+};
+const configRefusals = (raw: Record<string, unknown>, command: Command) => {
   const refusals: Array<string> = [];
   if (raw["mode"] !== "gate")
     refusals.push('Set mode to "gate" explicitly under --strict-zero');
-  const visit = (value: unknown, prefix: string) => {
+  const visit = (value: unknown, prefix: string, schema: string) => {
     if (A.isArray(value)) {
       for (const [i, item] of value.entries())
-        visit(item, `${prefix}[${String(i)}]`);
+        visit(item, `${prefix}[${String(i)}]`, `${schema}[]`);
     } else if (isRec(value)) {
       for (const key of Rec.keys(value)) {
         const name = prefix === "" ? key : `${prefix}.${key}`;
-        if (!allowed.has(name))
-          refusals.push(`Remove configured ${name} under --strict-zero`);
-        visit(value[key], name);
+        const boundary = schema === "coverage.boundaries";
+        const child = boundary ? "*" : key;
+        const field = schema === "" ? child : `${schema}.${child}`;
+        if (!boundary && !allows(command, field, value[key]))
+          refusals.push(
+            `Remove configured ${name} under --strict-zero for ${command}`
+          );
+        visit(value[key], name, field);
       }
     }
   };
-  visit(raw, "");
+  visit(raw, "", "");
   return refusals;
 };
+export const strictConfigRefusals = (raw: Record<string, unknown>) =>
+  configRefusals(raw, "check");
+export const ConfigIdentity = S.Struct({
+  configDigest: S.NullOr(C.Sha256Digest),
+  configMode: S.NullOr(C.ProofseamMode),
+});
+export const describeConfig = (identity: typeof ConfigIdentity.Type) =>
+  `Config: ${identity.configMode ?? "missing"} ${identity.configDigest ?? "none"}`;
 
 export const StrictBaseline = S.Struct({
   path: S.String,
@@ -130,9 +190,20 @@ export const finishBaseline = ({
 export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
   root: string,
   configPath?: string,
-  rawCwd: string = root
+  rawCwd: string = root,
+  command: Command = "witness"
 ) {
+  if (!isDir(path.resolve(root)))
+    return yield* fail({
+      code: "io",
+      message: `Not a directory: ${path.resolve(root)}`,
+    });
   const snap = yield* readConfigSnapshot(root, configPath, rawCwd);
+  if (snap !== undefined && R.isFailure(snap.dec))
+    return yield* fail({
+      code: "config",
+      message: `Invalid config ${snap.file}: ${snap.dec.failure.message}`,
+    });
   const raw = snap?.raw ?? {};
   const w = raw["witness"];
   const custom = isRec(w) ? w["baseline"] : undefined;
@@ -145,16 +216,11 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
     typeof custom === "string" &&
     insideCwd({ cwd: path.resolve(root), file: path.resolve(root, custom) }) ===
       undefined;
-  if (snap !== undefined && R.isFailure(snap.dec) && !outside)
-    return yield* fail({
-      code: "config",
-      message: `Invalid config ${snap.file}: ${snap.dec.failure.message}`,
-    });
   const loaded =
     snap !== undefined && R.isSuccess(snap.dec)
       ? { file: snap.file, config: snap.dec.success }
       : undefined;
-  const refusals = strictConfigRefusals(raw);
+  const refusals = configRefusals(raw, command);
   const baseline = yield* E.try({
     try: () => {
       const primary = observeBaseline(root);
@@ -178,10 +244,26 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
     refusals.push(
       `Remove baseline entry under --strict-zero: ${baseline.path}`
     );
-  return { loaded, refusals, baseline, file: snap?.file };
+  const identity = {
+    configDigest: snap?.digest ?? null,
+    configMode: loaded?.config.mode ?? null,
+  };
+  return {
+    loaded,
+    refusals,
+    baseline,
+    file: snap?.file,
+    identity,
+    coverage: snap?.coverage,
+  };
 });
 
+export type StrictSnapshot = E.Success<
+  ReturnType<typeof inspectStrictZeroEnvironment>
+>;
 const commonFields = new Set([
+  "configDigest",
+  "configMode",
   "tool",
   "command",
   "ok",
@@ -210,6 +292,13 @@ const verifyAnalysis = (
     refusals.push(
       'Analysis result missing command "analyze" under --strict-zero'
     );
+  if (Rec.has(value, "configDigest") || Rec.has(value, "configMode")) {
+    if (
+      !S.is(C.Sha256Digest)(value["configDigest"]) ||
+      value["configMode"] !== "gate"
+    )
+      refusals.push("Invalid strict configuration identity");
+  }
   const tool = value["tool"];
   if (tool !== "proofseam" && tool !== "proofseam-witness")
     refusals.push(
