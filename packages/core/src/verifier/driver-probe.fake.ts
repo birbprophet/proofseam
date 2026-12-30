@@ -4,6 +4,7 @@ import { promisify } from "node:util";
 
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Str from "effect/String";
 
 import { withTempProject, writeLeanFile } from "./assay-harness.fake.ts";
 import { LEAN, driverSection } from "./driver-batch.fake.ts";
@@ -106,16 +107,24 @@ export const runDriverProbe = ({
         });
       }
       writeLeanFile(cwd)("Probe.lean", source);
-      const { stdout } = yield* Effect.tryPromise(() =>
-        exec(
-          LEAN,
-          ["-j1", "-Dlinter.all=false", "--run", "Probe.lean", ...args],
-          {
-            cwd,
-            env: { PATH: path.dirname(LEAN), LEAN_PATH: "." },
-          }
-        )
-      );
+      const { stdout } = yield* Effect.tryPromise({
+        try: () =>
+          exec(
+            LEAN,
+            ["-j1", "-Dlinter.all=false", "--run", "Probe.lean", ...args],
+            {
+              cwd,
+              env: { PATH: path.dirname(LEAN), LEAN_PATH: "." },
+            }
+          ),
+        catch: (e) => {
+          const stderr =
+            typeof e === "object" && e !== null && "stderr" in e
+              ? Str.trim(String(e.stderr))
+              : "";
+          return stderr.length > 0 ? stderr : String(e);
+        },
+      });
       return stdout;
     })
   );
