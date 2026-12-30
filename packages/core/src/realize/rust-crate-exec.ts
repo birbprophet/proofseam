@@ -285,7 +285,7 @@ const checkAudit = (
     result: aud,
   });
   if (parsed._tag === "Err") return rej("lean-proof", parsed.reason, x);
-  const { norm } = parsed.value;
+  const { norm } = parsed;
   const unb = A.filter(sigs, (_, i) => (em.get(String(i)) ?? "") !== norm);
   if (
     norm === "" ||

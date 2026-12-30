@@ -842,13 +842,3 @@ export type {
   IndependentKernelWasmChecker,
   SleanPreFilterConfig,
 } from "./independent-kernel.ts";
-export {
-  classifyImportedAxioms,
-  type ImportedAxiomClassification,
-  type ImportedAxiomRecord,
-  LAKE_MANIFEST_LOCK_SCHEMA_VERSION,
-  type LakeManifestLock,
-  type LakeManifestPackage,
-  parseLakeManifest,
-  readLakeManifestLock,
-} from "./lake-manifest.ts";

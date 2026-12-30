@@ -1708,7 +1708,9 @@ const routeFiles = (
     }
     if (
       f === "packages/ops/src/lean-check.ts" ||
-      f === "packages/core/src/realize/sdf-equiv.mbt.test.ts"
+      f === "packages/core/src/realize/sdf-equiv.mbt.test.ts" ||
+      f === "packages/core/src/realize/arith-parity.mbt.test.ts" ||
+      f === "packages/core/src/realize/strict-lean-audit.mbt.test.ts"
     ) {
       add("lean");
       return true;

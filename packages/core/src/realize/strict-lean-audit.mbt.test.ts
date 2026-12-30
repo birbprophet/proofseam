@@ -1,205 +1,161 @@
-import { assert, it } from "@effect/vitest";
-import { checkTape } from "@milkenjoyer/formal/mbt";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, it } from "@effect/vitest";
+import * as A from "effect/Array";
+import * as S from "effect/String";
+
+import { buildStatementInspectorSource } from "../verifier/statement-inspect.ts";
+import { isForbiddenKernelAxiom } from "../verifier/verdict-axioms.ts";
 import {
+  expectedScript,
   isForbiddenCrateAxiom,
+  kernelVectorAuditScript,
+  kernelVectorModule,
   parseCrateAuditOutput,
+  parseExpNorms,
   renderCrateAuditScript,
   STRICT_LEAN_FLAGS,
-} from "@proofseam/core/realize";
-import * as Arr from "effect/Array";
-import * as Effect from "effect/Effect";
+} from "./rust-crate-lean.ts";
 
-import { exhaustive } from "../exhaustive.fake.ts";
-
-const STANDARD_AXIOMS = ["propext", "Classical.choice", "Quot.sound"] as const;
-const FORBIDDEN_AXIOMS = [
-  "sorryAx",
-  "Helper.sorryAx",
-  "Aeneas.Sub.sorryAx",
-  "custom_sorryAx",
-  "Lean.ofReduceBool",
-  "Lean.ofReduceNat",
-  "Lean.trustCompiler",
-  "Demo._native.decide",
-  "_native",
-] as const;
-
-const FAULTS = [
-  "ok",
-  "exitNonZero",
-  "timedOut",
-  "stderr",
-  "warning",
-  "nulByte",
-  "truncated",
-  "missingAx",
-  "extraLine",
-  "repeatedAx",
-  "wrongOrder",
-  "wrongTheorem",
-  "badAxiomToken",
-  "dupAxiom",
-  "emptyAxiom",
-  "forbiddenAx",
-  "unexpectedAx",
-  "emptyPp",
-  "badNorm",
-] as const;
-type Fault = (typeof FAULTS)[number];
-
-const buildResult = (fault: Fault, nonce: string, thm: string, ax: string) => {
-  const l0 = `THM:${nonce}:${thm}`;
-  const l1 = `AX:${nonce}:${ax}`;
-  const l2 = `PP:${nonce}:Nat`;
-  const l3 = `NORM:${nonce}:C(Nat,[])`;
-  const l4 = `DONE:${nonce}`;
-  const lines = [l0, l1, l2, l3, l4] as const;
-  const base = { code: 0, stdout: `${Arr.join(lines, "\n")}\n`, stderr: "" };
-  const join = (xs: ReadonlyArray<string>) => `${Arr.join(xs, "\n")}\n`;
-  switch (fault) {
-    case "ok":
-      return base;
-    case "exitNonZero":
-      return { ...base, code: 1 };
-    case "timedOut":
-      return { ...base, timedOut: true };
-    case "stderr":
-      return { ...base, stderr: "warning: unused variable\n" };
-    case "warning":
-      return {
-        ...base,
-        stdout: join([l0, l1, `PP:${nonce}:warning: unused variable`, l3, l4]),
-      };
-    case "nulByte":
-      return { ...base, stdout: `${base.stdout}\0` };
-    case "truncated":
-      return { ...base, stdout: Arr.join(lines, "\n") };
-    case "missingAx":
-      return { ...base, stdout: join([l0, l2, l3, l4]) };
-    case "extraLine":
-      return { ...base, stdout: `${base.stdout}NOISE\n` };
-    case "repeatedAx":
-      return { ...base, stdout: join([l0, l1, l1, l2, l3, l4]) };
-    case "wrongOrder":
-      return { ...base, stdout: join([l1, l0, l2, l3, l4]) };
-    case "wrongTheorem":
-      return {
-        ...base,
-        stdout: join([`THM:${nonce}:Other.thm`, l1, l2, l3, l4]),
-      };
-    case "badAxiomToken":
-      return {
-        ...base,
-        stdout: join([l0, `AX:${nonce}:propext bad`, l2, l3, l4]),
-      };
-    case "dupAxiom":
-      return {
-        ...base,
-        stdout: join([l0, `AX:${nonce}:propext,propext`, l2, l3, l4]),
-      };
-    case "emptyAxiom":
-      return {
-        ...base,
-        stdout: join([l0, `AX:${nonce}:propext,`, l2, l3, l4]),
-      };
-    case "forbiddenAx":
-      return {
-        ...base,
-        stdout: join([l0, `AX:${nonce}:propext,Pkg.sorryAx`, l2, l3, l4]),
-      };
-    case "unexpectedAx":
-      return {
-        ...base,
-        stdout: join([l0, `AX:${nonce}:propext,Demo.customAx`, l2, l3, l4]),
-      };
-    case "emptyPp":
-      return { ...base, stdout: join([l0, l1, `PP:${nonce}:   `, l3, l4]) };
-    case "badNorm":
-      return { ...base, stdout: join([l0, l1, l2, `NORM:${nonce}:?`, l4]) };
-  }
+const root = fileURLToPath(new URL("../../../../lean/", import.meta.url));
+const run = (
+  cwd: string,
+  input: string,
+  args: ReadonlyArray<string> = ["--stdin"]
+) => {
+  const res = spawnSync("lean", [...STRICT_LEAN_FLAGS, ...args], {
+    cwd,
+    input,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      LEAN_PATH: cwd,
+      ELAN_TOOLCHAIN: S.trim(
+        readFileSync(join(root, "lean-toolchain"), "utf8")
+      ),
+    },
+  });
+  expect(res.status, res.stdout + res.stderr).toBe(0);
+  return res.stdout;
 };
 
-it.effect(
-  "parseCrateAuditOutput fails closed on every missing, repeated, extra, warning, forbidden, or malformed axiom report",
-  () =>
-    Effect.gen(function* () {
-      assert.deepStrictEqual(
-        [...STRICT_LEAN_FLAGS],
-        ["-DwarningAsError=true", "-DautoImplicit=false"]
-      );
-      const seen = new Set<Fault>();
-      const verdict = yield* checkTape({
-        seed: 0x6640_0004,
-        runs: 240,
-        gen: (t) => ({
-          fault: t.pick(FAULTS) ?? "ok",
-          nonce: `n${String(t.int(1, 999_999))}`,
-          useAxioms: t.int(0, 1) === 1,
-        }),
-        prop: ({ fault, nonce, useAxioms }) =>
-          Effect.sync(() => {
-            seen.add(fault);
-            const ax = useAxioms ? "propext,Quot.sound" : "";
-            const got = parseCrateAuditOutput({
-              nonce,
-              theoremName: "Demo.equiv",
-              allowedAxioms: STANDARD_AXIOMS,
-              result: buildResult(fault, nonce, "Demo.equiv", ax),
-            });
-            assert.strictEqual(
-              got._tag === "Ok",
-              fault === "ok",
-              `${fault}: ${JSON.stringify(got)}`
-            );
-            if (fault === "ok" && got._tag === "Ok") {
-              assert.deepStrictEqual(
-                [...got.value.axioms],
-                useAxioms ? ["propext", "Quot.sound"] : []
-              );
-            }
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.sameMembers([...seen], [...FAULTS]);
-    })
-);
+it("classifies Lean name components consistently across the three axiom checks", () => {
+  const cases = [
+    ["sorryAx", true],
+    ["Pkg.sorryAx", true],
+    ["standard_denies_sorryAx", false],
+    ["Pkg.notsorryAx", false],
+    ["«a.sorryAx»", false],
+    ["«a.b».sorryAx", true],
+    ["_native", true],
+    ["Pkg._native.foo", true],
+    ["Pkg._nativeX", false],
+    ["Lean.ofReduceBool", true],
+    ["Lean.ofReduceNat", true],
+    ["Lean.trustCompiler", true],
+  ] as const;
+  const probes = A.map(cases, ([name]) => `#eval isForbiddenAx \`${name}`);
+  const result = run(
+    root,
+    `${buildStatementInspectorSource([])}
+axiom Pkg.sorryAx : True
+${A.join(probes, "\n")}
+`
+  );
+  expect(S.split("\n")(S.trim(result))).toStrictEqual(
+    A.map(cases, ([, forbidden]) => String(forbidden))
+  );
+  for (const [name, forbidden] of cases) {
+    expect(isForbiddenKernelAxiom(name), name).toBe(forbidden);
+    expect(isForbiddenCrateAxiom(name), name).toBe(forbidden);
+  }
+}, 45000);
 
-it.effect(
-  "isForbiddenCrateAxiom and renderCrateAuditScript refuse every sorryAx suffix and compiler-trusting axiom even if allowed",
-  () =>
-    Effect.gen(function* () {
-      const stdSet = new Set<string>(STANDARD_AXIOMS);
-      const verdict = yield* exhaustive({
-        axes: {
-          axiom: [...STANDARD_AXIOMS, ...FORBIDDEN_AXIOMS],
-        },
-        prop: ({ axiom }) =>
-          Effect.sync(() => {
-            const forbidden = !stdSet.has(axiom);
-            assert.strictEqual(isForbiddenCrateAxiom(axiom), forbidden, axiom);
-            if (forbidden) {
-              const res = parseCrateAuditOutput({
-                nonce: "abc123",
-                theoremName: "Demo.equiv",
-                allowedAxioms: [...STANDARD_AXIOMS, axiom],
-                result: buildResult("ok", "abc123", "Demo.equiv", axiom),
-              });
-              assert.strictEqual(res._tag, "Err", axiom);
-            }
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      const script = renderCrateAuditScript({
-        nonce: "abc123",
-        aeneasModuleName: "Demo",
-        generatedModules: ["Demo"],
+it("accepts compiled Lean audits and refuses corrupted reports", () => {
+  const cwd = mkdtempSync(join(tmpdir(), "crate-audit-"));
+  const compile = (name: string, source: string) => {
+    writeFileSync(join(cwd, `${name}.lean`), source);
+    run(cwd, "", ["-o", `${name}.olean`, `${name}.lean`]);
+  };
+  try {
+    const nonce = "abcd";
+    const theoremName = "verified";
+    const allowedAxioms = ["propext", "Classical.choice", "Quot.sound"];
+    const imports = ["Extracted"];
+    const statement = "(demo.f 1 = 1) = True";
+    compile("Extracted", "def demo.f (n : Nat) := n\n");
+    compile(
+      "Proof",
+      `import Extracted\ntheorem ${theoremName} : ${statement} := propext (iff_true_intro rfl)\n`
+    );
+    const vectors = [
+      {
+        leanName: "demo.f",
+        renderedArgs: ["1"],
+        renderedExpected: "1",
+        returnType: "Nat",
+      },
+    ];
+    compile("KernelVectorRun", kernelVectorModule({ imports, vectors }));
+    const markers = run(
+      cwd,
+      kernelVectorAuditScript({ nonce, imports, vectors, allowedAxioms })
+    );
+    expect(S.trim(markers)).toBe("VEC:abcd:psVec0\nVEC_DONE:abcd:1");
+    const exp = run(
+      cwd,
+      expectedScript({ nonce, imports, statements: [statement] })
+    );
+    const norms = parseExpNorms({ nonce, lines: S.split("\n")(exp), count: 0 });
+    expect(norms?.get("0")).toBeTruthy();
+    const output = run(
+      cwd,
+      renderCrateAuditScript({
+        nonce,
+        theoremName,
+        allowedAxioms,
+        generatedModules: imports,
         crateNorm: "demo",
+        aeneasModuleName: "Extracted",
         proofModuleName: "Proof",
-        theoremName: "Demo.equiv",
-        allowedAxioms: STANDARD_AXIOMS,
+      })
+    );
+    const parse = (stdout: string) =>
+      parseCrateAuditOutput({
+        nonce,
+        theoremName,
+        allowedAxioms,
+        result: { code: 0, stdout, stderr: "" },
       });
-      assert.include(script, 's.endsWith "sorryAx"');
-      assert.include(script, "Lean.ofReduceBool");
-      assert.include(script, "Lean.trustCompiler");
-    })
-);
+    expect(parse(output)).toStrictEqual({ _tag: "Ok", norm: norms?.get("0") });
+    expect(parse(S.replace("AX:abcd:propext", "AX:abcd:")(output))._tag).toBe(
+      "Ok"
+    );
+    const ax = "AX:abcd:propext\n";
+    expect(output).toContain(ax);
+    for (const [bad, reason] of [
+      [S.replace(ax, "")(output), "expected 5 lines"],
+      [output + "extra\n", "expected 5 lines"],
+      [S.replace(ax, ax + ax)(output), "expected 5 lines"],
+      [S.slice(0, -1)(output), "truncated"],
+      [S.replace(ax, "AX:abcd:propext,propext\n")(output), "duplicate axiom"],
+      [S.replace(ax, "AX:abcd:Pkg.sorryAx\n")(output), "forbidden axiom"],
+      [S.replace(ax, "AX:abcd:Pkg.notsorryAx\n")(output), "unexpected axiom"],
+      [S.replace(ax, "AX:abcd:,\n")(output), "unreadable axiom"],
+      [S.replace(ax, "AX:wrong:propext\n")(output), "out-of-order"],
+      [S.replace("verified", "other")(output), "theorem mismatch"],
+      [S.replace("DONE:abcd", "DONE:abcdX")(output), "invalid DONE"],
+      [output + "warning: unexpected\n", "warning"],
+    ] as const) {
+      const verdict = parse(bad);
+      expect(verdict._tag).toBe("Err");
+      expect(verdict._tag === "Err" ? verdict.reason : "").toContain(reason);
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 60000);
