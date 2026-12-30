@@ -3661,6 +3661,12 @@
           "find": "return (outcome.1, \"vacuous\", branch)",
           "replace": "return (outcome.1, \"vacuous\", \"\")",
           "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "else if claims.size == xs.size then pure []",
+          "replace": "else if false then pure []",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },

@@ -153,6 +153,10 @@ const SHAPES = {
       `def ${id}_claim : Prop := False\ntheorem ${id} : ¬ ${id}_claim := id`
   ),
   closedNot: open((id, c) => `theorem ${id} : ¬ (${c} = ${c + 1}) := by omega`),
+  closedConjunct: open(
+    (id, c) =>
+      `def ${id}_claim : Prop := ${c} = ${c + 1} ∧ ${c + 1} = ${c + 2}\ntheorem ${id} : ¬ ${id}_claim := fun h => by omega`
+  ),
   closedNe: open((id, c) => `theorem ${id} : ${c} ≠ ${c + 1} := by omega`),
   universalNe: open(
     (id, c) => `theorem ${id} (x : Nat) : x ≠ x + ${c + 1} := by omega`
@@ -451,6 +455,7 @@ const KEYS = [
   "literalFalse",
   "aliasedFalse",
   "closedNot",
+  "closedConjunct",
   "closedNe",
   "universalNe",
   "noExample",

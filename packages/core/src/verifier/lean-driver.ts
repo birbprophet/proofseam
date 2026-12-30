@@ -1149,7 +1149,7 @@ partial def refutedPremises (todo : List Expr) (xs : Array Expr) (claims : Array
     refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest) xs claims k
   else if w.isAppOfArity \`Exists 2 then
     let dom := w.getArg! 0
-    let isClaim ← Meta.isProp dom
+    let isClaim ← if ← Meta.isProp dom then (! ·) <$> literalFalse dom else pure false
     Meta.withLocalDeclD \`x dom fun x =>
       refutedPremises ((w.getArg! 1).beta #[x] :: rest) (xs.push x) (if isClaim then claims.push x.fvarId! else claims) k
   else
@@ -1174,7 +1174,9 @@ def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) :=
     if dropped.any xt.containsFVar then dropped := dropped.push x.fvarId! else kept := kept.push x
   return kept
 def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
-  if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
+  if claims.isEmpty then pure [xs]
+  else if claims.size == xs.size then pure []
+  else claims.toList.mapM (withoutClaim xs)
 def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
   let w ← Meta.whnf ty
   let .const n us := w.getAppFn | return none
