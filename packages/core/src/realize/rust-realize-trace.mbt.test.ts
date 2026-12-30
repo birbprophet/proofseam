@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
@@ -11,12 +12,30 @@ import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as S from "effect/String";
 
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../.."
+);
+
 const requireTool = (cmd: string): string => {
   const probe = spawnSync("which", [cmd], { encoding: "utf8" });
   if (probe.status !== 0)
     throw new Error(`Required toolchain binary missing: ${cmd}`);
   const bin = S.trim(probe.stdout);
   if (bin === "") throw new Error(`Required toolchain binary empty: ${cmd}`);
+  return bin;
+};
+
+const requireLean = (): string => {
+  const elan = requireTool("elan");
+  const probe = spawnSync(elan, ["which", "lean"], {
+    cwd: path.join(REPO_ROOT, "lean"),
+    encoding: "utf8",
+  });
+  if (probe.status !== 0)
+    throw new Error(`elan which lean failed: ${probe.stderr}`);
+  const bin = S.trim(probe.stdout);
+  if (bin === "") throw new Error("elan which lean returned empty path");
   return bin;
 };
 
@@ -44,10 +63,11 @@ const RUST_SRC = `fn main() {
 const LEAN_SRC = `def main : IO Unit := do
   let base : Nat := 18446744073709551610
   let count : Nat := 3
-  for t in [0:count] do
+  for t in List.range count do
     let u := base + t
     let i := (Int.ofNat t) - 1
-    let x := match t with
+    let x :=
+      match t with
       | 0 => "0"
       | 1 => "0.25"
       | _ => "0.5"
@@ -114,7 +134,7 @@ it.live(
     withTempDir((dir) =>
       E.gen(function* () {
         const rustc = requireTool("rustc");
-        const lean = requireTool("lean");
+        const lean = requireLean();
         const python3 = requireTool("python3");
         const node = requireTool("node");
         const bun = requireTool("bun");
@@ -154,8 +174,11 @@ it.live(
                 configPath: "proofseam.toml",
                 cwd: dir,
               });
-              assert.isTrue(report.ok, `${cand}: ${encodeTraceJson(report)}`);
               const c = report.comparisons[0];
+              assert.isTrue(
+                report.ok,
+                `${cand}: ${c?.refusal?.message ?? ""} | stderr=${c?.stderr?.candidate ?? ""}`
+              );
               assert.isDefined(c);
               assert.strictEqual(c.verdict, "equivalent", cand);
               assert.deepStrictEqual(c.counts, { reference: 3, candidate: 3 });
