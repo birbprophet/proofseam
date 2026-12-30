@@ -298,10 +298,10 @@ export const findAeneasTools = (cfg: Cfg) => {
       pushPkgs(join(cache, d, "lake-packages"), roots);
     }
   }
-  const env = sanitizedEnv();
+  const toolEnv = sanitizedEnv();
   const search = appendFallbackToolPath({
-    pathEnv: env["PATH"],
-    home: env["HOME"],
+    pathEnv: toolEnv["PATH"],
+    home: toolEnv["HOME"],
   });
   dirs.push(...A.filter(Str.split(delimiter)(search), Boolean));
   let ch = cfg.charonBinary ? resBin(cfg.charonBinary) : undefined;

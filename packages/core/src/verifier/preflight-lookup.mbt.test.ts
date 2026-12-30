@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as CPS from "effect/process/ChildProcessSpawner";
@@ -36,6 +37,8 @@ const writeExec = (file: string, body: string): string => {
   return file;
 };
 
+const LIVE_CLOCK = Clock.Clock.defaultValue();
+
 describe("sandbox preflight and fallback tool lookup", () => {
   it("classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables", async () => {
     await withTempDir(async (dir) => {
@@ -46,7 +49,7 @@ describe("sandbox preflight and fallback tool lookup", () => {
         Effect.runPromise(
           Effect.gen(function* () {
             const s = yield* CPS.ChildProcessSpawner;
-            const started = Date.now();
+            const started = LIVE_CLOCK.currentTimeNanosUnsafe();
             const ex = yield* Effect.exit(
               resolveSb({
                 s,
@@ -59,7 +62,12 @@ describe("sandbox preflight and fallback tool lookup", () => {
                 appArmorRestricted,
               })
             );
-            return { ex, elapsedMs: Date.now() - started };
+            return {
+              ex,
+              elapsedMs: Number(
+                (LIVE_CLOCK.currentTimeNanosUnsafe() - started) / 1_000_000n
+              ),
+            };
           }).pipe(Effect.provide(NodeServices.layer))
         );
 
