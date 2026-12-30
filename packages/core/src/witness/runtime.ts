@@ -398,7 +398,20 @@ const gitMasks = (roots: SArr, sysroot: string) => {
   while (pending.length > 0) {
     const dir = pending.pop();
     if (dir === undefined) break;
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const entries = Result.try(() =>
+      fs.readdirSync(dir, { withFileTypes: true })
+    );
+    if (Result.isFailure(entries)) {
+      const cause = entries.failure;
+      if (
+        !isRec(cause) ||
+        (cause["code"] !== "EACCES" && cause["code"] !== "EPERM")
+      )
+        throw cause;
+      masks.push("--tmpfs", dir, "--remount-ro", dir);
+      continue;
+    }
+    for (const entry of entries.success) {
       const file = j(dir, entry.name);
       if (entry.name === ".git") {
         if (entry.isDirectory())
@@ -856,6 +869,28 @@ const identityErr = (e: StagedExecError) => E.fail(err(e.message));
 export const runSb = (i: SbRun) =>
   runStagedSb(i).pipe(E.catchTag("StagedExecError", identityErr));
 
+export const queryCopy = ({
+  path,
+  bytes,
+  write = fs.writeFileSync,
+}: {
+  readonly path: string;
+  readonly bytes: Uint8Array;
+  readonly write?: (fd: number, data: Uint8Array) => void;
+}) =>
+  E.acquireRelease(
+    sync(() => fs.openSync(path, "wx", 0o500)),
+    () => E.sync(() => fs.unlinkSync(path))
+  ).pipe(
+    E.flatMap((fd) =>
+      sync(() => write(fd, bytes)).pipe(
+        E.ensuring(E.sync(() => fs.closeSync(fd)))
+      )
+    ),
+    E.as(path),
+    E.uninterruptible
+  );
+
 export const resolveDeps = ({
   ctx,
   lD,
@@ -884,17 +919,13 @@ export const resolveDeps = ({
       : undefined;
     const driver =
       checked && process.platform === "darwin"
-        ? yield* E.acquireRelease(
-            sync(() => {
-              const path = j(rt.bC, `query-${m}`);
-              fs.writeFileSync(path, checked.bytes, {
-                flag: "wx",
-                mode: 0o500,
-              });
-              return { ...checked, path };
+        ? {
+            ...checked,
+            path: yield* queryCopy({
+              path: j(rt.bC, `query-${m}`),
+              bytes: checked.bytes,
             }),
-            (copy) => E.sync(() => rm(copy.path))
-          )
+          }
         : checked;
     const drvPath = driver?.path ?? drv;
     const lc: Call = [rt.q("lake"), ["--offline", "env", drvPath, "lp", m]];

@@ -9183,6 +9183,30 @@
           "find": "driver: driver?.bytes",
           "replace": "driver: driver ? exe.bytes : undefined",
           "killedBy": "keeps checked query driver bytes through Lake startup"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--tmpfs\", dir, \"--remount-ro\", dir);",
+          "replace": "",
+          "killedBy": "hides unlistable Lake directories and reports missing required inputs"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--tmpfs\", dir, \"--remount-ro\", dir);",
+          "replace": "masks.push(\"--tmpfs\", p.dirname(dir), \"--remount-ro\", p.dirname(dir));",
+          "killedBy": "hides unlistable Lake directories and reports missing required inputs"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "fs.unlinkSync(path)",
+          "replace": "fs.statSync(path).size === bytes.length && fs.unlinkSync(path)",
+          "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "fs.openSync(path, \"wx\", 0o500)",
+          "replace": "fs.openSync(path, \"w\", 0o500)",
+          "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
         }
       ]
     },

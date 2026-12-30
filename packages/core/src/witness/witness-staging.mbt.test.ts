@@ -734,3 +734,114 @@ echo "PSW_LP:$2:${dep}:${project}"
     }),
   60000
 );
+
+it.live(
+  "hides unlistable Lake directories and reports missing required inputs",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: {
+          mode: [0o000, 0o111, 0o755],
+          needed: [false, true],
+          metadata: [".git", ".git/config"],
+        },
+        prop: ({ mode, needed, metadata }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              if (process.platform !== "linux") return;
+              const ready = yield* setup(root);
+              const lake = path.join(ready.stage, ".lake");
+              const dir = path.join(lake, "dep");
+              write(path.join(dir, metadata), "metadata");
+              write(path.join(dir, "Dep.olean"), "data");
+              write(path.join(lake, "visible"), "other");
+              const cmd = path.join(ready.bin, "check");
+              write(
+                cmd,
+                `#!/bin/sh
+cd .lake || exit 1
+cat visible || exit 2
+if [ -s dep/.git/config ] || { [ -f dep/.git ] && [ -s dep/.git ]; }; then
+  echo metadata
+fi
+if [ -f dep/Dep.olean ]; then
+  cat dep/Dep.olean
+elif [ "$1" = required ]; then
+  echo "missing Dep.olean" >&2
+  exit 3
+fi
+`
+              );
+              yield* Effect.fromResult(resolveStagedExec(cmd));
+              fs.chmodSync(dir, mode);
+              try {
+                const out = yield* Effect.result(
+                  run(ready, cmd, [needed ? "required" : "optional"])
+                );
+                if (needed && mode !== 0o755) {
+                  assert.isTrue(Result.isFailure(out));
+                  if (Result.isFailure(out))
+                    assert.include(out.failure.message, "missing Dep.olean");
+                } else {
+                  assert.isTrue(
+                    Result.isSuccess(out),
+                    Result.isFailure(out) ? out.failure.message : ""
+                  );
+                  if (Result.isSuccess(out))
+                    assert.strictEqual(
+                      Str.trim(out.success),
+                      mode === 0o755 ? "otherdata" : "other"
+                    );
+                }
+              } finally {
+                fs.chmodSync(dir, 0o755);
+              }
+            })
+          ),
+      });
+      assert.strictEqual(result.runs, 12);
+    }),
+  60000
+);
+
+it.live(
+  "removes scoped query copies after success or partial writes and preserves existing files",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: { partial: [true, false], exists: [true, false] },
+        prop: ({ partial, exists }) =>
+          withRoot((root) =>
+            Effect.gen(function* () {
+              const file = path.join(root, "query");
+              if (exists) write(file, "original");
+              const bytes = Buffer.from("driver");
+              const out = yield* Effect.result(
+                Effect.scoped(
+                  Effect.gen(function* () {
+                    const copy = yield* W.queryCopy({
+                      path: file,
+                      bytes,
+                      write: (fd, data) => {
+                        if (partial) {
+                          fs.writeSync(fd, data, 0, 1);
+                          throw new Error("incomplete write");
+                        }
+                        fs.writeFileSync(fd, data);
+                      },
+                    });
+                    assert.strictEqual(fs.readFileSync(copy, "utf8"), "driver");
+                    assert.strictEqual(fs.statSync(copy).mode & 0o777, 0o500);
+                  })
+                )
+              );
+              assert.strictEqual(Result.isFailure(out), partial || exists);
+              assert.strictEqual(fs.existsSync(file), exists);
+              if (exists)
+                assert.strictEqual(fs.readFileSync(file, "utf8"), "original");
+            })
+          ),
+      });
+      assert.strictEqual(result.runs, 4);
+    })
+);
