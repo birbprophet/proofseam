@@ -29130,6 +29130,76 @@
           "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
         }
       ]
+    },
+    "packages/core/src/contract/capability-isolation-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/capability-isolation-seam.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/strict-utf8.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "fail-closed refusals cover unknown dynamic imports, empty declarations, unreadable sources, symlinks, and corrupted probe records"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "unknownDynamicImports.push({\n          detail: \"import() target is not a static string literal\",\n          line,\n        });",
+          "replace": "void line;",
+          "killedBy": "fail-closed refusals cover unknown dynamic imports, empty declarations, unreadable sources, symlinks, and corrupted probe records"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "if (!args.forbiddenCapabilities.has(hit.capability)) continue;",
+          "replace": "if (args.forbiddenCapabilities.has(hit.capability) || true) continue;",
+          "killedBy": "generated module graphs match independent reachability model across re-exports, cycles, barrels, and packages"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "if (!armed || (guardColors && isNodeInternalProcessRead())) return origVal;\n        record(capability, \"global-get\", label);",
+          "replace": "if (!armed || (guardColors && isNodeInternalProcessRead())) return origVal;\n        void label;",
+          "killedBy": "all nine capabilities are blocked and recorded across every hiding technique"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "if (ev.seq !== expectedSeq) {",
+          "replace": "if (false) {",
+          "killedBy": "fail-closed refusals cover unknown dynamic imports, empty declarations, unreadable sources, symlinks, and corrupted probe records"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "if (events.length === 0 || !sawStart || !sawSettled || !sawEnd) {",
+          "replace": "if (false) {",
+          "killedBy": "fail-closed refusals cover unknown dynamic imports, empty declarations, unreadable sources, symlinks, and corrupted probe records"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "} else if (overflow || endHits !== hits.length) {",
+          "replace": "} else if (false) {",
+          "killedBy": "fail-closed refusals cover unknown dynamic imports, empty declarations, unreadable sources, symlinks, and corrupted probe records"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "} else if (unexpectedRules.length > 0) {",
+          "replace": "} else if (false) {",
+          "killedBy": "planted control validator refuses missing, duplicate, noop, unnoticed, and wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "} else if (\n      (needStatic && !staticMatched) ||\n      (needRuntime && !runtimeMatched)\n    ) {",
+          "replace": "} else if (false) {",
+          "killedBy": "planted control validator refuses missing, duplicate, noop, unnoticed, and wrong-rule controls"
+        },
+        {
+          "file": "packages/core/src/contract/capability-isolation-seam.ts",
+          "find": "const hasAny = Arr.some(args.decl.controls, (c) => c.rule === rule);\n      if (!hasAny) {",
+          "replace": "const hasAny = Arr.some(args.decl.controls, (c) => c.rule === rule);\n      if (hasAny && false) {",
+          "killedBy": "planted control validator refuses missing, duplicate, noop, unnoticed, and wrong-rule controls"
+        }
+      ]
     }
   }
 }
