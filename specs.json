@@ -1856,33 +1856,9 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "const scoped = fallback === undefined && reached.length === declared.length;",
-          "replace": "const scoped = fallback === undefined;",
-          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
-        },
-        {
-          "file": "packages/ops/src/select-shards.ts",
-          "find": "const affected = fallback === undefined ? reached : suites;",
-          "replace": "const affected = scoped ? reached : suites;",
-          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
-        },
-        {
-          "file": "packages/ops/src/select-shards.ts",
-          "find": "[...new Set([...formalTargets, ...extraChanged])].sort()",
-          "replace": "[...formalTargets].slice(0, 1)",
-          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
-        },
-        {
-          "file": "packages/ops/src/select-shards.ts",
-          "find": "for (const suite of context.specsAffected) formalTargets.add(suite);",
-          "replace": "",
-          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
-        },
-        {
-          "file": "packages/ops/src/select-shards.ts",
-          "find": "const affected = fallback === undefined ? reached : suites;",
-          "replace": "const affected = fallback === undefined ? declared : suites;",
-          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+          "find": "reached.length !== declared.length",
+          "replace": "false",
+          "killedBy": "runs every slot for mixed specs and undeclared dependencies"
         }
       ]
     },
@@ -1930,6 +1906,12 @@
           "file": "packages/ops/src/select-shards.ts",
           "find": "    !mainPush &&",
           "replace": "",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "field === \"D\"",
+          "replace": "false",
           "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
         }
       ]

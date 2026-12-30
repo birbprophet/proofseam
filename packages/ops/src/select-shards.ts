@@ -2156,20 +2156,20 @@ export const buildSelectOutput = ({
         )
       )
         return "incomplete import closure";
+      if (reached.length !== declared.length) return "undeclared dependency";
       return undefined;
     };
     const fallback = fallbackReason();
-    const scoped = fallback === undefined && reached.length === declared.length;
-    const affected = fallback === undefined ? reached : suites;
+    const scoped = fallback === undefined;
+    const affected = reached;
     const numbered = scoped ? affected : suites;
-    const mode = scoped ? "declared" : "global slots";
-    summary = `formal ${fallback === undefined ? mode : `full (${fallback})`}: declared=${declared.length} reached=${reached.length} selected=${affected.length}/${suites.length}`;
+    summary = `formal ${fallback === undefined ? "declared" : `full (${fallback})`}: declared=${declared.length} reached=${reached.length} selected=${numbered.length}/${suites.length}`;
     const headroom =
       MAX_CONCURRENT_JOBS - FIXED_NON_SHARD_JOBS - otherMatrix.length;
     const ceiling = headroom < MAX_FORMAL_SHARDS ? headroom : MAX_FORMAL_SHARDS;
     const maxShards = ceiling > 1 ? ceiling : 1;
     const shards = packSlots({
-      suites: affected,
+      suites: numbered,
       numbered,
       targetSeconds: scoped
         ? SCOPED_FORMAL_SHARD_TARGET_SECONDS
@@ -2313,12 +2313,15 @@ export const runCli = (
         f.toLowerCase().endsWith(".spec.json")
       );
       if (mb.length > 0 && !sidecars) {
-        changed = git(
-          ["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"],
+        const diff = git(
+          ["diff", "--name-status", "--no-renames", "-z", mb, "HEAD"],
           false
         )
           .split("\0")
           .filter((f) => f.length > 0);
+        if (diff.some((field, index) => index % 2 === 0 && field === "D"))
+          throw new Error("deletion or rename");
+        changed = diff.filter((_, index) => index % 2 === 1);
         const closed = closeFormalSuites({ suites, tree });
         let dependents: ReadonlyMap<string, ReadonlySet<string>> | undefined;
         try {

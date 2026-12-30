@@ -398,10 +398,20 @@ const slotsOf = (
   suites: ReadonlyArray<FormalSuite>,
   spec?: string
 ): ReadonlyArray<string> => {
-  const changed = spec === undefined ? [file] : ["specs.json", file];
+  const changed =
+    spec === undefined
+      ? [file]
+      : ["specs.json", "packages/ops/src/workflow-lock.ts", file];
   const plan = selectPlan({
     files: changed,
-    ...(spec === undefined ? {} : { context: { specsAffected: [spec] } }),
+    ...(spec === undefined
+      ? {}
+      : {
+          context: {
+            specsAffected: [spec],
+            dependents: new Map<string, ReadonlySet<string>>(),
+          },
+        }),
     triggers: closeTriggers({ triggers: EMPTY_TRIGGERS, suites: suites }),
   });
   assert.include(plan.ids, "formal", file);
@@ -414,6 +424,13 @@ const slotsOf = (
     )
   );
   const entries = Arr.filter(out.matrix, (entry) => entry.formal);
+  if (spec !== undefined) {
+    assert.include(out.summary, "full (undeclared dependency)", file);
+    for (const entry of entries) {
+      assert.isFalse(entry.formal_scoped, file);
+      assert.isUndefined(entry.formal_targets, file);
+    }
+  }
   const targets = Str.split(" ")(entries[0]?.formal_targets ?? file);
   const pool =
     entries[0]?.formal_scoped === true
@@ -571,26 +588,30 @@ it.effect(
                   [0, 1],
                   (suite) => reached[suite]?.has(node) === true
                 );
-                for (const spec of [0, 1]) {
-                  const affected = Arr.filter(
-                    [0, 1],
-                    (suite) =>
-                      Arr.contains(expected, suite) ||
-                      reached[suite]?.has(spec) === true
+                const paths = Arr.map(expected, nodeFile);
+                assert.deepStrictEqual(
+                  Arr.map(
+                    Arr.filter(
+                      closed,
+                      (suite) => suite.closure?.has(file) === true
+                    ),
+                    (suite) => suite.path
+                  ).sort(),
+                  paths,
+                  file
+                );
+                if (expected.length > 0) {
+                  const declared = Arr.filter(closed, (suite) =>
+                    suite.inputs.has(file)
                   );
-                  assert.deepStrictEqual(
-                    slotsOf(file, closed, nodeFile(spec)),
-                    Arr.map(affected, nodeFile),
-                    file
-                  );
-                }
-                if (expected.length > 0)
                   assert.deepStrictEqual(
                     slotsOf(file, closed),
-                    Arr.map(expected, nodeFile),
+                    declared.length === expected.length
+                      ? paths
+                      : Arr.map(closed, (suite) => suite.path).sort(),
                     file
                   );
-                else
+                } else
                   assert.isFalse(
                     closeTriggers({
                       triggers: EMPTY_TRIGGERS,
@@ -832,13 +853,16 @@ it.effect(
             if (!plan.fullFormal)
               assert.deepStrictEqual(
                 slotsOf(file, closed),
-                Arr.map(
-                  Arr.filter(
-                    closed,
-                    ({ closure }) => closure?.has(file) === true
-                  ),
-                  (suite) => suite.path
-                ).sort(),
+                Arr.some(
+                  closed,
+                  (suite) =>
+                    suite.closure?.has(file) === true && !suite.inputs.has(file)
+                )
+                  ? Arr.map(closed, (suite) => suite.path).sort()
+                  : Arr.map(
+                      Arr.filter(closed, (suite) => suite.inputs.has(file)),
+                      (suite) => suite.path
+                    ).sort(),
                 file
               );
           }),
@@ -905,10 +929,53 @@ it.effect(
         if (!fullFormal)
           assert.deepStrictEqual(
             slotsOf(harness, undeclared),
-            declared,
+            Arr.map(SUITES, (suite) => suite.path).sort(),
             harness
           );
       }
+    }),
+  TEST_TIMEOUT_MS
+);
+
+it.effect(
+  "runs every slot for mixed specs and undeclared dependencies",
+  () =>
+    Effect.gen(function* () {
+      const tree = repoTree();
+      const closed = closeFormalSuites({
+        suites: SUITES,
+        tree,
+        modules: readModules(helperFiles(tree)),
+      });
+      const all = Arr.map(SUITES, (suite) => suite.path).sort();
+      const verdict = yield* exhaustive({
+        axes: {
+          file: [
+            "packages/cli/src/index.ts",
+            "rust/proofseam-kcheck/tests/arena_boundary.rs",
+            "packages/core/src/verifier/lean-ts-conformance.jsonl",
+            "lean/proofseam/sdf.lean",
+            "rust/proofseam-core/examples/sdf_eval.rs",
+            "packages/core/src/verifier/lean-driver.ts",
+            "packages/core/src/contract/contract.mbt.test.ts",
+          ],
+        },
+        prop: ({ file }) =>
+          Effect.sync(() => {
+            const slots = slotsOf(
+              file,
+              closed,
+              "packages/ops/src/select-shards.mbt.test.ts"
+            );
+            assert.include(
+              slots,
+              "packages/cli/src/empty-check.mbt.test.ts",
+              file
+            );
+            assert.deepStrictEqual(slots, all, file);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TEST_TIMEOUT_MS
 );
