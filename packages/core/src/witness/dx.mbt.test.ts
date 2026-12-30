@@ -82,7 +82,7 @@ it.effect(
               layers.length + 1,
             ]);
             check(
-              `(foo! "{${name}}", foo!"{${name}}", f s!"text" "{${name}}")`,
+              `(foo! "{${name}}", foo!"{${name}}", f s!"text" "{${name}}", throwError "text" "{${name}}", throwErrorAt ref "text" "{${name}}")`,
               []
             );
             check("(`sorryAx, bv_decide?, «Lean.ofReduceNat»)", []);
@@ -123,7 +123,7 @@ it.effect(
               [2],
               sameLineMsg
             );
-            const unknownMacro = `def f := foo!"hello {"}"}"\ntheorem t : False := ${name}`;
+            const unknownMacro = `def f := foo!"{'"'}"\ntheorem t : False := ${name} -- "`;
             assert.deepStrictEqual(
               A.map(
                 collectDiagnostics({
