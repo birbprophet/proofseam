@@ -974,3 +974,44 @@ it.live(
       assert.strictEqual(verdict.runs, 12);
     })
 );
+
+it.live(
+  "checks regular entries through search-only parents without following links",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: {
+          mode: [0o111, 0o711, 0o000],
+          absolute: [true, false],
+          link: [true, false],
+        },
+        prop: ({ mode, absolute, link }) =>
+          Effect.sync(() => {
+            const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ps-search-"));
+            const dir = path.join(cwd, "private");
+            fs.mkdirSync(dir);
+            try {
+              const script = '#!/bin/sh\necho \'{"tick":0,"state":{"x":1}}\'\n';
+              const target = path.join(dir, "run");
+              fs.writeFileSync(target, script, { mode: 0o700 });
+              const file = link ? path.join(dir, "alias") : target;
+              if (link) fs.symlinkSync(target, file);
+              fs.chmodSync(dir, mode);
+              const entry = absolute ? file : path.relative(cwd, file);
+              const allowed =
+                !link &&
+                (mode === 0o711 ||
+                  (mode === 0o111 && process.platform === "linux"));
+              assert.deepStrictEqual(
+                hashEntrypointFile(cwd, entry),
+                allowed ? O.some(C.sha256Digest(script)) : O.none()
+              );
+            } finally {
+              fs.chmodSync(dir, 0o700);
+              fs.rmSync(cwd, { recursive: true, force: true });
+            }
+          }),
+      });
+      assert.strictEqual(result.runs, 12);
+    })
+);

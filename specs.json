@@ -28588,6 +28588,18 @@
           "find": "sha256Digest(fs.readFileSync(fd))",
           "replace": "sha256Digest(fs.readFileSync(file))",
           "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "searchOnly | OPEN_FLAGS | fs.constants.O_DIRECTORY",
+          "replace": "OPEN_FLAGS | fs.constants.O_DIRECTORY",
+          "killedBy": "checks regular entries through search-only parents without following links"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "path.basename(file)), OPEN_FLAGS",
+          "replace": "path.basename(file)), OPEN_FLAGS & ~fs.constants.O_NOFOLLOW",
+          "killedBy": "checks regular entries through search-only parents without following links"
         }
       ]
     },

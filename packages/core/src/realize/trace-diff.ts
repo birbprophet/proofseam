@@ -816,7 +816,11 @@ export const readEntrypoint = ({
     const rel = path.relative(root, file);
     const parent = path.dirname(rel);
     const dir = path.join(base, parent);
-    const handle = fs.openSync(dir, OPEN_FLAGS | fs.constants.O_DIRECTORY);
+    const searchOnly = process.platform === "linux" ? 0o10000000 : 0;
+    const handle = fs.openSync(
+      dir,
+      searchOnly | OPEN_FLAGS | fs.constants.O_DIRECTORY
+    );
     try {
       const anchor =
         process.platform === "linux" ? `/proc/self/fd/${String(handle)}` : dir;
