@@ -207,7 +207,8 @@ const SUB_USAGES = new Map([
   [
     "check",
     `${Sh.CHECK_USAGE}
---strict rejects UNDECIDED and OUTSIDE_PROFILE outcomes and runs without the TUI.`,
+--strict rejects UNDECIDED and OUTSIDE_PROFILE outcomes and runs without the TUI.
+--strict-zero and --strict are independent and can be used together.`,
   ],
   [
     "profile",

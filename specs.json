@@ -30928,6 +30928,52 @@
           "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
         }
       ]
+    },
+    "packages/cli/src/strict-zero-monotonicity.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const matchesAnyMath = (rel: string) =>\n    mathPaths !== undefined &&\n    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });",
+          "replace": "const matchesAnyMath = (rel: string) =>\n    mathPaths !== undefined &&\n    (JS_RE.test(rel) || T.endsWith(\".rs\")(rel)) &&\n    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });",
+          "killedBy": "strict-zero monotonicity refuses unsupported and failing formula targets under check and analyze --strict-zero even when witness passes"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "formula.exitCode === 0 &&\n          verifyAnalyzeResult(formula.report).length === 0",
+          "replace": "true",
+          "killedBy": "strict-zero monotonicity refuses unsupported and failing formula targets under check and analyze --strict-zero even when witness passes"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "T.endsWith(\".spock\")(lower) || T.endsWith(\".spec.json\")(lower)",
+          "replace": "T.endsWith(\".spock\")(lower)",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (spock.length === 0) return [];",
+          "replace": "if (spock.length >= 0) return [];",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (isRec(entry) && entry[\"mode\"] === \"manual\")",
+          "replace": "if (false && isRec(entry) && entry[\"mode\"] === \"manual\")",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs.json entries under check --strict-zero while leaving normal mode unchanged"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "refusals.push(...strictSpecsRefusals(root));",
+          "replace": "refusals.push(...(root === \"\" ? strictSpecsRefusals(root) : []));",
+          "killedBy": "strict-zero monotonicity never exits 0 under --strict-zero when normal mode refuses or when a skipped tier has input files"
+        }
+      ]
     }
   }
 }

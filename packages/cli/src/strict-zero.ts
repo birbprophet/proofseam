@@ -4,17 +4,20 @@ import * as path from "node:path";
 import * as C from "@proofseam/core/contract";
 import * as A from "effect/Array";
 import * as E from "effect/Effect";
+import * as Ord from "effect/Order";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
 import {
+  decJson,
   insideCwd,
   isRec,
   fail,
   inspectUnlinkedPath,
   isDir,
+  readUtf8Strict,
 } from "./cli-shared.ts";
 import { readConfigSnapshot } from "./config.ts";
 export const DEFAULT_BASELINE_FILE = "proofseam-baseline.json";
@@ -228,6 +231,87 @@ const repeatedInputs = (root: string, config: C.ProofseamConfig) => {
   return refusals;
 };
 
+const SPOCK_SKIP_DIRS = new Set([
+  ".git",
+  ".lake",
+  "node_modules",
+  "dist",
+  "target",
+]);
+const isSpockFile = (name: string): boolean => {
+  const lower = T.toLowerCase(name);
+  return T.endsWith(".spock")(lower) || T.endsWith(".spec.json")(lower);
+};
+const findSpockFiles = (root: string): ReadonlyArray<string> => {
+  const found: Array<string> = [];
+  const rootReal = fs.realpathSync.native(root);
+  const ancestors = new Set([rootReal]);
+  const walk = (dir: string, rel: string) => {
+    const ents = A.sort(
+      fs.readdirSync(dir, { withFileTypes: true }),
+      Ord.mapInput(Ord.String, (e: fs.Dirent) => e.name)
+    );
+    for (const ent of ents) {
+      if (SPOCK_SKIP_DIRS.has(ent.name)) continue;
+      const next = rel === "" ? ent.name : `${rel}/${ent.name}`;
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        const real = fs.realpathSync.native(full);
+        if (ancestors.has(real)) continue;
+        ancestors.add(real);
+        walk(full, next);
+        ancestors.delete(real);
+      } else if (ent.isFile()) {
+        if (isSpockFile(ent.name)) found.push(next);
+      } else if (ent.isSymbolicLink()) {
+        const st = fs.statSync(full, { throwIfNoEntry: false });
+        if (st === undefined) continue;
+        const real = fs.realpathSync.native(full);
+        if (insideCwd({ cwd: rootReal, file: real }) === undefined) continue;
+        if (st.isDirectory()) {
+          if (ancestors.has(real)) continue;
+          ancestors.add(real);
+          walk(full, next);
+          ancestors.delete(real);
+        } else if (st.isFile() && isSpockFile(ent.name)) {
+          found.push(next);
+        }
+      }
+    }
+  };
+  walk(root, "");
+  return found;
+};
+const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
+  const file = path.resolve(root, "specs.json");
+  const st = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (st === undefined) {
+    const spock = findSpockFiles(root);
+    if (spock.length === 0) return [];
+    const sample = A.join(A.take(spock, 5), ", ");
+    const more = spock.length > 5 ? ` (+${String(spock.length - 5)} more)` : "";
+    return [
+      `Add root specs.json under --strict-zero to cover Spock files: ${sample}${more}`,
+    ];
+  }
+  if (!st.isFile()) return [];
+  const parsed = decJson(readUtf8Strict(file));
+  if (R.isFailure(parsed) || !isRec(parsed.success)) return [];
+  const refusals: Array<string> = [];
+  for (const section of ["specs", "mbt"] as const) {
+    const entries = parsed.success[section];
+    if (!isRec(entries)) continue;
+    for (const name of Rec.keys(entries)) {
+      const entry = entries[name];
+      if (isRec(entry) && entry["mode"] === "manual")
+        refusals.push(
+          `Remove manual-only ${section} entry under --strict-zero in specs.json: ${name}`
+        );
+    }
+  }
+  return refusals;
+};
+
 export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
   root: string,
   configPath?: string,
@@ -264,8 +348,11 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
   const refusals = configRefusals(raw, command);
   const baseline = yield* E.try({
     try: () => {
-      if (command === "check" && loaded !== undefined && refusals.length === 0)
-        refusals.push(...repeatedInputs(root, loaded.config));
+      if (command === "check") {
+        if (loaded !== undefined && refusals.length === 0)
+          refusals.push(...repeatedInputs(root, loaded.config));
+        refusals.push(...strictSpecsRefusals(root));
+      }
       const primary = observeBaseline(root);
       if (primary.existed || typeof custom !== "string" || outside)
         return primary;
