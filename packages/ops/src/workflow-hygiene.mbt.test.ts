@@ -355,6 +355,558 @@ it.effect("rejects retired macOS runner labels in every placement", () =>
   })
 );
 
+const RUNNER_POLICY_LABELS = {
+  ubuntuLatest: { label: "ubuntu-latest", allowed: true },
+  ubuntu2404: { label: "ubuntu-24.04", allowed: false },
+  ubuntuLatestCase: { label: "Ubuntu-Latest", allowed: false },
+  hetzner: { label: "hetzner", allowed: false },
+  selfHosted: { label: "self-hosted", allowed: false },
+  boatBare: { label: "boat", allowed: false },
+  boatLinux: { label: "boat-linux-x64", allowed: false },
+  boatArm: { label: "boat-arm64", allowed: false },
+  macos15: { label: "macos-15", allowed: false },
+  macos14: { label: "macos-14", allowed: false },
+  macosLatest: { label: "macos-latest", allowed: false },
+  windowsLatest: { label: "windows-latest", allowed: false },
+} as const;
+
+const RUNNER_POLICY_FORMS = {
+  plainString: {
+    render: (label: string) => `runs-on: ${label}`,
+    alwaysBad: false,
+  },
+  singleList: {
+    render: (label: string) => `runs-on: [${label}]`,
+    alwaysBad: true,
+  },
+  mixedList: {
+    render: (label: string) => `runs-on: [ubuntu-latest, ${label}]`,
+    alwaysBad: true,
+  },
+  labelObjectString: {
+    render: (label: string) => `runs-on:
+  labels: ${label}`,
+    alwaysBad: true,
+  },
+  labelObjectList: {
+    render: (label: string) => `runs-on:
+  labels: [ubuntu-latest, ${label}]`,
+    alwaysBad: true,
+  },
+  runnerGroupOnly: {
+    render: (label: string) => `runs-on:
+  group: ${label}`,
+    alwaysBad: true,
+  },
+  runnerGroupWithUbuntu: {
+    render: (label: string) => `runs-on:
+  group: ${label}
+  labels: ubuntu-latest`,
+    alwaysBad: true,
+  },
+  matrixAxis: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest, ${label}]`,
+    alwaysBad: false,
+  },
+  matrixIncludeOnly: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-unknown-linux-gnu
+        os: ubuntu-latest
+      - target: aarch64-apple-darwin
+        os: ${label}`,
+    alwaysBad: false,
+  },
+  matrixInherited: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [${label}]
+    arch: [x64, arm64]
+    exclude: [{arch: arm64}]
+    include: [{arch: x64, extra: a}, {extra: b}]`,
+    alwaysBad: false,
+  },
+  matrixAxisWithInclude: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    include:
+      - target: extra
+        os: ${label}`,
+    alwaysBad: false,
+  },
+  matrixValueList: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os:
+      - [ubuntu-latest, ${label}]`,
+    alwaysBad: true,
+  },
+  matrixValueGroupObj: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os:
+      - group: ${label}
+        labels: ubuntu-latest`,
+    alwaysBad: true,
+  },
+  matrixValueLabelObj: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os:
+      - labels: ${label}`,
+    alwaysBad: true,
+  },
+} as const;
+
+const UNRESOLVABLE_RUNNERS = {
+  missingRunsOn: "timeout-minutes: 5",
+  emptyString: 'runs-on: ""',
+  paddedUbuntu: 'runs-on: " ubuntu-latest "',
+  nullRunsOn: "runs-on: null",
+  numberRunsOn: "runs-on: 42",
+  emptyList: "runs-on: []",
+  emptyObject: "runs-on: {}",
+  varsExpr: "runs-on: ${{ vars.RUNNER }}",
+  inputsExpr: "runs-on: ${{ inputs.runner }}",
+  needsOutputExpr: "runs-on: ${{ needs.pick.outputs.runner }}",
+  ternaryExpr:
+    "runs-on: \"${{ github.event_name == 'push' && 'ubuntu-latest' || 'hetzner' }}\"",
+  interpolatedExpr: `runs-on: "ubuntu-\${{ matrix.ver }}"
+strategy:
+  matrix:
+    ver: [latest]`,
+  nestedMatrixProp: `runs-on: \${{ matrix.target.os }}
+strategy:
+  matrix:
+    target:
+      - os: ubuntu-latest`,
+  paddedMatrixExpr: `runs-on: " \${{ matrix.os }} "
+strategy:
+  matrix:
+    os: [ubuntu-latest]`,
+  matrixMissingStrategy: "runs-on: ${{ matrix.os }}",
+  matrixDynamicJson: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: \${{ fromJSON(needs.select.outputs.matrix) }}`,
+  matrixAxisDynamic: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: \${{ fromJSON(needs.select.outputs.os) }}`,
+  matrixAxisEmpty: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: []`,
+  matrixAxisNumber: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [42]`,
+  matrixIncludeDynamic: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include: \${{ fromJSON(needs.select.outputs.inc) }}`,
+  matrixIncludeEmpty: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include: []`,
+  matrixIncludeNonRecord: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - ubuntu-latest`,
+  matrixIncludeMissingKey: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-unknown-linux-gnu`,
+  standalone: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], arch: [x64], include: [{arch: arm64}]}`,
+  caseCollision: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], include: [{OS: boat}]}`,
+  excludedOriginal: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    arch: [x64, arm64]
+    exclude: [{arch: arm64}]
+    include: [{arch: arm64, os: ubuntu-latest}, {arch: arm64}]`,
+  ambiguousAxis: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], arch: [x64], ARCH: [x64]}`,
+  dynamicExclude: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], exclude: "\${{ inputs.exclude }}"}`,
+  matrixAxisWithDynamicInclude: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    include: \${{ fromJSON(needs.select.outputs.inc) }}`,
+  matrixAxisWithNonRecordInclude: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    include:
+      - ubuntu-latest`,
+  matrixIncludeWithOtherAxes: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    target: [a, b]
+    include:
+      - target: a
+        os: ubuntu-latest`,
+  matrixValueNestedExpr: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: ["\${{ vars.OS }}"]`,
+  matrixIncludeNestedExpr: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: linux
+        os: "\${{ inputs.os }}"`,
+} as const;
+
+it.effect(
+  "refuses non-ubuntu-latest runners across strings, lists, objects, matrices, and unresolvable expressions",
+  () =>
+    Effect.gen(function* () {
+      const matrixVerdict = yield* exhaustive({
+        axes: {
+          labelKey: Rec.keys(RUNNER_POLICY_LABELS),
+          formKey: Rec.keys(RUNNER_POLICY_FORMS),
+        },
+        prop: ({ labelKey, formKey }) =>
+          Effect.sync(() => {
+            const { label, allowed } = RUNNER_POLICY_LABELS[labelKey];
+            const form = RUNNER_POLICY_FORMS[formKey];
+            const rules = rulesOf(
+              makeWorkflow({ jobYaml: form.render(label), script: "echo ok" })
+            );
+            const expectedBad = form.alwaysBad || !allowed;
+            assert.strictEqual(
+              Arr.contains(rules, "allowed-runner"),
+              expectedBad,
+              `label=${labelKey} form=${formKey} rules=${Arr.join(rules, ",")}`
+            );
+          }),
+      });
+      assert.strictEqual(
+        matrixVerdict._tag,
+        "Passed",
+        JSON.stringify(matrixVerdict)
+      );
+
+      const failClosedVerdict = yield* exhaustive({
+        axes: { caseKey: Rec.keys(UNRESOLVABLE_RUNNERS) },
+        prop: ({ caseKey }) =>
+          Effect.sync(() => {
+            const rules = rulesOf(
+              makeWorkflow({
+                jobYaml: UNRESOLVABLE_RUNNERS[caseKey],
+                script: "echo ok",
+              })
+            );
+            assert.isTrue(
+              Arr.contains(rules, "allowed-runner"),
+              `case=${caseKey} rules=${Arr.join(rules, ",")}`
+            );
+          }),
+      });
+      assert.strictEqual(
+        failClosedVerdict._tag,
+        "Passed",
+        JSON.stringify(failClosedVerdict)
+      );
+    })
+);
+
+const KCHECK_EXCEPTION_FILES = {
+  kcheckRelease: {
+    file: ".github/workflows/kcheck-release.yml",
+    isKcheck: true,
+  },
+  readyWorkflow: { file: ".github/workflows/ready.yml", isKcheck: false },
+  yamlExt: { file: ".github/workflows/kcheck-release.yaml", isKcheck: false },
+} as const;
+
+const KCHECK_EXCEPTION_JOBS = {
+  build: { jobId: "build", isBuild: true },
+  publish: { jobId: "publish", isBuild: false },
+} as const;
+
+const KCHECK_EXCEPTION_TRIGGERS = {
+  tagAndDispatch: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+  workflow_dispatch: {}`,
+    tagOnly: true,
+  },
+  tagOnly: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]`,
+    tagOnly: true,
+  },
+  withPullRequest: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+  pull_request: {}`,
+    tagOnly: false,
+  },
+  withPullRequestNull: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+  pull_request:`,
+    tagOnly: false,
+  },
+  withPullRequestTarget: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+  pull_request_target: {}`,
+    tagOnly: false,
+  },
+  withBranches: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+    branches: [main]`,
+    tagOnly: false,
+  },
+  withBranchesIgnore: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+    branches-ignore: [wip]`,
+    tagOnly: false,
+  },
+  withTagsIgnore: {
+    yaml: `on:
+  push:
+    tags-ignore: ["v0"]`,
+    tagOnly: false,
+  },
+  barePushObject: {
+    yaml: `on:
+  push: {}`,
+    tagOnly: false,
+  },
+  barePushNull: {
+    yaml: `on:
+  push:`,
+    tagOnly: false,
+  },
+  pushString: {
+    yaml: "on: push",
+    tagOnly: false,
+  },
+  pushArray: {
+    yaml: "on: [push, workflow_dispatch]",
+    tagOnly: false,
+  },
+  pullRequestArray: {
+    yaml: "on: [pull_request]",
+    tagOnly: false,
+  },
+  emptyTags: {
+    yaml: `on:
+  push:
+    tags: []`,
+    tagOnly: false,
+  },
+  blankTag: {
+    yaml: `on:
+  push:
+    tags: ["   "]`,
+    tagOnly: false,
+  },
+  dispatchOnly: {
+    yaml: `on:
+  workflow_dispatch: {}`,
+    tagOnly: false,
+  },
+  withSchedule: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+  schedule:
+    - cron: "0 5 * * *"`,
+    tagOnly: false,
+  },
+  withMergeGroup: {
+    yaml: `on:
+  push:
+    tags: ["kcheck-v*"]
+  merge_group: {}`,
+    tagOnly: false,
+  },
+  missingOn: {
+    yaml: "",
+    tagOnly: false,
+  },
+} as const;
+
+const KCHECK_EXCEPTION_JOB_SHAPES = {
+  darwinMacos15Include: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-unknown-linux-gnu
+        os: ubuntu-latest
+      - target: aarch64-apple-darwin
+        os: macos-15`,
+    eligible: true,
+  },
+  darwinMacos15AxisAndInclude: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    include:
+      - target: aarch64-apple-darwin
+        os: macos-15`,
+    eligible: true,
+  },
+  otherTargetMacos15Include: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: x86_64-apple-darwin
+        os: macos-15`,
+    eligible: false,
+  },
+  darwinMacos26Include: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: aarch64-apple-darwin
+        os: macos-26`,
+    eligible: false,
+  },
+  darwinMacos14Include: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: aarch64-apple-darwin
+        os: macos-14`,
+    eligible: false,
+  },
+  darwinHetznerInclude: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: aarch64-apple-darwin
+        os: hetzner`,
+    eligible: false,
+  },
+  darwinBoatInclude: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: aarch64-apple-darwin
+        os: boat-arm64`,
+    eligible: false,
+  },
+  directMacos15String: {
+    yaml: "runs-on: macos-15",
+    eligible: false,
+  },
+  flatMatrixMacos15: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest, macos-15]`,
+    eligible: false,
+  },
+  darwinMacos15ListValue: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: aarch64-apple-darwin
+        os: [macos-15]`,
+    eligible: false,
+  },
+  darwinMacos15ObjValue: {
+    yaml: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    include:
+      - target: aarch64-apple-darwin
+        os:
+          labels: macos-15`,
+    eligible: false,
+  },
+} as const;
+
+it.effect(
+  "scopes the macos-15 exception strictly to aarch64-apple-darwin in tag-only kcheck-release.yml",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          fileKey: Rec.keys(KCHECK_EXCEPTION_FILES),
+          jobKey: Rec.keys(KCHECK_EXCEPTION_JOBS),
+          triggerKey: Rec.keys(KCHECK_EXCEPTION_TRIGGERS),
+          shapeKey: Rec.keys(KCHECK_EXCEPTION_JOB_SHAPES),
+        },
+        prop: ({ fileKey, jobKey, triggerKey, shapeKey }) =>
+          Effect.sync(() => {
+            const fileEntry = KCHECK_EXCEPTION_FILES[fileKey];
+            const jobEntry = KCHECK_EXCEPTION_JOBS[jobKey];
+            const trigger = KCHECK_EXCEPTION_TRIGGERS[triggerKey];
+            const shape = KCHECK_EXCEPTION_JOB_SHAPES[shapeKey];
+            const yaml = `name: test
+${trigger.yaml === "" ? "" : `${trigger.yaml}\n`}permissions:
+  contents: read
+jobs:
+  ${jobEntry.jobId}:
+${indentBlock(shape.yaml, "    ")}
+    steps:
+      - name: Run check
+        run: echo ok
+`;
+            const rules = Arr.map(
+              auditWorkflow({ file: fileEntry.file, content: yaml }),
+              (finding) => finding.rule
+            );
+            const expectedAllowed =
+              fileEntry.isKcheck &&
+              jobEntry.isBuild &&
+              trigger.tagOnly &&
+              shape.eligible;
+            assert.strictEqual(
+              Arr.contains(rules, "allowed-runner"),
+              !expectedAllowed,
+              `file=${fileKey} job=${jobKey} trigger=${triggerKey} shape=${shapeKey} rules=${Arr.join(rules, ",")}`
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
 const SHA_CASES = {
   explicit: {
     script: `sha256sum a.tar.gz b.tar.gz > SHA256SUMS.txt`,
@@ -1144,6 +1696,68 @@ it.effect(
               replace: `sha256sum $tmp/*.tar.gz`,
               rule: "explicit-sha256sum",
             },
+            kcheckMatrixHetzner: {
+              source: kcheck,
+              find: "os: ubuntu-latest",
+              replace: "os: hetzner",
+              rule: "allowed-runner",
+            },
+            kcheckPublishMacos15: {
+              source: kcheck,
+              find: "runs-on: ubuntu-latest",
+              replace: "runs-on: macos-15",
+              rule: "allowed-runner",
+            },
+            kcheckAddPullRequest: {
+              source: kcheck,
+              find: "  workflow_dispatch: {}",
+              replace: "  workflow_dispatch: {}\n  pull_request: {}",
+              rule: "allowed-runner",
+            },
+            kcheckAddBranchPush: {
+              source: kcheck,
+              find: '    tags: ["kcheck-v*"]',
+              replace: '    tags: ["kcheck-v*"]\n    branches: [main]',
+              rule: "allowed-runner",
+            },
+            kcheckOtherTargetMacos: {
+              source: kcheck,
+              find: "          - target: x86_64-unknown-linux-gnu\n            os: ubuntu-latest",
+              replace:
+                "          - target: x86_64-unknown-linux-gnu\n            os: macos-15",
+              rule: "allowed-runner",
+            },
+            readyHetzner: {
+              source: ready,
+              find: "    runs-on: ubuntu-latest",
+              replace: "    runs-on: hetzner",
+              rule: "allowed-runner",
+            },
+            readyBoat: {
+              source: ready,
+              find: "    runs-on: ubuntu-latest",
+              replace: "    runs-on: boat-x64",
+              rule: "allowed-runner",
+            },
+            readySelfHostedList: {
+              source: ready,
+              find: "    runs-on: ubuntu-latest",
+              replace: "    runs-on: [self-hosted, linux]",
+              rule: "allowed-runner",
+            },
+            readyRunnerGroup: {
+              source: ready,
+              find: "    runs-on: ubuntu-latest",
+              replace:
+                "    runs-on:\n      group: boat-pool\n      labels: ubuntu-latest",
+              rule: "allowed-runner",
+            },
+            readyLabelObject: {
+              source: ready,
+              find: "    runs-on: ubuntu-latest",
+              replace: "    runs-on:\n      labels: hetzner",
+              rule: "allowed-runner",
+            },
           } as const;
 
           const mutVerdict = yield* exhaustive({
@@ -1156,7 +1770,14 @@ it.effect(
                   `missing anchor for ${key}`
                 );
                 const mutated = Str.replace(m.find, m.replace)(m.source);
-                const found = rulesOf(mutated);
+                const file =
+                  m.source === kcheck
+                    ? ".github/workflows/kcheck-release.yml"
+                    : ".github/workflows/ready.yml";
+                const found = Arr.map(
+                  auditWorkflow({ file, content: mutated }),
+                  (finding) => finding.rule
+                );
                 assert.isTrue(
                   Arr.contains(found, m.rule),
                   `mutation=${key} expected=${m.rule} got=${Arr.join(found, ",")}`
