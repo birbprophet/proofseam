@@ -7,6 +7,8 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { ChildProcess } from "effect/process";
+import * as CPS from "effect/process/ChildProcessSpawner";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Sem from "effect/Semaphore";
@@ -27,6 +29,7 @@ import {
   TAMPERED,
   withRoot,
 } from "../staged-harness.fake.ts";
+import * as V from "../verifier/sandbox.ts";
 import type { LakeInfo } from "./core.ts";
 import * as W from "./runtime.ts";
 
@@ -550,4 +553,184 @@ exit 1
       assert.strictEqual(verdict.runs, 2 * LEGS.length);
     }),
   60_000
+);
+
+const report = `#!/bin/sh
+/usr/bin/env | /usr/bin/sort
+if /usr/bin/true; then echo started; fi
+if [ -r "$1/.git/config" ] || [ -s "$1/.git" ] && [ -f "$1/.git" ]; then echo metadata; fi
+if [ -f "$1/.git/config" ]; then echo directory; fi
+`;
+
+it.live(
+  "compares witness environment, process and workspace visibility with verifier staging",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: { folder: ["", "one/two"], file: [true, false] },
+        prop: ({ folder, file }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              const { rt, stage, bin } = yield* setup(root);
+              const cmd = path.join(bin, "report");
+              write(cmd, report);
+              const dir = path.join(stage, folder);
+              write(path.join(dir, file ? ".git" : ".git/config"), "data");
+              const exe = yield* Effect.fromResult(resolveStagedExec(cmd));
+              const env = { ...rt.env, LEAN_PATH: stage };
+              const spec = {
+                stageDir: stage,
+                elanHome: env.ELAN_HOME,
+                command: cmd,
+                args: [dir],
+                env,
+              };
+              const mac = V.buildSandboxInvocation({
+                ...spec,
+                platform: "darwin",
+                sandboxBin: "/usr/bin/sandbox-exec",
+                tmpDir: stage,
+              });
+              assert.include(
+                mac.args[1] ?? "",
+                `(allow process-exec ${W.macExecutables([cmd])})`
+              );
+              assert.strictEqual(
+                W.macExecutables([cmd, rt.q("lake")]),
+                `(literal "${cmd}") (literal "${rt.q("lake")}")`
+              );
+              if (process.platform !== "linux") return;
+              yield* Effect.fromResult(
+                V.resolveExecutableIdentity({ command: cmd })
+              );
+              const pinned = V.buildSandboxInvocation({
+                ...spec,
+                platform: "linux",
+                sandboxBin: "/usr/bin/bwrap",
+              });
+              const env0 = { ...env, UNLISTED: "absent" };
+              const sb = W.buildSb({
+                exe,
+                args: [dir],
+                st: stage,
+                rt,
+                env: env0,
+              });
+              assert.deepStrictEqual(sb?.env, pinned.env);
+              const expected = {
+                ...env,
+                HOME: stage,
+                TMPDIR: stage,
+              };
+              const keys = [
+                "ELAN_HOME",
+                "ELAN_TOOLCHAIN",
+                "HOME",
+                "LEAN_PATH",
+                "LEAN_SYSROOT",
+                "PATH",
+                "TMPDIR",
+              ] as const;
+              const args = ["--clearenv"];
+              for (const key of keys) args.push("--setenv", key, expected[key]);
+              assert.deepStrictEqual(sb?.call[1].slice(0, args.length), args);
+              const s = yield* CPS.ChildProcessSpawner;
+              const verifier = yield* V.execRaw({
+                s,
+                c0: pinned.command,
+                a0: pinned.args,
+                o: { env: pinned.env },
+              });
+              const witness = yield* W.runSb({
+                ctx: [rt, cmd, undefined, 20000, LAKE],
+                ca: [cmd, [dir]],
+                wD: stage,
+                env0,
+                phase: "probe",
+              });
+              assert.include(verifier.out, file ? "metadata" : "directory");
+              assert.include(verifier.out, "started");
+              assert.include(witness, "started");
+              assert.notInclude(witness, "metadata");
+              assert.notInclude(witness, "directory");
+              assert.notInclude(witness, "UNLISTED");
+              for (const [key, value] of Rec.toEntries(expected)) {
+                assert.include(witness, `${key}=${value}\n`);
+                if (key !== "TMPDIR")
+                  assert.include(verifier.out, `${key}=${value}\n`);
+              }
+            }).pipe(Effect.provide(NodeServices.layer))
+          ),
+      });
+      assert.strictEqual(result.runs, 4);
+    }),
+  60000
+);
+
+it.live(
+  "keeps checked query driver bytes through Lake startup",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: { swap: SWAP_KEYS },
+        prop: ({ swap }) =>
+          withHome((root) =>
+            Effect.gen(function* () {
+              if (process.platform !== "linux") return;
+              const { rt, stage, bin } = yield* setup(root);
+              const project = path.join(root, "project");
+              const dep = path.join(root, "dep");
+              fs.mkdirSync(project);
+              fs.mkdirSync(dep);
+              const marker = path.join(stage, "started");
+              write(
+                path.join(bin, "lake"),
+                `#!/bin/sh
+: > "${marker}"
+while [ ! -e "${stage}/swapped" ]; do sleep 0.02; done
+shift 2
+exec "$@"
+`
+              );
+              write(
+                path.join(bin, "driver"),
+                `#!/bin/sh
+echo "PSW_LP:$2:${dep}:${project}"
+`
+              );
+              yield* Effect.fromResult(resolveStagedExec(rt.q("lake")));
+              const driver = yield* W.ensureBin(rt);
+              const swapping = yield* Effect.forkChild(
+                swapOnceStarted(stage, () =>
+                  SWAPS[swap](driver, "#!/bin/sh\nexit 1\n")
+                )
+              );
+              const found = yield* W.resolveDeps({
+                ctx: [
+                  rt,
+                  driver,
+                  project,
+                  20000,
+                  {
+                    ...LAKE,
+                    query: true,
+                    own: {
+                      root: project,
+                      out: project,
+                      lake: path.join(project, ".lake"),
+                      pkgDir: path.join(project, ".lake/packages"),
+                      pkgs: [{ root: dep, out: dep }],
+                    },
+                  },
+                ],
+                lD: stage,
+              });
+              assert.deepStrictEqual(found, [dep], swap);
+              yield* Fiber.join(swapping);
+            })
+          ),
+      });
+      assert.strictEqual(result.runs, SWAP_KEYS.length);
+    }),
+  60000
 );

@@ -35,6 +35,7 @@ import {
   spawnOk,
   watchTree,
 } from "../mem.ts";
+import { MIN_ENV, sandboxEnvironment } from "../sandbox-env.ts";
 import {
   bindAround,
   isBelow,
@@ -246,13 +247,18 @@ const formatExecError = (
 
 const MAX_BUFFER = 128_000_000;
 const EXEC_FD = 3;
+const DRIVER_FD = 4;
+interface Inputs {
+  readonly executable: Uint8Array;
+  readonly driver?: Uint8Array | undefined;
+}
 const exec = (
   [cmd0, args0]: Call,
   o: Opt,
   phase: string,
   si?: string,
   redact: SArr = [],
-  staged?: Uint8Array
+  staged?: Inputs
 ): E.Effect<string, WitnessError> =>
   E.scoped(
     E.gen(function* () {
@@ -273,7 +279,16 @@ const exec = (
           forceKillAfter: "1 second",
           ...(staged === undefined
             ? {}
-            : { additionalFds: { [`fd${EXEC_FD}`]: stageInput(staged) } }),
+            : {
+                additionalFds: {
+                  [`fd${EXEC_FD}`]: stageInput(staged.executable),
+                  ...(staged.driver === undefined
+                    ? {}
+                    : {
+                        [`fd${DRIVER_FD}`]: stageInput(staged.driver),
+                      }),
+                },
+              }),
         })
       );
       const read = (st: typeof handle.stdout) =>
@@ -377,20 +392,71 @@ export const bindReadable = (i: {
       bind: () => "--ro-bind",
     })
   );
+const gitMasks = (roots: SArr, sysroot: string) => {
+  const pending = A.filter(roots, isD);
+  const masks: Array<string> = [];
+  while (pending.length > 0) {
+    const dir = pending.pop();
+    if (dir === undefined) break;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = j(dir, entry.name);
+      if (entry.name === ".git") {
+        if (entry.isDirectory())
+          masks.push("--tmpfs", file, "--remount-ro", file);
+        else if (entry.isFile()) masks.push("--ro-bind", "/dev/null", file);
+        else throw new Error("Unsupported Git metadata entry");
+      } else if (dir !== sysroot && entry.isDirectory()) pending.push(file);
+    }
+  }
+  return masks;
+};
+
+const witnessEnv = (env: Env, stage: string): Env => {
+  const out: Env = { HOME: stage, TMPDIR: stage };
+  for (const key of words(
+    "PATH ELAN_HOME ELAN_TOOLCHAIN LEAN_SYSROOT LEAN_PATH"
+  )) {
+    const value = env[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+};
+
+const q = (x: string) => rpl(/"/g, '\\"')(rpl(/\\/g, "\\\\")(x));
+const quotePath = (file: string) => `"${q(file)}"`;
+export const macExecutables = (paths: SArr) =>
+  A.join(
+    A.map(paths, (file) => `(literal ${quotePath(file)})`),
+    " "
+  );
+
 interface SbCall {
   readonly call: Call;
+  readonly env: Env;
   readonly stage: string;
-  readonly staged?: Uint8Array;
+  readonly staged?: Inputs;
 }
-const buildSb = (
-  exe: StagedExec,
-  args: SArr,
-  st: string,
-  rt: Rt,
-  r?: string,
-  ro?: SArr
-): SbCall | null => {
+export const buildSb = ({
+  exe,
+  args,
+  st,
+  rt,
+  env,
+  driver,
+  r,
+  ro,
+}: {
+  readonly exe: StagedExec;
+  readonly args: SArr;
+  readonly st: string;
+  readonly rt: Rt;
+  readonly env: Env;
+  readonly driver?: StagedExec | undefined;
+  readonly r?: string | undefined;
+  readonly ro?: SArr | undefined;
+}): SbCall | null => {
   const [cmd, rSt, rR] = [exe.path, rp(st), r ? rp(r) : ""];
+  const innerEnv = witnessEnv(env, rSt);
   const rd0 = [rt.sr, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];
   const rdR = A.dedupe(r && rR ? [...rd0, r, rR] : rd0);
   const macRdR = A.filter(
@@ -403,7 +469,6 @@ const buildSb = (
       return [g, rp(g)];
     })
   );
-  const q = (x: string) => rpl(/"/g, '\\"')(rpl(/\\/g, "\\\\")(x));
   if (process.platform === "darwin" && ex("/usr/bin/sandbox-exec")) {
     const fm = (k: string) => (x: string) => `(${k} "${q(x)}")`;
     const sb = (xs: readonly string[], k = "subpath") =>
@@ -413,17 +478,18 @@ const buildSb = (
       for (let d = p.dirname(x); d !== "/"; d = p.dirname(d)) anc.add(d);
     const pf = `${MAC_BASE}
 (allow file-read-metadata ${sb([...anc], "literal")})
-(allow process-exec ${sb([rt.sr, rt.bC])})
+(allow process-exec ${macExecutables(driver ? [cmd, driver.path] : [cmd])})
 (allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom")
   (literal "/dev/random") (literal "/dev/zero") (literal "/dev/dtracehelper") (subpath "/usr/lib")
   (subpath "/usr/share") (subpath "/System/Library") (subpath "/System/Cryptexes")
   (subpath "/Library/Apple") (subpath "/private/var/db/dyld")
   (subpath "/private/etc/localtime") ${sb(macRdR)})
 ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
+(deny file-read* (regex #"/[.]git(/|$)"))
 (allow file-write* (subpath "${q(rSt)}"))
 (deny file-map-executable (subpath "${q(rSt)}"))`;
     const a = ["-p", pf, "--", cmd, ...args];
-    return { call: ["/usr/bin/sandbox-exec", a], stage: rSt };
+    return { call: ["/usr/bin/sandbox-exec", a], env: innerEnv, stage: rSt };
   }
   if (process.platform === "linux" && ex("/usr/bin/bwrap")) {
     const bwR = A.flatMap(BW_RO, (x) => ["--ro-bind-try", x, x]);
@@ -432,17 +498,25 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
       bwRo0,
       (x) => !A.some(bwRo0, (anc) => anc !== x && inPath({ root: anc, x }))
     );
-    const bwGs = dedupeP(A.flatMap(bwRo0, (x) => [j(x, ".git")]));
     const m = bindReadable({ roots: bwRo, command: cmd });
-    const gm = A.flatMap(bwGs, (g) => {
-      if (!ex(g)) return [];
-      const d = fs.statSync(g).isDirectory();
-      return d ? ["--tmpfs", g] : ["--ro-bind", "/dev/null", g];
+    const gm = gitMasks(bwRo, rt.sr);
+    const data =
+      driver === undefined
+        ? []
+        : ["--perms", "0555", "--ro-bind-data", String(DRIVER_FD), driver.path];
+    const inner = sandboxEnvironment({
+      env: innerEnv,
+      validate: (_, value) => {
+        if (/[\0\r\n]/u.test(value))
+          throw new Error("Invalid environment value");
+      },
     });
     const tl = [
       "--bind",
       rSt,
       rSt,
+      ...gm,
+      ...data,
       "--chdir",
       rR || rSt,
       ...stageArgs({ fd: EXEC_FD, target: cmd }),
@@ -450,8 +524,13 @@ ${gs.length > 0 ? `(deny file-read* ${sb(gs)} ${sb(gs, "literal")})` : ""}
       cmd,
       ...args,
     ];
-    const a = [...BW_FLAGS, ...bwR, ...m, ...gm, ...tl];
-    return { call: ["/usr/bin/bwrap", a], stage: rSt, staged: exe.bytes };
+    const a = [...inner, ...BW_FLAGS, ...bwR, ...m, ...tl];
+    return {
+      call: ["/usr/bin/bwrap", a],
+      env: MIN_ENV,
+      stage: rSt,
+      staged: { executable: exe.bytes, driver: driver?.bytes },
+    };
   }
   return null;
 };
@@ -522,9 +601,8 @@ export const ensureBin = E.fnUntraced(function* (rt: Rt) {
     };
     const rF = `-Wl,-rpath,${j(rt.sr, "lib/lean")}`;
     const lc = ["-O0", cf, "-o", of, "-lleanshared", rF];
-    const onDisk = hasDiskDriver();
-    const df = onDisk ? DRIVER : j(st, "driver.lean");
-    if (!onDisk) yield* wr({ f: df, c: src });
+    const df = j(st, "driver.lean");
+    yield* wr({ f: df, c: src });
     const lnA = leanThreadArgs(rt.jobs, [
       `--root=${p.dirname(df)}`,
       "-c",
@@ -732,6 +810,7 @@ interface SbRun {
   readonly ca: Call;
   readonly wD: string;
   readonly env0: Env;
+  readonly driver?: StagedExec | undefined;
   readonly phase: string;
   readonly x?: SbX;
 }
@@ -740,6 +819,7 @@ const runStagedSb = ({
   ca: [cmd, args],
   wD,
   env0,
+  driver,
   phase,
   x,
 }: SbRun): E.Effect<string, WitnessError | StagedExecError> =>
@@ -749,12 +829,22 @@ const runStagedSb = ({
       (exe) => refuseExec({ code: "exposed", path: exe.path })
     ),
     E.flatMap((exe) =>
-      sync(() => buildSb(exe, args, wD, ctx[0], ctx[2], x?.[0]))
+      sync(() =>
+        buildSb({
+          exe,
+          args,
+          st: wD,
+          rt: ctx[0],
+          env: env0,
+          driver,
+          r: ctx[2],
+          ro: x?.[0] && A.filter(x[0], (root) => root !== driver?.path),
+        })
+      )
     ),
     E.flatMap((sb) => {
       if (!sb) return E.fail(err("OS sandbox unavailable"));
-      const { call, stage, staged } = sb;
-      const env = { ...env0, HOME: stage, TMPDIR: stage };
+      const { call, stage, staged, env } = sb;
       const timeout = ctx[3] ?? x?.[2] ?? 60_000;
       const [cwd, sem, mem] = [ctx[2] ?? stage, ctx[0].sem, ctx[0].mem];
       const o = { cwd, env, timeout, sem, mem };
@@ -787,11 +877,26 @@ export const resolveDeps = ({
     const inCache =
       isBelow({ root: rt.bC, path: p.resolve(drv) }) ||
       inPath({ root: rt.bC, x: drv });
-    const drvPath = inCache
-      ? (yield* E.fromResult(readPinnedExec(drv)).pipe(
+    const checked = inCache
+      ? yield* E.fromResult(readPinnedExec(drv)).pipe(
           E.catchTag("StagedExecError", identityErr)
-        )).path
-      : drv;
+        )
+      : undefined;
+    const driver =
+      checked && process.platform === "darwin"
+        ? yield* E.acquireRelease(
+            sync(() => {
+              const path = j(rt.bC, `query-${m}`);
+              fs.writeFileSync(path, checked.bytes, {
+                flag: "wx",
+                mode: 0o500,
+              });
+              return { ...checked, path };
+            }),
+            (copy) => E.sync(() => rm(copy.path))
+          )
+        : checked;
+    const drvPath = driver?.path ?? drv;
     const lc: Call = [rt.q("lake"), ["--offline", "env", drvPath, "lp", m]];
     const lakeRo = (base: string, root: string) => {
       const z = rp(j(base, ".lake"));
@@ -806,7 +911,7 @@ export const resolveDeps = ({
     };
     const own0 = li.own;
     const pr = own0?.pkgs ?? [];
-    const ro = dedupeP([
+    const ro = A.dedupe([
       ...(inCache ? [drvPath] : []),
       ...(own0
         ? [
@@ -815,12 +920,14 @@ export const resolveDeps = ({
           ]
         : []),
     ]);
+    if (driver && !ro.includes(drvPath)) return fallback;
     const lpO = yield* runStagedSb({
       ctx,
       ca: lc,
       wD: lD,
       env0: rt.env,
       phase: "resolve-deps",
+      driver,
       x: [ro, "", 55_000],
     }).pipe(
       E.catchTags({
@@ -847,4 +954,4 @@ export const resolveDeps = ({
       return validDep(x, rt.tmp, own);
     });
     return dedupeP([...keep, ...A.filter(li.extra, (x) => pK(x) !== rootK)]);
-  });
+  }).pipe(E.scoped);
