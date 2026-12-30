@@ -5,10 +5,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { BroadcastChannel } from "node:worker_threads";
 
 import { parseExpression } from "@babel/parser";
+import type { TestRunner } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import type { TestRunner } from "vite-plus/test";
 
 const progress = new BroadcastChannel("specs-anchors");
 progress.unref();
