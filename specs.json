@@ -13271,11 +13271,36 @@
           "find": "fmtSum(findings),\n        refusals",
           "replace": "fmtSum(refusals),\n        refusals",
           "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "`Baseline not found: ${basePath}\\n${fmtSum(findings)}`",
+          "replace": "`Baseline not found: ${basePath}`",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "`${missing}\\n${fmt(fs0)}`",
+          "replace": "missing",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "fmtSum(refusals.length > 0 ? findings : regs)",
+          "replace": "fmtSum(regs)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "fmt(refusals.length > 0 ? fs0 : r.regressions)",
+          "replace": "fmt(r.regressions)",
+          "killedBy": "both analyzers refuse exhausted obligations without creating or updating a matching baseline"
         }
       ]
     },
     "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
       "covers": [
+        "packages/core/src/witness/zero-magic-constant.ts",
         "packages/core/src/witness/obligation-tautology.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-values.ts",
@@ -13635,6 +13660,42 @@
           "file": "packages/core/src/witness/obligation-tautology.ts",
           "find": "if (Number.isNaN(workLimit))",
           "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "line,\n        severity: \"error\",\n        message: \"Diagnostic description unavailable\",",
+          "replace": "line: 1,\n        severity: \"error\",\n        message: \"Diagnostic description unavailable\",",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "Str.matchAll(src, /\\r\\n|[\\n\\r\\u2028\\u2029]/gu)",
+          "replace": "Str.matchAll(src, /\\n/gu)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "message: \"Math analysis failed before completion\",\n    });\n    return findings;",
+          "replace": "message: \"Math analysis failed before completion\",\n    });\n    return [];",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const key = `refusal:${String(line)}:${message}`;",
+          "replace": "const key = `refusal:${String(out.length)}:${String(line)}:${message}`;",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "} catch {\n      recordUnsafe();\n      refuse();",
+          "replace": "} catch {\n      refuse();",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "stack.length > NESTING_LIMIT",
+          "replace": "stack.length > 4096",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],

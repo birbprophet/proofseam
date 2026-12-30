@@ -6972,7 +6972,12 @@ it.effect(
         const syntax = input.source === "checkTape({";
         assert.strictEqual(findings.length, 1);
         assert.strictEqual(findings[0]?.code, UNRESOLVED);
-        assert.strictEqual(findings[0]?.message, "Unresolved proof obligation");
+        assert.strictEqual(
+          findings[0]?.message,
+          input.source === nested
+            ? "Parser nesting limit 128 exceeded on line 1"
+            : "Unresolved proof obligation"
+        );
         const ratchet = C.ratchetBaseline({
           baseline: manifest.success,
           findings,
@@ -7001,6 +7006,101 @@ it.effect(
                   budget: { steps: 1, workLimit },
                 },
               ]
+        );
+      }
+      for (const separator of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+        const call =
+          "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
+        const source = Arr.join(
+          [
+            'import { assert } from "vitest";',
+            call,
+            call,
+            Str.repeat(200)("void 0;"),
+          ],
+          separator
+        );
+        const findings = collectDiagnostics({
+          filename,
+          source,
+          obligationWorkLimit: 150,
+        });
+        assert.deepStrictEqual(
+          Arr.map(findings, (f) => [f.code, f.line]),
+          [
+            [UNRESOLVED, 1],
+            ["PROOFSEAM_VACUOUS_OBLIGATION", 2],
+            ["PROOFSEAM_VACUOUS_OBLIGATION", 3],
+          ]
+        );
+        assert.include(findings[0]?.message, "151 steps used, limit 150");
+      }
+      const flat = 'eval("1");\n' + prefix + "1" + Str.repeat(15000)("+1");
+      for (const mathPaths of [[], [filename]]) {
+        const findings = collectDiagnostics({
+          filename,
+          source: flat,
+          mathPaths,
+        });
+        assert.strictEqual(
+          Arr.filter(
+            findings,
+            (f) => f.code === UNRESOLVED && f.refusal === true
+          ).length,
+          1
+        );
+        assert.isTrue(
+          Arr.some(
+            findings,
+            (f) => f.code === "PROOFSEAM_UNSAFE_CODE" && f.line === 1
+          )
+        );
+        assert.strictEqual(
+          Arr.some(findings, (f) => f.code === "PROOFSEAM_ANALYZER_REFUSAL"),
+          mathPaths.length > 0
+        );
+      }
+      for (const [open, close, name] of [
+        ["(", ")", filename],
+        ["[", "]", filename],
+        ["{", "}", filename],
+        ["T<", ">", filename],
+        ["<a>", "</a>", "a.tsx"],
+        ["`${", "}`", filename],
+      ] as const) {
+        for (const depth of [128, 129]) {
+          const count = open === "`${" ? 64 : depth;
+          const source =
+            "\r\n" +
+            Str.repeat(count)(open) +
+            (count === 64 && depth === 129 ? "(x)" : "x") +
+            Str.repeat(count)(close);
+          const parsed = parseSourceSync({ filename: name, source });
+          assert.strictEqual(
+            parsed.internalFailure === true,
+            depth > 128,
+            open
+          );
+          if (depth > 128)
+            assert.strictEqual(
+              parsed.errors[0]?.message,
+              "Parser nesting limit 128 exceeded on line 2"
+            );
+        }
+      }
+      const padding = Str.repeat(500)("(");
+      for (const source of [
+        `"${padding}"`,
+        `'${padding}'`,
+        `//${padding}`,
+        `/*${padding}*/`,
+        `const r = /[${padding}]/;`,
+        "`" + padding + "`",
+        Str.repeat(500)("x < y;"),
+      ]) {
+        assert.deepStrictEqual(
+          parseSourceSync({ filename, source }).errors,
+          []
         );
       }
       const calls =
@@ -7047,7 +7147,11 @@ it.effect(
               refusal: true,
               message: "Unresolved proof obligation",
             },
-            ...Arr.filter(intact, (_, i) => i > 0 && i !== failAt),
+            ...Arr.map(Arr.drop(intact, 1), (finding, i) =>
+              i + 1 === failAt
+                ? { ...finding, message: "Diagnostic description unavailable" }
+                : finding
+            ),
           ]);
         } finally {
           Reflect.deleteProperty(registry, "get");
