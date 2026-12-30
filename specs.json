@@ -13522,6 +13522,24 @@
           "find": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      refuse();",
           "replace": "out.push(makeFinding(i.filename, line, code));\n    } catch {\n      out.length = 0;\n      refuse();",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "budgetState.hit = { steps, workLimit };\n      budgetState.offset = site === null ? 0 : X.startOf(site);",
+          "replace": "budgetState.offset = site === null ? 0 : X.startOf(site);\n      budgetState.hit = { steps, workLimit };",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === 1048576)",
+          "killedBy": "reaches the same findings at the same cost whether branches share state or copy it"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (Number.isNaN(workLimit))",
+          "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
+          "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         }
       ],
       "timeoutSeconds": 120

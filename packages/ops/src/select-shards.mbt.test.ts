@@ -211,7 +211,7 @@ const SPLIT_SUITES = {
   },
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     suites: 10,
-    breaks: 331,
+    breaks: 334,
   },
   "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts": {
     suites: 2,
@@ -238,7 +238,7 @@ const EXTRACTED_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     helper: "packages/core/src/witness/obligation-controls.fake.ts",
     suites: [],
-    breaks: 331,
+    breaks: 334,
   },
   "packages/cli/src/verify-assay-integration.mbt.test.ts": {
     helper: "packages/cli/src/verify-assay-harness.fake.ts",
@@ -1365,7 +1365,7 @@ it.effect(
       assert.strictEqual(SUITES.length, 306);
       assert.strictEqual(
         Arr.reduce(SUITES, 0, (sum, suite) => sum + suite.breaks),
-        4183
+        4186
       );
       assert.strictEqual(packFormalShards(SUITES).length, 25);
       assert.deepStrictEqual(
