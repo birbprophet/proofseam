@@ -302,36 +302,55 @@ const runCommand = ({
     )
   );
 
-const seamScan = Effect.gen(function* () {
-  const { exitCode, stdout } = yield* runCommand({
+const seamScan = (args: ReadonlyArray<string>) =>
+  runCommand({
     command: process.execPath,
     args: [
       join(ROOT, "packages/cli/src/witness-cli.ts"),
       "analyze",
       "--cwd",
       ROOT,
+      ...args,
     ],
     cwd: ROOT,
   });
-  const output = Str.trimEnd(stdout);
-  yield* ensure(exitCode === 0, `seam scan regressed:\n${output}`);
-  yield* ensure(output !== "", "seam scan reported nothing");
-  return output;
-});
 
 const seamStage = Effect.gen(function* () {
   const loaded = yield* loadConfig(ROOT, undefined).pipe(
     Effect.mapError((e) => DogfoodError.make({ message: e.message, cause: e }))
   );
   if (loaded === undefined) return yield* fail("proofseam.json missing");
-  const baseline = loaded.config.witness?.baseline;
-  if (baseline === undefined)
-    return yield* fail("proofseam.json declares no witness.baseline");
-  const output = yield* seamScan;
-  const manifest = yield* Schema.decodeEffect(
-    Schema.fromJsonString(C.BaselineManifest)
-  )(readFileSync(join(ROOT, baseline), "utf8"));
-  return { mode: loaded.config.mode, manifest, output };
+  const witness = loaded.config.witness;
+  yield* ensure(
+    witness?.baseline === undefined &&
+      !Arr.contains(readdirSync(ROOT), "proofseam-baseline.json"),
+    "repository seam scan must remain baseline-free"
+  );
+  const risky = "examples/quickstart/src/risky.ts";
+  const exclude = witness?.exclude;
+  if (
+    witness?.include !== undefined ||
+    exclude?.length !== 1 ||
+    exclude[0] !== risky
+  )
+    return yield* fail(`repository seam scan must exclude only ${risky}`);
+  const { exitCode, stdout } = yield* seamScan(["--exclude", exclude[0]]);
+  const output = Str.trimEnd(stdout);
+  yield* ensure(exitCode === 0, `seam scan regressed:\n${output}`);
+  yield* ensure(output !== "", "seam scan reported nothing");
+  const control = yield* seamScan(["--include", risky, "--json"]);
+  const { scannedFiles, findings } = yield* Schema.decodeEffect(
+    Schema.fromJsonString(W.AnalysisReport)
+  )(control.stdout);
+  yield* ensure(
+    control.exitCode === 2 &&
+      scannedFiles === 1 &&
+      findings.length === 1 &&
+      findings[0]?.file === risky &&
+      findings[0].code === "PROOFSEAM_NONDETERMINISM",
+    `quickstart seam control failed:\n${control.stdout}`
+  );
+  return { mode: loaded.config.mode, output };
 });
 
 const measureMints = (receipt: C.VerificationReceipt) =>
@@ -851,7 +870,6 @@ const program = Effect.gen(function* () {
       opts.skipExtras
         ? Effect.succeed({
             mode: "scoped",
-            manifest: { entries: [] },
             output: "skipped (scoped shard).",
           })
         : seamStage,
@@ -898,15 +916,11 @@ const program = Effect.gen(function* () {
       (d) => `${d.construct} at ${d.file}:${String(d.line)} [${d.profileRow}]`
     ),
   });
-  const baselined = Arr.map(
-    seam.manifest.entries,
-    (e) => `\`${e.file}\` (${Arr.join(e.codes, ", ")})`
-  );
   const markdown = Arr.join(
     [
       "### Proofseam Self-Check",
       `Commit: \`${Str.slice(0, 12)(gitSha.value)}\`${gitDirty ? " (dirty)" : ""} | Mode: \`${seam.mode}\` | Lean: \`${lean === undefined ? "unpinned" : Str.slice(0, 19)(lean)}\` | Kernel: ${String(receipts.length)}/${String(receipts.length + KERNEL_GAPS.size)} modules, ${String(theorems)} theorems, axioms within ${Arr.join(C.STANDARD_KERNEL_AXIOMS, ", ")}`,
-      `Seam scan: ${seam.output} Baselined: ${baselined.length === 0 ? "none" : Arr.join(baselined, ", ")}`,
+      `Seam scan: ${seam.output}`,
       `Anti-theater receipts: ${Arr.join(
         Arr.map(
           mints,
