@@ -13355,8 +13355,8 @@
         },
         {
           "file": "packages/core/src/witness/obligation-tautology.ts",
-          "find": "    run();\n    return [];\n  } catch {",
-          "replace": "    run();\n    return [];\n  } catch (error) { if (!(error instanceof ObligationBudgetError)) throw error;",
+          "find": "const failures = A.map(aborted, (failure): ObligationFinding =>",
+          "replace": "const failures = A.map(budgetState.hit === undefined && findings.size === 0 ? [] : aborted, (failure): ObligationFinding =>",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
