@@ -110,8 +110,9 @@ progress.onmessage = ({ data }) => {
   timer = Effect.runFork(
     Effect.delay(
       Effect.sync(() => {
-        writeSync(2, `collection timed out loading ${data}`);
-        process.exit(1);
+        process.stderr.write(`collection timed out loading ${data}`, () => {
+          process.exit(1);
+        });
       }),
       15_000
     )
