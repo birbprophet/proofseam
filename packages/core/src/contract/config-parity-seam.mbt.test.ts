@@ -3,6 +3,7 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
@@ -2522,6 +2523,8 @@ const wireInput = (sources: ReadonlyArray<WireSource>) => ({
   sources,
 });
 
+const encodedLiteral = S.encodeSync(S.Literal("x"));
+
 const schemaExport = (call: string) =>
   `import * as S from "effect/Schema"; export const E = S.${call};`;
 
@@ -2557,7 +2560,7 @@ it.effect(
               const path = String(i) + (i === 0 || i === 2 ? ".json" : ".ts");
               let content: string;
               if (i === 0)
-                content = JSON.stringify({ e: Object.fromEntries(pairs) });
+                content = JSON.stringify({ e: Rec.fromEntries(pairs) });
               else if (i === 1)
                 content = `export enum E {${Arr.join(
                   Arr.map(pairs, ([k, v]) => k + "=" + JSON.stringify(v)),
@@ -2590,8 +2593,8 @@ it.effect(
                 const agrees =
                   left.named && right.named
                     ? JSON.stringify(left.pairs) === JSON.stringify(right.pairs)
-                    : left.values.every((value) =>
-                        right.values.includes(value)
+                    : Arr.every(left.values, (value) =>
+                        Arr.contains(right.values, value)
                       );
                 const pair = evaluate([left, right]);
                 assert.strictEqual(
@@ -2681,7 +2684,7 @@ it.effect(
       const literal = schemaExport('Literal("x")');
       const list = {
         path: "a.json",
-        content: JSON.stringify({ e: [S.encodeSync(S.Literal("x"))("x")] }),
+        content: JSON.stringify({ e: [encodedLiteral("x")] }),
       };
       const check = (content: string) =>
         C.evaluateConfigParitySeam(
@@ -2702,7 +2705,10 @@ it.effect(
         'export type E<T>="x"',
         "export enum E {A=1}",
         'export type E="x"|',
-        "export type E=" + "(".repeat(5000) + '"x"' + ")".repeat(5000),
+        "export type E=" +
+          Str.repeat(5000)("(") +
+          '"x"' +
+          Str.repeat(5000)(")"),
       ]) {
         const verdict = check(source);
         assert.isFalse(verdict.accepted);
@@ -2718,7 +2724,7 @@ it.effect(
         '{"e":[1]}',
         '{"e":{"A":"x","A":"y"}}',
         '{"e":["x"]',
-        '{"e":' + "[".repeat(5000) + "]".repeat(5000) + "}",
+        '{"e":' + Str.repeat(5000)("[") + Str.repeat(5000)("]") + "}",
       ]) {
         const verdict = C.evaluateConfigParitySeam(
           wireInput([
