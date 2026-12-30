@@ -2055,6 +2055,79 @@ const isKcheckReleaseTagOnlyWorkflow = (
   );
 };
 
+const isAxis = (value: S.Json | undefined): value is ReadonlyArray<S.Json> =>
+  Arr.isArray(value);
+
+const matrixOriginals = (
+  matrix: JsonRecord,
+  runner: string
+): ReadonlyArray<JsonRecord> | undefined => {
+  const axes = Arr.filter(
+    Rec.keys(matrix),
+    (key) => key !== "include" && key !== "exclude"
+  );
+  const names = new Map<string, string>();
+  const register = (key: string): boolean => {
+    const folded = Str.toLowerCase(key);
+    const prior = names.get(folded);
+    if (prior !== undefined && prior !== key) return false;
+    names.set(folded, key);
+    return /^[A-Za-z_][A-Za-z0-9_-]*$/u.test(key);
+  };
+  if (!Arr.every(["include", "exclude", "target", runner, ...axes], register))
+    return undefined;
+  const literal = (value: unknown): boolean =>
+    typeof value === "boolean" ||
+    typeof value === "number" ||
+    (typeof value === "string" && !Str.includes("${{")(value));
+  const includes = matrix["include"];
+  if (Arr.isArray(includes)) {
+    for (const entry of includes) {
+      if (!isRecord(entry)) continue;
+      for (const [key, value] of Rec.toEntries(entry)) {
+        if (!register(key) || (key !== runner && !literal(value)))
+          return undefined;
+      }
+    }
+  }
+  let rows: Array<JsonRecord> = axes.length === 0 ? [] : [{}];
+  for (const key of axes) {
+    const values = matrix[key];
+    if (!isAxis(values) || values.length === 0) {
+      if (key === runner) continue;
+      return undefined;
+    }
+    if (
+      rows.length * values.length > 256 ||
+      (key !== runner && !Arr.every(values, literal))
+    )
+      return undefined;
+    rows = Arr.flatMap(rows, (row) =>
+      Arr.map(values, (value) => ({ ...row, [key]: value }))
+    );
+  }
+  if (!hasKey(matrix, "exclude")) return rows;
+  const excludes = matrix["exclude"];
+  if (!Arr.isArray(excludes)) return undefined;
+  for (const entry of excludes) {
+    if (!isRecord(entry)) return undefined;
+    const fields = Rec.toEntries(entry);
+    if (
+      fields.length === 0 ||
+      !Arr.every(
+        fields,
+        ([key, value]) => Arr.contains(axes, key) && literal(value)
+      )
+    )
+      return undefined;
+    rows = Arr.filter(
+      rows,
+      (row) => !Arr.every(fields, ([key, value]) => row[key] === value)
+    );
+  }
+  return rows;
+};
+
 const auditRunners = (input: {
   readonly file: string;
   readonly jobId: string;
@@ -2147,6 +2220,10 @@ const auditRunners = (input: {
           );
         } else {
           const key = match[1] ?? "";
+          const originals = matrixOriginals(matrix, key);
+          if (originals === undefined) {
+            pushDisallowed("ambiguous runner matrix");
+          }
           const hasDirect = hasKey(matrix, key);
           const hasInclude = hasKey(matrix, "include");
           if (!hasDirect) {
@@ -2220,6 +2297,18 @@ const auditRunners = (input: {
                           allowKcheckMacosJob &&
                           entry["target"] === ALLOWED_MACOS_TARGET,
                       });
+                    } else if (
+                      !Arr.some(originals ?? [], (row) =>
+                        Arr.every(
+                          Rec.keys(row),
+                          (axis) =>
+                            !hasKey(entry, axis) || entry[axis] === row[axis]
+                        )
+                      )
+                    ) {
+                      pushDisallowed(
+                        "standalone matrix include lacks a runner"
+                      );
                     }
                   }
                 }

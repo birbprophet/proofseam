@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
@@ -114,3 +116,94 @@ it("parseLakefile extracts lean_exe names and fails closed on unnamed executable
     0
   );
 });
+
+it.effect(
+  "lean:check propagates property program failures after normal and prebuilt builds",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { prebuilt: ["0", "1"], failure: ["exit 17", "kill -TERM $$"] },
+        prop: ({ prebuilt, failure }) =>
+          Effect.sync(() => {
+            const root = fs.mkdtempSync(
+              path.join(os.tmpdir(), "lean-properties-")
+            );
+            try {
+              const script = "packages/ops/src/lean-check.ts";
+              const lean = path.join(root, "lean");
+              const build = path.join(lean, ".lake/build");
+              const bin = path.join(build, "bin");
+              const lib = path.join(build, "lib/lean");
+              for (const dir of [
+                bin,
+                lib,
+                path.join(lean, "pbt"),
+                path.join(root, "packages/ops/src"),
+              ]) {
+                fs.mkdirSync(dir, { recursive: true });
+              }
+              fs.symlinkSync(
+                path.join(REPO_ROOT, "node_modules"),
+                path.join(root, "node_modules")
+              );
+              for (const file of [
+                script,
+                "lean/lean-toolchain",
+                "lean/lakefile.toml",
+              ]) {
+                fs.copyFileSync(
+                  path.join(REPO_ROOT, file),
+                  path.join(root, file)
+                );
+              }
+              for (const name of ["proofseam", "plausiblecheck"]) {
+                fs.writeFileSync(
+                  path.join(
+                    lean,
+                    name === "proofseam" ? "" : "pbt",
+                    `${name}.lean`
+                  ),
+                  "import Std\n"
+                );
+                fs.writeFileSync(path.join(lib, `${name}.olean`), "");
+              }
+              for (const name of ["lake", "rustc", "leanchecker"]) {
+                fs.writeFileSync(
+                  path.join(bin, name),
+                  '#!/bin/sh\necho "$@"\n',
+                  { mode: 0o755 }
+                );
+              }
+              fs.writeFileSync(
+                path.join(bin, "pbt"),
+                `#!/bin/sh\necho property-sentinel >&2\n${failure}\n`,
+                { mode: 0o755 }
+              );
+              const result = spawnSync("bun", [script], {
+                cwd: root,
+                encoding: "utf8",
+                env: {
+                  ...process.env,
+                  ELAN_HOME: build,
+                  PROOFSEAM_LEAN_PREBUILT: prebuilt,
+                },
+              });
+              assert.strictEqual(result.status, 1, result.stderr);
+              assert.include(
+                result.stdout,
+                "build --wfail proofseam Assay pbt"
+              );
+              assert.strictEqual(
+                Str.includes("--no-build")(result.stdout),
+                prebuilt === "1"
+              );
+              assert.include(result.stderr, "property-sentinel");
+            } finally {
+              fs.rmSync(root, { recursive: true, force: true });
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);

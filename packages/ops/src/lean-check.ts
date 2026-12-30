@@ -425,11 +425,14 @@ class LeanCommandError extends Schema.TaggedError<
 const capture = (
   cmd: string,
   args: ReadonlyArray<string>,
-  input?: string
+  input?: string,
+  timeout = 0
 ): Promise<string> =>
   Effect.runPromise(
     Effect.callback<string, LeanCommandError>((resume) => {
       const child = spawn(cmd, [...args], {
+        timeout,
+        killSignal: "SIGKILL",
         cwd: leanDir,
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -452,11 +455,15 @@ const capture = (
           )
         );
       });
-      child.once("close", (code) => {
+      child.once("close", (code, signal) => {
         if (code === 0) resume(Effect.succeed(stdout));
         else
           resume(
-            Effect.fail(LeanCommandError.make({ message: stdout + stderr }))
+            Effect.fail(
+              LeanCommandError.make({
+                message: `${cmd} exited with ${signal ?? String(code)}: ${stdout}${stderr}`,
+              })
+            )
           );
       });
       child.stdin.end(input);
@@ -630,6 +637,9 @@ const runMain = async (): Promise<void> => {
   );
   if (stale.length > 0)
     fail(`lean:check: stale olean modules ${Arr.join(stale, ", ")}`);
+
+  const pbt = join(leanDir, ".lake", "build", "bin", "pbt");
+  process.stdout.write(await capture(pbt, [], undefined, 60_000));
 
   const targetNames = Arr.join(
     Arr.map(allModules, ({ moduleName }) => `\`${moduleName}`),

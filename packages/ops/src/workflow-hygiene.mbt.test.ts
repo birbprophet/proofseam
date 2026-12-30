@@ -422,6 +422,16 @@ strategy:
         os: ${label}`,
     alwaysBad: false,
   },
+  matrixInherited: {
+    render: (label: string) => `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [${label}]
+    arch: [x64, arm64]
+    exclude: [{arch: arm64}]
+    include: [{arch: x64, extra: a}, {extra: b}]`,
+    alwaysBad: false,
+  },
   matrixAxisWithInclude: {
     render: (label: string) => `runs-on: \${{ matrix.os }}
 strategy:
@@ -519,6 +529,25 @@ strategy:
   matrix:
     include:
       - target: x86_64-unknown-linux-gnu`,
+  standalone: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], arch: [x64], include: [{arch: arm64}]}`,
+  caseCollision: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], include: [{OS: boat}]}`,
+  excludedOriginal: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix:
+    os: [ubuntu-latest]
+    arch: [x64, arm64]
+    exclude: [{arch: arm64}]
+    include: [{arch: arm64, os: ubuntu-latest}, {arch: arm64}]`,
+  ambiguousAxis: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], arch: [x64], ARCH: [x64]}`,
+  dynamicExclude: `runs-on: \${{ matrix.os }}
+strategy:
+  matrix: {os: [ubuntu-latest], exclude: "\${{ inputs.exclude }}"}`,
   matrixAxisWithDynamicInclude: `runs-on: \${{ matrix.os }}
 strategy:
   matrix:
