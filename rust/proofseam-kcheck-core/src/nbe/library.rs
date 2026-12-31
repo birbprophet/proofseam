@@ -390,19 +390,8 @@ impl Draft<'_> {
             return 0;
         }
         match kind {
-            Kind::Axiom
-            | Kind::Opaque
-            | Kind::Inductive(_)
-            | Kind::Quot(QuotKind::Type | QuotKind::Ctor) => non_dep,
+            Kind::Axiom | Kind::Opaque => non_dep,
             Kind::Quot(QuotKind::Lift) => non_dep & !0x28_u64,
-            Kind::Quot(QuotKind::Ind) => non_dep & !0x18_u64,
-            Kind::Constructor(ctor) => {
-                let param_mask = match u32::try_from(ctor.params) {
-                    Ok(count) if count < 64 => 1_u64.wrapping_shl(count).wrapping_sub(1),
-                    _ => u64::MAX,
-                };
-                non_dep & param_mask
-            }
             Kind::Definition { value, .. } => {
                 let mut dead = 0_u64;
                 let mut bit = 1_u64;
@@ -424,7 +413,12 @@ impl Draft<'_> {
                 }
                 non_dep & dead
             }
-            Kind::Pending | Kind::Theorem { .. } | Kind::Recursor(_) => 0,
+            Kind::Pending
+            | Kind::Theorem { .. }
+            | Kind::Quot(_)
+            | Kind::Inductive(_)
+            | Kind::Constructor(_)
+            | Kind::Recursor(_) => 0,
         }
     }
 

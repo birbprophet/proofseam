@@ -374,3 +374,358 @@ fn prop_arg_erasure_deduplicates_proofs_and_rejects_ill_typed_arguments() -> Res
     }
     Ok(())
 }
+
+const ERASURE_PRELUDE: &str = "\
+(data Eq (u) 2 1 0 - (! (A (S u)) (a A) (b A) Prop) ((Eq.refl 0 (! (A (S u)) (a A) ((@ Eq u) A a a))))
+  ((Eq.rec (v u) k 1 1 ((A (S u)) (a A) (m (! (b A) (h ((@ Eq u) A a b)) (S v))) (r (m a ((@ Eq.refl u) A a))))
+    (! (b A) (h ((@ Eq u) A a b)) (m b h)) ((Eq.refl 0 r)))))
+(quot Quot type (u) (! (A (S u)) (r (-> A A Prop)) (S u)))
+(quot Quot.mk ctor (u) (! (A (S u)) (r (-> A A Prop)) (a A) ((@ Quot u) A r)))
+(quot Quot.lift lift (u v) (! (A (S u)) (r (-> A A Prop)) (B (S v)) (f (-> A B))
+  (h (! (a A) (b A) (e (r a b)) ((@ Eq v) B (f a) (f b)))) (q ((@ Quot u) A r)) B))
+(data S () 3 0 0 - (! (P Prop) (F (-> P Type)) (h P) Type)
+  ((S.mk 1 (! (P Prop) (F (-> P Type)) (h P) (x (F h)) (S P F h))))
+  ((S.rec (u) n 1 1 ((P Prop) (F (-> P Type)) (h P) (m (-> (S P F h) (S u))) (f (! (x (F h)) (m (S.mk P F h x)))))
+    (! (t (S P F h)) (m t)) ((S.mk 1 (\\ (x (F h)) (f x)))))))
+(axiom P () Prop) (axiom Q () Prop) (axiom p1 () P) (axiom p2 () P) (axiom q () Q)
+(axiom A () Type) (axiom a () A) (axiom r () (-> A A Prop)) (axiom idA () (-> A A))
+(axiom h1 () (! (x A) (y A) (e (r x y)) ((@ Eq 1) A (idA x) (idA y))))
+(axiom h2 () (! (x A) (y A) (e (r x y)) ((@ Eq 1) A (idA x) (idA y))))
+(opaque op () (-> P A) (\\ (_ P) a))
+(axiom R () (-> A Prop))
+(axiom hop () (R (op p1)))
+(axiom hql () (R ((@ Quot.lift 1 1) A r A idA h1 ((@ Quot.mk 1) A r a))))";
+
+#[test]
+fn prop_arg_erasure_covers_opaque_quot_lift_and_dependent_structure_proj() -> Result<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let script = Script::parse(&format!(
+        "{ERASURE_PRELUDE}
+         (thm op_ok () (R (op p2)) hop)
+         (thm ql_ok () (R ((@ Quot.lift 1 1) A r A idA h2 ((@ Quot.mk 1) A r a))) hql)
+         (def s_proj () (! (P Prop) (F (-> P Type)) (h P) (s (S P F h)) (F h))
+           (\\ (P Prop) (F (-> P Type)) (h P) (s (S P F h)) (. S 0 s)))
+         (thm op_bad () (R (op q)) hop)
+         (thm ql_bad () (R ((@ Quot.lift 1 1) A r A idA p1 ((@ Quot.mk 1) A r a))) hql)"
+    ))?;
+    let split = script.items.len().saturating_sub(5);
+    let prefix = script.items.get(..split).ok_or("prefix")?;
+    let tail = script.items.get(split..).ok_or("tail")?;
+    let [op_ok, ql_ok, s_proj, op_bad, ql_bad] = tail else {
+        return Err("tail".into());
+    };
+    for switches in [Switches::ALL, Switches::NONE] {
+        let mut session = Session::open(
+            &script,
+            Setup {
+                switches,
+                ..Setup::PLAIN
+            },
+        )
+        .map_err(fail)?;
+        for item in prefix {
+            session.admit(item).map_err(fail)?;
+        }
+        for good in [op_ok, ql_ok, s_proj] {
+            session.admit(good).map_err(fail)?;
+        }
+        let op_name = session.own.store.intern_name("op").ok_or("op")?;
+        let ql_name = session.own.store.intern_name("Quot.lift").ok_or("ql")?;
+        let s_name = session.own.store.intern_name("S").ok_or("S")?;
+        let smk_name = session.own.store.intern_name("S.mk").ok_or("S.mk")?;
+        let p1_name = session.own.store.intern_name("p1").ok_or("p1")?;
+        let p2_name = session.own.store.intern_name("p2").ok_or("p2")?;
+        let empty = session.own.store.intern_levels(&[]).ok_or("empty")?;
+        let op_ex = push(&mut session.own.store, ExportNode::Const(op_name, empty))?;
+        let p1_ex = push(&mut session.own.store, ExportNode::Const(p1_name, empty))?;
+        let p2_ex = push(&mut session.own.store, ExportNode::Const(p2_name, empty))?;
+        let op1 = TermId(
+            session
+                .own
+                .store
+                .resolve_export(push(&mut session.own.store, ExportNode::App(op_ex, p1_ex))?)
+                .ok_or("op1")?
+                .0,
+        );
+        let op2 = TermId(
+            session
+                .own
+                .store
+                .resolve_export(push(&mut session.own.store, ExportNode::App(op_ex, p2_ex))?)
+                .ok_or("op2")?
+                .0,
+        );
+        session
+            .checker
+            .inside(&mut session.own.store, |core| {
+                assert_eq!(core.constant(op_name).map(|c| c.pmask), Some(1));
+                assert_eq!(core.constant(ql_name).map(|c| c.pmask), Some(0x10));
+                assert_eq!(core.constant(s_name).map(|c| c.pmask), Some(0));
+                assert_eq!(core.constant(smk_name).map(|c| c.pmask), Some(0));
+                core.set_erase(true);
+                let v1 = core.open_term(op1);
+                let v2 = core.open_term(op2);
+                core.set_erase(false);
+                assert!(v1.is_ok() && v1 == v2, "{v1:?} vs {v2:?}");
+                if let Ok(val) = v1 {
+                    assert_eq!(
+                        core.heap.app_arg(val, 0).map(|a| core.heap.cell(a)),
+                        Some(super::super::value::Cell::Erased)
+                    );
+                }
+            })
+            .map_err(fail)?;
+        for bad in [op_bad, ql_bad] {
+            let mut bad_session = Session::open(
+                &script,
+                Setup {
+                    switches,
+                    ..Setup::PLAIN
+                },
+            )
+            .map_err(fail)?;
+            for item in prefix {
+                bad_session.admit(item).map_err(fail)?;
+            }
+            let res = bad_session.admit(bad);
+            assert!(
+                matches!(res, Err(KernelError::TypeMismatch { .. })),
+                "{res:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+fn spine_decl(name: &str, width: usize, is_prop: impl Fn(usize) -> bool) -> alloc::string::String {
+    let mut out = format!("(axiom {name} () (->");
+    for idx in 0..width {
+        out.push_str(if is_prop(idx) { " P" } else { " A" });
+    }
+    out.push_str(" A))");
+    out
+}
+
+fn spine_app(
+    name: &str,
+    width: usize,
+    arg_at: impl Fn(usize) -> &'static str,
+) -> alloc::string::String {
+    let mut out = format!("({name}");
+    for idx in 0..width {
+        out.push(' ');
+        out.push_str(arg_at(idx));
+    }
+    out.push(')');
+    out
+}
+
+fn build_f66_pair(
+    store: &mut Tables,
+    f66_name: NameId,
+    wide: impl Fn(usize) -> bool,
+) -> Result<(TermId, TermId)> {
+    let a_name = store.intern_name("a").ok_or("a")?;
+    let p1_name = store.intern_name("p1").ok_or("p1")?;
+    let p2_name = store.intern_name("p2").ok_or("p2")?;
+    let empty = store.intern_levels(&[]).ok_or("empty")?;
+    let f66_ex = push(store, ExportNode::Const(f66_name, empty))?;
+    let a_ex = push(store, ExportNode::Const(a_name, empty))?;
+    let p1_ex = push(store, ExportNode::Const(p1_name, empty))?;
+    let p2_ex = push(store, ExportNode::Const(p2_name, empty))?;
+    let (mut t1, mut t2) = (f66_ex, f66_ex);
+    for idx in 0..66_usize {
+        let arg1 = if wide(idx) { p1_ex } else { a_ex };
+        let arg2 = if matches!(idx, 0 | 10 | 63) {
+            p2_ex
+        } else if wide(idx) {
+            p1_ex
+        } else {
+            a_ex
+        };
+        t1 = push(store, ExportNode::App(t1, arg1))?;
+        t2 = push(store, ExportNode::App(t2, arg2))?;
+    }
+    let term1 = TermId(store.resolve_export(t1).ok_or("t1")?.0);
+    let term2 = TermId(store.resolve_export(t2).ok_or("t2")?.0);
+    Ok((term1, term2))
+}
+
+#[test]
+fn prop_arg_erasure_handles_long_spines_and_args_beyond_64() -> Result<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let odd = |idx: usize| idx & 1 == 1;
+    let wide = |idx: usize| matches!(idx, 0 | 10 | 63 | 64 | 65);
+    let f10_decl = spine_decl("f10", 10, odd);
+    let f66_decl = spine_decl("f66", 66, wide);
+    let f10_p1 = spine_app("f10", 10, |i| if odd(i) { "p1" } else { "a" });
+    let f10_p2 = spine_app("f10", 10, |i| if odd(i) { "p2" } else { "a" });
+    let f10_bad = spine_app("f10", 10, |i| {
+        if i == 9 {
+            "q"
+        } else if odd(i) {
+            "p1"
+        } else {
+            "a"
+        }
+    });
+    let f66_p1 = spine_app("f66", 66, |i| if wide(i) { "p1" } else { "a" });
+    let f66_p2 = spine_app("f66", 66, |i| if wide(i) { "p2" } else { "a" });
+    let f66_bad63 = spine_app("f66", 66, |i| {
+        if i == 63 {
+            "q"
+        } else if wide(i) {
+            "p1"
+        } else {
+            "a"
+        }
+    });
+    let f66_bad65 = spine_app("f66", 66, |i| {
+        if i == 65 {
+            "q"
+        } else if wide(i) {
+            "p1"
+        } else {
+            "a"
+        }
+    });
+    let script = Script::parse(&format!(
+        "(axiom P () Prop) (axiom Q () Prop) (axiom p1 () P) (axiom p2 () P) (axiom q () Q)
+         (axiom A () Type) (axiom a () A) (axiom R () (-> A Prop))
+         {f10_decl} {f66_decl}
+         (axiom h10 () (R {f10_p1})) (axiom h66 () (R {f66_p1}))
+         (thm ok10 () (R {f10_p2}) h10)
+         (thm ok66 () (R {f66_p2}) h66)
+         (thm bad10 () (R {f10_bad}) h10)
+         (thm bad63 () (R {f66_bad63}) h66)
+         (thm bad65 () (R {f66_bad65}) h66)"
+    ))?;
+    let split = script.items.len().saturating_sub(5);
+    let prefix = script.items.get(..split).ok_or("prefix")?;
+    let tail = script.items.get(split..).ok_or("tail")?;
+    let [ok10, ok66, bad10, bad63, bad65] = tail else {
+        return Err("tail".into());
+    };
+    let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
+    for item in prefix {
+        session.admit(item).map_err(fail)?;
+    }
+    session.admit(ok10).map_err(fail)?;
+    session.admit(ok66).map_err(fail)?;
+    let f10_name = session.own.store.intern_name("f10").ok_or("f10")?;
+    let f66_name = session.own.store.intern_name("f66").ok_or("f66")?;
+    let (term1, term2) = build_f66_pair(&mut session.own.store, f66_name, wide)?;
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            assert_eq!(core.constant(f10_name).map(|c| c.pmask), Some(0x2aa));
+            assert_eq!(
+                core.constant(f66_name).map(|c| c.pmask),
+                Some(1_u64 | 0x400_u64 | 0x8000_0000_0000_0000_u64)
+            );
+            core.set_erase(true);
+            let v1 = core.open_term(term1);
+            let v2 = core.open_term(term2);
+            core.set_erase(false);
+            assert!(v1.is_ok() && v1 == v2, "{v1:?} vs {v2:?}");
+            if let Ok(val) = v1 {
+                assert_eq!(
+                    core.heap.app_arg(val, 2).map(|x| core.heap.cell(x)),
+                    Some(super::super::value::Cell::Erased)
+                );
+                assert_ne!(
+                    core.heap.app_arg(val, 1).map(|x| core.heap.cell(x)),
+                    Some(super::super::value::Cell::Erased)
+                );
+                assert_ne!(
+                    core.heap.app_arg(val, 0).map(|x| core.heap.cell(x)),
+                    Some(super::super::value::Cell::Erased)
+                );
+            }
+        })
+        .map_err(fail)?;
+    for bad in [bad10, bad63, bad65] {
+        let mut bad_session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
+        for item in prefix {
+            bad_session.admit(item).map_err(fail)?;
+        }
+        let res = bad_session.admit(bad);
+        assert!(
+            matches!(res, Err(KernelError::TypeMismatch { .. })),
+            "{res:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn prop_arg_erasure_agrees_with_erase_disabled_on_valid_and_invalid_batch() -> Result<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let script = Script::parse(&format!(
+        "{ERASURE_PRELUDE}
+         (axiom f () (-> P A))
+         (def usep () (-> P P) (\\ (h P) h))
+         (def deadp () (-> P A) (\\ (_ P) a))
+         (axiom hf () (R (f p1)))
+         (axiom hd () (R (deadp p1)))
+         (thm ok_ax () (R (f p2)) hf)
+         (thm ok_op () (R (op p2)) hop)
+         (thm ok_dead () (R (deadp p2)) hd)
+         (thm ok_use () P (usep p1))
+         (thm ok_ql () (R ((@ Quot.lift 1 1) A r A idA h2 ((@ Quot.mk 1) A r a))) hql)
+         (def ok_proj () (! (P Prop) (F (-> P Type)) (h P) (s (S P F h)) (F h))
+           (\\ (P Prop) (F (-> P Type)) (h P) (s (S P F h)) (. S 0 s)))
+         (thm bad_ax () (R (f q)) hf)
+         (thm bad_op () (R (op q)) hop)
+         (thm bad_dead () (R (deadp q)) hd)
+         (thm bad_ql () (R ((@ Quot.lift 1 1) A r A idA p1 ((@ Quot.mk 1) A r a))) hql)"
+    ))?;
+    let split = script.items.len().saturating_sub(10);
+    let prefix = script.items.get(..split).ok_or("prefix")?;
+    let cases = script.items.get(split..).ok_or("cases")?;
+    let expected = [
+        true, true, true, true, true, true, false, false, false, false,
+    ];
+    let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
+    for item in prefix {
+        session.admit(item).map_err(fail)?;
+    }
+    let mut pairs = Vec::new();
+    for item in cases {
+        let decls = session.own.declarations(item).ok_or("decls")?;
+        let decl = decls.first().ok_or("decl")?;
+        let (ty_ex, val_ex) = match decl {
+            crate::env::Declaration::Definition { header, value, .. } => (header.ty, *value),
+            crate::env::Declaration::Theorem {
+                header,
+                value: crate::env::Proof::Term(value),
+                ..
+            } => (header.ty, *value),
+            _ => return Err("unexpected decl".into()),
+        };
+        let ty = TermId(session.own.store.resolve_export(ty_ex).ok_or("ty")?.0);
+        let val = TermId(session.own.store.resolve_export(val_ex).ok_or("val")?.0);
+        pairs.push((ty, val));
+    }
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            for (&(ty, val), &want_ok) in pairs.iter().zip(&expected) {
+                let mut results = [false; 2];
+                for (slot, erase) in results.iter_mut().zip([false, true]) {
+                    core.reset();
+                    core.set_erase(erase);
+                    let res = core.open_term(ty).and_then(|goal| {
+                        core.check_goal(val, &super::super::value::Scope::empty(), goal, false)
+                    });
+                    core.set_erase(false);
+                    *slot = res.is_ok();
+                }
+                let [off, on] = results;
+                assert_eq!(off, want_ok);
+                assert_eq!(on, want_ok);
+            }
+        })
+        .map_err(fail)?;
+    Ok(())
+}
