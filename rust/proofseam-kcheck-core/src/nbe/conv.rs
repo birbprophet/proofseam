@@ -317,7 +317,9 @@ impl Core<'_> {
                 left == right
             }
             (Cell::Sort(_), Cell::Pi { .. } | Cell::PiOf(_))
-            | (Cell::Pi { .. } | Cell::PiOf(_), Cell::Sort(_)) => false,
+            | (Cell::Pi { .. } | Cell::PiOf(_), Cell::Sort(_))
+            | (Cell::Erased, _)
+            | (_, Cell::Erased) => false,
             (Cell::Pi { .. } | Cell::PiOf(_), Cell::Pi { .. } | Cell::PiOf(_))
             | (Cell::Lam { .. }, Cell::Lam { .. }) => return Ok(Some(Step::Binders(a, b))),
             _ => return Ok(None),

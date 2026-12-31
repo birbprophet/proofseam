@@ -149,6 +149,15 @@ pub(super) struct Constant {
     pub(super) kind: Kind,
     pub(super) proof: Proof,
     pub(super) skip: u64,
+    pub(super) pmask: u64,
+}
+
+#[inline]
+pub(super) fn bit_set(mask: u64, at: usize) -> bool {
+    u32::try_from(at)
+        .ok()
+        .and_then(|bit| mask.checked_shr(bit))
+        .is_some_and(|shifted| shifted & 1 != 0)
 }
 
 pub(super) const FIT_SIZE: u32 = 9;
@@ -211,6 +220,7 @@ pub(super) trait TelHost<'a> {
     fn tel_heap(&self) -> &Heap<'a>;
     fn tel_cache(&self) -> &TelCache;
     fn tel_lookup(&self, name: NameId) -> Option<(TermId, usize)>;
+    fn tel_pmask(&self, name: NameId) -> u64;
     fn tel_enabled(&self, bit: u32) -> bool;
     fn tel_fixed_get(&self, term: TermId) -> Val;
     fn tel_fixed_set(&mut self, term: TermId, val: Val);
@@ -1127,6 +1137,7 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
         let root = host.tel_const_root(ctx.name, list)?;
         (list, root)
     };
+    let pmask = host.tel_pmask(ctx.name);
     let vars = host.tel_heap().vars_len();
     let mut bound = false;
     let step: Res<TelCheckOut> = (|| {
@@ -1137,7 +1148,8 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
         {
             let arg = host.tel_parts().2.pop().ok_or(Fail::Invalid)?;
             let dep = param.has(TelParam::DEPENDS);
-            let used = ctx.want || dep;
+            let erased = !dep && bit_set(pmask, consumed);
+            let used = (ctx.want && !erased) || dep;
             let anode = host.tel_heap().terms.node(arg);
             let found = if matches!(anode, Node::Lam(..)) {
                 let expected = eval_tel_domain(host, param, frame.scope())?;
@@ -1151,7 +1163,12 @@ pub(super) fn check_const_app_entry<'a, H: TelHost<'a>>(
                 val
             };
             if ctx.want {
-                try_push(host.tel_parts().1, found)?;
+                let stored = if erased {
+                    host.tel_parts().0.erased()?
+                } else {
+                    found
+                };
+                try_push(host.tel_parts().1, stored)?;
             }
             if dep || bound {
                 host.tel_parts()

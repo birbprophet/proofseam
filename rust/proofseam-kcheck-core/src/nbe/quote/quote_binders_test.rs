@@ -110,7 +110,7 @@ fn quote_cell_ref(core: &mut Core<'_>, at: Val) -> Res<TermId> {
                 return quote_binders_ref(core, is_lam, domain, local, next);
             }
         }
-        Cell::Thunk { .. } | Cell::Void => return Err(Fail::Invalid.into()),
+        Cell::Thunk { .. } | Cell::Void | Cell::Erased => return Err(Fail::Invalid.into()),
     };
     core.make(node)
 }
