@@ -224,11 +224,11 @@ it.effect(
         const prior = {
           ...source,
           governanceFiles: Arr.map(source.governanceFiles ?? [], (entry) => {
-            if (entry.path === "SECURITY.md")
+            if (entry.path === "AGENTS.md")
               return {
                 ...entry,
                 sha256:
-                  "d3c814235978bbd6541fdcf151aa0db03c8c5428d367fd51f41be0485db395da",
+                  "d0667bdd885ed33585c1ec742ee4883500f6193a0eb04438c907965969b53cb2",
               };
             return entry;
           }),
