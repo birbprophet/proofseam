@@ -703,7 +703,9 @@ fn prop_arg_erasure_agrees_with_erase_disabled_on_valid_and_invalid_batch() -> R
     let split = script.items.len().saturating_sub(10);
     let prefix = script.items.get(..split).ok_or("prefix")?;
     let cases = script.items.get(split..).ok_or("cases")?;
-    let expected = [true, true, true, true, true, true, false, false, false, false];
+    let expected = [
+        true, true, true, true, true, true, false, false, false, false,
+    ];
     let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
     for item in prefix {
         session.admit(item).map_err(fail)?;
