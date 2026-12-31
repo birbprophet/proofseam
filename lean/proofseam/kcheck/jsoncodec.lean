@@ -197,6 +197,10 @@ theorem quoteChar_control_roundtrip (n : Nat) (hn : n < 32) :
     (∃ r, quoteChar (Char.ofNat n) = '\\' :: r) :=
   ⟨jsonUnquote_jsonQuote _, jsonQuote_no_control _, quoteChar_control_starts_backslash n hn⟩
 
+theorem quoteChar_control_roundtrip_nonvacuous :
+    ∃ n : Nat, n < 32 ∧ ∃ ch, ch ∈ (jsonQuote (String.singleton (Char.ofNat n))).toList :=
+  ⟨0, by decide, '"', by decide⟩
+
 theorem quoteChar_rfc8259_escape (c : Char) (h : c = '"' ∨ c = '\\' ∨ c.toNat < 32) (rest : List Char) :
     ∃ tail, quoteChar c = '\\' :: tail ∧ decodeEscape (tail ++ rest) = some (c, rest) ∧
       (∀ ch ∈ tail, 32 ≤ ch.toNat) ∧
@@ -210,17 +214,9 @@ theorem quoteChar_rfc8259_escape (c : Char) (h : c = '"' ∨ c = '\\' ∨ c.toNa
   · have hq : c ≠ '"' := fun heq => by subst heq; exact absurd hctrl (by decide)
     have hbs : c ≠ '\\' := fun heq => by subst heq; exact absurd hctrl (by decide)
     refine ⟨quoteControlTail c.toNat, by simp only [quoteChar, hq, hbs, hctrl, ↓reduceIte], decodeEscape_quoteControlTail c hctrl rest, quoteControlTail_no_control c.toNat hctrl, ?_⟩
-    by_cases h8 : c.toNat = 8
-    · exact Or.inr (Or.inr (Or.inl ⟨h8, by rw [h8]; rfl⟩))
-    · by_cases h9 : c.toNat = 9
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h9, by rw [h9]; rfl⟩)))
-      · by_cases h10 : c.toNat = 10
-        · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h10, by rw [h10]; rfl⟩))))
-        · by_cases h12 : c.toNat = 12
-          · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h12, by rw [h12]; rfl⟩)))))
-          · by_cases h13 : c.toNat = 13
-            · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h13, by rw [h13]; rfl⟩))))))
-            · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨hctrl, by simp only [quoteControlTail, h8, h9, h10, h12, h13, ↓reduceIte]⟩))))))
+    unfold quoteControlTail
+    repeat' split
+    all_goals simp_all
 
 theorem jsonQuote_inj {a b : String} (h : jsonQuote a = jsonQuote b) : a = b := by
   have h1 := jsonUnquote_jsonQuote a; rw [h, jsonUnquote_jsonQuote] at h1; exact Option.some.inj h1.symm

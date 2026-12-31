@@ -394,6 +394,33 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               ) =>
                 assert.strictEqual(failureOf(verifyBoth(receipt, key)), reason);
 
+              refuses(loose, "invalid-receipt");
+              const [listed, ...others] = loose.claims;
+              assert.isDefined(listed);
+              const conditioned = {
+                ...loose,
+                vacuity: Arr.map(loose.vacuity, (v) =>
+                  v.name === listed.name
+                    ? {
+                        ...v,
+                        hypothesisCount: listed.premises?.length ?? 0,
+                        status: "unwitnessed" as const,
+                      }
+                    : v
+                ),
+              };
+              const signedConditioned = accepts(conditioned);
+              const unlisted = {
+                ...listed,
+                premises: [],
+                evidence: `${id}; premises=0`,
+              };
+              const compatible = { ...loose, claims: [unlisted, ...others] };
+              refuses(
+                { ...signedConditioned, claims: compatible.claims },
+                "hmac-mismatch"
+              );
+              refuses({ ...signedConditioned, vacuity: [] }, "invalid-receipt");
               const { vcSetDigest, solverVersion, ...legacy } = provenance;
               const {
                 mode,
@@ -402,7 +429,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 reusedOleans,
                 provenance: _,
                 ...bare
-              } = loose;
+              } = compatible;
               accepts(bare);
               accepts({ ...bare, mode });
               accepts({ ...bare, vacuity });
@@ -436,23 +463,25 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 }),
                 ...without(provenance, ["vcSetDigest", "solverVersion"]),
               ];
-              const [first, ...claims] = loose.claims;
-              const [open, witnessed, ...rest] = loose.vacuity;
+              const [first, ...claims] = compatible.claims;
+              const [open, witnessed, ...rest] = compatible.vacuity;
               assert.isDefined(first);
               assert.isDefined(open);
               assert.isDefined(witnessed);
-              const signedLoose = accepts(loose);
+              const signedLoose = accepts(compatible);
               const altered = [
                 ...alter<Omit<Receipt, "rung" | "policy">>(signedLoose, {
                   moduleName: ["Other"],
                   specHash: [other],
                   backend: [
-                    loose.backend === "lean4" ? "independent-kernel" : "lean4",
+                    compatible.backend === "lean4"
+                      ? "independent-kernel"
+                      : "lean4",
                   ],
                   toolchain: ["other"],
-                  tcbLoc: [loose.tcbLoc + 1],
-                  deBruijnBudgetLoc: [loose.deBruijnBudgetLoc + 1],
-                  theoremCount: [loose.theoremCount + 1],
+                  tcbLoc: [compatible.tcbLoc + 1],
+                  deBruijnBudgetLoc: [compatible.deBruijnBudgetLoc + 1],
+                  theoremCount: [compatible.theoremCount + 1],
                   claims: [
                     claims,
                     ...Arr.map(
@@ -510,13 +539,13 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               for (const receipt of altered) refuses(receipt, "hmac-mismatch");
               const policyAt = (axiom: string) =>
                 C.makeVerificationPolicy({
-                  maxTcbLoc: loose.deBruijnBudgetLoc,
+                  maxTcbLoc: compatible.deBruijnBudgetLoc,
                   leanDeps: [],
                   sandboxMode: "strict",
                   allowAxioms: [axiom],
                   vacuityMode: "refute-vacuous",
                 });
-              const governed = accepts({ ...loose, policy: policyAt(id) });
+              const governed = accepts({ ...compatible, policy: policyAt(id) });
               for (const receipt of [
                 { ...governed, policy: policyAt(`${id}-other`) },
                 ...without(governed, ["policy"]),
@@ -529,7 +558,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
               ])
                 refuses(receipt, "hmac-mismatch");
 
-              refuses(loose, "missing-hmac");
+              refuses(compatible, "missing-hmac");
               refuses(signedLoose, "hmac-mismatch", `${secret}-other`);
               const hmacSha256 = flipFirstHex(signedLoose.hmacSha256);
               refuses({ ...signedLoose, hmacSha256 }, "hmac-mismatch");
@@ -549,7 +578,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
                 new Uint8Array(32),
               ]) {
                 assert.strictEqual(
-                  failureOf(signBoth(loose, key)),
+                  failureOf(signBoth(compatible, key)),
                   "empty-hmac-key"
                 );
                 refuses(signedLoose, "empty-hmac-key", key);

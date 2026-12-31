@@ -42,8 +42,9 @@ const inspect = {
             IO.println s!"n:UNIV:{c}:{if u then "universal" else "groundRfl"}"`,
   premises: `let rows ← survivingPremises vacEnv ownSet ci.type
             IO.println s!"n:PREM:{c}:{rows.compress}"`,
-  vacuity: `let (count, status, _) ← checkVacuity vacEnv ownSet c ci
-            IO.println s!"n:VAC:{c}:{count}:{status}"`,
+  vacuity: `let (count, status, part) ← checkVacuity vacEnv ownSet c ci
+            IO.println s!"n:VAC:{c}:{count}:{status}"
+            if status == "vacuous" then IO.println s!"n:PART:{c}:{part}"`,
 };
 
 const probeSource = (check: Check) =>

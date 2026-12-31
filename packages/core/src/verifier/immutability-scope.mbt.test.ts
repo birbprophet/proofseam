@@ -76,6 +76,11 @@ const receiptOf = (
     evidence: evidenceOf({ premises, reuse: REUSE[reuse] ?? "" }),
     ...(premises === undefined ? {} : { premises }),
   });
+  const claims = [
+    claim(`${moduleName}.own`, side.reuse),
+    claim("Dep.used", side.mixed ? (side.reuse + 1) % 3 : side.reuse),
+  ];
+  const hypothesisCount = premises?.length ?? 0;
   return {
     moduleName,
     specHash: C.sha256Digest(label),
@@ -88,10 +93,16 @@ const receiptOf = (
       maxTcbLoc: side.budget,
     }),
     theoremCount: 2,
-    claims: [
-      claim(`${moduleName}.own`, side.reuse),
-      claim("Dep.used", side.mixed ? (side.reuse + 1) % 3 : side.reuse),
-    ],
+    claims,
+    ...(hypothesisCount === 0
+      ? {}
+      : {
+          vacuity: Arr.map(claims, ({ name }) => ({
+            name,
+            status: "unwitnessed" as const,
+            hypothesisCount,
+          })),
+        }),
     mode: "strict",
     ...(forbids.length === 0 ? {} : { forbiddenDecls: forbids }),
   };
@@ -585,6 +596,7 @@ it.effect(
             const result = V.compareStatementImmutability({
               baseReceipt: {
                 ...receiptOf("base", { ...side, budget, forbid: before }),
+                vacuity: [],
                 theoremCount: 0,
                 claims: assumed,
               },

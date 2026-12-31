@@ -40,7 +40,9 @@ theorem genuine_neg_${idx} (x : Nat) : ¬ emit_${idx} x = 0 := by
   dsimp [emit_${idx}] at h
   omega
 
-theorem genuine_neg_hyp_conj_${idx} (x : Nat) (h : ¬ emit_${idx} x = 0) :
+theorem mixed_neutral_${idx} (x : Nat) : emit_${idx} x = x + ${k} ∧ x + ${k} ≥ ${k} := ⟨rfl, by omega⟩
+
+theorem mixed_neg_hyp_conj_${idx} (x : Nat) (h : ¬ emit_${idx} x = 0) :
     ¬ emit_${idx} x = 0 ∧ emit_${idx} x = x + ${k} := ⟨h, rfl⟩
 
 theorem bad_ground_${idx} : emit_${idx} 0 = ${k} := rfl
@@ -196,9 +198,10 @@ ${Arr.join(blocks, "\n")}`;
         assert.strictEqual(byName.get(`genuine_emit_${idx}`), "universal");
         assert.strictEqual(byName.get(`genuine_pure_${idx}`), "universal");
         assert.strictEqual(byName.get(`genuine_neg_${idx}`), "universal");
+        assert.strictEqual(byName.get(`mixed_neutral_${idx}`), "groundRfl");
         assert.strictEqual(
-          byName.get(`genuine_neg_hyp_conj_${idx}`),
-          "universal"
+          byName.get(`mixed_neg_hyp_conj_${idx}`),
+          "groundRfl"
         );
         assert.strictEqual(byName.get(`bad_ground_${idx}`), "groundRfl");
         assert.strictEqual(byName.get(`bad_unused_${idx}`), "groundRfl");

@@ -129,6 +129,9 @@ theorem permits_iff (p : AxiomPolicy) (used : List String) :
     permits p used = true ↔ ∀ name ∈ used, p.isAllowed name = true :=
   List.all_eq_true
 
+theorem permits_iff_nonvacuous : ∃ used : List String, ∃ name : String, name ∈ used :=
+  ⟨[""], "", List.mem_cons_self⟩
+
 def fastPath (e : Expr) (offset : Nat) : Bool := !e.hasLooseBVarGe offset
 
 theorem fastPath_sound (e v : Expr) (offset fv : Nat) (h : fastPath e offset = true) :
@@ -350,16 +353,14 @@ def defeqHintFixtures : Bool :=
     [.irreducible, .regular 0, .regular 1, .regular 4, .abbrevHint]
   hints.all fun a => hints.all fun b => hints.all fun c => hintOrderCheck a b c
 
-theorem defeqHintFixtures_true : defeqHintFixtures = true := by
-  decide
+theorem defeqHintFixtures_true : defeqHintFixtures = true := by decide
 
 def defeqArithmeticFixtures : Bool :=
   let pairs : List (Nat × Nat) :=
     [(0, 0), (7, 0), (0, 5), (3, 5), (17, 5), (25, 5), (1024, 37)]
   pairs.all fun (a, b) => natDivModCheck a b
 
-theorem defeqArithmeticFixtures_true : defeqArithmeticFixtures = true := by
-  decide
+theorem defeqArithmeticFixtures_true : defeqArithmeticFixtures = true := by decide
 
 def substFixtures : Bool :=
   let ty := Expr.sort .zero
@@ -371,8 +372,7 @@ def substFixtures : Bool :=
     .letE ty (.fvar 2) (.lam ty (.mdata (.app (.bvar 0) (.bvar 2))))]
   terms.all fun e => substCheck e val 0 2 3 0 2
 
-theorem substFixtures_true : substFixtures = true := by
-  decide
+theorem substFixtures_true : substFixtures = true := by decide
 
 private def identityLam : Expr := .lam (.sort .zero) (.bvar 0)
 
