@@ -139,10 +139,11 @@ it.live(
         const verdict = yield* exhaustive({
           axes: {
             reader: ["dx", "strictUtf8"] as const,
-            kind: ["regular", "symlink", "directory"] as const,
+            kind: ["regular", "symlink", "symlinkParent", "directory"] as const,
           },
           prop: ({ reader, kind }) =>
             Effect.gen(function* () {
+              if (kind === "symlinkParent" && reader === "strictUtf8") return;
               const box = fs.mkdtempSync(path.join(dir, "nf-"));
               const content = "export const ok = 1;\n";
               const regular = path.join(box, "ok.ts");
@@ -151,6 +152,12 @@ it.live(
               if (kind === "symlink") {
                 target = path.join(box, "link.ts");
                 fs.symlinkSync(regular, target);
+              } else if (kind === "symlinkParent") {
+                const realParent = path.join(box, "real-dir");
+                const linkedParent = path.join(box, "link-dir");
+                write(path.join(realParent, "ok.ts"), content);
+                fs.symlinkSync(realParent, linkedParent);
+                target = path.join(linkedParent, "ok.ts");
               } else if (kind === "directory") {
                 target = path.join(box, "subdir.ts");
                 fs.mkdirSync(target, { recursive: true });
@@ -173,6 +180,11 @@ it.live(
               assert.isTrue(Exit.isFailure(outcome));
               if (kind === "directory" && Exit.isFailure(outcome))
                 assert.include(String(outcome.cause), "Not a regular file:");
+              if (kind === "symlinkParent" && Exit.isFailure(outcome))
+                assert.include(
+                  String(outcome.cause),
+                  "Path traverses a symlink:"
+                );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

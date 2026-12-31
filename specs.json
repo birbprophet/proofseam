@@ -26171,6 +26171,12 @@
           "find": "    if (!fstatSync(fd).isFile()) throw new Error(`Not a regular file: ${file}`);",
           "replace": "    if (false) throw new Error(`Not a regular file: ${file}`);",
           "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  unlinkedPath(p.dirname(absolute));",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
         }
       ],
       "timeoutSeconds": 120
@@ -33068,6 +33074,12 @@
           "file": "packages/cli/src/analyze.ts",
           "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
           "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "  requireUnlinkedPath({\n    targetPath: path.dirname(absolute),\n    kind: \"directory\",\n  });",
+          "replace": "",
           "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
         }
       ]

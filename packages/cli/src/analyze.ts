@@ -47,7 +47,12 @@ const ANALYZE_OPEN_FLAGS =
   ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
 
 export const readAnalyzeSourceNoFollow = (file: string): string => {
-  const fd = fs.openSync(file, ANALYZE_OPEN_FLAGS);
+  const absolute = path.resolve(file);
+  requireUnlinkedPath({
+    targetPath: path.dirname(absolute),
+    kind: "directory",
+  });
+  const fd = fs.openSync(absolute, ANALYZE_OPEN_FLAGS);
   try {
     if (!fs.fstatSync(fd).isFile())
       throw new Error(`Not a regular file: ${file}`);

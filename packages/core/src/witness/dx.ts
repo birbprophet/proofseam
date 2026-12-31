@@ -1196,7 +1196,9 @@ const SOURCE_OPEN_FLAGS =
   ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
 
 export const readSourceNoFollow = (file: string): string => {
-  const fd = fs.openSync(file, SOURCE_OPEN_FLAGS);
+  const absolute = p.resolve(file);
+  unlinkedPath(p.dirname(absolute));
+  const fd = fs.openSync(absolute, SOURCE_OPEN_FLAGS);
   try {
     if (!fs.fstatSync(fd).isFile())
       throw new Error(`Not a regular file: ${file}`);

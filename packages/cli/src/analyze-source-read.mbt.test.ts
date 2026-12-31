@@ -27,7 +27,7 @@ it.live(
       Effect.gen(function* () {
         const verdict = yield* exhaustive({
           axes: {
-            kind: ["regular", "symlink", "directory"] as const,
+            kind: ["regular", "symlink", "symlinkParent", "directory"] as const,
             ext: ["ts", "rs"] as const,
           },
           prop: ({ kind, ext }) =>
@@ -43,6 +43,17 @@ it.live(
               if (kind === "symlink") {
                 target = path.join(box, `link.${ext}`);
                 fs.symlinkSync(regular, target);
+              } else if (kind === "symlinkParent") {
+                const realParent = path.join(box, "real-dir");
+                const linkedParent = path.join(box, "link-dir");
+                fs.mkdirSync(realParent, { recursive: true });
+                fs.writeFileSync(
+                  path.join(realParent, `ok.${ext}`),
+                  content,
+                  "utf8"
+                );
+                fs.symlinkSync(realParent, linkedParent);
+                target = path.join(linkedParent, `ok.${ext}`);
               } else if (kind === "directory") {
                 target = path.join(box, `sub.${ext}`);
                 fs.mkdirSync(target, { recursive: true });
@@ -59,6 +70,8 @@ it.live(
               assert.isTrue(Exit.isFailure(outcome));
               if (kind === "directory" && Exit.isFailure(outcome))
                 assert.include(String(outcome.cause), "Not a regular file:");
+              if (kind === "symlinkParent" && Exit.isFailure(outcome))
+                assert.include(String(outcome.cause), "traverses a symlink");
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
