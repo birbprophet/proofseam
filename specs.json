@@ -31778,6 +31778,62 @@
           "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
         }
       ]
+    },
+    "packages/cli/src/analyze-fixes.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze-fixes.ts",
+        "packages/cli/src/analyze.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"\\\\\")(source) ||\n  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"Function\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"eval\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  if (!JS_RE.test(input.filename) || !mayHaveFixCandidate(input.source))\n    return [];",
+          "replace": "  if (!JS_RE.test(input.filename)) return [];",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    fileRaw = [];\n    for (const f of files) {\n      const source = src.get(f.rel) ?? \"\";\n      src.delete(f.rel);\n      const parsed =\n        !f.sym",
+          "replace": "    fileRaw = [];\n    for (const f of A.reverse(files)) {\n      const source = src.get(f.rel) ?? \"\";\n      src.delete(f.rel);\n      const parsed =\n        !f.sym",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "          avail.push(e);\n          fxLines.add(fxKey(e.fix.file, e.fix.line, e.fix.code));",
+          "replace": "          avail.push(e);",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      if (!f.sym) {\n        for (const e of planSourceFixes({",
+          "replace": "      if (true) {\n        for (const e of planSourceFixes({",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "                src.set(w.rel, w.next);\n                parsedCache.delete(w.rel);\n                applied += w.n;",
+          "replace": "                applied += w.n;",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        }
+      ]
     }
   }
 }

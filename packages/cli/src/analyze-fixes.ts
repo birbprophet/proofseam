@@ -203,12 +203,17 @@ const planEval = (file: string, src: string, n: Record<string, unknown>) => {
     ? mkEdit(file, src, n, `(${s})`, "pure-eval-literal")
     : null;
 };
+export const mayHaveFixCandidate = (source: string): boolean =>
+  T.includes("\\")(source) ||
+  T.includes("eval")(source) ||
+  T.includes("Function")(source);
 export const planSourceFixes = (input: {
   readonly filename: string;
   readonly source: string;
   readonly parsed?: ReturnType<typeof parseJsSync> | undefined;
 }): ReadonlyArray<TextEdit> => {
-  if (!JS_RE.test(input.filename)) return [];
+  if (!JS_RE.test(input.filename) || !mayHaveFixCandidate(input.source))
+    return [];
   const p = parseJsSync(input);
   if (p.errors.length > 0) return [];
   const cands: Array<TextEdit> = [];
