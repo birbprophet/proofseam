@@ -1085,7 +1085,8 @@ fn fast_and_parallel_readers_produce_identical_graphs_to_general_parser() {
         .unwrap_or_default()
         .to_string();
     let mut bad_utf8 = stream.as_bytes().to_vec();
-    if let Some(slot) = bad_utf8.get_mut(bad_utf8.len().checked_div(2).unwrap_or(0)) {
+    let mid = bad_utf8.len().checked_div(2).unwrap_or(0);
+    if let Some(slot) = bad_utf8.get_mut(mid) {
         *slot = 0xff;
     }
 

@@ -279,8 +279,8 @@ fn decode_packed_width<const WIDTH: usize>(
     let mut direct = Direct::<WIDTH>::new(bytes, usize::MAX, *id);
     while *id < limit {
         let cur = *id;
-        if let Some((function, arg)) = direct.application(cur) {
-            nodes.push([function, arg]);
+        if let Some(pair) = direct.application(cur) {
+            nodes.push(<[u32; 2]>::from(pair));
             *id = cur.wrapping_add(1);
             continue;
         }
