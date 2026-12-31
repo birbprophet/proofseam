@@ -130,13 +130,13 @@ it.live(
         });
       if (KEPT_CONFIGS.length === 1) {
         yield* checkKind(KEPT_CONFIGS[0]);
-        return;
+      } else {
+        const verdict = yield* exhaustive({
+          axes: { kind: KEPT_CONFIGS },
+          prop: ({ kind }) => checkKind(kind),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }
-      const verdict = yield* exhaustive({
-        axes: { kind: KEPT_CONFIGS },
-        prop: ({ kind }) => checkKind(kind),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
 );

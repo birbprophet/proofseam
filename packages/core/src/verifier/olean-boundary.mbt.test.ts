@@ -17,10 +17,10 @@ import {
   type Dep,
   project,
   refused,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const REFUSED = {
   inlined: ["definition-choice", /Dep\.run depends on Classical\.choice/],
   misindexed: ["olean-extension", /simpExtension entry for Dep\.fact differs/],

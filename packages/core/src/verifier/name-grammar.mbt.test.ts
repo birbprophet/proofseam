@@ -177,9 +177,10 @@ it.effect(
                 axiom === "Main.gift",
                 axiom
               );
-              if (Result.isSuccess(result)) return;
-              assert.isTrue(Schema.is(V.VerifierError)(result.failure));
-              assert.include(result.failure.message, "Invalid axiom", axiom);
+              if (Result.isFailure(result)) {
+                assert.isTrue(Schema.is(V.VerifierError)(result.failure));
+                assert.include(result.failure.message, "Invalid axiom", axiom);
+              }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

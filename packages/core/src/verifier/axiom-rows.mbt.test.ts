@@ -289,35 +289,37 @@ it.effect(
               ROWS[fault],
               label
             );
-            if (Result.isFailure(parsed)) return;
-            const report = parsed.success;
-            assert.strictEqual(
-              "expectedAxioms" in report,
-              fault === "stated",
-              label
-            );
-            assert.deepStrictEqual(
-              Arr.map(report.theorems, (t) => t.name),
-              ["Main.ok"],
-              label
-            );
-            assert.strictEqual("importedTheorems" in report, false, label);
-            const { reportDigest, ...body } = report;
-            assert.strictEqual(
-              reportDigest,
-              V.computeStatementReportDigest(body),
-              label
-            );
-            if (fault !== "stated") return;
-            assert.deepStrictEqual(
-              Arr.map(report.expectedAxioms ?? [], (a) => [
-                a.name,
-                a.module,
-                ...a.closureNames,
-              ]),
-              [[GIFT, "Dep", "Main.P"]],
-              label
-            );
+            if (Result.isSuccess(parsed)) {
+              const report = parsed.success;
+              assert.strictEqual(
+                "expectedAxioms" in report,
+                fault === "stated",
+                label
+              );
+              assert.deepStrictEqual(
+                Arr.map(report.theorems, (t) => t.name),
+                ["Main.ok"],
+                label
+              );
+              assert.strictEqual("importedTheorems" in report, false, label);
+              const { reportDigest, ...body } = report;
+              assert.strictEqual(
+                reportDigest,
+                V.computeStatementReportDigest(body),
+                label
+              );
+              if (fault === "stated") {
+                assert.deepStrictEqual(
+                  Arr.map(report.expectedAxioms ?? [], (a) => [
+                    a.name,
+                    a.module,
+                    ...a.closureNames,
+                  ]),
+                  [[GIFT, "Dep", "Main.P"]],
+                  label
+                );
+              }
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -622,8 +624,7 @@ it.effect(
               sandbox: "none",
               memGuard: "none",
             });
-            assert.isTrue(Result.isSuccess(parsed));
-            if (Result.isFailure(parsed)) return;
+            assert(Result.isSuccess(parsed));
             const byName = new Map(
               Arr.map(parsed.success.closure, (d) => [d.name, d] as const)
             );

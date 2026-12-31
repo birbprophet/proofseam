@@ -10,9 +10,9 @@ import {
   assertValidVerdict,
   checkImport,
   RS_FILE,
-  TIMEOUT,
 } from "./zero-magic-harness.fake.ts";
 
+const TIMEOUT = 60_000;
 const lines = (count: number, line: (k: string) => string) =>
   Arr.join(
     Arr.makeBy(count, (k) => line(String(k))),

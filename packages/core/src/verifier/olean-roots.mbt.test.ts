@@ -12,10 +12,10 @@ import {
   audit,
   project,
   refused,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const digestIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
 const ROOTS = ["Dep", "Aeneas"] as const;

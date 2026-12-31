@@ -108,28 +108,29 @@ it.effect(
             seen.add(`${fault} ${String(sound)}`);
             const decoded = Schema.decodeResult(C.VerificationReceipt)(receipt);
             assert.strictEqual(Result.isSuccess(decoded), sound, label);
-            if (!sound) return;
-            assert.strictEqual(
-              C.premisesEvidence(premises),
-              referencePremiseTag(premises),
-              label
-            );
-            const digest = C.receiptDigest(receipt);
-            assert.strictEqual(digest, referenceDigest(receipt), label);
-            const bare: C.VerificationReceipt = {
-              ...receipt,
-              claims: Arr.map(receipt.claims, (claim) => ({
-                name: claim.name,
-                status: claim.status,
-                evidence: claim.evidence,
-              })),
-            };
-            assert.notStrictEqual(C.receiptDigest(bare), digest, label);
-            assert.strictEqual(
-              C.receiptDigest(bare),
-              referenceDigest(bare),
-              label
-            );
+            if (sound) {
+              assert.strictEqual(
+                C.premisesEvidence(premises),
+                referencePremiseTag(premises),
+                label
+              );
+              const digest = C.receiptDigest(receipt);
+              assert.strictEqual(digest, referenceDigest(receipt), label);
+              const bare: C.VerificationReceipt = {
+                ...receipt,
+                claims: Arr.map(receipt.claims, (claim) => ({
+                  name: claim.name,
+                  status: claim.status,
+                  evidence: claim.evidence,
+                })),
+              };
+              assert.notStrictEqual(C.receiptDigest(bare), digest, label);
+              assert.strictEqual(
+                C.receiptDigest(bare),
+                referenceDigest(bare),
+                label
+              );
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

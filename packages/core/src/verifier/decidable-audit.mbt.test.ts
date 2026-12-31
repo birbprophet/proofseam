@@ -11,8 +11,9 @@ import * as Str from "effect/String";
 import { exhaustive } from "../exhaustive.fake.ts";
 import { casesOf, it } from "../split-suite.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
-import { audit, project, TIMEOUT, withFixture } from "./olean-harness.fake.ts";
+import { audit, project, withFixture } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const constructors = (count: number) =>
   Arr.join(
     Arr.makeBy(

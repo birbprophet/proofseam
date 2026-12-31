@@ -18,10 +18,10 @@ import {
   type Dep,
   project,
   refused,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const SOURCES = {
   elaborator: [
     "theorem Main.bad : 1 = 1 := by_elab return default",

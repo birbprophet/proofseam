@@ -168,13 +168,13 @@ it.live(
           });
         if (selectedRuns.length === 1) {
           yield* checkDiff(0);
-          return;
+        } else {
+          const verdict = yield* exhaustive({
+            axes: { index: Arr.range(0, selectedRuns.length - 1) },
+            prop: ({ index }) => checkDiff(index),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }
-        const verdict = yield* exhaustive({
-          axes: { index: Arr.range(0, selectedRuns.length - 1) },
-          prop: ({ index }) => checkDiff(index),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
 
         assert.isDefined(reached);
         assert.strictEqual(reached.exitCode, 2);

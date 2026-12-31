@@ -440,9 +440,10 @@ it.effect(
         },
         prop: ({ family, slot, raw }) =>
           Effect.sync(() => {
-            if (!agrees(raw)) return;
-            accepted.set(family, (accepted.get(family) ?? 0) + 1);
-            slots.add(slot);
+            if (agrees(raw)) {
+              accepted.set(family, (accepted.get(family) ?? 0) + 1);
+              slots.add(slot);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

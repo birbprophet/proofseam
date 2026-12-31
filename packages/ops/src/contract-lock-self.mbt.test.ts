@@ -521,20 +521,21 @@ it.effect(
                 text
               );
             assert.strictEqual(Result.isSuccess(parsed), valid, text);
-            if (Result.isFailure(parsed)) return;
-            const cut = args.indexOf("--replace");
-            const ids = (part: ReadonlyArray<string>) =>
-              Arr.filter(part, Str.startsWith("job:"));
-            assert.deepStrictEqual(
-              parsed.success,
-              text === ""
-                ? undefined
-                : {
-                    add: ids(cut < 0 ? args : Arr.take(args, cut)),
-                    replace: ids(cut < 0 ? [] : Arr.drop(args, cut)),
-                  },
-              text
-            );
+            if (Result.isSuccess(parsed)) {
+              const cut = args.indexOf("--replace");
+              const ids = (part: ReadonlyArray<string>) =>
+                Arr.filter(part, Str.startsWith("job:"));
+              assert.deepStrictEqual(
+                parsed.success,
+                text === ""
+                  ? undefined
+                  : {
+                      add: ids(cut < 0 ? args : Arr.take(args, cut)),
+                      replace: ids(cut < 0 ? [] : Arr.drop(args, cut)),
+                    },
+                text
+              );
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -562,11 +563,12 @@ it.effect(
               replace: [],
             });
             assert.strictEqual(Result.isSuccess(next), present, id);
-            if (Result.isFailure(next)) return;
-            assert.isTrue(lock(raw, next.success, MANIFEST).accepted, id);
-            assert.isFalse(lock(REAL, next.success).accepted, id);
-            const dropped = lock(raw, MANIFEST, next.success);
-            assert.include(brokenBy(dropped), "invariant-lock-deleted", id);
+            if (Result.isSuccess(next)) {
+              assert.isTrue(lock(raw, next.success, MANIFEST).accepted, id);
+              assert.isFalse(lock(REAL, next.success).accepted, id);
+              const dropped = lock(raw, MANIFEST, next.success);
+              assert.include(brokenBy(dropped), "invariant-lock-deleted", id);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -687,9 +689,10 @@ it.effect(
                 ),
                 `${name} ${id}`
               );
-            if (Result.isFailure(relocked)) return;
-            const replaced = lock(raw, relocked.success, MANIFEST);
-            assert.strictEqual(replaced.accepted, harmless, name);
+            if (Result.isSuccess(relocked)) {
+              const replaced = lock(raw, relocked.success, MANIFEST);
+              assert.strictEqual(replaced.accepted, harmless, name);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -765,9 +768,10 @@ it.effect(
               label
             );
             assert.isFalse(lock(raw, MANIFEST, MANIFEST).accepted, label);
-            if (Result.isFailure(next)) return;
-            assert.isTrue(lock(raw, next.success).accepted, label);
-            assert.isFalse(lock(raw, next.success, MANIFEST).accepted, label);
+            if (Result.isSuccess(next)) {
+              assert.isTrue(lock(raw, next.success).accepted, label);
+              assert.isFalse(lock(raw, next.success, MANIFEST).accepted, label);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -937,13 +941,13 @@ it.effect(
             );
             if (Result.isFailure(relocked)) {
               unlockable += 1;
-              return;
+            } else {
+              assert.strictEqual(
+                lock(raw, relocked.success, MANIFEST).accepted,
+                same,
+                label
+              );
             }
-            assert.strictEqual(
-              lock(raw, relocked.success, MANIFEST).accepted,
-              same,
-              label
-            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

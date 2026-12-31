@@ -480,8 +480,7 @@ jobs:
                   },
                 ],
               });
-              assert.isTrue(Result.isSuccess(manifestRes));
-              if (Result.isFailure(manifestRes)) return;
+              assert(Result.isSuccess(manifestRes));
               const manifest = manifestRes.success;
               const obs: ReadonlyArray<C.ObservedInvariant> = [
                 {
@@ -676,8 +675,7 @@ jobs:
                     ],
                     invariants: manifest.invariants,
                   });
-                  assert.isTrue(Result.isSuccess(tighterBase));
-                  if (Result.isFailure(tighterBase)) return;
+                  assert(Result.isSuccess(tighterBase));
                   const baseFile = path.join(repo, "base-lock.json");
                   fs.writeFileSync(
                     baseFile,
@@ -1070,9 +1068,7 @@ it.effect(
         Effect.gen(function* () {
           if (kind === "cleanUnsatAndSat") {
             yield* verifyRecovery;
-            return;
-          }
-          if (kind === "activeInterruptAndQueuedCancel") {
+          } else if (kind === "activeInterruptAndQueuedCancel") {
             const loadsBefore = loadCount;
             const delBefore = delContextCount;
             const optDecBefore = optDecRefCount;

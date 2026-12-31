@@ -11,8 +11,8 @@ import * as T from "effect/String";
 import * as Sh from "./cli-shared.ts";
 
 const supported = {
-  "@effect/ui-opentui": "4.2.1",
-  "@milkenjoyer/formal": "0.22.0",
+  "@effect/ui-opentui": "4.2.3",
+  "@milkenjoyer/formal": "0.26.1",
   "z3-solver": "5.5.0",
 } as const;
 

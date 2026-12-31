@@ -551,50 +551,43 @@ it.effect(
             );
             if (toolchain === "Lake.Build" || !meta) {
               refused(result, "unaudited-import", /Unaudited olean/, label);
-              return;
-            }
-            if (["missing", "repeated", "foreign"].includes(rows)) {
+            } else if (["missing", "repeated", "foreign"].includes(rows)) {
               refused(result, "spoofing", /Library provenance/, label);
-              return;
-            }
-            if (rows === "gap" || rows === "native") {
+            } else if (rows === "gap" || rows === "native") {
               refused(
                 result,
                 "unexpected-axiom",
                 /Library module .* depends on/,
                 label
               );
-              return;
-            }
-            if (rows === "gift" && !expected) {
+            } else if (rows === "gift" && !expected) {
               refused(result, "unexpected-axiom", /Dep\.gift/, label);
-              return;
+            } else {
+              assert(Result.isSuccess(result), label);
+              const own = reusedOleanDigest(OLEANS.slice(0, 2));
+              assert.isTrue(
+                Str.endsWith(`; reused-loc=unmeasured; meta-deps=Dep(${own})`)(
+                  result.success.receipt.claims[0]?.evidence ?? ""
+                ),
+                label
+              );
+              assert.deepStrictEqual(
+                result.success.receipt.reusedOleans,
+                {
+                  modules: 3,
+                  sha256: reusedOleanDigest(OLEANS),
+                  metaRoots: [{ root: "Dep", sha256: own }],
+                },
+                label
+              );
+              const extracted = V.extractAssumptionsFromAuditReport({
+                report: result.success,
+              });
+              assert.isTrue(
+                Result.isSuccess(extracted),
+                `${label} ${JSON.stringify(extracted)}`
+              );
             }
-            assert.isTrue(Result.isSuccess(result), label);
-            if (Result.isFailure(result)) return;
-            const own = reusedOleanDigest(OLEANS.slice(0, 2));
-            assert.isTrue(
-              Str.endsWith(`; reused-loc=unmeasured; meta-deps=Dep(${own})`)(
-                result.success.receipt.claims[0]?.evidence ?? ""
-              ),
-              label
-            );
-            assert.deepStrictEqual(
-              result.success.receipt.reusedOleans,
-              {
-                modules: 3,
-                sha256: reusedOleanDigest(OLEANS),
-                metaRoots: [{ root: "Dep", sha256: own }],
-              },
-              label
-            );
-            const extracted = V.extractAssumptionsFromAuditReport({
-              report: result.success,
-            });
-            assert.isTrue(
-              Result.isSuccess(extracted),
-              `${label} ${JSON.stringify(extracted)}`
-            );
           }),
       });
       passed(verdict);

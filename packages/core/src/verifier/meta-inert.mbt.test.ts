@@ -12,8 +12,9 @@ import * as Str from "effect/String";
 import { exhaustive } from "../exhaustive.fake.ts";
 import { reusingCompile } from "./lean-services.fake.ts";
 import { resolveDepPolicy } from "./olean-deps.ts";
-import { LEAN, TIMEOUT, withFixture } from "./olean-harness.fake.ts";
+import { LEAN, withFixture } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const exec = promisify(execFile);
 const sliceSection = (source: string, start: string, end: string): string => {
   const from = Str.indexOf(start)(source);

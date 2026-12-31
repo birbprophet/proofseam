@@ -799,8 +799,7 @@ it.effect(
               baseline: baseVals,
               candidate: candVals,
             });
-            assert.isTrue(Result.isSuccess(deltaRes));
-            if (Result.isFailure(deltaRes)) return;
+            assert(Result.isSuccess(deltaRes));
             const summary: MetricDeltaSummary = deltaRes.success;
             assert.isTrue(summary.baselineMin <= summary.baselineMedian);
             assert.isTrue(summary.baselineMedian <= summary.baselineMax);
@@ -849,8 +848,7 @@ it.effect(
               })
             );
             const duelSummaryRes = summarizeDuelPairs(pairs);
-            assert.isTrue(Result.isSuccess(duelSummaryRes));
-            if (Result.isFailure(duelSummaryRes)) return;
+            assert(Result.isSuccess(duelSummaryRes));
             const duelSummary: DuelSummary = duelSummaryRes.success;
             assert.strictEqual(duelSummary.pairs, 3);
             assert.strictEqual(duelSummary.profiler, profiler);
