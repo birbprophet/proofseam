@@ -222,7 +222,7 @@ it.effect(
                   for (const frags of expected) {
                     assert.isTrue(
                       Arr.some(res.failure, (line) =>
-                        Arr.every(frags, (f) => Str.includes(line, f))
+                        Arr.every(frags, (f) => Str.includes(f)(line))
                       ),
                       `${id}: ${Arr.join(res.failure, "\n")}`
                     );
@@ -243,10 +243,16 @@ const MALFORMED: ReadonlyArray<
   [
     "dupSame",
     (f) => `export { alpha, alpha } from "${f}";\n`,
+    "cannot parse barrel",
+  ],
+  [
+    "dupTypeThenValue",
+    (f) =>
+      `export type { alpha } from "${f}";\nexport { alpha } from "${f}";\n`,
     "duplicate export 'alpha'",
   ],
   [
-    "dupMixed",
+    "dupValueThenType",
     (f) =>
       `export { alpha } from "${f}";\nexport type { alpha } from "${f}";\n`,
     "duplicate export 'alpha'",
@@ -304,13 +310,11 @@ it.effect(
       const verdict = yield* exhaustive({
         axes: {
           side: ["core", "cli"] as const,
-          idx: Arr.makeBy(MALFORMED.length, (i) => i),
+          entry: MALFORMED,
         },
-        prop: ({ side, idx }) =>
+        prop: ({ side, entry }) =>
           Effect.sync(() => {
-            const spec = MALFORMED[idx];
-            assert.isDefined(spec);
-            const [id, make, frag] = spec;
+            const [id, make, frag] = entry;
             const file = side === "core" ? CORE_BARREL : CLI_BARREL;
             const bad = make(
               side === "core" ? "./alpha.ts" : "@proofseam/core/contract"
@@ -324,7 +328,7 @@ it.effect(
               assert.isTrue(
                 Arr.some(
                   res.failure,
-                  (line) => Str.includes(line, file) && Str.includes(line, frag)
+                  (line) => Str.includes(file)(line) && Str.includes(frag)(line)
                 ),
                 `${side}:${id} -> ${Arr.join(res.failure, "\n")}`
               );
@@ -436,11 +440,9 @@ it.effect(
             ],
           ];
           const verdict = yield* exhaustive({
-            axes: { idx: Arr.makeBy(fsCases.length, (i) => i) },
-            prop: ({ idx }) =>
+            axes: { entry: fsCases },
+            prop: ({ entry }) =>
               Effect.sync(() => {
-                const entry = fsCases[idx];
-                assert.isDefined(entry);
                 const [id, setup, code, frags] = entry;
                 fs.rmSync(path.join(dir, "packages"), {
                   recursive: true,
@@ -454,7 +456,7 @@ it.effect(
                 assert.strictEqual(res.exitCode, code, id);
                 for (const f of frags)
                   assert.isTrue(
-                    Str.includes(res.text, f),
+                    Str.includes(f)(res.text),
                     `${id}: ${res.text}`
                   );
               }),
@@ -462,7 +464,7 @@ it.effect(
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
           const cliFail = runGuard([dir]);
           assert.strictEqual(cliFail.status, 1);
-          assert.isTrue(Str.includes(cliFail.stdout, "Beta"), cliFail.stdout);
+          assert.isTrue(Str.includes("Beta")(cliFail.stdout), cliFail.stdout);
           assert.strictEqual(runGuard([path.join(dir, "missing")]).status, 1);
         }),
       (dir) =>
