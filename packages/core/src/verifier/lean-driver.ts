@@ -1535,8 +1535,7 @@ def atomStatus (env : Environment) (cSet derivedSet opaqueVal : Std.HashSet Name
 partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) (checkHyp : Bool := true) : Meta.MetaM UStat := do
   let e0 ← withOpaqueProject opaqueAll (Meta.whnf e.consumeMData)
   let e1 ← whnfOpaque opaqueVal e0
-  if checkHyp then
-    if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
+  if checkHyp then if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
   if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
     return .join true (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 0)) (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 1))
   if ← isTrivialConclusion opaqueVal e1 then return .bad
