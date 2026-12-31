@@ -1675,6 +1675,10 @@ it.effect(
       const files = new Set<string>([
         "tsconfig.json",
         "specs.json",
+        "package.json",
+        "packages/core/package.json",
+        "packages/cli/package.json",
+        "packages/ops/package.json",
         ...Arr.flatMap(
           [
             "packages/core/src",

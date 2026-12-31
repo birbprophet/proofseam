@@ -418,6 +418,7 @@ it.effect(
       check("specs.json", selectImports);
       check("packages/ops/src/any.ts", selectShards);
       check("apps/web/src/site.ts", selectImports);
+      check("examples/declared-trace-diff/reference.ts", selectImports);
 
       const specsPlan = selectPlan({
         files: ["specs.json"],
