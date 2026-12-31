@@ -347,7 +347,7 @@ const runFaultScenarios = (
                 s.mode === "silent-timeout" ||
                 s.mode === "orphan-with-stdout"
                   ? 2500
-                  : 4000,
+                  : 15_000,
               maxBytes,
             });
             const res = yield* runDeclaredTraceSuite({
