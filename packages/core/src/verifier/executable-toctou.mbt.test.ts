@@ -423,11 +423,17 @@ it.live(
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.sameMembers([...completedStatic], expectedPairs);
-      assert.isTrue(
-        probe.usable,
-        `live bwrap swap checks require usable ${BWRAP}: ${probe.reason}`
-      );
-      assert.sameMembers([...completedLive], expectedPairs);
+      if (process.platform === "linux") {
+        assert.isTrue(
+          probe.usable,
+          `live bwrap swap checks require usable ${BWRAP}: ${probe.reason}`
+        );
+        assert.sameMembers([...completedLive], expectedPairs);
+      } else {
+        assert.isFalse(probe.usable);
+        assert.include(probe.reason, process.platform);
+        assert.deepStrictEqual([...completedLive], []);
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );
