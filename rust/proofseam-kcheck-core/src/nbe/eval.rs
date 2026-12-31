@@ -1,6 +1,7 @@
 mod level_dag;
 mod shared;
 
+use super::constant::bit_set;
 use super::fail::{Fail, Res};
 use super::recall::{Found, Key};
 use super::state::{Core, STRIDE_BITS, Side};
@@ -269,11 +270,23 @@ impl Core<'_> {
         let result = (|| {
             let terms = self.heap.terms.base();
             let head_info = terms.get(index(f.0)).ok_or(Fail::Invalid)?;
-            let arg = self.eval_arg(x, scope, terms)?;
+            let erased = match head_info.node {
+                Node::Const { name, .. } => bit_set(self.pmask(name), 0),
+                _ => false,
+            };
+            let arg = if erased {
+                self.heap.erased()?
+            } else {
+                self.eval_arg(x, scope, terms)?
+            };
             let (value, redex) = self.eval_head(f, head_info, scope)?;
             match self.heap.cell(value) {
                 Cell::Lam { .. } if redex => self.spill(value, &[arg], true),
                 Cell::App { .. } | Cell::AppStep { .. } => self.spill(value, &[arg], false),
+                Cell::Const { name, .. } if !erased && bit_set(self.pmask(name), 0) => {
+                    let erased_arg = self.heap.erased()?;
+                    Ok(self.heap.app(value, erased_arg)?)
+                }
                 _ => Ok(self.heap.app(value, arg)?),
             }
         })();
@@ -295,13 +308,39 @@ impl Core<'_> {
         let result = (|| {
             let terms = self.heap.terms.base();
             let f2_info = terms.get(index(f2.0)).ok_or(Fail::Invalid)?;
-            let first = self.eval_arg(x, scope, terms)?;
-            let second = self.eval_arg(x2, scope, terms)?;
+            let pmask = match f2_info.node {
+                Node::Const { name, .. } => self.pmask(name),
+                _ => 0,
+            };
+            let first = if pmask & 2 != 0 {
+                self.heap.erased()?
+            } else {
+                self.eval_arg(x, scope, terms)?
+            };
+            let second = if pmask & 1 != 0 {
+                self.heap.erased()?
+            } else {
+                self.eval_arg(x2, scope, terms)?
+            };
             let (value, redex) = self.eval_head(f2, f2_info, scope)?;
             match self.heap.cell(value) {
                 Cell::Lam { .. } if redex => self.spill(value, &[first, second], true),
                 Cell::App { .. } | Cell::AppStep { .. } => {
                     self.spill(value, &[first, second], false)
+                }
+                Cell::Const { name, .. } if pmask == 0 && self.pmask(name) != 0 => {
+                    let mask = self.pmask(name);
+                    let first = if mask & 2 != 0 {
+                        self.heap.erased()?
+                    } else {
+                        first
+                    };
+                    let second = if mask & 1 != 0 {
+                        self.heap.erased()?
+                    } else {
+                        second
+                    };
+                    Ok(self.heap.apply(value, &[first, second])?)
                 }
                 _ => Ok(self.heap.apply(value, &[first, second])?),
             }
@@ -392,17 +431,47 @@ impl Core<'_> {
         result
     }
 
+    #[inline]
+    fn spine_pmask(&self, mut head: TermId, mut count: usize) -> (u64, usize) {
+        if !self.erase() || self.caches.pending.is_some() {
+            return (0, 0);
+        }
+        let terms = self.heap.terms.base();
+        while count < 64 {
+            let Some(info) = terms.get(index(head.0)) else {
+                return (0, 0);
+            };
+            match info.node {
+                Node::App(f, _) if !info.closed() => {
+                    count = count.wrapping_add(1);
+                    head = f;
+                }
+                Node::Const { name, .. } => return (self.pmask(name), count),
+                _ => return (0, 0),
+            }
+        }
+        (0, 0)
+    }
+
     #[inline(never)]
     fn wide_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
         self.charge_app(charge)?;
         self.enter()?;
         let result = (|| {
+            let (pmask, total) = self.spine_pmask(f, 1);
             let terms = self.heap.terms.base();
             let mut args = [Val::NONE; SHORT_APP];
             let mut count = 0_usize;
             let (mut head, mut last) = (f, x);
             loop {
-                let arg = self.eval_live(last, scope, terms)?;
+                let arg = if pmask != 0
+                    && let Some(param_idx) = total.checked_sub(count.wrapping_add(1))
+                    && bit_set(pmask, param_idx)
+                {
+                    self.heap.erased()?
+                } else {
+                    self.eval_live(last, scope, terms)?
+                };
                 let Some(slot) = args.get_mut(count) else {
                     return self.long_spine(&args, Some(arg), head, scope);
                 };
@@ -438,6 +507,11 @@ impl Core<'_> {
                 self.spill(value, args.get(..count).unwrap_or_default(), true)
             }
             Cell::App { .. } | Cell::AppStep { .. } => {
+                self.spill(value, args.get(..count).unwrap_or_default(), false)
+            }
+            Cell::Const { name, .. }
+                if !matches!(info.node, Node::Const { .. }) && self.pmask(name) != 0 =>
+            {
                 self.spill(value, args.get(..count).unwrap_or_default(), false)
             }
             _ => Ok(self.heap.apply_short(value, args, count)?),
@@ -505,12 +579,21 @@ impl Core<'_> {
     }
 
     fn finish_spine(&mut self, base: usize, mut head: TermId, scope: &Scope) -> Res<Val> {
+        let (pmask, total) = self.spine_pmask(head, self.args.len().wrapping_sub(base));
         let info = loop {
-            self.stride(self.args.len().wrapping_sub(base))?;
+            let seen = self.args.len().wrapping_sub(base);
+            self.stride(seen)?;
             let info = *self.heap.terms.get(head);
             match info.node {
                 Node::App(f, x) if !info.closed() => {
-                    let arg = self.any_value(x, scope)?;
+                    let arg = if pmask != 0
+                        && let Some(param_idx) = total.checked_sub(seen.wrapping_add(1))
+                        && bit_set(pmask, param_idx)
+                    {
+                        self.heap.erased()?
+                    } else {
+                        self.any_value(x, scope)?
+                    };
                     reserve_args(&mut self.args, 1)?;
                     self.args.push(arg);
                     head = f;
@@ -549,10 +632,43 @@ impl Core<'_> {
         Ok(head)
     }
 
+    #[inline]
+    fn erase_const_args(&mut self, head: Val, base: usize) -> Res<()> {
+        let count = self.args.len().saturating_sub(base);
+        if count == 0 || !self.erase() || self.caches.pending.is_some() {
+            return Ok(());
+        }
+        let Some((name, _)) = self.head_const(head) else {
+            return Ok(());
+        };
+        let pmask = self.pmask(name);
+        if pmask == 0 {
+            return Ok(());
+        }
+        let existing = self.arity(head);
+        if existing >= 64 {
+            return Ok(());
+        }
+        let mut erased = Val::NONE;
+        for offset in 0..count {
+            let param_idx = existing.saturating_add(count.wrapping_sub(1).wrapping_sub(offset));
+            if bit_set(pmask, param_idx) {
+                if erased == Val::NONE {
+                    erased = self.heap.erased()?;
+                }
+                if let Some(slot) = self.args.get_mut(base.wrapping_add(offset)) {
+                    *slot = erased;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn wrap(&mut self, head: Val, base: usize) -> Res<Val> {
         if self.args.len() > base && matches!(self.heap.cell(head), Cell::App { .. }) {
             self.pay(self.arity(head))?;
         }
+        self.erase_const_args(head, base)?;
         let args = self.args.get(base..).unwrap_or_default();
         let value = self.heap.apply(head, args)?;
         self.args.truncate(base);

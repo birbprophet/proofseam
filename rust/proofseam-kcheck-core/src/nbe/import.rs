@@ -506,6 +506,9 @@ impl Checker {
             let mut core = self.inspector_over(tables, spare)?.core;
             core.look_back(self.library.constants.len());
             begin(&mut core);
+            if core.heap.has_erased() {
+                core.reset();
+            }
             let certified = satisfies(&mut core, word, &Header { name, params, ty }, value);
             if certified.is_ok() {
                 self.spare = core.retire();

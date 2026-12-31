@@ -4717,6 +4717,7 @@ fn erased_let_pair(core: &mut Core<'_>, shape: ErasedLets) -> Res<(Val, Val)> {
         },
         proof: Proof::Never,
         skip: 0,
+        pmask: 0,
     });
     let erase = core.heap.make(Cell::Const { name, levels: 0 })?;
     Ok((
@@ -5680,6 +5681,7 @@ fn push_test_axiom(library: &mut Library, name: NameId, ty: TermId, arity: usize
         kind: Kind::Axiom,
         proof: Proof::Never,
         skip: 0,
+        pmask: 0,
     });
     let slot = index(name.0);
     if library.by_name.len() <= slot {

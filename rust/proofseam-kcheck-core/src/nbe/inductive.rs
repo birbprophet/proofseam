@@ -226,6 +226,9 @@ impl CtorDecl {
 
 pub(super) fn admit_family(core: &mut Core<'_>, block: &Block) -> Res<Option<Word>> {
     begin(core);
+    if core.heap.has_erased() {
+        core.reset();
+    }
     core.caches.begin_pending();
     let certified = check_family(core, block);
     core.caches.end_pending();

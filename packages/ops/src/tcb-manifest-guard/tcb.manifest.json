@@ -515,7 +515,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/conv.rs",
       "language": "rust",
-      "maxLines": 1460,
+      "maxLines": 1462,
       "markers": {}
     },
     {
@@ -533,7 +533,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/conv/look.rs",
       "language": "rust",
-      "maxLines": 50,
+      "maxLines": 51,
       "markers": {}
     },
     {
@@ -563,7 +563,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/decl.rs",
       "language": "rust",
-      "maxLines": 330,
+      "maxLines": 336,
       "markers": {
         "admit": 1
       }
@@ -603,7 +603,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/import.rs",
       "language": "rust",
-      "maxLines": 858,
+      "maxLines": 861,
       "markers": {
         "admit": 3
       }
@@ -611,13 +611,13 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/inductive.rs",
       "language": "rust",
-      "maxLines": 2155,
+      "maxLines": 2158,
       "markers": {}
     },
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/infer.rs",
       "language": "rust",
-      "maxLines": 326,
+      "maxLines": 328,
       "markers": {}
     },
     {
@@ -635,7 +635,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/library.rs",
       "language": "rust",
-      "maxLines": 556,
+      "maxLines": 605,
       "markers": {}
     },
     {
@@ -711,7 +711,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/state.rs",
       "language": "rust",
-      "maxLines": 1267,
+      "maxLines": 1291,
       "markers": {}
     },
     {
