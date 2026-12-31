@@ -76,6 +76,9 @@ const DECOYS = [
   'const w = "requ\\u0069re(1)"; const x = /[\\u0041-\\u{5a}]\\\\u0061/u;',
   "const y = `\\u0069mport`; const \\u540d = String.raw`\\u0061`;",
   "const local = 1; export { local }; export const half = (4 / 2) / 1;",
+  'interface Edge { readonly kind: "import" | "require" | "dynamic-import"; }',
+  'export type Reason = "ok" | "unresolved-import" | \'export-edge\' | `dynamic-import`;',
+  'type Commented = /* import "./missing.ts" */ "dynamic-import";',
 ] as const;
 const MALFORMED_SOURCES = [
   "export const value = ;",
@@ -103,6 +106,7 @@ const ERASED_IMPORTS: ReadonlyArray<string> = [
   'export type * as T from "./leaf.ts";',
   'type T = import(/* " */ "./le\\u0061f.ts").T;',
   'let a: typeof import("./leaf.ts", { with: { "resolution-mode": "require" } });',
+  'type Tmpl = `dynamic-import-${import("./leaf.ts").T}`;',
   'declare module "x" { import { T } from "./leaf.ts"; }',
   'type A = 1; export type { A }\nimport type { T } from "./leaf.ts";',
   'const later = import(/* a */ "./le\\u0061f.ts" /* b */);',
@@ -158,6 +162,15 @@ const BAD_SOURCES = [
   'const load = require; load("./leaf.ts");',
   'const later = require?.["call"](null, "./leaf.ts");',
   'import { createRequire as make } from "node:module"; make(import.meta.url)("./leaf.ts");',
+  'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); req("./leaf.ts");',
+  'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); req("@proofseam/core");',
+  'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); req(name);',
+  'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); const leak = req;',
+  'import { createRequire } from "node:module"; export const req = createRequire(import.meta.url); req("effect");',
+  'import { createRequire } from "node:module"; let req = createRequire(import.meta.url); req("effect");',
+  'import { createRequire } from "node:module"; const req = createRequire("/"); req("effect");',
+  'import { createRequire } from "node:module"; createRequire(import.meta.url)("./leaf.ts");',
+  'import { createRequire } from "./leaf.ts"; const req = createRequire(import.meta.url); req("effect");',
   'const later = require("./opaque");',
   'import "./le%61f.ts";',
   'import "./linked.js";',
@@ -344,7 +357,7 @@ const repoTree = (): SourceTree => {
         visit(file);
     }
   };
-  for (const dir of [".github", "apps", "packages"]) visit(dir);
+  for (const dir of [".github", "apps", "examples", "packages"]) visit(dir);
   return {
     files,
     symlinks: new Set(),
@@ -693,7 +706,13 @@ it.effect(
           files: [`${WITNESS}/leaf.ts`],
         })),
         ...Arr.map(
-          [...DECOYS, "type A = 1; export type { A };", "export type B = {};"],
+          [
+            ...DECOYS,
+            "type A = 1; export type { A };",
+            "export type B = {};",
+            'import { createRequire } from "node:module"; const req = createRequire(import.meta.url); const a = req("effect"); const b = req("@effect/platform-node/NodeServices");',
+            'import { createRequire } from "module"; const a = createRequire(import.meta.url)("effect/Array");',
+          ],
           (source) => ({ source, files: [] })
         ),
       ];
