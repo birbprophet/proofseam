@@ -100,35 +100,38 @@ it.effect(
               (Number.isSafeInteger(maxTcbLoc) && maxTcbLoc > 0);
             if (!valid) {
               assertRefused(result, "invalid-input", /maxTcbLoc/, label);
-              return;
-            }
-            assert.isTrue(Result.isSuccess(result), label);
-            if (Result.isFailure(result)) return;
-            const { budgetLoc, drvSrc } = result.success;
-            assert.strictEqual(budgetLoc, maxTcbLoc ?? 2200, label);
-            assert.include(
-              drvSrc,
-              `st.1.size > ${String(budgetLoc)} then die`,
-              label
-            );
-            assert.strictEqual(drvSrc === V.DRV_SRC, budgetLoc === 2200, label);
-            const measured = (loc: number) =>
-              attempt(() =>
-                parseBuildOutput({
-                  out: `n:MODLOC:M:${String(loc)}::\nn:DRV:${V.KERNEL_VERSION}:${String(loc)}\n`,
-                  nonce: "n",
-                  expectedMods: 1,
-                  budgetLoc,
-                })
-              );
-            assert.isTrue(Result.isSuccess(measured(budgetLoc)), label);
-            if (budgetLoc < 100_000)
-              assertRefused(
-                measured(budgetLoc + 1),
-                "budget-exceeded",
-                /exceeds budget/,
+            } else {
+              assert(Result.isSuccess(result), label);
+              const { budgetLoc, drvSrc } = result.success;
+              assert.strictEqual(budgetLoc, maxTcbLoc ?? 2200, label);
+              assert.include(
+                drvSrc,
+                `st.1.size > ${String(budgetLoc)} then die`,
                 label
               );
+              assert.strictEqual(
+                drvSrc === V.DRV_SRC,
+                budgetLoc === 2200,
+                label
+              );
+              const measured = (loc: number) =>
+                attempt(() =>
+                  parseBuildOutput({
+                    out: `n:MODLOC:M:${String(loc)}::\nn:DRV:${V.KERNEL_VERSION}:${String(loc)}\n`,
+                    nonce: "n",
+                    expectedMods: 1,
+                    budgetLoc,
+                  })
+                );
+              assert.isTrue(Result.isSuccess(measured(budgetLoc)), label);
+              if (budgetLoc < 100_000)
+                assertRefused(
+                  measured(budgetLoc + 1),
+                  "budget-exceeded",
+                  /exceeds budget/,
+                  label
+                );
+            }
           }),
       });
       passed(verdict);
@@ -189,20 +192,24 @@ it.effect(
             assert.strictEqual(Result.isSuccess(result), valid, label);
             if (Result.isFailure(result)) {
               assertRefused(result, "invalid-input", /./, label);
-              return;
+            } else {
+              const { roots, drvSrc, searchDirs } = result.success;
+              assert.deepStrictEqual(searchDirs, [
+                ...(leanPath ? ["/a"] : []),
+                ...(oleanDir ? ["/b"] : []),
+              ]);
+              assert.sameMembers([...roots.keys()], names, label);
+              for (const d of deps)
+                assert.strictEqual(roots.get(d.root), PINS[d.pin], label);
+              const added = Arr.filter(names, (n) => n !== "Aeneas");
+              assert.strictEqual(
+                drvSrc === V.DRV_SRC,
+                added.length === 0,
+                label
+              );
+              for (const n of added)
+                assert.match(drvSrc, new RegExp(`\\+\\+ \\[[^\\]]*\`${n}\\b`));
             }
-            const { roots, drvSrc, searchDirs } = result.success;
-            assert.deepStrictEqual(searchDirs, [
-              ...(leanPath ? ["/a"] : []),
-              ...(oleanDir ? ["/b"] : []),
-            ]);
-            assert.sameMembers([...roots.keys()], names, label);
-            for (const d of deps)
-              assert.strictEqual(roots.get(d.root), PINS[d.pin], label);
-            const added = Arr.filter(names, (n) => n !== "Aeneas");
-            assert.strictEqual(drvSrc === V.DRV_SRC, added.length === 0, label);
-            for (const n of added)
-              assert.match(drvSrc, new RegExp(`\\+\\+ \\[[^\\]]*\`${n}\\b`));
           }),
       });
       passed(verdict);

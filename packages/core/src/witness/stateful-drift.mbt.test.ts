@@ -164,7 +164,7 @@ it.live(
             assert.strictEqual(hit.property, "keyed-isolation-violation");
             assert.strictEqual(hit.witnessDigest, hitRev.witnessDigest);
             assert.isTrue(S.is(C.WitnessEnvelope)(hit));
-            if (hit.kind !== "trace") return;
+            assert(hit.kind === "trace");
             assert.strictEqual(hit.events.length, targetIdx + 1);
             const last = hit.events[hit.events.length - 1];
             assert.isObject(last);

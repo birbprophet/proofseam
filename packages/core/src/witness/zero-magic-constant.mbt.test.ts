@@ -18,9 +18,9 @@ import {
   assertValidVerdict,
   checkImport,
   RS_FILE,
-  TIMEOUT,
 } from "./zero-magic-harness.fake.ts";
 
+const TIMEOUT = 60_000;
 const defaultPolicy = (
   mathPaths: readonly [string, ...Array<string>] = [
     "src/math/**",
@@ -2332,6 +2332,9 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 const res = runGate([{ path: "src/math/fuzz.ts", source }]);
                 assertValidVerdict(res);
                 assert.strictEqual(res.accepted, expectedPass, source);
+                checkedLanguages.add(lang);
+                if (expectedPass) sawAccepted += 1;
+                else sawRejected += 1;
               } else {
                 const isFloat =
                   Str.includes(".")(n1) ||
@@ -2357,35 +2360,34 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                   s === "1.0" ||
                   s === "2.0" ||
                   s === "-1.0";
-                if (mode === "governed") {
-                  source = `pub fn f(x: ${ty}, config: &Cfg) -> ${ty} { x ${op} config.k }\n`;
-                  expectedPass = true;
-                } else if (mode === "literal") {
-                  if (isFloat && Str.startsWith("0x")(a1)) return;
-                  source = `pub fn f(x: ${ty}) -> ${ty} { x ${op} (${a1}) }\n`;
-                  expectedPass = rsTriv(a1);
-                } else if (mode === "fold") {
-                  if (
-                    isFloat &&
-                    (Str.startsWith("0x")(a1) || Str.startsWith("0x")(a2))
-                  )
-                    return;
-                  source = `pub fn f(x: ${ty}) -> ${ty} { x ${op} (${a1} ${op} ${a2}) }\n`;
-                  expectedPass = false;
-                } else {
-                  if (isFloat && Str.startsWith("0x")(a1)) return;
-                  source = `const K: ${ty} = ${a1};\npub fn f(x: ${ty}) -> ${ty} { x ${op} K }\n`;
-                  expectedPass = rsTriv(a1);
+                const skipHexFloat =
+                  isFloat &&
+                  ((mode !== "governed" && Str.startsWith("0x")(a1)) ||
+                    (mode === "fold" && Str.startsWith("0x")(a2)));
+                if (!skipHexFloat) {
+                  if (mode === "governed") {
+                    source = `pub fn f(x: ${ty}, config: &Cfg) -> ${ty} { x ${op} config.k }\n`;
+                    expectedPass = true;
+                  } else if (mode === "literal") {
+                    source = `pub fn f(x: ${ty}) -> ${ty} { x ${op} (${a1}) }\n`;
+                    expectedPass = rsTriv(a1);
+                  } else if (mode === "fold") {
+                    source = `pub fn f(x: ${ty}) -> ${ty} { x ${op} (${a1} ${op} ${a2}) }\n`;
+                    expectedPass = false;
+                  } else {
+                    source = `const K: ${ty} = ${a1};\npub fn f(x: ${ty}) -> ${ty} { x ${op} K }\n`;
+                    expectedPass = rsTriv(a1);
+                  }
+                  const res = runGate([
+                    { path: "programs/vault/math/fuzz.rs", source },
+                  ]);
+                  assertValidVerdict(res);
+                  assert.strictEqual(res.accepted, expectedPass, source);
+                  checkedLanguages.add(lang);
+                  if (expectedPass) sawAccepted += 1;
+                  else sawRejected += 1;
                 }
-                const res = runGate([
-                  { path: "programs/vault/math/fuzz.rs", source },
-                ]);
-                assertValidVerdict(res);
-                assert.strictEqual(res.accepted, expectedPass, source);
               }
-              checkedLanguages.add(lang);
-              if (expectedPass) sawAccepted += 1;
-              else sawRejected += 1;
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

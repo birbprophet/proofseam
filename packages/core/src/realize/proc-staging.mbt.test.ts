@@ -654,8 +654,7 @@ it.live(
             assert.isDefined(entry, broken);
             const { out, pid } = entry;
             assert.throws(() => process.kill(pid, 0), /ESRCH/u);
-            assert.isTrue(Result.isFailure(out), broken);
-            if (Result.isSuccess(out)) return;
+            assert(Result.isFailure(out), broken);
             assert.instanceOf(out.failure, ProcExecError);
             assert.match(
               out.failure.message,
@@ -751,15 +750,16 @@ it.live(
               label
             );
             const { code } = FAULTS[fault];
-            if (leg === "direct") return;
-            if (admitted === undefined && code !== undefined)
-              assert.match(entry.out.stderr, REFUSALS[code], label);
-            else if (expected === undefined)
-              assert.match(
-                entry.out.stderr,
-                /failed to spawn: .*bwrap/u,
-                label
-              );
+            if (leg !== "direct") {
+              if (admitted === undefined && code !== undefined)
+                assert.match(entry.out.stderr, REFUSALS[code], label);
+              else if (expected === undefined)
+                assert.match(
+                  entry.out.stderr,
+                  /failed to spawn: .*bwrap/u,
+                  label
+                );
+            }
           }),
       });
       assert.strictEqual(verdict.runs, FAULT_KEYS.length * 6 * LEGS.length);
@@ -1216,8 +1216,7 @@ it.live(
               );
               return;
             }
-            assert.isTrue(Result.isFailure(entry.out));
-            if (Result.isSuccess(entry.out)) return;
+            assert(Result.isFailure(entry.out));
             assert.instanceOf(entry.out.failure, ProcExecError);
             assert.match(
               entry.out.failure.message,
@@ -1265,8 +1264,7 @@ it.live(
               assert.deepStrictEqual(out, Result.succeed(lost + 1));
               return;
             }
-            assert.isTrue(Result.isFailure(out));
-            if (Result.isSuccess(out)) return;
+            assert(Result.isFailure(out));
             assert.instanceOf(out.failure, ProcExecError);
             assert.strictEqual(
               out.failure.message,
@@ -2101,10 +2099,11 @@ it.live(
             });
             assert.isTrue(entry.made, key);
             assert.strictEqual(entry.fresh, leg === "direct", key);
-            if (swap === "parent") return;
-            assert.isDefined(entry.slow, key);
-            assert.isTrue(entry.slow.timedOut, key);
-            assert.isFalse(entry.slow.late, key);
+            if (swap !== "parent") {
+              assert.isDefined(entry.slow, key);
+              assert.isTrue(entry.slow.timedOut, key);
+              assert.isFalse(entry.slow.late, key);
+            }
           }),
       });
       assert.strictEqual(verdict.runs, 4 * LEGS.length);

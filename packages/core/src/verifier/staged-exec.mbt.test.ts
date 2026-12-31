@@ -351,8 +351,7 @@ it.live(
             });
             if (base + 3 * links <= CAP) {
               seen.add("inline");
-              assert.isTrue(Result.isSuccess(packed));
-              if (Result.isFailure(packed)) return;
+              assert(Result.isSuccess(packed));
               assert.deepStrictEqual(packed.success.links, []);
               assert.deepStrictEqual(unframe(packed.success.data), [
                 ...setup,
@@ -361,8 +360,7 @@ it.live(
               ]);
             } else if (links > 0 && base + extra <= CAP) {
               seen.add("filled");
-              assert.isTrue(Result.isSuccess(packed));
-              if (Result.isFailure(packed)) return;
+              assert(Result.isSuccess(packed));
               assert.deepStrictEqual(packed.success.links, ops);
               assert.deepStrictEqual(unframe(packed.success.data), [
                 "--info-fd",

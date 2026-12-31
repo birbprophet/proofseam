@@ -121,27 +121,17 @@ def derivedClasses : List String :=
 
 def unwrapScoped {α : Type} (e : ScopedEnvExtension.Entry α) : α :=
   match e with
-  | .global a => a
-  | .scoped _ a => a
+  | .global a | .scoped _ a => a
 
 partial def targetType : Expr → Expr
-  | .forallE _ _ b _ => targetType b
-  | .mdata _ e => targetType e
+  | .forallE _ _ b _ | .mdata _ b => targetType b
   | e => e
 
-def matchesClassOn (ci : ConstantInfo) (cls : Name) (indName : Name) : Bool :=
+def matchesClassOn (ci : ConstantInfo) (cls indName : Name) (first := false) : Bool :=
   let t := targetType ci.type
-  t.getAppFn.constName? == some cls &&
-    match t.getAppArgs.back? with
-    | some a => a.getAppFn.constName? == some indName
-    | none => false
-
-def matchesLawfulOn (ci : ConstantInfo) (cls : Name) (indName : Name) : Bool :=
-  let t := targetType ci.type
-  t.getAppFn.constName? == some cls &&
-    match t.getAppArgs[0]? with
-    | some a => a.getAppFn.constName? == some indName
-    | none => false
+  let args := t.getAppArgs
+  let arg := if first then args[0]? else args.back?
+  t.getAppFn.constName? == some cls && arg.any (·.getAppFn.constName? == some indName)
 
 partial def isInjEqRhs (e : Expr) : Bool :=
   if e.isAppOfArity \`And 2 then
@@ -436,7 +426,7 @@ unsafe def checkEntriesUnsafe (ms : String) (data : ModuleData) (indData : Modul
       if let some instCi := locals.find? instName then
         if !isPrivateName instName &&
             (matchesClassOn instCi cls ind.name ||
-              ((cls == \`LawfulBEq || cls == \`ReflBEq) && matchesLawfulOn instCi cls ind.name)) then
+              ((cls == \`LawfulBEq || cls == \`ReflBEq) && matchesClassOn instCi cls ind.name true)) then
           allowedInsts := allowedInsts.insert instName (cls, ind.name)
   let mut denied : List String := []
   for (ext, vals) in data.entries do
@@ -606,24 +596,15 @@ def rebuildsSameCtor (ind het : Name) : Meta.MetaM Bool := do
     | _, _ => false
   return same het probeHet && same base probe
 
-def cloneNames (env : Environment) (ind : InductiveVal) : NameMap Name := Id.run do
-  let fresh := fun (n : Name) => \`_proofseam ++ privateToUserName n
-  let mut names : NameMap Name := {}
-  for member in ind.all do
-    let some (.inductInfo info) := env.find? member | continue
-    for n in member :: info.ctors do names := names.insert n (fresh n)
-    for s in ["rec", "casesOn", "ctorIdx", "ctorElimType", "ctorElim"] do
-      names := names.insert (member.str s) ((fresh member).str s)
-    for ctor in info.ctors do names := names.insert (ctor.str "elim") ((fresh ctor).str "elim")
-  return names
-
-def rebuildsCtorElims (indName : Name) : Meta.MetaM Bool := do
-  let env ← getEnv
-  let some (.inductInfo ind) := env.find? indName | return false
-  let names := cloneNames env ind
-  let cloned := fun (n : Name) => (names.find? n).getD n
+def cloneInductive (ind : InductiveVal) : Meta.MetaM ((Name → Name) × (Expr → Expr)) := do
+  let cloned := fun (n : Name) => \`_proofseam ++ privateToUserName n
+  let members ← ind.all.flatMapM fun n => do
+    let ctors := (← getConstInfoInduct n).ctors
+    let helpers := ["rec", "casesOn", "ctorIdx", "ctorElimType", "ctorElim"].map n.str
+    return n :: (mkCtorIdxName n).str "_impl" :: helpers ++ ctors ++ ctors.map (·.str "elim")
+  let names := NameSet.ofList members
   let clone := fun (e : Expr) => e.replace fun
-    | .const n us => (names.find? n).map (.const · us)
+    | .const n us => if names.contains n then some (.const (cloned n) us) else none
     | _ => none
   let types ← ind.all.mapM fun member => do
     let info ← getConstInfoInduct member
@@ -631,13 +612,27 @@ def rebuildsCtorElims (indName : Name) : Meta.MetaM Bool := do
       return { name := cloned ctor, type := clone (← getConstInfo ctor).type }
     return { name := cloned member, type := clone info.type, ctors }
   addDecl (.inductDecl ind.levelParams ind.numParams types ind.isUnsafe)
+  for i in [:ind.numNested] do
+    let n := (mkRecName (cloned ind.all.head!)).appendIndexAfter (i + 1)
+    let some info := (← getEnv).toKernelEnv.find? n | throwError "missing nested recursor {n}"
+    let recursor ← (← getEnv).addConstAsync n .recursor
+    recursor.commitConst recursor.asyncEnv (info? := info)
+    recursor.commitCheckEnv recursor.asyncEnv
+    setEnv recursor.mainEnv
   compileDecls (ind.all.toArray.map cloned)
+  return (cloned, clone)
+
+def rebuildsCtorElims (indName : Name) : Meta.MetaM Bool := do
+  let env ← getEnv
+  let some (.inductInfo ind) := env.find? indName | return false
+  let (cloned, clone) ← cloneInductive ind
   let probe := cloned indName
-  mkCasesOn probe
-  mkCtorIdx probe
-  mkCtorElim probe
+  for build in [mkCasesOn, mkCtorIdx, mkCtorElim] do build probe
   let built ← getEnv
   let helpers := ["casesOn", "ctorIdx", "ctorElimType", "ctorElim"].map indName.str
+  let helpers := if ind.ctors.isEmpty then helpers.take 2 else helpers
+  let impl := (mkCtorIdxName indName).str "_impl"
+  let helpers := if env.contains impl || (Compiler.getImplementedBy? env (mkCtorIdxName indName)).isSome then impl :: helpers else helpers
   return (helpers ++ ind.ctors.map (·.str "elim")).all fun n =>
     match env.find? n, built.find? (cloned n) with
     | some (.defnInfo a), some (.defnInfo b) =>
@@ -666,6 +661,13 @@ unsafe def checkGeneratedEntriesUnsafe (ms : String) (data : ModuleData) (env : 
       for v in vals do
         let entry : ScopedEnvExtension.Entry Meta.InstanceEntry := unsafeCast v
         requireSame ext ((unwrapScoped entry).globalName?.getD .anonymous) (rebuildsInstance entry)
+    else if ext == \`Lean.Compiler.implementedByAttr then
+      for v in vals do
+        let (decl, _) : Name × Name := unsafeCast v
+        let ind := decl.getPrefix
+        unless rebuilt.contains ind do
+          requireSame ext decl (rebuildsCtorElims ind)
+          rebuilt := rebuilt.insert ind
     else if ext == \`Lean.Meta.matcherLikeExt || ext == \`Lean.Elab.Term.elabAsElim then
       for v in vals do
         let nm : Name := unsafeCast v
@@ -830,6 +832,8 @@ partial def chk (ic : Parser.InputContext) (s : Syntax) (ls : Std.HashSet Nat) :
   | .missing => die "missing syntax"`;
 
 export const DRV_SRC = `import Lean.Elab.Frontend
+import Lean.Elab.MutualInductive
+import Lean.Meta.NatTable
 import Lean.Elab.Tactic.Omega
 import Lean.Replay
 import Lean.Meta.Tactic.Contradiction
@@ -880,8 +884,7 @@ def isIndAux (env : Environment) : Name → Bool
   | .str p s =>
     ("noConfusionType ctorIdx ctorElimType elim ofNat mk inj injEq sizeOf_spec _sizeOf_1 _sizeOf_inst _flat_ctor".splitOn " ").contains s &&
       match env.find? p with
-      | some (.inductInfo _) => true
-      | some (.ctorInfo _) => true
+      | some (.inductInfo _) | some (.ctorInfo _) => true
       | _ => false
   | _ => false
 def isGenAux (env : Environment) (c : Name) : Bool :=
@@ -901,14 +904,50 @@ def isGenAux (env : Environment) (c : Name) : Bool :=
               | _ => false
       | _ => false))
 def isVacuityExempt (env : Environment) (c : Name) : Meta.MetaM Bool := do
-  if Meta.isMatcherCore env c || isAuxRecursor env c || isNoConfusion env c then
-    return true
-  if (declRangeExt.find? env c).isSome then return false
-  if isIndAux env c then return true
-  match c with
-  | .str p _ => if isAuxRecursor env p || env.isProjectionFn p then return true
-  | _ => pure ()
-  return (← Meta.isEqnThm? c).isSome
+  if c.hasMacroScopes || Meta.isMatcherCore env c || isAuxRecursor env c || isNoConfusion env c then return true
+  if env.isProjectionFn c || (← Meta.isEqnThm c) then return true
+  let parent := c.getPrefix
+  let some ci := env.find? parent | return false
+  let nested := ci.getUsedConstantsAsSet.contains c
+  if nested && (Meta.isInstanceCore env parent || isAuxRecursor env parent) then return true
+  return isReservedName env c && (← getConstInfo c).type.getUsedConstantsAsSet.contains parent
+def generatedHelpers (ind : InductiveVal) : Meta.MetaM NameSet := do
+  let env ← getEnv
+  let (cloned, _) ← cloneInductive ind
+  let probes := ind.all.map cloned
+  for n in probes do
+    for build in [mkCasesOn, mkRecOn, mkCtorIdx, mkCtorElim, mkNoConfusion, mkBelow] do build n
+  for n in probes do mkBRecOn n
+  Meta.mkSizeOfInstances probes.head!
+  Meta.IndPredBelow.mkBelow probes.head!
+  for n in probes do Meta.mkInjectiveTheorems n
+  let original := fun (n : Name) => n.replacePrefix \`_proofseam .anonymous
+  let restore := fun (e : Expr) => e.replace fun
+    | .const n us => some (.const (original n) us)
+    | _ => none
+  let mut generated : NameSet := {}
+  if ← isEnumType ind.name then
+    let us := ind.levelParams.map Level.param
+    let ty := mkConst ind.name us
+    let table := ind.name.str "ofNat"
+    let value ← Meta.withLocalDeclD \`n (mkConst \`Nat) fun n => do
+      Meta.mkLambdaFVars #[n] (← mkNatLookupTable n ty (ind.ctors.toArray.map (mkConst · us)))
+    if let some (.defnInfo d) := env.find? table then
+      if d.value == value && d.type == (← mkArrow (mkConst \`Nat) ty) then
+        generated := generated.insert table
+        let fact := ind.name.str "ofNat_ctorIdx"
+        let lhs := mkApp (mkConst table us) (mkApp (mkConst (mkCtorIdxName ind.name) us) (mkBVar 0))
+        if let some (.thmInfo h) := env.find? fact then
+          if h.type == mkForall \`x .default ty (mkApp3 (mkConst \`Eq [← Meta.getLevel ty]) ty lhs (mkBVar 0)) then
+            generated := generated.insert fact
+  for (n, built) in (← getEnv).constants.map₂.toList do
+    unless (\`_proofseam).isPrefixOf n do continue
+    let some stored := env.find? (original n) | continue
+    if stored.levelParams.length != built.levelParams.length then continue
+    let align := fun (e : Expr) => (restore e).instantiateLevelParams built.levelParams (stored.levelParams.map Level.param)
+    if stored.type == align built.type && stored.value? true == (built.value? true).map align then
+      generated := generated.insert stored.name
+  return generated
 def unresolved (what : String) : Meta.MetaM α := throw <| Exception.error .missing <| .tagged \`runtime.maxHeartbeats m!"{what} unresolved"
 def withHeartbeatCap (cap : Nat) (m : Meta.MetaM α) : Meta.MetaM α :=
   withCurrHeartbeats <|
@@ -1110,22 +1149,22 @@ partial def refutedPremises (todo : List Expr) (xs : Array Expr) (claims : Array
     refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest) xs claims k
   else if w.isAppOfArity \`Exists 2 then
     let dom := w.getArg! 0
-    let isClaim ← Meta.isProp dom
+    let isClaim ← if ← Meta.isProp dom then (! ·) <$> literalFalse dom else pure false
     Meta.withLocalDeclD \`x dom fun x =>
       refutedPremises ((w.getArg! 1).beta #[x] :: rest) (xs.push x) (if isClaim then claims.push x.fvarId! else claims) k
   else
     let isFalse ← literalFalse q
     Meta.withLocalDeclD \`h q fun h =>
       refutedPremises rest (xs.push h) (if isFalse then claims else claims.push h.fvarId!) k
-def premiseHead (type : Expr) : Meta.MetaM Expr :=
-  Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
-partial def premiseTelescope (type : Expr) (k : Expr → Nat → Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) : Meta.MetaM α := do
-  let t ← premiseHead type
+def premiseHead (type : Expr) (unfold : Bool := true) : Meta.MetaM Expr :=
+  if !unfold then Meta.whnfR type.consumeMData else Meta.whnfHeadPred type fun e => return !(e.isAppOfArity \`Not 1 || e.isAppOfArity \`Ne 3)
+partial def premiseTelescope (type : Expr) (k : Expr → Nat → Array Expr → Array FVarId → Meta.MetaM α) (xs : Array Expr := #[]) (unfold : Bool := true) : Meta.MetaM α := do
+  let t ← premiseHead type unfold
   match t with
-  | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x)
+  | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x) unfold
   | _ =>
-    let k := k t xs.size
-    if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
+    let k := fun a c => Meta.withDefault (k t xs.size a c)
+    let run := if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]; if unfold then run else Meta.withReducible run
 def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) := do
   let mut dropped : Array FVarId := #[claim]
   let mut kept : Array Expr := #[]
@@ -1136,8 +1175,8 @@ def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) :=
   return kept
 def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
   if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
-def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
-  let w ← Meta.whnf ty
+def soleConstructor? (ty : Expr) (unfold : Bool := true) : Meta.MetaM (Option (Expr × Expr)) := do
+  let w ← if unfold then Meta.whnf ty else Meta.whnfR ty
   let .const n us := w.getAppFn | return none
   if n == \`Iff then return none
   let some (.inductInfo ind) := (← getEnv).find? n | return none
@@ -1148,21 +1187,21 @@ def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
   if ctor.numFields == 0 || args.size != ind.numParams then return none
   let fn := mkAppN (mkConst ctorName us) args
   return some (fn, ← Meta.inferType fn)
-partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields : Expr) (xs : Array Expr) (claims : Array FVarId) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
+partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields : Expr) (xs : Array Expr) (claims : Array FVarId) (unfold : Bool := true) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
   let .forallE n d b _ := fields | k xs claims
   let q := d.headBeta
   let isClaim ← Meta.isProp q
   let isIdle := !b.hasLooseBVars
   let isOpen ← if isClaim then pure true else if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else pure false
   if isOpen then
-    if let some (fn, inner) ← soleConstructor? q then
+    if let some (fn, inner) ← soleConstructor? q unfold then
       let curried ← Meta.forallTelescope inner fun ys _ => Meta.mkForallFVars ys (b.instantiate1 (mkAppN fn ys))
-      return ← fieldPremises env cSet curried xs claims k
+      return ← fieldPremises env cSet curried xs claims unfold k
   let absurd ← if isClaim then literalFalse q else pure false
   Meta.withLocalDeclD n (if absurd then mkConst \`False else q) fun x =>
-    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) k
-def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Expr) (ambientCount : Nat) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
-  let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType)).isSome
+    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) unfold k
+def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Expr) (ambientCount : Nat) (all : Array Expr) (claims : Array FVarId) (unfold : Bool := true) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
+  let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType) unfold).isSome
   if !splits then return ← k []
   let start := (all.findIdx? fun x => claims.contains x.fvarId!).getD all.size
   let fields ← instantiateMVars (← Meta.mkForallFVars (all.extract start all.size) (mkConst \`False))
@@ -1173,12 +1212,17 @@ def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Ex
     if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then
       needed := needed.push xt
       ambient := ambient.push x
-  fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
+  fieldPremises env cSet fields ambient.reverse #[] unfold fun xs claims => do k (← premiseSets xs claims)
 partial def conclusionTypes (type : Expr) (branch : String := "") (xs : Array Expr := #[]) (places : Array String := #[]) : Meta.MetaM (List (Expr × String × Array String)) := do
-  let t ← premiseHead type
+  let t ← premiseHead type (!branch.startsWith ".")
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => conclusionTypes (b.instantiate1 x) branch (xs.push x) (places.push s!"{branch}{xs.size}")
   | _ =>
+    if t.isAppOfArity \`Exists 2 then
+      return ← Meta.withLocalDeclD \`x (t.getArg! 0) fun x =>
+        conclusionTypes ((t.getArg! 1).beta #[x]) s!"{branch}E" (xs.push x) (places.push s!"{branch}E{xs.size}")
+    if t.isAppOfArity \`Or 2 || t.isAppOfArity \`Iff 2 then
+      return ← conclusionTypes (mkApp2 (mkConst \`And) (t.getArg! 0) (t.getArg! 1)) branch xs places
     if t.isAppOfArity \`And 2 then
       return (← conclusionTypes (t.getArg! 0) s!"{branch}L" xs places) ++ (← conclusionTypes (t.getArg! 1) s!"{branch}R" xs places)
     return [(← Meta.mkForallFVars xs type, branch, places)]
@@ -1200,57 +1244,47 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
     i := i - 1
     let x := xs[i]!
     let xt ← Meta.inferType x
-    let isC := hypIdxs.contains i
-    if isC then
-      if (← Meta.isProp xt) then
-        if acc.containsFVar x.fvarId! then
-          let lam ← Meta.mkLambdaFVars #[x] acc
-          acc ← Meta.mkAppM \`Exists #[lam]
-        else
-          acc ← Meta.mkAppM \`And #[xt, acc]
-      else if acc.containsFVar x.fvarId! then
-        let lam ← Meta.mkLambdaFVars #[x] acc
-        acc ← Meta.mkAppM \`Exists #[lam]
-      else
-        let ne ← Meta.mkAppM \`Nonempty #[xt]
-        acc ← Meta.mkAppM \`And #[ne, acc]
-    else if acc.containsFVar x.fvarId! then
-      let lam ← Meta.mkLambdaFVars #[x] acc
-      acc ← Meta.mkAppM \`Exists #[lam]
+    if acc.containsFVar x.fvarId! then
+      acc ← Meta.mkAppM \`Exists #[← Meta.mkLambdaFVars #[x] acc]
+    else if hypIdxs.contains i then
+      let h ← if ← Meta.isProp xt then pure xt else Meta.mkAppM \`Nonempty #[xt]
+      acc ← Meta.mkAppM \`And #[h, acc]
   return acc
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
-  premiseTelescope ci.type fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims fun fieldSets => do
-    let mut hCount := 0
-    let mut witnesses : List Expr := []
-    let mut goals : List Expr := []
-    for xs in (← premiseSets all claims) ++ fieldSets do
-      let mut hIdxs : Array Nat := #[]
-      for i in [:xs.size] do
-        let xt ← Meta.inferType xs[i]!
-        if !(← isKnownInhabited env cSet xt) then hIdxs := hIdxs.push i
-      if hIdxs.isEmpty then continue
-      hCount := max hCount hIdxs.size
-      witnesses := witnesses ++ [← buildWitnessType xs hIdxs]
-      goals := goals ++ [← Meta.mkForallFVars xs (mkConst \`False)]
-    let wt :: more := witnesses | return (0, "unconditioned", "")
-    let wt ← more.foldlM (fun acc w => Meta.mkAppM \`And #[acc, w]) wt
-    let mut cands := [c.appendAfter "_nonvacuous", c.str "nonvacuous"]
-    if let some pInfo := env.getProjectionFnInfo? c then
-      if let some (.ctorInfo ctor) := env.find? pInfo.ctorName then
-        cands := cands ++ [ctor.induct.appendAfter "_nonvacuous", ctor.induct.str "nonvacuous"]
-    let mut found : Option Name := none
-    for wName in cands do
-      if found.isSome || !cSet.contains wName then continue
-      match env.find? wName with
-      | some (.thmInfo wi) =>
-        if wi.levelParams.length == ci.levelParams.length && proofUsesOnlyStd env cSet wi.value then
-          let wt' := wi.type.instantiateLevelParams wi.levelParams (ci.levelParams.map Level.param)
-          let ok ← Meta.withNewMCtxDepth (Meta.isDefEq wt' wt)
-          if ok then found := some wName
-      | _ => pure ()
-    if let some wName := found then return (hCount, "witnessed", wName.toString)
-    let vac ← goals.anyM (isVacuous env cSet)
-    return (hCount, if vac then "vacuous" else "unwitnessed", "")
+  let mut result := (0, "unconditioned", "")
+  for (part, branch, _) in ← conclusionTypes ci.type "." do
+    let outcome ← premiseTelescope part (unfold := branch == ".") fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims (unfold := branch == ".") fun fieldSets => do
+      let mut hCount := 0
+      let mut witnesses : List Expr := []
+      let mut goals : List Expr := []
+      for xs in (← premiseSets all claims) ++ fieldSets do
+        let mut hIdxs : Array Nat := #[]
+        for i in [:xs.size] do
+          let xt ← Meta.inferType xs[i]!
+          if !(← isKnownInhabited env cSet xt) then hIdxs := hIdxs.push i
+        if hIdxs.isEmpty then continue
+        hCount := max hCount hIdxs.size
+        witnesses := witnesses ++ [← buildWitnessType xs hIdxs]
+        goals := goals ++ [← Meta.mkForallFVars xs (mkConst \`False)]
+      let wt :: more := witnesses | return (0, "unconditioned", "")
+      let wt ← more.foldlM (fun acc w => Meta.mkAppM \`And #[acc, w]) wt
+      let mut cands := [c.appendAfter "_nonvacuous", c.str "nonvacuous"]
+      if let some pInfo := env.getProjectionFnInfo? c then
+        if let some (.ctorInfo ctor) := env.find? pInfo.ctorName then
+          cands := cands ++ [ctor.induct.appendAfter "_nonvacuous", ctor.induct.str "nonvacuous"]
+      for wName in cands do
+        unless cSet.contains wName do continue
+        let some (.thmInfo wi) := env.find? wName | continue
+        unless wi.levelParams.length == ci.levelParams.length && proofUsesOnlyStd env cSet wi.value do continue
+        let candidate := wi.type.instantiateLevelParams wi.levelParams (ci.levelParams.map Level.param)
+        if ← Meta.withNewMCtxDepth (Meta.isDefEq candidate wt) then return (hCount, "witnessed", wName.toString)
+      let vac ← goals.anyM (isVacuous env cSet)
+      return (hCount, if vac then "vacuous" else "unwitnessed", "")
+    if outcome.2.1 == "vacuous" then return (outcome.1, "vacuous", (branch.drop 1).toString)
+    let count := max result.1 outcome.1
+    let weakest := if outcome.2.1 == "unwitnessed" || result.2.1 == "unconditioned" then outcome else result
+    result := (count, weakest.2)
+  return result
 partial def countAndsM (e : Expr) : Meta.MetaM Nat := Meta.forallTelescopeReducing e fun _ b => do
   let b ← Meta.whnf b; if b.isAppOfArity \`And 2 then return (← countAndsM b.appFn!.appArg!) + (← countAndsM b.appArg!) else pure 1
 def propParams (t : Expr) : Meta.MetaM Nat := Meta.forallTelescopeReducing t fun xs _ => do
@@ -1306,16 +1340,13 @@ def survivingPremises (env : Environment) (cSet : Std.HashSet Name) (type : Expr
   return .arr rows
 def usesAnyFVar (s : Std.HashSet FVarId) (e : Expr) : Bool :=
   e.hasFVar && e.hasAnyFVar s.contains
-def withOpaqueProject (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.MetaM α :=
-  Meta.withFreshCache <| Meta.withDefault <|
-    Meta.withCanUnfoldPred
-      (fun cfg ci => if opaqueSet.contains ci.name then pure false else Meta.canUnfoldDefault cfg ci)
-      x
 def withOpaqueProjectKeep (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.MetaM α :=
   Meta.withDefault <|
     Meta.withCanUnfoldPred
       (fun cfg ci => if opaqueSet.contains ci.name then pure false else Meta.canUnfoldDefault cfg ci)
       x
+def withOpaqueProject (opaqueSet : Std.HashSet Name) (x : Meta.MetaM α) : Meta.MetaM α :=
+  Meta.withFreshCache (withOpaqueProjectKeep opaqueSet x)
 def defEqOpaque (opaqueSet : Std.HashSet Name) (a b : Expr) : Meta.MetaM Bool :=
   withOpaqueProjectKeep opaqueSet <| Meta.withNewMCtxDepth <|
     withHeartbeatCap 400000 (Meta.isDefEq a b)
@@ -1435,11 +1466,9 @@ def UStat.join (disj : Bool) (a b : UStat) : UStat :=
     if a == .genuine && b == .genuine then .genuine
     else if a == .neutral && b == .neutral then .neutral
     else .bad
-  else
-    match a, b with
-    | .genuine, _ | _, .genuine => .genuine
-    | .neutral, _ | _, .neutral => .neutral
-    | _, _ => .trivial
+  else if a == .trivial || b == .trivial then .trivial
+  else if a == .neutral || b == .neutral then .neutral
+  else .genuine
 def isAuthoredInstance (env : Environment) (cSet derivedSet : Std.HashSet Name) (c : Name) : Bool :=
   cSet.contains c && Meta.isInstanceCore env c && !isGenAux env c && !derivedSet.contains c && (declRangeExt.find? env c).isSome
 def isProjectHead (env : Environment) (cSet derivedSet : Std.HashSet Name) (c : Name) : Bool :=
@@ -1465,8 +1494,7 @@ partial def callsOnBound (env : Environment) (cSet derivedSet : Std.HashSet Name
   | _ => false
 partial def isProjectFn (env : Environment) (cSet derivedSet : Std.HashSet Name) (e : Expr) : Bool :=
   match e with
-  | .mdata _ b => isProjectFn env cSet derivedSet b
-  | .proj _ _ b => isProjectFn env cSet derivedSet b
+  | .mdata _ b | .proj _ _ b => isProjectFn env cSet derivedSet b
   | _ =>
     callsOnBound env cSet derivedSet e || match e.getAppFn.constName? with
       | some c =>
@@ -1482,10 +1510,8 @@ partial def bindsProject (env : Environment) (cSet derivedSet : Std.HashSet Name
   if !e.hasLooseBVars then
     if ← Meta.isProof e then return false
   match e with
-  | .mdata _ b => bindsProject env cSet derivedSet univ b
-  | .proj _ _ b => bindsProject env cSet derivedSet univ b
-  | .lam _ t b _ => return (← bindsProject env cSet derivedSet univ t) || (← bindsProject env cSet derivedSet univ b)
-  | .forallE _ t b _ => return (← bindsProject env cSet derivedSet univ t) || (← bindsProject env cSet derivedSet univ b)
+  | .mdata _ b | .proj _ _ b => bindsProject env cSet derivedSet univ b
+  | .lam _ t b _ | .forallE _ t b _ => return (← bindsProject env cSet derivedSet univ t) || (← bindsProject env cSet derivedSet univ b)
   | .app .. =>
     let fn := e.getAppFn
     let args := e.getAppArgs
@@ -1497,15 +1523,8 @@ partial def bindsProject (env : Environment) (cSet derivedSet : Std.HashSet Name
     if ← bindsProject env cSet derivedSet univ fn then return true
     args.anyM (bindsProject env cSet derivedSet univ)
   | _ => return false
-partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
-  let e0 ← withOpaqueProject opaqueAll (Meta.whnf e.consumeMData)
-  let e1 ← whnfOpaque opaqueVal e0
-  if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
-  if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
-    return .join true (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 0)) (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 1))
-  if ← isTrivialConclusion opaqueVal e1 then return .bad
-  let eRed ← reduceOpaque opaqueVal e1
-  if !usesAnyFVar univ eRed then return .bad
+def atomStatus (env : Environment) (cSet derivedSet opaqueVal : Std.HashSet Name)
+    (univ : Std.HashSet FVarId) (e0 eRed : Expr) : Meta.MetaM UStat := do
   let headProj ← withOpaqueProjectKeep opaqueVal do
     if e0.getAppFn.constName?.any (isProjectHead env cSet derivedSet) then
       e0.getAppArgs.anyM (survives univ)
@@ -1513,11 +1532,21 @@ partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueA
       pure false
   if headProj || (← withOpaqueProjectKeep opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
   return if !mentionsProject env cSet derivedSet eRed then .neutral else .bad
+partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) (checkHyp : Bool := true) : Meta.MetaM UStat := do
+  let e0 ← withOpaqueProject opaqueAll (Meta.whnf e.consumeMData)
+  let e1 ← whnfOpaque opaqueVal e0
+  if checkHyp then if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
+  if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
+    return .join true (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 0)) (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 1))
+  if ← isTrivialConclusion opaqueVal e1 then return .bad
+  let eRed ← reduceOpaque opaqueVal e1
+  if !usesAnyFVar univ eRed then return .bad
+  return ← atomStatus env cSet derivedSet opaqueVal univ e0 eRed
 partial def universalStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
   let e0 ← Meta.whnfR e.consumeMData
   if e0.isAppOfArity \`Not 1 then
     if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial
-    return ← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e0.getArg! 0)
+    return ← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e0.getArg! 0) false
   if e0.isForall then
     return ← Meta.withReducible <| Meta.forallTelescopeReducing e0 fun xs body => do
       let mut u := univ
@@ -1546,14 +1575,7 @@ partial def universalStatus (env : Environment) (cSet derivedSet opaqueVal opaqu
   let eRed ← reduceOpaque opaqueVal e1
   if !usesAnyFVar univ eRed then return .bad
   let eHead ← withOpaqueProject opaqueAll (Meta.whnf e0.consumeMData)
-  let headProj ← withOpaqueProjectKeep opaqueVal do
-    if eHead.getAppFn.constName?.any (isProjectHead env cSet derivedSet) then
-      eHead.getAppArgs.anyM (survives univ)
-    else
-      pure false
-  if headProj || (← withOpaqueProjectKeep opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
-  if mentionsProject env cSet derivedSet eRed then return .bad
-  return .neutral
+  return ← atomStatus env cSet derivedSet opaqueVal univ eHead eRed
 def hasGenuineUniversal (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (e : Expr) : Meta.MetaM Bool := do
   match ← Meta.withFreshCache (tryCatchRuntimeEx (withHeartbeatCap 20000000 (universalStatus env cSet derivedSet opaqueVal opaqueAll {} #[] e)) (fun _ => pure .bad)) with
   | .genuine => return true
@@ -1729,54 +1751,30 @@ def main (args : List String) : IO Unit := do
       let axs := found.toArray.qsort Name.lt
       for ax in axs do unless isPlainName ax do die s!"olean-extension {ms}: forbidden name {ax.toString.quote}"
       IO.println s!"{n}:META:{ms}:{String.intercalate "," (axs.map toString).toList}"
-    let mut flatConsts : Array (String × Name × ConstantInfo × String × Bool × Bool × Bool × Bool) := #[]
     for (ms, cs) in modConsts do
+      let mut generated : NameSet := {}
+      for c in cs do
+        let some (.inductInfo ind) := vacEnv.find? c | continue
+        if !isPrivateName c && ind.all.head? == some c then
+          generated := generated.union (← runMeta vacEnv (generatedHelpers ind))
       for c in cs do
         let some ci := env.find? c | die s!"missing {c}"
         let k := constKind vacEnv ci
         let isDefLike := k == "def" || k == "abbrev" || k == "instance"
         let isAuxDef := isGenAux vacEnv c || (declRangeExt.find? vacEnv c).isNone || (parentIsInstance vacEnv c && derivedSet.contains c)
         let isAuxThm := (declRangeExt.find? vacEnv c).isNone
+        if isAuxThm && (isDefLike || k == "theorem") && !isPrivateName c && !c.isInternal then
+          unless generated.contains c || (← runMeta vacEnv (isVacuityExempt vacEnv c)) do
+            die s!"olean-extension {ms}: missing declaration range for {c}"
         let isPub :=
           if isDefLike then !isPrivateName c && !isAuxDef
           else isPublicDecl env c
-        flatConsts := flatConsts.push (ms, c, ci, k, isDefLike, isAuxDef, isAuxThm, isPub)
-    let m1Map ← runMeta env do
-      let mut out : Std.HashMap Name Nat := {}
-      for (_, c, ci, k, _, _, isAuxThm, isPub) in flatConsts do
-        if k == "axiom" then
-          out := out.insert c (← Meta.withNewMCtxDepth <| withCurrHeartbeats (countAndsM ci.type))
-        else if k == "theorem" && isPub && !isAuxThm then
-          out := out.insert c (← Meta.withNewMCtxDepth <| withCurrHeartbeats (propParams ci.type))
-      return out
-    let (vacMap, premMap, defMap) ← runMeta vacEnv do
-      let mut vOut : Std.HashMap Name (Nat × String × String) := {}
-      let mut pOut : Std.HashMap Name Json := {}
-      let mut dOut : Std.HashMap Name (Bool × Bool) := {}
-      for (_, c, ci, k, isDefLike, _, isAuxThm, isPub) in flatConsts do
-        if k == "theorem" && isPub then
-          let vac ← Meta.withNewMCtxDepth <| withCurrHeartbeats do
-            if isAuxThm || (← isVacuityExempt vacEnv c) then pure (0, "unconditioned", "")
-            else checkVacuity vacEnv cSet c ci
-          let prem ← Meta.withNewMCtxDepth <| withCurrHeartbeats (survivingPremises vacEnv cSet ci.type)
-          vOut := vOut.insert c vac
-          pOut := pOut.insert c prem
-        else if isDefLike then
-          let isPropVal ← Meta.withNewMCtxDepth <| withCurrHeartbeats (isPropDef ci.type)
-          let isTypeVal ← Meta.withNewMCtxDepth <| withCurrHeartbeats (isTypeDef ci.type)
-          dOut := dOut.insert c (isPropVal, isTypeVal)
-      return (vOut, pOut, dOut)
-    let univMap ← runMeta univEnv do
-      let mut uOut : Std.HashMap Name Bool := {}
-      for (_, c, ci, k, _, _, isAuxThm, isPub) in flatConsts do
-        if k == "theorem" && isPub && !isAuxThm then
-          let u ← Meta.withNewMCtxDepth <| withCurrHeartbeats (hasGenuineUniversal univEnv ownSet derivedSet opaqueVal opaqueAll ci.type)
-          uOut := uOut.insert c u
-      return uOut
-    for (ms, c, ci, k, isDefLike, isAuxDef, isAuxThm, isPub) in flatConsts do
+        let m1 ← runMeta env do
+          if k == "axiom" then countAndsM ci.type
+          else if k == "theorem" && isPub && !isAuxThm then propParams ci.type
+          else pure 0
         let axs ← if ci.isUnsafe || ci.isPartial then (Lean.collectAxioms (m := ReaderT Environment IO) c).run env else axiomsOf env memo c
         for ax in axs do unless isPlainName ax do die s!"olean-extension {ms}: forbidden name {ax.toString.quote}"
-        let m1 := m1Map.getD c 0
         let (tr, vr, body) := match ci with
           | .thmInfo ti =>
             if isPub then
@@ -1789,13 +1787,15 @@ def main (args : List String) : IO Unit := do
             ("", "", "")
         IO.println s!"{n}:ROW:{ms}:{k}:{if isPub then 1 else 0}:{m1}:'{c}':'{privateToUserName c}':{tr}:{vr}:{String.intercalate "," (axs.map toString).toList}:{body}"
         if k == "theorem" && isPub then
-          let (hCount, vStatus, wName) := vacMap.getD c (0, "unconditioned", "")
-          let univ := if isAuxThm then false else univMap.getD c false
-          let premises := premMap.getD c (.arr #[])
+          let (hCount, vStatus, wName) ← runMeta vacEnv (checkVacuity vacEnv cSet c ci)
+          let premises ← runMeta vacEnv (survivingPremises vacEnv cSet ci.type)
+          let (hCount, vStatus, wName) := match premises with | .arr rs => if hCount == 0 && vStatus == "unconditioned" && !rs.isEmpty then (rs.size, "unwitnessed", "") else (hCount, vStatus, wName) | _ => (hCount, vStatus, wName)
+          let univ ← if isAuxThm then pure false else runMeta univEnv (hasGenuineUniversal univEnv ownSet derivedSet opaqueVal opaqueAll ci.type)
           IO.println s!"{n}:PREM:{c}:{premises.compress}"
           IO.println s!"{n}:VAC:{c}:{hCount}:{vStatus}:{wName}:{if univ then "universal" else "groundRfl"}:{if isAuxThm then 1 else 0}:{if derivedSet.contains c then 1 else 0}"
         else if isDefLike then
-          let (isPropVal, isTypeVal) := defMap.getD c (false, false)
+          let isPropVal ← runMeta vacEnv (isPropDef ci.type)
+          let isTypeVal ← runMeta vacEnv (isTypeDef ci.type)
           let isDerived := k == "instance" && derivedSet.contains c
           IO.println s!"{n}:DEFMETA:{c}:{if isPub then 1 else 0}:{if isAuxDef then 1 else 0}:{if isPropVal then 1 else 0}:{if isTypeVal then 1 else 0}:{if isDerived then 1 else 0}:{if choosing.contains c then 1 else 0}"
     IO.println s!"{n}:END"

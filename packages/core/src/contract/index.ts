@@ -20,10 +20,8 @@ export { HarnessCheckReport, MAX_CRATE_FILE_BYTES } from "./text.ts";
 export { MerkleCacheKey, MerkleDagError } from "./text.ts";
 export { PROOFSEAM_CONFIG_FILE, ProofseamConfig } from "./text.ts";
 export {
-  BoundaryGateConfig,
   ConfiguredGate,
   ContractLockCheckConfig,
-  SeamManifestGateConfig,
   TraceAuditCheckConfig,
   TraceChecksConfig,
   TraceDiffCheckConfig,
@@ -486,33 +484,6 @@ export {
   verifyEquityNonInterference,
   type VerifyEquityNonInterferenceInput,
 } from "./non-interference-seam.ts";
-export {
-  computeSeamManifestDigest,
-  computeSeamSourcesDigest,
-  decodeSeamManifestJson,
-  decodeSeamRatchetRequestJson,
-  evaluateSeamRatchet,
-  refuseSeamRatchet,
-  SEAM_MANIFEST_RATCHET_SCHEMA_VERSION,
-  SeamControl,
-  seamControlKey,
-  SeamEntrypoint,
-  SeamEvidence,
-  SeamGuarantee,
-  SeamManifest,
-  SeamManifestEntry,
-  SeamParityReport,
-  SeamParityStream,
-  SeamRatchetAnchor,
-  SeamRatchetFinding,
-  SeamRatchetItem,
-  SeamRatchetRequest,
-  SeamRatchetVerdict,
-  SeamRatchetViolationCode,
-  SeamReplacement,
-  type SeamSource,
-  seamSourcePaths,
-} from "./seam-manifest-ratchet.ts";
 export {
   ADVERSARIAL_SEAM_SCHEMA_VERSION,
   type AdversarialSeam,

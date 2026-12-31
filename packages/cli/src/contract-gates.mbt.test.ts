@@ -480,8 +480,7 @@ jobs:
                   },
                 ],
               });
-              assert.isTrue(Result.isSuccess(manifestRes));
-              if (Result.isFailure(manifestRes)) return;
+              assert(Result.isSuccess(manifestRes));
               const manifest = manifestRes.success;
               const obs: ReadonlyArray<C.ObservedInvariant> = [
                 {
@@ -676,8 +675,7 @@ jobs:
                     ],
                     invariants: manifest.invariants,
                   });
-                  assert.isTrue(Result.isSuccess(tighterBase));
-                  if (Result.isFailure(tighterBase)) return;
+                  assert(Result.isSuccess(tighterBase));
                   const baseFile = path.join(repo, "base-lock.json");
                   fs.writeFileSync(
                     baseFile,
@@ -1070,9 +1068,7 @@ it.effect(
         Effect.gen(function* () {
           if (kind === "cleanUnsatAndSat") {
             yield* verifyRecovery;
-            return;
-          }
-          if (kind === "activeInterruptAndQueuedCancel") {
+          } else if (kind === "activeInterruptAndQueuedCancel") {
             const loadsBefore = loadCount;
             const delBefore = delContextCount;
             const optDecBefore = optDecRefCount;
@@ -1117,24 +1113,24 @@ it.effect(
             assert.strictEqual(optDecRefCount, optDecBefore);
             yield* verifyRecovery;
             assert.isAbove(loadCount, loadsBefore);
-            return;
-          }
-          const loadsBefore = loadCount;
-          const delBefore = delContextCount;
-          fault = kind;
-          const res = yield* Effect.result(
-            runner(UNSAT_SMT, 1, 60_000, recoveryErr)
-          );
-          assert.isTrue(Result.isFailure(res));
-          if (kind === "delConfigThrow") {
-            assert.strictEqual(delContextCount, delBefore + 1);
-          }
-          if (kind !== "forcedTimeoutUnknown") realNeedsFresh = true;
-          yield* verifyRecovery;
-          if (kind === "forcedTimeoutUnknown") {
-            assert.strictEqual(loadCount, loadsBefore);
           } else {
-            assert.isAbove(loadCount, loadsBefore);
+            const loadsBefore = loadCount;
+            const delBefore = delContextCount;
+            fault = kind;
+            const res = yield* Effect.result(
+              runner(UNSAT_SMT, 1, 60_000, recoveryErr)
+            );
+            assert.isTrue(Result.isFailure(res));
+            if (kind === "delConfigThrow") {
+              assert.strictEqual(delContextCount, delBefore + 1);
+            }
+            if (kind !== "forcedTimeoutUnknown") realNeedsFresh = true;
+            yield* verifyRecovery;
+            if (kind === "forcedTimeoutUnknown") {
+              assert.strictEqual(loadCount, loadsBefore);
+            } else {
+              assert.isAbove(loadCount, loadsBefore);
+            }
           }
         });
       yield* verifyRecovery;

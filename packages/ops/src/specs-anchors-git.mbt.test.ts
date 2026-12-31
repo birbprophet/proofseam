@@ -13,7 +13,6 @@ import * as Str from "effect/String";
 
 import { probeProblem } from "../../core/src/specs-anchors-runner.fake.ts";
 import {
-  TIMEOUT,
   ROOT,
   type Edit,
   type Suites,
@@ -35,6 +34,7 @@ import {
 } from "./specs-anchors-harness.fake.ts";
 import { checkAnchors, checkSpecs } from "./specs-anchors.ts";
 
+const TIMEOUT = 120_000;
 const runner = "packages/core/src/specs-anchors-runner.fake.ts";
 const copy = (root: string, file: string) =>
   write({ root, file, text: fs.readFileSync(path.join(ROOT, file), "utf8") });

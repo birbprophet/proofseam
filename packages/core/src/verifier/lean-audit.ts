@@ -284,10 +284,8 @@ export const parseBuildOutput = ({
 }) => {
   const lines = splitLines(out);
   const pre = `^${nonce}:`;
-  const drv = re({
-    s: `${pre}${KERNEL_PIN.driverVersionSrc}:(\\d+)$`,
-    f: "",
-  }).exec(lines.pop() ?? "");
+  const version = `${pre}${KERNEL_PIN.driverVersionSrc}:(\\d+)$`;
+  const drv = re({ s: version, f: "" }).exec(lines.pop() ?? "");
   const locRe = re({
     s: `${pre}MODLOC:(${MOD_TOK}):(\\d+):([a-z,]*):(${LIST_SRC})$`,
   });
@@ -411,8 +409,7 @@ export const auditReceipt = ({
   const defMetaRe = re({
     s: `^${n}:DEFMETA:(${CONST_SRC}):(0|1):(0|1):(0|1):(0|1):(0|1):(0|1)$`,
   });
-  const nonVacuityMode: C.NonVacuityMode =
-    cfg.nonVacuityMode ?? "refute-vacuous";
+  const nonVacuityMode = cfg.nonVacuityMode ?? "refute-vacuous";
   const zones = cfg.proofOnlyModules ?? [];
   const prefixes = [...RES_ROOTS, ...(cfg.internalModulePrefixes ?? [])];
   const extra = new Set(
@@ -444,7 +441,7 @@ export const auditReceipt = ({
   const elaboratedDefs: Array<ElaboratedDefInfo> = [];
   const elaboratedTheorems: Array<ElaboratedTheoremInfo> = [];
   const vacuity: Array<C.TheoremVacuityOutcome> = [];
-  const vacuousTheorems: Array<string> = [];
+  const failures = new Map<string, string>();
   const [comparedBy, supportBy]: [SetMap, SetMap] = [new Map(), new Map()];
   const [laundered, intAx]: [Array<string>, Array<string>] = [[], []];
   let [theoremCount, atomicAssumptionCount] = [0, 0];
@@ -530,11 +527,16 @@ export const auditReceipt = ({
         name,
         hypothesisCount: Number(vm[2]),
         status: vStatusRaw,
-        ...(vm[4] ? { witnessTheorem: vm[4] } : {}),
+        ...(vm[4] && vStatusRaw !== "vacuous" ? { witnessTheorem: vm[4] } : {}),
       };
+      const conditioned =
+        outcome.hypothesisCount > 0 && vStatusRaw !== "unconditioned";
+      if (premises.length > 0 && !conditioned)
+        spf("Listed premises require a conditioned theorem with hypotheses");
       vacuity.push(outcome);
       const vacReason = C.nonVacuityFailure(outcome, nonVacuityMode);
-      if (vacReason !== undefined) vacuousTheorems.push(name);
+      const part = vStatusRaw === "vacuous" && vm[4] ? ` (part ${vm[4]})` : "";
+      if (vacReason !== undefined) failures.set(name, vacReason + part);
       let status: C.SurfaceStatus = Arr.some(axs, (a) => extra.has(a))
         ? "assumed"
         : "proven";
@@ -546,7 +548,7 @@ export const auditReceipt = ({
       const vacPart =
         outcome.status === "unconditioned"
           ? ""
-          : `; non-vacuity=${outcome.status}`;
+          : `; non-vacuity=${outcome.status}${part}`;
       claims.push({
         name,
         status,
@@ -618,12 +620,9 @@ export const auditReceipt = ({
   if (bad.size > 0)
     axErr(`Unexpected Lean axioms: ${joinCsv(sortStr([...bad]))}`);
   const sortedVacuity = Arr.sortWith(vacuity, (v) => v.name, Order.String);
-  const sortedVacuous = sortStr(vacuousTheorems);
-  if (strictInternal && sortedVacuous.length > 0) {
-    const details = Arr.map(
-      Arr.filter(sortedVacuity, (v) => sortedVacuous.includes(v.name)),
-      (v) => `${v.name}: ${C.nonVacuityFailure(v, nonVacuityMode) ?? v.status}`
-    );
+  const sortedVacuous = sortStr([...failures.keys()]);
+  if (strictInternal && failures.size > 0) {
+    const details = Arr.map(sortedVacuous, (k) => `${k}: ${failures.get(k)}`);
     fail({
       msg: `Vacuous theorem: ${joinCsv(details)}`,
       code: "vacuous-theorem",

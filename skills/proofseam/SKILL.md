@@ -104,17 +104,6 @@ A contract lock stops a pull request from disabling CI gates. `proofseam lock` w
 - Without pins, the gate reads each locked `run:` command conservatively instead of running it. `runIncludes` must start an executed command and end at a word end, such as `vp exec toolchain guard`. Only a leading path, control keywords, assignments, and the plain wrappers listed in `SECURITY.md` (such as `sudo` or `timeout 5`) may come before it, so text after `npx`, `echo`, or `set --` does not count. The exception is text that starts with `-`: it must be whole argument words of some external command, not a redirection target, and the gate does not check which command that is. It can refuse a working script, and it misses a redefined command, a called function or sourced file that exits, a changed `PATH`, and a runtime condition that never holds. Only a pin fixes the exact command.
 - `gate contract-lock` needs `--observed` for every invariant, including script entries, and requires each `sourcePath` to exist under `--cwd`.
 
-## `gate seam-manifest`
-
-A seam manifest lists each seam's guarantees, entrypoints, negative controls, and Rust/TypeScript parity streams. `proofseam gate seam-manifest INPUT --cwd DIR` refuses anything the base revision had and the head lost, controls that are not wired or not killed, and vectors that differ or fall below their floor.
-
-- Set `anchor` to the manifest from the merge base. Use `bootstrap` only when none exists yet. In CI, pass that manifest as `--base-manifest PATH`; without it, a pull request can choose its own anchor.
-- The gate runs nothing. Run the proofs, tests, and mutants first, then supply their outcomes and logs with the `manifestDigest` and `sourcesDigest` that the verdict prints.
-- Pin `statementHash` on theorems and `invariantDigest` on invariants. Without a pin, only the name is compared.
-- Test logs report with `proofseam-control ID killed` and `proofseam-parity STREAM N vectors M mismatches`.
-- A renamed or changed item needs a `replacements` entry with a reason. Treat one as a boundary change: stop and ask.
-- `--manifest PATH` is another spelling of `INPUT`: it names the whole request, not a bare manifest.
-
 ## `gate planted-fault`
 
 `proofseam gate planted-fault INPUT --json` refuses a `specs.json` change that removes, collapses, or weakens a planted fault, even when every remaining fault is still killed. It compares manifests and runs no mutant.
@@ -170,7 +159,7 @@ A seam manifest lists each seam's guarantees, entrypoints, negative controls, an
 
 - `verifier.leanRoots` defaults to `["lean"]`. A listed project without `lakefile.toml` fails, and so does one with a library name or root that is not a plain dotted module name such as `My.Module`.
 - `verifier.antiTheater` lists bindings to mint and validate on every run. Each needs `moduleName`, `target`, `theorem`, `entry`, `seed`, and `artifactPath`, a committed file that `entry seed` must reproduce exactly. `verify MODULE --anti-theater BINDING.json` mints one such binding.
-- `gates`, `contractLocks`, and `traceChecks` declare `boundary` and `seam-manifest` gates, `lock --check` manifests (with optional `baseManifest` and `observed`), `trace-diff` runs, and `trace-audit` manifests directly in `proofseam.json`. Every path must stay inside the repo root with no traversal, backslashes, control characters, or symlinks. `proofseam check` runs each declared check in isolation and fails closed if any input is missing, escapes the repo, times out, or refuses. `--audit-timeout-ms` propagates to `traceChecks`.
+- `gates`, `contractLocks`, and `traceChecks` declare `boundary` gates, `lock --check` manifests (with optional `baseManifest` and `observed`), `trace-diff` runs, and `trace-audit` manifests directly in `proofseam.json`. Every path must stay inside the repo root with no traversal, backslashes, control characters, or symlinks. `proofseam check` runs each declared check in isolation and fails closed if any input is missing, escapes the repo, times out, or refuses. `--audit-timeout-ms` propagates to `traceChecks`.
 - `proofseam realize` decodes the same `proofseam.json` schema and accepts all three blocks without error.
 - `witness.mathPaths` also runs the Zero-Magic-Constant gate, as `analyze` does.
 - `realize.check` defaults to `audit`. `verify` runs the audit and then `realize verify` for each crate. `request` is required, and its `crateManifest.crateRoot`, taken relative to `workspace` (default `.`), must be `path`.
@@ -202,14 +191,7 @@ One `proofseam.json` for a repository with a Lean 4 specification, a `#![no_std]
     ]
   },
   "verifier": { "leanRoots": ["formal/lean"], "checkEmitters": true },
-  "gates": [
-    { "kind": "boundary", "input": ".proofseam/boundary.json" },
-    {
-      "kind": "seam-manifest",
-      "manifest": ".proofseam/seams.json",
-      "baseManifest": ".proofseam/base-seams.json"
-    }
-  ],
+  "gates": [{ "kind": "boundary", "input": ".proofseam/boundary.json" }],
   "contractLocks": [
     {
       "manifest": ".github/contract-lock.json",

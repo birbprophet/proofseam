@@ -23,7 +23,6 @@ for (const name of [
 vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
 vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
 
-export const TIMEOUT = 120_000;
 export const ROOT = path.resolve(import.meta.dirname, "../../..");
 
 export interface Edit {

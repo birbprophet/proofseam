@@ -207,8 +207,7 @@ it.effect(
               workspaceRoot: import.meta.dirname,
               request: {},
             });
-            assert.strictEqual(realized._tag, "Rejected");
-            if (realized._tag !== "Rejected") return;
+            assert(realized._tag === "Rejected");
             assert.strictEqual(realized.reason, message);
             assert.deepStrictEqual(
               Arr.map(realized.diagnostics, ({ code }) => code),

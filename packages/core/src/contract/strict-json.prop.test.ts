@@ -513,8 +513,6 @@ const BOUNDARIES = {
   realEntrypointAudit: C.evaluateRealEntrypointAuditJson,
   refinementPrecondition: C.evaluateRefinementPreconditionSeamJson,
   revertPersistence: C.evaluateRevertPersistenceSeamJson,
-  seamManifest: (raw) => failureOf(C.decodeSeamManifestJson(raw)),
-  seamRatchetRequest: (raw) => failureOf(C.decodeSeamRatchetRequestJson(raw)),
   seekEquivalence: C.evaluateSeekEquivalenceJson,
   solanaTxEnvelope: C.evaluateSolanaTxEnvelopeJson,
   statementImmutability: V.evaluateStatementImmutabilityJson,

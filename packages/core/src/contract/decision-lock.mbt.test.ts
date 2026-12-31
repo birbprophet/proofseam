@@ -320,21 +320,22 @@ it.effect(
               C.computeDecisionLockDigest(reversed),
               v.manifestDigest
             );
-            if (base === undefined) return;
-            const changed =
-              v.added.length > 0 ||
-              Arr.some(
-                [...m.track.values()],
-                (t) => t.deleted || t.fields.size > 0 || t.policyDropped
+            if (base !== undefined) {
+              const changed =
+                v.added.length > 0 ||
+                Arr.some(
+                  [...m.track.values()],
+                  (t) => t.deleted || t.fields.size > 0 || t.policyDropped
+                );
+              assert.strictEqual(
+                v.manifestDigest !== v.baseManifestDigest,
+                changed
               );
-            assert.strictEqual(
-              v.manifestDigest !== v.baseManifestDigest,
-              changed
-            );
-            for (const f of v.violations) {
-              if (f.code === "entry-altered" || f.code === "entry-retired")
-                assert.notStrictEqual(f.base, f.head);
-              if (f.code === "entry-deleted") assert.isDefined(f.base);
+              for (const f of v.violations) {
+                if (f.code === "entry-altered" || f.code === "entry-retired")
+                  assert.notStrictEqual(f.base, f.head);
+                if (f.code === "entry-deleted") assert.isDefined(f.base);
+              }
             }
           }),
       });
@@ -500,14 +501,15 @@ it.effect(
             const raw = typeof made === "string" ? made : JSON.stringify(made);
             const decoded = C.decodeDecisionLockManifestJson(raw);
             assert.strictEqual(Result.isSuccess(decoded), ok, name);
-            if (Result.isSuccess(decoded)) return;
-            const refused = C.refuseDecisionLock(decoded.failure);
-            assert.isFalse(refused.accepted);
-            assert.deepStrictEqual(
-              Arr.map(refused.violations, (f) => f.code),
-              ["invalid-input"]
-            );
-            assert.isTrue(S.is(C.DecisionLockVerdict)(refused));
+            if (Result.isFailure(decoded)) {
+              const refused = C.refuseDecisionLock(decoded.failure);
+              assert.isFalse(refused.accepted);
+              assert.deepStrictEqual(
+                Arr.map(refused.violations, (f) => f.code),
+                ["invalid-input"]
+              );
+              assert.isTrue(S.is(C.DecisionLockVerdict)(refused));
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

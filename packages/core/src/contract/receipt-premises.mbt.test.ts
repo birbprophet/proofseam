@@ -96,6 +96,13 @@ it.effect(
               tcbLoc: 1,
               deBruijnBudgetLoc: 2_200,
               theoremCount: older ? 2 : 1,
+              vacuity: [
+                {
+                  name: "main",
+                  hypothesisCount: size,
+                  status: size > 0 ? "unwitnessed" : "unconditioned",
+                },
+              ],
               claims: [
                 ...(older ? [legacy] : []),
                 { name: "main", status: "proven", ...faulty(fault, premises) },
@@ -108,28 +115,44 @@ it.effect(
             seen.add(`${fault} ${String(sound)}`);
             const decoded = Schema.decodeResult(C.VerificationReceipt)(receipt);
             assert.strictEqual(Result.isSuccess(decoded), sound, label);
-            if (!sound) return;
-            assert.strictEqual(
-              C.premisesEvidence(premises),
-              referencePremiseTag(premises),
-              label
-            );
-            const digest = C.receiptDigest(receipt);
-            assert.strictEqual(digest, referenceDigest(receipt), label);
-            const bare: C.VerificationReceipt = {
-              ...receipt,
-              claims: Arr.map(receipt.claims, (claim) => ({
-                name: claim.name,
-                status: claim.status,
-                evidence: claim.evidence,
-              })),
-            };
-            assert.notStrictEqual(C.receiptDigest(bare), digest, label);
-            assert.strictEqual(
-              C.receiptDigest(bare),
-              referenceDigest(bare),
-              label
-            );
+            if (sound) {
+              assert.strictEqual(
+                C.premisesEvidence(premises),
+                referencePremiseTag(premises),
+                label
+              );
+              for (const status of ["unconditioned", "unwitnessed"] as const)
+                for (const hypothesisCount of [0, 1, size])
+                  for (const name of ["main", "legacy"]) {
+                    const vacuity = [{ name, status, hypothesisCount }];
+                    const consistent =
+                      size === 0 ||
+                      (name === "main" &&
+                        status === "unwitnessed" &&
+                        hypothesisCount > 0);
+                    assert.strictEqual(
+                      Schema.is(C.VerificationReceipt)({ ...receipt, vacuity }),
+                      consistent,
+                      label
+                    );
+                  }
+              const digest = C.receiptDigest(receipt);
+              assert.strictEqual(digest, referenceDigest(receipt), label);
+              const bare: C.VerificationReceipt = {
+                ...receipt,
+                claims: Arr.map(receipt.claims, (claim) => ({
+                  name: claim.name,
+                  status: claim.status,
+                  evidence: claim.evidence,
+                })),
+              };
+              assert.notStrictEqual(C.receiptDigest(bare), digest, label);
+              assert.strictEqual(
+                C.receiptDigest(bare),
+                referenceDigest(bare),
+                label
+              );
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

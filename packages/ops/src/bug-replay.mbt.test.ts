@@ -309,26 +309,26 @@ it.effect(
               c.size >= 5 &&
               c.size % 5 === 0;
             assert.strictEqual(Result.isSuccess(res), expectOk);
-            if (!expectOk || Result.isFailure(res)) return;
-            const evalCount = Arr.filter(
-              [...res.success.values()],
-              (v) => v === "eval"
-            ).length;
-            assert.strictEqual(evalCount, c.size / 5);
-            const ref = assignEvalSplits({
-              ids: baseIds,
-              seed,
-              evalFraction: c.fraction,
-            });
-            assert.strictEqual(Result.isSuccess(ref), true);
-            if (Result.isFailure(ref)) return;
-            for (const id of baseIds) {
-              assert.strictEqual(res.success.get(id), ref.success.get(id));
+            if (expectOk && Result.isSuccess(res)) {
+              const evalCount = Arr.filter(
+                [...res.success.values()],
+                (v) => v === "eval"
+              ).length;
+              assert.strictEqual(evalCount, c.size / 5);
+              const ref = assignEvalSplits({
+                ids: baseIds,
+                seed,
+                evalFraction: c.fraction,
+              });
+              assert(Result.isSuccess(ref));
+              for (const id of baseIds) {
+                assert.strictEqual(res.success.get(id), ref.success.get(id));
+              }
+              const d1 = evalDigestForId({ seed, id: baseIds[0] });
+              const d2 = evalDigestForId({ seed, id: baseIds[0] });
+              assert.strictEqual(d1, d2);
+              assert.strictEqual(d1.length, 64);
             }
-            const d1 = evalDigestForId({ seed, id: baseIds[0] });
-            const d2 = evalDigestForId({ seed, id: baseIds[0] });
-            assert.strictEqual(d1, d2);
-            assert.strictEqual(d1.length, 64);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed");
@@ -371,8 +371,7 @@ it.effect(
               (m) => ({ ...m })
             );
             const first = muts[0];
-            assert.notStrictEqual(first, undefined);
-            if (first === undefined) return;
+            assert(first !== undefined);
             const clone =
               c.tamper === "legacy_holdout_keys"
                 ? {
@@ -558,31 +557,32 @@ it.effect(
               (c.badCase === "bad_timeout" && c.mode !== "replay");
             const expectOk = validMode && validSplit && validBad;
             assert.strictEqual(Result.isSuccess(res), expectOk);
-            if (!expectOk || Result.isFailure(res)) return;
-            const cmd: BugReplayCommand = yield* S.decodeEffect(
-              BugReplayCommandSchema
-            )(res.success);
-            if (cmd.mode === "summary") {
-              const typed: BugReplaySummaryCommand = yield* S.decodeEffect(
-                BugReplaySummaryCommandSchema
-              )(cmd);
-              assert.strictEqual(typed.manifestPath, "m.json");
-            } else if (cmd.mode === "verify") {
-              const typed: BugReplayVerifyCommand = yield* S.decodeEffect(
-                BugReplayVerifyCommandSchema
-              )(cmd);
-              assert.strictEqual(typed.split, c.split);
-            } else if (cmd.mode === "export-manifest") {
-              const typed: BugReplayExportCommand = yield* S.decodeEffect(
-                BugReplayExportCommandSchema
-              )(cmd);
-              assert.strictEqual(typed.outPath, "out.json");
-            } else {
-              const typed: BugReplayRunCommand = yield* S.decodeEffect(
-                BugReplayRunCommandSchema
-              )(cmd);
-              assert.strictEqual(typed.checkCmd, "true");
-              assert.strictEqual(typed.timeoutMs, 5000);
+            if (expectOk && Result.isSuccess(res)) {
+              const cmd: BugReplayCommand = yield* S.decodeEffect(
+                BugReplayCommandSchema
+              )(res.success);
+              if (cmd.mode === "summary") {
+                const typed: BugReplaySummaryCommand = yield* S.decodeEffect(
+                  BugReplaySummaryCommandSchema
+                )(cmd);
+                assert.strictEqual(typed.manifestPath, "m.json");
+              } else if (cmd.mode === "verify") {
+                const typed: BugReplayVerifyCommand = yield* S.decodeEffect(
+                  BugReplayVerifyCommandSchema
+                )(cmd);
+                assert.strictEqual(typed.split, c.split);
+              } else if (cmd.mode === "export-manifest") {
+                const typed: BugReplayExportCommand = yield* S.decodeEffect(
+                  BugReplayExportCommandSchema
+                )(cmd);
+                assert.strictEqual(typed.outPath, "out.json");
+              } else {
+                const typed: BugReplayRunCommand = yield* S.decodeEffect(
+                  BugReplayRunCommandSchema
+                )(cmd);
+                assert.strictEqual(typed.checkCmd, "true");
+                assert.strictEqual(typed.timeoutMs, 5000);
+              }
             }
           }),
       });
@@ -612,8 +612,7 @@ it.effect(
       assert.strictEqual(Str.includes("sealed-holdout")(raw), false);
       assert.strictEqual(Str.includes("holdout")(raw), false);
       const parsed = parseBugReplayManifest(raw);
-      assert.strictEqual(Result.isSuccess(parsed), true);
-      if (Result.isFailure(parsed)) return;
+      assert(Result.isSuccess(parsed));
       const manifest = parsed.success;
 
       const summary: EscalationSummary = computeEscalationSummary(manifest);
@@ -664,8 +663,7 @@ it.effect(
       const filters: ReadonlyArray<BugSplitFilter> = ["dev", "eval", "all"];
       for (const split of filters) {
         const projected = toKcheckBenchManifest({ manifest, split });
-        assert.strictEqual(Result.isSuccess(projected), true);
-        if (Result.isFailure(projected)) return;
+        assert(Result.isSuccess(projected));
         const roundTrip = parseMutationManifest(
           JSON.stringify(projected.success)
         );
@@ -677,8 +675,7 @@ it.effect(
         sourceRoot: REPO_ROOT,
         split: "all",
       });
-      assert.strictEqual(Result.isSuccess(verifiedRes), true);
-      if (Result.isFailure(verifiedRes)) return;
+      assert(Result.isSuccess(verifiedRes));
       const report: TargetVerificationReport = verifiedRes.success;
       assert.strictEqual(report.total, 25);
       assert.strictEqual(report.passed, 25);

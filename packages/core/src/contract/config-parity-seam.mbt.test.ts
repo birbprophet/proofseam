@@ -2771,9 +2771,9 @@ it.effect(
         "export enum E {A=1}",
         'export type E="x"|',
         "export type E=" +
-          Str.repeat(5000)("(") +
+          Str.repeat(25_000)("(") +
           '"x"' +
-          Str.repeat(5000)(")"),
+          Str.repeat(25_000)(")"),
       ]) {
         const verdict = check(source);
         assert.isFalse(verdict.accepted);

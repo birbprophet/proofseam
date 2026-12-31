@@ -94,15 +94,28 @@ def localDeps (env : Environment) (ls : NameSet) (wv : Bool) (n : Name) : Array 
     let vs := if wv then ci.value?.map Expr.getUsedConstants |>.getD #[] else #[]
     (ci.type.getUsedConstants ++ vs).filter ls.contains
 def transDeps (env : Environment) (ls : NameSet) (sv : Bool) (r : Name) : NameSet := Id.run do
+  let step (n : Name) (wv : Bool) : Array Name :=
+    let base := localDeps env ls wv n
+    match env.find? n with
+    | some (.inductInfo ind) =>
+      ind.ctors.foldl (fun acc c =>
+        if ls.contains c then acc.push c else acc ++ localDeps env ls false c) base
+    | _ => base
   let mut vis : NameSet := {}
-  let mut q := localDeps env ls sv r
+  let mut q := step r sv
   while !q.isEmpty do
     let k := q.back!
     q := q.pop
     if !vis.contains k then
       vis := vis.insert k
-      if let some (.defnInfo _) := env.find? k then
+      match env.find? k with
+      | some (.defnInfo _) =>
         for d in localDeps env ls true k do if !vis.contains d then q := q.push d
+      | some (.inductInfo _) =>
+        for d in step k false do if !vis.contains d then q := q.push d
+      | some (.ctorInfo _) | some (.recInfo _) | some (.axiomInfo _) | some (.opaqueInfo _) =>
+        for d in localDeps env ls false k do if !vis.contains d then q := q.push d
+      | _ => pure ()
   return vis
 def thmSig (env : Environment) (ls : NameSet) (n : Name) : Option String :=
   let ce (ps : List Name) (e : Expr) := (canonExpr env ps e).getD s!"H:{e.hash}"

@@ -14,10 +14,10 @@ import {
   type Dep,
   project,
   refused,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const BODIES = {
   definitions: "def Main.value : Nat := Dep.twice 2",
   axiom: "axiom Main.gift : Dep.twice 2 = 5",

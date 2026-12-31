@@ -644,8 +644,7 @@ it.effect(
               });
               const label = JSON.stringify({ policy, list });
               if (reason === undefined) {
-                assert.strictEqual(prepared._tag, "Ok", label);
-                if (prepared._tag !== "Ok") return;
+                assert(prepared._tag === "Ok", label);
                 assert.strictEqual(
                   prepared.data.vectorPolicy,
                   policy ?? "required"

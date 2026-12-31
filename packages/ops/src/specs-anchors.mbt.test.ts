@@ -16,7 +16,6 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
-  TIMEOUT,
   ROOT,
   type Edit,
   type Suites,
@@ -42,6 +41,7 @@ import {
   type Retirement,
 } from "./specs-anchors.ts";
 
+const TIMEOUT = 120_000;
 const SOURCES = {
   none: { text: "é\nplain\n", problem: "find has no match" },
   once: { text: "é\nabab\nplain\n", problem: undefined },

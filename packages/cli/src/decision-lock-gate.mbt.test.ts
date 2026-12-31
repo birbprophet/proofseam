@@ -324,7 +324,6 @@ it.effect(
           ["gate", "decision-lock", head, "--manifest", head],
           ["gate", "decision-lock", head, "--observed", head],
           ["gate", "decision-lock", head, "--known-violations", head],
-          ["gate", "seam-manifest", head, "--replace", "refund"],
           ["gate", "contract-lock", head, "--replace", "refund"],
         ]) {
           const refused = yield* Effect.result(runCli(argv));
