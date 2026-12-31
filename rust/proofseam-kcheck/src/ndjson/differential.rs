@@ -974,3 +974,137 @@ fn sums_with_equal_constant_parts_agree() -> Result<()> {
     })?;
     Ok(())
 }
+
+fn rich_ndjson_stream() -> String {
+    let mut stream = String::new();
+    let _ = writeln!(stream, "{META}");
+    let _ = writeln!(stream, r#"{{"in":1,"str":{{"pre":0,"str":"Nat"}}}}"#);
+    let _ = writeln!(stream, r#"{{"in":2,"str":{{"pre":1,"str":"succ"}}}}"#);
+    let _ = writeln!(stream, r#"{{"in":3,"num":{{"i":7,"pre":2}}}}"#);
+    let _ = writeln!(stream, r#"{{"il":1,"succ":0}}"#);
+    let _ = writeln!(stream, r#"{{"il":2,"param":1}}"#);
+    let _ = writeln!(stream, r#"{{"il":3,"max":[1,2]}}"#);
+    let _ = writeln!(stream, r#"{{"il":4,"imax":[2,1]}}"#);
+    let _ = writeln!(stream, r#"{{"ie":0,"sort":0}}"#);
+    let _ = writeln!(stream, r#"{{"sort":1,"ie":1}}"#);
+    let _ = writeln!(stream, r#"{{"bvar":0,"ie":2}}"#);
+    let _ = writeln!(stream, r#"{{"ie":3,"bvar":1}}"#);
+    let _ = writeln!(stream, r#"{{"const":{{"name":1,"us":[]}},"ie":4}}"#);
+    let _ = writeln!(stream, r#"{{"ie":5,"const":{{"name":2,"us":[1,2]}}}}"#);
+    let _ = writeln!(stream, r#"{{"ie":6,"proj":{{"idx":0,"struct":4,"typeName":1}}}}"#);
+    let _ = writeln!(
+        stream,
+        r#"{{"ie":7,"letE":{{"body":2,"name":0,"nondep":false,"type":4,"value":5}}}}"#
+    );
+    let _ = writeln!(
+        stream,
+        r#"{{"ie":8,"letE":{{"body":3,"name":1,"nondep":true,"type":4,"value":6}}}}"#
+    );
+    let _ = writeln!(stream, r#"{{"ie":9,"natVal":"42"}}"#);
+    let _ = writeln!(stream, r#"{{"ie":10,"strVal":"ok"}}"#);
+    for id in 11..1_050_usize {
+        let prev = id.saturating_sub(1);
+        let anchor = if id > 20 { 15 } else { 4 };
+        let line = match id.checked_rem(19) {
+            Some(0) => format!(
+                r#"{{"ie":{id},"lam":{{"binderInfo":"default","body":{anchor},"name":1,"type":{prev}}}}}"#
+            ),
+            Some(1) => format!(
+                r#"{{"forallE":{{"binderInfo":"implicit","body":{prev},"name":0,"type":{anchor}}},"ie":{id}}}"#
+            ),
+            Some(2) => format!(r#"{{"ie":{id},"sort":1}}"#),
+            Some(3) => format!(r#"{{"sort":2,"ie":{id}}}"#),
+            Some(4) => format!(r#"{{"bvar":0,"ie":{id}}}"#),
+            Some(5) => format!(r#"{{"ie":{id},"bvar":2}}"#),
+            Some(6) => format!(r#"{{"const":{{"name":2,"us":[0,1]}},"ie":{id}}}"#),
+            Some(7) => format!(r#"{{"ie":{id},"const":{{"name":1,"us":[]}}}}"#),
+            Some(8) => format!(
+                r#"{{"ie":{id},"proj":{{"idx":1,"struct":{anchor},"typeName":2}}}}"#
+            ),
+            Some(9) => format!(
+                r#"{{"ie":{id},"letE":{{"body":{prev},"name":0,"nondep":false,"type":{anchor},"value":4}}}}"#
+            ),
+            _ => format!(r#"{{"app":{{"arg":{anchor},"fn":{prev}}},"ie":{id}}}"#),
+        };
+        let _ = writeln!(stream, "{line}");
+    }
+    stream
+}
+
+#[test]
+fn fast_and_parallel_readers_produce_identical_graphs_to_general_parser() {
+    use super::handle_bytes;
+    use crate::json::JsonBuffers;
+
+    let snapshot_generic = |bytes: &[u8]| {
+        let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches::ALL, Pool::ALONE);
+        let mut state = StreamState::new(
+            store,
+            AxiomPolicy::strict(),
+            LIMITS,
+            LIMITS.max_nodes,
+            true,
+        );
+        let mut result = Ok(());
+        let mut line_no = 1_usize;
+        for line in bytes.split(|&b| b == b'\n') {
+            if let Err(err) = handle_bytes(&mut state, line_no, line, &mut JsonBuffers::default()) {
+                result = Err(err);
+                break;
+            }
+            line_no = line_no.saturating_add(1);
+        }
+        (result, state.free_ids, state.store.contents())
+    };
+
+    let snapshot_reader = |bytes: &[u8], readers: usize, block: usize| {
+        let pool = Pool {
+            readers,
+            block,
+            ..Pool::ALONE
+        };
+        let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches::ALL, pool);
+        let mut state = StreamState::new(
+            store,
+            AxiomPolicy::strict(),
+            LIMITS,
+            LIMITS.max_nodes,
+            true,
+        );
+        let result = read_stream(bytes, &mut state, pool);
+        (result, state.free_ids, state.store.contents())
+    };
+
+    let stream = rich_ndjson_stream();
+    let escaped_meta = stream.replace(r#""version":"3.1.0""#, r#""version":"\u0033.2.0""#);
+    let escaped_key = stream.replace(r#""arg":15"#, r#""\u0061rg":15"#);
+    let duplicate_key = stream.replace(r#""ie":12}"#, r#""ie":12,"ie":12}"#);
+    let out_of_order = stream.replace(r#""ie":150}"#, r#""ie":151}"#);
+    let truncated = stream
+        .get(..stream.len().saturating_sub(17))
+        .unwrap_or_default()
+        .to_string();
+    let mut bad_utf8 = stream.as_bytes().to_vec();
+    if let Some(slot) = bad_utf8.get_mut(bad_utf8.len().checked_div(2).unwrap_or(0)) {
+        *slot = 0xff;
+    }
+
+    let cases: [(&str, &[u8], bool); 7] = [
+        ("canonical", stream.as_bytes(), true),
+        ("escaped_meta", escaped_meta.as_bytes(), true),
+        ("escaped_key", escaped_key.as_bytes(), true),
+        ("duplicate_key", duplicate_key.as_bytes(), false),
+        ("out_of_order", out_of_order.as_bytes(), false),
+        ("truncated", truncated.as_bytes(), false),
+        ("invalid_utf8", &bad_utf8, false),
+    ];
+
+    for (label, bytes, expected_ok) in cases {
+        let reference = snapshot_generic(bytes);
+        assert_eq!(reference.0.is_ok(), expected_ok, "{label}");
+        for (readers, block) in [(1, 0), (2, 97), (4, 211), (8, 4093)] {
+            let got = snapshot_reader(bytes, readers, block);
+            assert_eq!(got, reference, "{label} readers={readers} block={block}");
+        }
+    }
+}

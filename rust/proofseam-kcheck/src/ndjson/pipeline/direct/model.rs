@@ -74,8 +74,46 @@ fn exercise<const WIDTH: usize>(ids: &[usize]) {
     }
 }
 
+fn exercise_recent<const WIDTH: usize>(start: usize) {
+    let repeated = start.wrapping_sub(3);
+    let mut lines = String::new();
+    for step in 0..8_usize {
+        let id = start.wrapping_add(step);
+        let prev = id.wrapping_sub(1);
+        let record = if step.is_multiple_of(3) {
+            format!(
+                r#"{{"forallE":{{"binderInfo":"default","body":{repeated},"name":1,"type":{prev}}},"ie":{id}}}"#
+            )
+        } else {
+            format!(r#"{{"app":{{"arg":{repeated},"fn":{prev}}},"ie":{id}}}"#)
+        };
+        lines.push_str(&record);
+        lines.push('\n');
+    }
+    let tail = format!("{:160}", "");
+    lines.push_str(&tail);
+    let bytes = lines.into_bytes();
+    let mut reference = Lines {
+        rest: &bytes,
+        names: 123,
+        next: Decimal::new(start),
+    };
+    let mut direct = Direct::<WIDTH>::new(&bytes, 123, start);
+    for step in 0..8_usize {
+        let id = start.wrapping_add(step);
+        let found = take(&mut direct, id);
+        assert!(found.is_some(), "recent {id}");
+        assert_eq!(found, take(&mut reference, id), "recent {id}");
+        assert_eq!(direct.rest, reference.rest, "recent {id}");
+    }
+}
+
 #[test]
 fn packed_ids_and_mutations_agree_with_the_general_run_reader() {
+    exercise::<2>(&[11, 19, 20, 89, 99]);
+    exercise::<3>(&[101, 109, 200, 990, 999]);
+    exercise::<4>(&[1_001, 1_010, 2_000, 9_990, 9_999]);
+    exercise::<5>(&[10_001, 10_010, 20_000, 99_990, 99_999]);
     exercise::<6>(&[100_001, 100_010, 120_000, 900_000, 999_999]);
     exercise::<7>(&[1_000_001, 1_000_100, 9_000_000, 9_999_999]);
     exercise::<8>(&[10_000_001, 12_345_670, 20_000_000, 99_999_999]);
@@ -87,4 +125,12 @@ fn packed_ids_and_mutations_agree_with_the_general_run_reader() {
         900_000_001,
         999_999_999,
     ]);
+    exercise_recent::<2>(15);
+    exercise_recent::<3>(150);
+    exercise_recent::<4>(1_500);
+    exercise_recent::<5>(15_000);
+    exercise_recent::<6>(150_000);
+    exercise_recent::<7>(1_500_000);
+    exercise_recent::<8>(15_000_000);
+    exercise_recent::<9>(150_000_000);
 }
