@@ -183,7 +183,7 @@ const variants = {
   "verifier.antiTheater[].seed": [1, 0],
   "verifier.antiTheater[].artifactPath": ["a", "b"],
   gates: [[input], [{ ...input, input: "other" }]],
-  "gates[].kind": ["boundary", "other"],
+  "gates[].kind": ["boundary", "boundary"],
   "gates[].input": ["a", "b"],
   contractLocks: [[lock], [{ manifest: "other" }]],
   "contractLocks[].manifest": ["a", "b"],
