@@ -2296,6 +2296,8 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         const ops = ["+", "-", "*"] as const;
         let sawAccepted = 0;
         const checkedLanguages = new Set<string>();
+        const completedCells = new Set<string>();
+        const completedByMode = new Map<string, number>();
         let sawRejected = 0;
 
         const verdict = yield* checkTape({
@@ -2333,6 +2335,12 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                 assertValidVerdict(res);
                 assert.strictEqual(res.accepted, expectedPass, source);
                 checkedLanguages.add(lang);
+                const modeKey = `${lang}:${mode}`;
+                completedCells.add(`${modeKey}:${String(expectedPass)}`);
+                completedByMode.set(
+                  modeKey,
+                  (completedByMode.get(modeKey) ?? 0) + 1
+                );
                 if (expectedPass) sawAccepted += 1;
                 else sawRejected += 1;
               } else {
@@ -2384,6 +2392,12 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
                   assertValidVerdict(res);
                   assert.strictEqual(res.accepted, expectedPass, source);
                   checkedLanguages.add(lang);
+                  const modeKey = `${lang}:${mode}`;
+                  completedCells.add(`${modeKey}:${String(expectedPass)}`);
+                  completedByMode.set(
+                    modeKey,
+                    (completedByMode.get(modeKey) ?? 0) + 1
+                  );
                   if (expectedPass) sawAccepted += 1;
                   else sawRejected += 1;
                 }
@@ -2392,6 +2406,35 @@ describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.sameMembers([...checkedLanguages], ["ts", "rust"]);
+        assert.sameMembers(
+          [...completedCells],
+          [
+            "ts:governed:true",
+            "ts:literal:true",
+            "ts:literal:false",
+            "ts:fold:false",
+            "ts:alias:true",
+            "ts:alias:false",
+            "rust:governed:true",
+            "rust:literal:true",
+            "rust:literal:false",
+            "rust:fold:false",
+            "rust:alias:true",
+            "rust:alias:false",
+          ]
+        );
+        for (const modeKey of [
+          "ts:governed",
+          "ts:literal",
+          "ts:fold",
+          "ts:alias",
+          "rust:governed",
+          "rust:literal",
+          "rust:fold",
+          "rust:alias",
+        ])
+          assert.isAtLeast(completedByMode.get(modeKey) ?? 0, 15, modeKey);
+        assert.isAtLeast(sawAccepted + sawRejected, 280);
         assert.isAbove(sawAccepted, 20);
         assert.isAbove(sawRejected, 100);
       }),

@@ -164,18 +164,29 @@ const assertRefused = (
   assert.strictEqual(spawns, 0, label);
 };
 
-const usableBwrap = Effect.gen(function* () {
-  if (process.platform !== "linux") return false;
+const probeBwrap = Effect.gen(function* () {
+  if (process.platform !== "linux")
+    return {
+      usable: false,
+      reason: `platform is ${process.platform}, live bwrap requires linux`,
+    };
   const res = yield* Effect.result(
     resolveSb({
       s: yield* CPS.ChildProcessSpawner,
       c: { projectDir: "/", workspaceDir: "/", sandboxCommand: BWRAP },
     })
   );
-  return Result.isSuccess(res) && res.success[0];
+  if (Result.isSuccess(res) && res.success[0])
+    return { usable: true, reason: "" };
+  return {
+    usable: false,
+    reason: Result.isFailure(res)
+      ? res.failure.message
+      : "sandbox preflight returned disabled",
+  };
 });
-const engines = Effect.map(usableBwrap, (usable) =>
-  usable ? (["emulator", "bwrap"] as const) : (["emulator"] as const)
+const engines = Effect.map(probeBwrap, (probe) =>
+  probe.usable ? (["emulator", "bwrap"] as const) : (["emulator"] as const)
 );
 
 const FAULTS = {
@@ -332,7 +343,17 @@ it.live(
   "keeps the staged executable mounted when its host path is replaced after sandbox entry",
   () =>
     Effect.gen(function* () {
-      const usable = yield* usableBwrap;
+      const probe = yield* probeBwrap;
+      const completedStatic = new Set<string>();
+      const completedLive = new Set<string>();
+      const expectedPairs = Arr.flatMap(
+        ["rename", "in-place", "symlink", "parent"] as const,
+        (swap) =>
+          Arr.map(
+            [false, true] as const,
+            (nested) => `${swap} ${String(nested)}`
+          )
+      );
       const verdict = yield* exhaustive({
         axes: {
           swap: ["rename", "in-place", "symlink", "parent"] as const,
@@ -341,6 +362,7 @@ it.live(
         prop: ({ swap, nested }) =>
           withRoot((root) =>
             Effect.gen(function* () {
+              const label = `${swap} ${String(nested)}`;
               const { stageDir } = layout(root);
               const elan = path.join(root, "elan");
               const bin = path.join(elan, nested ? "toolchains/x/bin" : "bin");
@@ -374,33 +396,44 @@ it.live(
                 ["--ro-bind-data", "3", tool, "--remount-ro", "/"],
                 tool
               );
-              if (!usable) return;
-              yield* Effect.forkScoped(
-                Effect.gen(function* () {
-                  yield* Effect.sync(() =>
-                    fs.existsSync(path.join(stageDir, "started"))
-                  ).pipe(
-                    Effect.repeat({
-                      until: (started) => started,
-                      schedule: Schedule.spaced(5),
-                    })
-                  );
-                  if (swap === "parent") {
-                    fs.renameSync(bin, `${bin}.old`);
-                    write(tool, TAMPERED);
-                  } else LATE_SWAPS[swap](tool, TAMPERED);
-                  fs.writeFileSync(path.join(stageDir, "swapped"), "");
-                })
-              );
-              assertRan(
-                yield* launch(inv),
-                "ORIGINAL",
-                `${swap} ${String(nested)}`
-              );
+              completedStatic.add(label);
+              if (probe.usable) {
+                yield* Effect.forkScoped(
+                  Effect.gen(function* () {
+                    yield* Effect.sync(() =>
+                      fs.existsSync(path.join(stageDir, "started"))
+                    ).pipe(
+                      Effect.repeat({
+                        until: (started) => started,
+                        schedule: Schedule.spaced(5),
+                      })
+                    );
+                    if (swap === "parent") {
+                      fs.renameSync(bin, `${bin}.old`);
+                      write(tool, TAMPERED);
+                    } else LATE_SWAPS[swap](tool, TAMPERED);
+                    fs.writeFileSync(path.join(stageDir, "swapped"), "");
+                  })
+                );
+                assertRan(yield* launch(inv), "ORIGINAL", label);
+                completedLive.add(label);
+              }
             })
           ),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...completedStatic], expectedPairs);
+      if (process.platform === "linux") {
+        assert.isTrue(
+          probe.usable,
+          `live bwrap swap checks require usable ${BWRAP}: ${probe.reason}`
+        );
+        assert.sameMembers([...completedLive], expectedPairs);
+      } else {
+        assert.isFalse(probe.usable);
+        assert.include(probe.reason, process.platform);
+        assert.deepStrictEqual([...completedLive], []);
+      }
     }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );
