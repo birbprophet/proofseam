@@ -58,7 +58,7 @@
         "packages/ops/src/merge-base.ts"
       ],
       "synced": {
-        "packages/ops/src/workflow-lock.ts": "581d3d7760b1d77a3c37a5b3dae184e15b582d699761cfb65ec47beec5d052e3",
+        "packages/ops/src/workflow-lock.ts": "edb8f9439e160f0bb670503bcfe092d81c35cb5138a96e420e2e76c5cce45bae",
         "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
       },
       "timeoutSeconds": 6,
@@ -13901,6 +13901,12 @@
           "find": "governanceEdit && !replaced &&",
           "replace": "false &&",
           "killedBy": "governance edits preserve every unrelated workflow and invariant"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "? readRegularFile(abs)\n    : R.fail(`Parent",
+          "replace": "? R.try({\n        try: () => fs.readFileSync(abs, \"utf8\"),\n        catch: () => \"Unable to read file\",\n      })\n    : R.fail(`Parent",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
         }
       ]
     },

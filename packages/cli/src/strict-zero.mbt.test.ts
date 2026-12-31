@@ -123,7 +123,7 @@ const schemaKeys = (root: AST.AST = configSchema.ast) => {
   return keys;
 };
 
-type Pair = readonly [unknown, unknown];
+type Pair = readonly [unknown] | readonly [unknown, unknown];
 const boundary = { include: ["src/**"] };
 const crate = { path: "crates/a" };
 const dep = { name: "libm", exactVersion: "=0.2.16" };
@@ -183,7 +183,7 @@ const variants = {
   "verifier.antiTheater[].seed": [1, 0],
   "verifier.antiTheater[].artifactPath": ["a", "b"],
   gates: [[input], [{ ...input, input: "other" }]],
-  "gates[].kind": ["boundary", "boundary"],
+  "gates[].kind": ["boundary"],
   "gates[].input": ["a", "b"],
   contractLocks: [[lock], [{ manifest: "other" }]],
   "contractLocks[].manifest": ["a", "b"],
