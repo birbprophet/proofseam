@@ -40,59 +40,6 @@ jobs:
       - uses: actions/checkout@${SHA}
 `;
 
-const makeSeamFixture = (files: Readonly<Record<string, string>>) => {
-  const manifest: C.SeamManifest = {
-    schemaVersion: C.SEAM_MANIFEST_RATCHET_SCHEMA_VERSION,
-    seams: [
-      {
-        id: "pool",
-        guarantees: [{ kind: "invariant", name: "Solvent" }],
-        entrypoints: [
-          {
-            file: "src/pool.ts",
-            symbol: "reserve",
-            exercisedBy: ["src/app.ts"],
-          },
-        ],
-        controls: [
-          {
-            _tag: "mutation",
-            id: "uncapped",
-            targetFile: "src/pool.ts",
-            find: "Math.min(n, 10)",
-            replace: "n",
-            testFile: "test/pool.test.ts",
-            expectedFailure: "caps every reservation",
-          },
-        ],
-        parity: [],
-        openObligations: [],
-      },
-    ],
-  };
-  const request: C.SeamRatchetRequest = {
-    schemaVersion: C.SEAM_MANIFEST_RATCHET_SCHEMA_VERSION,
-    manifest,
-    anchor: { _tag: "baseManifest", manifest },
-    evidence: {
-      manifestDigest: C.computeSeamManifestDigest(manifest),
-      sourcesDigest: C.computeSeamSourcesDigest(
-        Arr.map(Rec.toEntries(files), ([file, content]) => ({
-          path: file,
-          content,
-        }))
-      ),
-      guarantees: [
-        { seam: "pool", kind: "invariant", name: "Solvent", outcome: "proved" },
-      ],
-      mutations: [{ seam: "pool", id: "uncapped", outcome: "killed" }],
-      runs: [],
-      paired: [],
-    },
-  };
-  return { manifest, request };
-};
-
 const setupValidRepo = (dir: string) => {
   const files = {
     "src/pool.ts": "export const reserve = (n: number) => Math.min(n, 10);\n",
@@ -114,9 +61,6 @@ const setupValidRepo = (dir: string) => {
       seamDependencies: Rec.fromEntries([["require", true]]),
     })
   );
-  const { manifest, request } = makeSeamFixture(files);
-  putFile(dir)(".proofseam/seams.json", JSON.stringify(request));
-  putFile(dir)(".proofseam/base-seams.json", JSON.stringify(manifest));
   putFile(dir)(".github/workflows/ci.yml", WF_YAML);
   const lockManifest = C.makeContractLockManifest({
     workflows: [
@@ -156,7 +100,7 @@ const setupValidRepo = (dir: string) => {
       ],
     })
   );
-  return { manifest, request, lockManifest: lockManifest.success };
+  return { lockManifest: lockManifest.success };
 };
 
 it.live(
@@ -179,14 +123,7 @@ it.live(
             version: 1,
             mode: "gate",
             realize: { crates: [{ path: "rust/seam" }] },
-            gates: [
-              { kind: "boundary", input: ".proofseam/boundary.json" },
-              {
-                kind: "seam-manifest",
-                manifest: ".proofseam/seams.json",
-                baseManifest: ".proofseam/base-seams.json",
-              },
-            ],
+            gates: [{ kind: "boundary", input: ".proofseam/boundary.json" }],
             contractLocks: [
               {
                 manifest: ".github/contract-lock.json",
@@ -240,14 +177,7 @@ it.live(
           JSON.stringify({
             version: 1,
             mode: "gate",
-            gates: [
-              { kind: "boundary", input: ".proofseam/boundary.json" },
-              {
-                kind: "seam-manifest",
-                manifest: ".proofseam/seams.json",
-                baseManifest: ".proofseam/base-seams.json",
-              },
-            ],
+            gates: [{ kind: "boundary", input: ".proofseam/boundary.json" }],
             contractLocks: [
               {
                 manifest: ".github/contract-lock.json",
@@ -287,16 +217,10 @@ it.live(
         assert.isDefined(checkReport);
         assert.isTrue(checkReport.ok);
         const checks = checkReport.checks ?? [];
-        assert.strictEqual(checks.length, 5);
+        assert.strictEqual(checks.length, 4);
         assert.deepStrictEqual(
           Arr.map(checks, (c) => c.kind),
-          [
-            "gate:boundary",
-            "gate:seam-manifest",
-            "contract-lock",
-            "trace-diff",
-            "trace-audit",
-          ]
+          ["gate:boundary", "contract-lock", "trace-diff", "trace-audit"]
         );
         assert.isTrue(Arr.every(checks, (c) => c.ok));
         const rendered = renderCheck(checkReport);
@@ -315,10 +239,6 @@ const FAIL_MODES = [
   "refused-boundary",
   "escape-boundary-cwd",
   "symlink-boundary",
-  "missing-seam",
-  "symlink-seam",
-  "missing-seam-base",
-  "wrong-seam-base",
   "missing-lock",
   "refused-lock",
   "missing-trace-ref",
@@ -361,11 +281,6 @@ it.live(
                 mode: "gate",
                 gates: [
                   { kind: "boundary", input: ".proofseam/boundary.json" },
-                  {
-                    kind: "seam-manifest",
-                    manifest: ".proofseam/seams.json",
-                    baseManifest: ".proofseam/base-seams.json",
-                  },
                 ],
                 contractLocks: [
                   {
@@ -386,7 +301,6 @@ it.live(
               putFile(dir)("proofseam.json", JSON.stringify(config));
               let expectedKind: string = "gate:boundary";
               let otherMustPass: ReadonlyArray<string> = [
-                "gate:seam-manifest",
                 "contract-lock",
                 "trace-diff",
                 "trace-audit",
@@ -423,69 +337,10 @@ it.live(
                     path.join(dir, ".proofseam/boundary.json")
                   );
                   break;
-                case "missing-seam":
-                  expectedKind = "gate:seam-manifest";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "contract-lock",
-                    "trace-diff",
-                    "trace-audit",
-                  ];
-                  fs.rmSync(path.join(dir, ".proofseam/seams.json"));
-                  break;
-                case "symlink-seam":
-                  expectedKind = "gate:seam-manifest";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "contract-lock",
-                    "trace-diff",
-                    "trace-audit",
-                  ];
-                  fs.rmSync(path.join(dir, ".proofseam/seams.json"));
-                  fs.symlinkSync(
-                    path.join(outside, "secret.json"),
-                    path.join(dir, ".proofseam/seams.json")
-                  );
-                  break;
-                case "missing-seam-base":
-                  expectedKind = "gate:seam-manifest";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "contract-lock",
-                    "trace-diff",
-                    "trace-audit",
-                  ];
-                  fs.rmSync(path.join(dir, ".proofseam/base-seams.json"));
-                  break;
-                case "wrong-seam-base": {
-                  expectedKind = "gate:seam-manifest";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "contract-lock",
-                    "trace-diff",
-                    "trace-audit",
-                  ];
-                  const [seam] = fx.manifest.seams;
-                  assert.isDefined(seam);
-                  putFile(dir)(
-                    ".proofseam/base-seams.json",
-                    JSON.stringify({
-                      ...fx.manifest,
-                      seams: [
-                        {
-                          ...seam,
-                          openObligations: [{ id: "o", reason: "r" }],
-                        },
-                      ],
-                    })
-                  );
-                  break;
-                }
                 case "missing-lock":
                   expectedKind = "contract-lock";
                   otherMustPass = [
                     "gate:boundary",
-                    "gate:seam-manifest",
                     "trace-diff",
                     "trace-audit",
                   ];
@@ -495,7 +350,6 @@ it.live(
                   expectedKind = "contract-lock";
                   otherMustPass = [
                     "gate:boundary",
-                    "gate:seam-manifest",
                     "trace-diff",
                     "trace-audit",
                   ];
@@ -506,20 +360,12 @@ it.live(
                   break;
                 case "missing-trace-ref":
                   expectedKind = "trace-diff";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "gate:seam-manifest",
-                    "contract-lock",
-                  ];
+                  otherMustPass = ["gate:boundary", "contract-lock"];
                   fs.rmSync(path.join(dir, "traces/ref.jsonl"));
                   break;
                 case "symlink-trace-ref":
                   expectedKind = "trace-diff";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "gate:seam-manifest",
-                    "contract-lock",
-                  ];
+                  otherMustPass = ["gate:boundary", "contract-lock"];
                   fs.rmSync(path.join(dir, "traces/ref.jsonl"));
                   fs.symlinkSync(
                     path.join(outside, "secret.jsonl"),
@@ -528,11 +374,7 @@ it.live(
                   break;
                 case "symlink-trace-out":
                   expectedKind = "trace-diff";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "gate:seam-manifest",
-                    "contract-lock",
-                  ];
+                  otherMustPass = ["gate:boundary", "contract-lock"];
                   fs.mkdirSync(path.join(dir, "out"));
                   fs.rmSync(path.join(dir, "out"), {
                     recursive: true,
@@ -564,18 +406,13 @@ it.live(
                   break;
                 case "diverged-trace":
                   expectedKind = "trace-diff";
-                  otherMustPass = [
-                    "gate:boundary",
-                    "gate:seam-manifest",
-                    "contract-lock",
-                  ];
+                  otherMustPass = ["gate:boundary", "contract-lock"];
                   putFile(dir)("traces/port.jsonl", TRACE_DIVERGED);
                   break;
                 case "missing-audit-manifest":
                   expectedKind = "trace-audit";
                   otherMustPass = [
                     "gate:boundary",
-                    "gate:seam-manifest",
                     "contract-lock",
                     "trace-diff",
                   ];
@@ -585,7 +422,6 @@ it.live(
                   expectedKind = "trace-audit";
                   otherMustPass = [
                     "gate:boundary",
-                    "gate:seam-manifest",
                     "contract-lock",
                     "trace-diff",
                   ];
@@ -613,7 +449,6 @@ it.live(
                   expectedKind = "trace-audit";
                   otherMustPass = [
                     "gate:boundary",
-                    "gate:seam-manifest",
                     "contract-lock",
                     "trace-diff",
                   ];
@@ -637,7 +472,6 @@ it.live(
                   expectedKind = "trace-audit";
                   otherMustPass = [
                     "gate:boundary",
-                    "gate:seam-manifest",
                     "contract-lock",
                     "trace-diff",
                   ];

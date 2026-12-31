@@ -463,15 +463,9 @@ export const BoundaryGateConfig = St({
   kind: L("boundary"),
   input: StrictRepoPath,
 });
-export const SeamManifestGateConfig = St({
-  kind: L("seam-manifest"),
-  manifest: StrictRepoPath,
-  baseManifest: Opt(StrictRepoPath),
-});
-export const ConfiguredGate = U([BoundaryGateConfig, SeamManifestGateConfig]);
+export const ConfiguredGate = BoundaryGateConfig;
 export type ConfiguredGate = typeof ConfiguredGate.Type;
-const configuredGateKey = (g: ConfiguredGate) =>
-  g.kind === "boundary" ? `boundary:${g.input}` : `seam-manifest:${g.manifest}`;
+const configuredGateKey = (g: ConfiguredGate) => `boundary:${g.input}`;
 export const ContractLockCheckConfig = St({
   manifest: StrictRepoPath,
   baseManifest: Opt(StrictRepoPath),

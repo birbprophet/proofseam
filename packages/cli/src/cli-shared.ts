@@ -112,7 +112,6 @@ export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundar
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
 proofseam gate coverage-drop [INPUT] [--input PATH] [--json]
-proofseam gate seam-manifest [INPUT] [--input PATH | --manifest PATH] [--base-manifest PATH] [--cwd DIR] [--json]
 proofseam gate decision-lock [INPUT] [--input PATH | --manifest PATH] [--base-manifest PATH] [--replace ID]... [--cwd DIR] [--json]
 proofseam gate planted-fault [INPUT] [--input PATH] [--json]
 proofseam gate zero-magic-constant [INPUT] [--input PATH] [--json]
@@ -127,12 +126,6 @@ proofseam gate targeted-mutation [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
-seam-manifest takes a seam manifest, the base-revision manifest or a bootstrap reason, and execution evidence.
-It reads the named sources under DIR, refuses unwired entrypoints, controls, and parity streams, anything the base
-manifest had and the head lost, controls not killed, and Rust/TypeScript vectors that differ or fall below their floor.
---manifest PATH names that same whole input document, not a bare manifest, and cannot be combined with INPUT.
---base-manifest PATH refuses an input that anchors to any other manifest or to a bootstrap; use it in CI.
-It runs nothing itself: evidence is trusted as supplied, but only for the exact manifest and sources it names.
 decision-lock takes a decision-lock/1 manifest of owner-approved decisions. Each active entry must name an anchor
 symbol that is present in its file under DIR, and a bound policy field must exist in its JSON file.
 --base-manifest PATH refuses any base entry that the manifest deletes, retires, or changes. --replace ID authorizes
@@ -221,7 +214,6 @@ export const TierOutcome = S.Struct({
 export type TierOutcome = typeof TierOutcome.Type;
 export const DeclaredCheckKind = S.Literals([
   "gate:boundary",
-  "gate:seam-manifest",
   "contract-lock",
   "trace-diff",
   "trace-audit",
@@ -257,7 +249,6 @@ export const GateName = S.Literals([
   "immutability",
   "contract-lock",
   "coverage-drop",
-  "seam-manifest",
   "decision-lock",
   "planted-fault",
   "zero-magic-constant",
