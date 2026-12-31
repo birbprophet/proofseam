@@ -107,7 +107,8 @@ impl Source {
         let len = u32::try_from(self.base.len()).map_err(|_| Fail::Nodes)?;
         self.exports
             .get_or_insert_with(|| Exports::new(len))
-            .alias(at);
+            .alias(at)
+            .ok_or(Fail::Nodes)?;
         Ok(next)
     }
 
@@ -189,9 +190,9 @@ impl Source {
     pub(super) fn append(&mut self, term: Measured) -> Result<TermId, Code> {
         self.admit(self.export_len())?;
         let id = admit(self.base.len(), index(FORGOTTEN.0))?;
-        self.base.push(&term).ok_or(Fail::Invalid)?;
+        self.base.push(&term).ok_or(Fail::Nodes)?;
         if let Some(exports) = &mut self.exports {
-            exports.push(TermId(id));
+            exports.push(TermId(id)).ok_or(Fail::Nodes)?;
         }
         Ok(TermId(id))
     }
@@ -297,16 +298,26 @@ impl Source {
             };
             if let Some((f, x)) = records.application(at) {
                 let (f, x) = (live(base, meta, f)?, live(base, meta, x)?);
+                let len = base.len();
+                if len >= index(FORGOTTEN.0) {
+                    return None;
+                }
+                let id = u32::try_from(len).ok()?;
                 base.apply(meta, f, x)?;
+                exports.push(TermId(id))?;
             } else if let Some(found) = records.binding(at) {
                 let ty = live(base, meta, found.ty)?;
                 let body = live(base, meta, found.body)?;
+                let len = base.len();
+                if len >= index(FORGOTTEN.0) {
+                    return None;
+                }
+                let id = u32::try_from(len).ok()?;
                 Self::bind(meta, base, Binding { ty, body, ..found })?;
+                exports.push(TermId(id))?;
             } else {
                 return Some(count);
             }
-            let made = base.len().wrapping_sub(1);
-            exports.push(TermId(u32::try_from(made).unwrap_or(u32::MAX)));
         }
         Some(most)
     }

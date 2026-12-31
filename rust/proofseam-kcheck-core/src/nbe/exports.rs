@@ -1,15 +1,44 @@
 mod record;
 
-use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use self::record::{Origin, Sheet, length, read, write};
-use super::table::{hash1, index, pair, split};
+use super::table::{hash1, index, pair, split, try_vec};
 use super::term::{Base, FORGOTTEN, Measured, Meta, Node, SCRATCH, Term, TermId};
 
 const START: usize = 1 << 10;
 const NOWHERE: u32 = u32::MAX;
+
+#[cold]
+#[inline(never)]
+fn reserve_one<T>(buf: &mut Vec<T>) -> Option<()> {
+    buf.try_reserve(1).ok()
+}
+
+#[inline]
+fn try_push<T>(buf: &mut Vec<T>, value: T) -> Option<()> {
+    if buf.len() == buf.capacity() {
+        reserve_one(buf)?;
+    }
+    buf.push(value);
+    Some(())
+}
+
+#[cold]
+#[inline(never)]
+fn reserve_more(buf: &mut Vec<u8>, extra: usize) -> Option<()> {
+    buf.try_reserve(extra).ok()
+}
+
+#[inline]
+fn try_extend_slice(buf: &mut Vec<u8>, slice: &[u8]) -> Option<()> {
+    if buf.capacity().wrapping_sub(buf.len()) < slice.len() {
+        reserve_more(buf, slice.len())?;
+    }
+    buf.extend_from_slice(slice);
+    Some(())
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Span {
@@ -75,11 +104,11 @@ impl Forward {
         }
     }
 
-    fn set(&mut self, id: u32, term: TermId) {
+    fn set(&mut self, id: u32, term: TermId) -> Option<()> {
         let room = self.slots.len().wrapping_shr(2).wrapping_mul(3);
         if self.len >= room {
             let size = self.slots.len().saturating_mul(2).max(START);
-            let old = core::mem::replace(&mut self.slots, vec![0; size]);
+            let old = core::mem::replace(&mut self.slots, try_vec(size, 0)?);
             self.len = 0;
             for (id, term) in old.into_iter().map(split) {
                 if term != 0 {
@@ -88,6 +117,7 @@ impl Forward {
             }
         }
         self.put(id, term.0.wrapping_add(1));
+        Some(())
     }
 
     fn put(&mut self, id: u32, term: u32) {
@@ -211,21 +241,31 @@ impl Exports {
     }
 
     #[inline]
-    pub fn push(&mut self, term: TermId) {
-        self.count = self.count.wrapping_add(1);
+    pub fn push(&mut self, term: TermId) -> Option<()> {
         if let Some(mapped) = &mut self.mapped {
-            mapped.push(term);
+            try_push(mapped, term)?;
         }
+        self.count = self.count.wrapping_add(1);
+        Some(())
     }
 
-    pub fn alias(&mut self, term: TermId) {
-        self.map();
-        self.push(term);
+    pub fn alias(&mut self, term: TermId) -> Option<()> {
+        self.map()?;
+        self.push(term)
     }
 
-    fn map(&mut self) {
-        let own = self.first..self.first.saturating_add(self.count);
-        let _ = self.mapped.get_or_insert_with(|| own.map(TermId).collect());
+    fn map(&mut self) -> Option<()> {
+        if self.mapped.is_some() {
+            return Some(());
+        }
+        let count = index(self.count);
+        let mut mapped = Vec::new();
+        mapped.try_reserve_exact(count).ok()?;
+        for own in self.first..self.first.saturating_add(self.count) {
+            mapped.push(TermId(own));
+        }
+        self.mapped = Some(mapped);
+        Some(())
     }
 
     #[inline]
@@ -299,7 +339,7 @@ impl Exports {
         }
         let mut waiting = core::mem::take(&mut self.waiting);
         waiting.clear();
-        waiting.push(self.read(id)?);
+        try_push(&mut waiting, self.read(id)?)?;
         let mut found = None;
         while let Some(&next) = waiting.last() {
             let (window, mut missing) = (next.window, None);
@@ -314,7 +354,7 @@ impl Exports {
                 })
             });
             if let Some(id) = missing {
-                waiting.push(self.read(id)?);
+                try_push(&mut waiting, self.read(id)?)?;
                 continue;
             }
             waiting.pop();
@@ -323,7 +363,7 @@ impl Exports {
                 _ => meta.shape(node, |id| base.measured(id.0)).ok()?,
             };
             let at = self.keep(base, &made.referred())?;
-            self.forward.set(next.id, at);
+            self.forward.set(next.id, at)?;
             found = Some(at);
         }
         self.waiting = waiting;
@@ -335,8 +375,12 @@ impl Exports {
             base.fill(at, made)?;
             return Some(TermId(at));
         }
-        self.map();
-        let at = u32::try_from(base.len()).ok()?;
+        self.map()?;
+        let len = base.len();
+        if len >= index(FORGOTTEN.0) {
+            return None;
+        }
+        let at = u32::try_from(len).ok()?;
         base.push(made)?;
         Some(TermId(at))
     }
@@ -367,9 +411,12 @@ impl Exports {
     #[must_use]
     pub fn marks(&self) -> Option<Marks> {
         let words = index(self.count.wrapping_shr(6));
-        (self.linear() && words != 0).then(|| Marks {
+        if !self.linear() || words == 0 {
+            return None;
+        }
+        Some(Marks {
             first: index(self.first),
-            bits: vec![0; words.wrapping_add(1)],
+            bits: try_vec(words.wrapping_add(1), 0)?,
         })
     }
 
@@ -377,6 +424,8 @@ impl Exports {
         let (first, count) = (self.first, self.count);
         let whole = count & !63;
         let mut rest = Vec::new();
+        rest.try_reserve_exact(index(count.wrapping_sub(whole)))
+            .ok()?;
         for own in whole..count {
             let term = first.checked_add(own)?;
             marks.keep(TermId(term));
@@ -385,9 +434,9 @@ impl Exports {
         marks.close(base.all());
         let mut moves = Moves {
             first: index(first),
-            places: vec![NOWHERE; index(count)],
+            places: try_vec(index(count), NOWHERE)?,
         };
-        let far = base.detach(index(self.opened));
+        let far = base.detach(index(self.opened))?;
         let mut sheet = Sheet::new();
         let (mut next, mut own, mut known) = (self.gap.start, first, true);
         for &live in marks.bits.iter().take(index(whole.wrapping_shr(6))) {
@@ -418,18 +467,21 @@ impl Exports {
                 }
                 own = own.wrapping_add(1);
             }
-            self.bytes.extend_from_slice(sheet.written()?);
-            self.spans.push(Span {
-                live,
-                at,
-                half: u32::try_from(half).ok()?,
-                term,
-            });
+            try_extend_slice(&mut self.bytes, sheet.written()?)?;
+            try_push(
+                &mut self.spans,
+                Span {
+                    live,
+                    at,
+                    half: u32::try_from(half).ok()?,
+                    term,
+                },
+            )?;
         }
         let room = FORGOTTEN.0.checked_sub(next)?.wrapping_shr(1);
         let wide = self.gap.end.wrapping_sub(self.opened);
         let end = next.checked_add(count.wrapping_shr(3).max(wide).min(room))?;
-        base.reopen(index(next), index(end));
+        base.reopen(index(next), index(end))?;
         for (own, made) in (whole..).zip(rest) {
             moves.put(own, u32::try_from(base.len()).ok()?);
             base.push(&made.over(|child| {
@@ -439,10 +491,13 @@ impl Exports {
             }))?;
         }
         let until = self.settled.checked_add(whole)?;
-        self.windows.push(Window {
-            ids: (self.settled, until),
-            first,
-        });
+        try_push(
+            &mut self.windows,
+            Window {
+                ids: (self.settled, until),
+                first,
+            },
+        )?;
         (self.settled, self.first, self.count) = (until, end, count.wrapping_sub(whole));
         (self.opened, self.gap) = (next, next..end);
         known.then_some(moves)

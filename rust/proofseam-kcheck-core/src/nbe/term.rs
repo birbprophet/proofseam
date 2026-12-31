@@ -139,6 +139,38 @@ const INVALID: Term = Term {
     shape: 0,
 };
 
+#[cold]
+#[inline(never)]
+fn reserve_one<T>(buf: &mut Vec<T>) -> Option<()> {
+    buf.try_reserve(1).ok()
+}
+
+#[inline]
+fn try_push<T>(buf: &mut Vec<T>, value: T) -> Option<()> {
+    if buf.len() == buf.capacity() {
+        reserve_one(buf)?;
+    }
+    buf.push(value);
+    Some(())
+}
+
+#[cold]
+#[inline(never)]
+fn reserve_more<T>(buf: &mut Vec<T>, extra: usize) -> Option<()> {
+    buf.try_reserve(extra).ok()
+}
+
+#[inline]
+fn try_resize<T: Copy>(buf: &mut Vec<T>, len: usize, value: T) -> Option<()> {
+    if let Some(extra) = len.checked_sub(buf.len())
+        && buf.capacity().wrapping_sub(buf.len()) < extra
+    {
+        reserve_more(buf, extra)?;
+    }
+    buf.resize(len, value);
+    Some(())
+}
+
 #[derive(Clone, Debug, Default)]
 struct Bank {
     terms: Vec<Term>,
@@ -188,11 +220,12 @@ impl Bank {
     fn mark(&mut self, at: usize, range: u32) -> Option<()> {
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
-        if self.marks.len() <= block {
-            self.marks.resize(block.saturating_add(1), (0, start));
+        let need = block.checked_add(1)?;
+        if self.marks.len() < need {
+            try_resize(&mut self.marks, need, (0, start))?;
         }
+        try_push(&mut self.far, range)?;
         self.marks.get_mut(block)?.0 |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
-        self.far.push(range);
         Some(())
     }
 
@@ -203,6 +236,9 @@ impl Bank {
     }
 
     fn push(&mut self, made: &Measured) -> Option<()> {
+        if self.terms.len() == self.terms.capacity() {
+            reserve_one(&mut self.terms)?;
+        }
         if made.term.uses_far() {
             self.mark(self.terms.len(), made.range)?;
         }
@@ -293,12 +329,15 @@ impl Base {
         self.set(at, made.term)
     }
 
-    pub(super) fn reopen(&mut self, from: usize, to: usize) {
+    pub(super) fn reopen(&mut self, from: usize, to: usize) -> Option<()> {
+        if to > index(FORGOTTEN.0) {
+            return None;
+        }
         self.bank.terms.truncate(from);
-        self.bank.terms.resize(to, INVALID);
+        try_resize(&mut self.bank.terms, to, INVALID)
     }
 
-    pub(super) fn detach(&mut self, from: usize) -> Vec<(u32, u32)> {
+    pub(super) fn detach(&mut self, from: usize) -> Option<Vec<(u32, u32)>> {
         let mut found = Vec::new();
         let first = from.wrapping_shr(6);
         let len = u32::try_from(self.bank.far.len()).unwrap_or(u32::MAX);
@@ -314,7 +353,9 @@ impl Base {
             let mut marks = marks & left;
             while marks != 0 {
                 let at = block.wrapping_shl(6) | marks.trailing_zeros();
-                found.extend(far.next().map(|&range| (at, range)));
+                if let Some(&range) = far.next() {
+                    try_push(&mut found, (at, range))?;
+                }
                 marks &= marks.wrapping_sub(1);
             }
             left = u64::MAX;
@@ -327,9 +368,9 @@ impl Base {
         }
         self.bank.far.truncate(index(kept));
         for (at, range) in core::mem::take(&mut self.gap) {
-            let _ = self.bank.mark(index(at), range);
+            self.bank.mark(index(at), range)?;
         }
-        found
+        Some(found)
     }
 
     #[inline]
@@ -339,11 +380,20 @@ impl Base {
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
+        if self.bank.len() >= index(FORGOTTEN.0) {
+            return None;
+        }
         self.bank.push(made)
     }
 
     #[inline]
     pub(super) fn apply(&mut self, meta: &mut Meta<'_>, f: u32, x: u32) -> Option<()> {
+        if self.bank.len() >= index(FORGOTTEN.0) {
+            return None;
+        }
+        if self.bank.terms.len() == self.bank.terms.capacity() {
+            reserve_one(&mut self.bank.terms)?;
+        }
         let function = self.bank.terms.get_mut(index(f))?;
         function.refer();
         let (mask, shape) = (function.mask, function.shape & !FLAGS);
