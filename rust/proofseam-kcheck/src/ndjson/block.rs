@@ -3,6 +3,7 @@ use std::ops::Range;
 
 use proofseam_kcheck_core::nbe::{Binding, Records};
 
+use super::pipeline::direct::decode_packed_run;
 use crate::json::{Decimal, binder, decode_apps_with};
 
 const BINDER: u32 = 1 << 31;
@@ -93,6 +94,12 @@ fn is_numbered(line: &[u8]) -> bool {
         Some(b'i') => line.starts_with(b"{\"ie\":"),
         Some(b'f') => line.starts_with(b"{\"forallE\""),
         Some(b'c') => line.starts_with(b"{\"const\""),
+        Some(b'b') => line.starts_with(b"{\"bvar\"") || line.starts_with(b"{\"byteArrayVal\""),
+        Some(b's') => line.starts_with(b"{\"sort\"") || line.starts_with(b"{\"strVal\""),
+        Some(b'l') => line.starts_with(b"{\"letE\""),
+        Some(b'p') => line.starts_with(b"{\"proj\""),
+        Some(b'n') => line.starts_with(b"{\"natVal\""),
+        Some(b'm') => line.starts_with(b"{\"mdata\""),
         _ => false,
     }
 }
@@ -111,6 +118,13 @@ impl Block {
             if seeded {
                 let mut limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
                 while let Some(rest) = self.bytes.get(at..) {
+                    let packed_used = decode_packed_run(rest, &mut id, &mut names, &mut self.nodes);
+                    if packed_used != 0 {
+                        at = at.wrapping_add(packed_used);
+                        expected = Decimal::new(id);
+                        limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
+                        continue;
+                    }
                     if rest.get(2) == Some(&b'a') {
                         let (used, added) = decode_apps_with(
                             rest,

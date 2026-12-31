@@ -6,7 +6,7 @@ use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::{Checker, Tables, Verified};
 
-const BLOCK: usize = 1 << 20;
+const BLOCK: usize = 2 << 20;
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 

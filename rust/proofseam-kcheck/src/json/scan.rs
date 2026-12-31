@@ -321,6 +321,28 @@ impl Decimal {
     }
 
     #[inline]
+    pub fn ends_flat<const N: usize>(&self, window: &[u8; N], at: usize) -> Option<usize> {
+        if self.len < END.saturating_add(3) {
+            return None;
+        }
+        let flat_len = self.len.wrapping_sub(1);
+        let end = at.wrapping_add(flat_len);
+        let last = word_in(window, end.wrapping_sub(8))?;
+        if last != self.last || window.get(at..at.wrapping_add(6)) != Some(b",\"ie\":") {
+            return None;
+        }
+        if flat_len > 14 {
+            let extra = flat_len.wrapping_sub(14);
+            let got = window.get(at.wrapping_add(6)..at.wrapping_add(6).wrapping_add(extra))?;
+            let want = self.key.get(END..END.wrapping_add(extra))?;
+            if got != want {
+                return None;
+            }
+        }
+        Some(end)
+    }
+
+    #[inline]
     pub fn matches_ie_prefix(&self, bytes: &[u8]) -> Option<usize> {
         let len = self.len;
         if len < END.saturating_add(3) {

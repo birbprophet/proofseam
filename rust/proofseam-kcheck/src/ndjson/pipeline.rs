@@ -1,4 +1,4 @@
-mod direct;
+pub(super) mod direct;
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, Read};
