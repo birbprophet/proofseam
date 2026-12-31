@@ -991,7 +991,10 @@ fn rich_ndjson_stream() -> String {
     let _ = writeln!(stream, r#"{{"ie":3,"bvar":1}}"#);
     let _ = writeln!(stream, r#"{{"const":{{"name":1,"us":[]}},"ie":4}}"#);
     let _ = writeln!(stream, r#"{{"ie":5,"const":{{"name":2,"us":[1,2]}}}}"#);
-    let _ = writeln!(stream, r#"{{"ie":6,"proj":{{"idx":0,"struct":4,"typeName":1}}}}"#);
+    let _ = writeln!(
+        stream,
+        r#"{{"ie":6,"proj":{{"idx":0,"struct":4,"typeName":1}}}}"#
+    );
     let _ = writeln!(
         stream,
         r#"{{"ie":7,"letE":{{"body":2,"name":0,"nondep":false,"type":4,"value":5}}}}"#
@@ -1018,9 +1021,9 @@ fn rich_ndjson_stream() -> String {
             Some(5) => format!(r#"{{"ie":{id},"bvar":2}}"#),
             Some(6) => format!(r#"{{"const":{{"name":2,"us":[0,1]}},"ie":{id}}}"#),
             Some(7) => format!(r#"{{"ie":{id},"const":{{"name":1,"us":[]}}}}"#),
-            Some(8) => format!(
-                r#"{{"ie":{id},"proj":{{"idx":1,"struct":{anchor},"typeName":2}}}}"#
-            ),
+            Some(8) => {
+                format!(r#"{{"ie":{id},"proj":{{"idx":1,"struct":{anchor},"typeName":2}}}}"#)
+            }
             Some(9) => format!(
                 r#"{{"ie":{id},"letE":{{"body":{prev},"name":0,"nondep":false,"type":{anchor},"value":4}}}}"#
             ),
@@ -1038,13 +1041,8 @@ fn fast_and_parallel_readers_produce_identical_graphs_to_general_parser() {
 
     let snapshot_generic = |bytes: &[u8]| {
         let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches::ALL, Pool::ALONE);
-        let mut state = StreamState::new(
-            store,
-            AxiomPolicy::strict(),
-            LIMITS,
-            LIMITS.max_nodes,
-            true,
-        );
+        let mut state =
+            StreamState::new(store, AxiomPolicy::strict(), LIMITS, LIMITS.max_nodes, true);
         let mut result = Ok(());
         let mut line_no = 1_usize;
         for line in bytes.split(|&b| b == b'\n') {
@@ -1064,13 +1062,8 @@ fn fast_and_parallel_readers_produce_identical_graphs_to_general_parser() {
             ..Pool::ALONE
         };
         let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches::ALL, pool);
-        let mut state = StreamState::new(
-            store,
-            AxiomPolicy::strict(),
-            LIMITS,
-            LIMITS.max_nodes,
-            true,
-        );
+        let mut state =
+            StreamState::new(store, AxiomPolicy::strict(), LIMITS, LIMITS.max_nodes, true);
         let result = read_stream(bytes, &mut state, pool);
         (result, state.free_ids, state.store.contents())
     };

@@ -100,7 +100,11 @@ fn word(bytes: &[u8], end: usize) -> Option<u64> {
 }
 
 #[inline]
-fn eq_bytes<const N: usize, const M: usize>(chunk: &[u8; N], at: usize, expected: &[u8; M]) -> bool {
+fn eq_bytes<const N: usize, const M: usize>(
+    chunk: &[u8; N],
+    at: usize,
+    expected: &[u8; M],
+) -> bool {
     chunk.get(at..).and_then(<[u8]>::first_chunk::<M>) == Some(expected)
 }
 
@@ -400,7 +404,9 @@ impl<S: Store> StreamState<S> {
             return None;
         }
         let (idx, width) = number_in(chunk, 8)?;
-        let end = self.next_expr.ends_flat(chunk, 8_usize.wrapping_add(width))?;
+        let end = self
+            .next_expr
+            .ends_flat(chunk, 8_usize.wrapping_add(width))?;
         let free = self.free_ids.checked_sub(1)?;
         self.store.push_export(ExportNode::BVar(idx))?;
         self.next_expr.advance(self.store.export_len());
@@ -415,7 +421,9 @@ impl<S: Store> StreamState<S> {
             return None;
         }
         let (lvl_raw, width) = number_in(chunk, 8)?;
-        let end = self.next_expr.ends_flat(chunk, 8_usize.wrapping_add(width))?;
+        let end = self
+            .next_expr
+            .ends_flat(chunk, 8_usize.wrapping_add(width))?;
         let level = *self.level_ids.get(usize::try_from(lvl_raw).ok()?)?;
         let free = self.free_ids.checked_sub(1)?;
         self.store.push_export(ExportNode::Sort(level))?;
@@ -454,7 +462,8 @@ impl<S: Store> StreamState<S> {
             .then(|| self.name_ids.get(name_idx).copied())
             .flatten()?;
         let free = self.free_ids.checked_sub(1)?;
-        self.store.push_export(ExportNode::Proj(type_name, idx, inner))?;
+        self.store
+            .push_export(ExportNode::Proj(type_name, idx, inner))?;
         self.next_expr.advance(self.store.export_len());
         self.free_ids = free;
         bytes.get(end.wrapping_add(3)..)
