@@ -747,14 +747,7 @@ it.live(
             "--tolerance",
             "exact",
           ],
-          [
-            "trace-diff",
-            "--cwd",
-            dir,
-            "--config",
-            "missing.toml",
-            "--float32",
-          ],
+          ["trace-diff", "--cwd", dir, "--config", "missing.toml", "--float32"],
           [
             "trace-diff",
             "--cwd",
