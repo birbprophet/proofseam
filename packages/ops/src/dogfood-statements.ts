@@ -35,7 +35,7 @@ export const APPROVED_RETIRED_LEAN_MODULES: ReadonlyArray<RetiredLeanModule> = [
     module: "proofseam.ratchet",
     path: "lean/proofseam/ratchet.lean",
     sha256:
-      "sha256:e6ad54a5c863004b14f8baf542f63aef010034c801de789c636090eccc13f71c" as C.Sha256Digest,
+      "sha256:e6ad54a5c863004b14f8baf542f63aef010034c801de789c636090eccc13f71c",
   },
 ];
 
@@ -424,10 +424,13 @@ export const checkLeanStatementImmutability = (input: {
         retiredModules: plan.retiredModules,
       };
     const fs = yield* FileSystem.FileSystem;
-    const dir = yield* Effect.map(
+    const dir = yield* Effect.mapBoth(
       fs.makeTempDirectoryScoped({ prefix: "proofseam-stmts-" }),
-      (d) => realpathSync(d)
-    ).pipe(Effect.mapError((cause) => String(cause)));
+      {
+        onSuccess: (d) => realpathSync(d),
+        onFailure: (cause) => String(cause),
+      }
+    );
     const baseDir = join(dir, "base");
     const headDir = join(dir, "head");
     writeTree(baseDir, plan.baseFiles);
