@@ -59,7 +59,7 @@
       ],
       "synced": {
         "packages/ops/src/workflow-lock.ts": "f3a56c453382c7ed73cf53e1b4e7643540da1eeb6e3831c74d3156634bb5f8f6",
-        "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
+        "packages/ops/src/merge-base.ts": "d8ad2196cbd3eac0986e56073460776fcddb17b7144f79a9ec7f860338ef8562"
       },
       "timeoutSeconds": 6,
       "minStates": 80,
