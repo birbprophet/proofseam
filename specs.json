@@ -31834,6 +31834,81 @@
           "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
         }
       ]
+    },
+    "packages/ops/src/contract-mirror-guard.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/contract-mirror-guard.ts",
+        "packages/ops/src/contract-mirror-guard/check.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "    if (!cli.success.has(name))",
+          "replace": "    if (!cli.success.has(name) && coreExp.kind === \"type\")",
+          "killedBy": "accepts mirrored barrels and allowed WASM helpers and rejects drift, wrong kind, aliases, and wrong sources"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "    if (expected === undefined) {\n      problems.push(\n        `extra ${cliExp.kind} export '${name}' in ${CLI_BARREL} (not exported by ${CORE_BARREL})`\n      );\n      continue;\n    }",
+          "replace": "    if (expected === undefined) {\n      continue;\n    }",
+          "killedBy": "accepts mirrored barrels and allowed WASM helpers and rejects drift, wrong kind, aliases, and wrong sources"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "    if (cliExp.kind !== expected.kind)",
+          "replace": "    if (cliExp.kind !== expected.kind && expected.kind === \"type\")",
+          "killedBy": "accepts mirrored barrels and allowed WASM helpers and rejects drift, wrong kind, aliases, and wrong sources"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "    if (cliExp.source !== expected.source)",
+          "replace": "    if (cliExp.source !== expected.source && coreExp === undefined)",
+          "killedBy": "accepts mirrored barrels and allowed WASM helpers and rejects drift, wrong kind, aliases, and wrong sources"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "      if (rejectAlias && local !== name) {",
+          "replace": "      if (!rejectAlias && local !== name) {",
+          "killedBy": "accepts mirrored barrels and allowed WASM helpers and rejects drift, wrong kind, aliases, and wrong sources"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "      if (exports.has(name)) {",
+          "replace": "      if (exports.has(name) && node.exportKind === \"type\") {",
+          "killedBy": "rejects duplicate, unparsable, empty, and non-re-export constructs in either barrel"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "      problems.push(\n        `${file}: unexpected statement '${node.type}' (only named re-exports with a source are allowed)`\n      );\n      continue;",
+          "replace": "      continue;",
+          "killedBy": "rejects duplicate, unparsable, empty, and non-re-export constructs in either barrel"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "  if (problems.length === 0 && exports.size === 0)",
+          "replace": "  if (problems.length > 0 && exports.size === 0)",
+          "killedBy": "rejects duplicate, unparsable, empty, and non-re-export constructs in either barrel"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard/check.ts",
+          "find": "    return {\n      exitCode: 1,\n      text: formatLines(Arr.sort(readProblems, Order.String)),\n    };",
+          "replace": "    return {\n      exitCode: 0,\n      text: formatLines(Arr.sort(readProblems, Order.String)),\n    };",
+          "killedBy": "runs in the guard lane on the live repository and fails closed on unreadable barrels"
+        },
+        {
+          "file": "packages/ops/src/contract-mirror-guard.ts",
+          "find": "process.exitCode = exitCode;",
+          "replace": "process.exitCode = 0;",
+          "killedBy": "runs in the guard lane on the live repository and fails closed on unreadable barrels"
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"args\": [\"run\", \"packages/ops/src/contract-mirror-guard.ts\"]",
+          "replace": "\"args\": [\"run\", \"packages/ops/src/eager-import-guard.ts\"]",
+          "killedBy": "runs in the guard lane on the live repository and fails closed on unreadable barrels"
+        }
+      ]
     }
   }
 }
