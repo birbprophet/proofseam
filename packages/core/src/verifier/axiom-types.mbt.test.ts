@@ -11,13 +11,9 @@ import * as Str from "effect/String";
 import { exhaustive } from "../exhaustive.fake.ts";
 import { casesOf, it } from "../split-suite.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
-import {
-  project,
-  settled,
-  TIMEOUT,
-  withFixture,
-} from "./olean-harness.fake.ts";
+import { project, settled, withFixture } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const GIFTS = ["Main.gift", "Main.T.elim", "Dep._gift"] as const;
 const SHAPES = ["direct", "defined"] as const;
 const PROOFS = {

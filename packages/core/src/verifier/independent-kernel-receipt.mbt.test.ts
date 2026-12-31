@@ -170,8 +170,7 @@ it.effect(
               }
               return;
             }
-            assert.isTrue(Result.isSuccess(out), JSON.stringify(out));
-            if (Result.isFailure(out)) return;
+            assert(Result.isSuccess(out), JSON.stringify(out));
             const { hmacSha256, ...payload } = out.success;
             const evidence = Arr.map(payload.claims, (c) => c.evidence);
             assert.lengthOf(evidence, 1);

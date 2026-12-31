@@ -21,11 +21,11 @@ import {
   project,
   refused,
   settled,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 import { buildStatementInspectorSource } from "./statement-inspect.ts";
 
+const TIMEOUT = 120_000;
 const pinIn = (message: string) =>
   C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
 const COMPARE_DEPS = [

@@ -471,8 +471,7 @@ it.effect(
                   assert.strictEqual(got.failure.code, "usage", label);
                 return;
               }
-              assert.isTrue(Result.isSuccess(got), label);
-              if (Result.isFailure(got)) return;
+              assert(Result.isSuccess(got), label);
               const outcome = got.success.verify?.outcome;
               assert.strictEqual(got.success.exitCode, 2, label);
               const malformed = source !== "none" && shape !== "full";

@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-export const TIMEOUT = 60_000;
 export const RS_FILE = "programs/vault/math/case.rs";
 
 export const assertValidVerdict = (verdict: C.ZeroMagicConstantVerdict) => {

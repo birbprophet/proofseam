@@ -236,94 +236,93 @@ it.live(
       Effect.gen(function* () {
         if (!Arr.contains(KEPT_CASES, "audit")) {
           yield* followsReference;
-          return;
+        } else {
+          const gen = (t: Tape) => ({
+            kind: t.pick(KINDS) ?? "theorem",
+            picks: Arr.makeBy(t.int(0, 2), () => t.int(0, 1 << 20)),
+          });
+          const drawn = drawTapeRuns({ seed: 0xa1_0c5, runs: 60, gen });
+          const fixed: ReadonlyArray<Node> = [
+            { kind: "sum", deps: [0] },
+            { kind: "theorem", deps: [4] },
+            { kind: "mutual", deps: [1] },
+            { kind: "theorem", deps: [6] },
+            { kind: "definition", deps: [2] },
+            { kind: "theorem", deps: [8, 5] },
+            { kind: "theorem", deps: [] },
+          ];
+          const nodeOf = (
+            { kind, picks }: ReturnType<typeof gen>,
+            run: number
+          ): Node => {
+            const size = fixed.length + run + AXIOMS.length;
+            return { kind, deps: Arr.map(picks, (p) => p % size) };
+          };
+          const nodes = [
+            ...fixed,
+            ...Arr.map(drawn, ({ value }, run) => nodeOf(value, run)),
+          ];
+          const dir = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              fs.realpathSync(
+                fs.mkdtempSync(path.join(os.tmpdir(), "axiom-closure-"))
+              )
+            ),
+            (d) =>
+              Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
+          );
+          fs.writeFileSync(
+            path.join(dir, "Sample.lean"),
+            `${PRELUDE}${Arr.join(
+              Arr.map(nodes, (n, i) => render(nodes, n, i)),
+              "\n"
+            )}\n`
+          );
+          const cache = yield* Effect.acquireRelease(
+            Effect.sync(() => V.makeLeanDriverCache()),
+            (c) => Effect.sync(() => c.dispose())
+          );
+          const [, full, partial] = yield* Effect.all(
+            [
+              followsReference,
+              audit(dir, cache, AXIOMS),
+              audit(dir, cache, Arr.drop(AXIOMS, 1)),
+            ],
+            { concurrency: 3 }
+          );
+          const report = yield* Effect.fromResult(full);
+          const judge = (node: Node, i: number) => {
+            assert.deepStrictEqual(nodes[i], node);
+            if (node.kind !== "theorem") return;
+            const id = i + AXIOMS.length;
+            const claim = Arr.findFirst(
+              report.receipt.claims,
+              (c) => c.name === `n${String(id)}`
+            );
+            assert(claim._tag === "Some", `n${String(id)}`);
+            const listed = /axioms: ([^;]+)/u.exec(claim.value.evidence)?.[1];
+            const expected = sorted(reach(nodes, id));
+            assert.deepStrictEqual(
+              listed === undefined ? [] : sorted(Str.split(",")(listed)),
+              expected,
+              `n${String(id)}`
+            );
+            assert.strictEqual(
+              claim.value.status,
+              expected.length === 0 ? "proven" : "assumed"
+            );
+          };
+          yield* replayTapeRuns({
+            drawn,
+            gen,
+            prop: (value, run) =>
+              Effect.sync(() => judge(nodeOf(value, run), fixed.length + run)),
+          });
+          for (const [i, node] of fixed.entries()) judge(node, i);
+          assert.isTrue(Result.isFailure(partial));
+          if (Result.isFailure(partial))
+            assert.strictEqual(partial.failure.code, "unexpected-axiom");
         }
-        const gen = (t: Tape) => ({
-          kind: t.pick(KINDS) ?? "theorem",
-          picks: Arr.makeBy(t.int(0, 2), () => t.int(0, 1 << 20)),
-        });
-        const drawn = drawTapeRuns({ seed: 0xa1_0c5, runs: 60, gen });
-        const fixed: ReadonlyArray<Node> = [
-          { kind: "sum", deps: [0] },
-          { kind: "theorem", deps: [4] },
-          { kind: "mutual", deps: [1] },
-          { kind: "theorem", deps: [6] },
-          { kind: "definition", deps: [2] },
-          { kind: "theorem", deps: [8, 5] },
-          { kind: "theorem", deps: [] },
-        ];
-        const nodeOf = (
-          { kind, picks }: ReturnType<typeof gen>,
-          run: number
-        ): Node => {
-          const size = fixed.length + run + AXIOMS.length;
-          return { kind, deps: Arr.map(picks, (p) => p % size) };
-        };
-        const nodes = [
-          ...fixed,
-          ...Arr.map(drawn, ({ value }, run) => nodeOf(value, run)),
-        ];
-        const dir = yield* Effect.acquireRelease(
-          Effect.sync(() =>
-            fs.realpathSync(
-              fs.mkdtempSync(path.join(os.tmpdir(), "axiom-closure-"))
-            )
-          ),
-          (d) =>
-            Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
-        );
-        fs.writeFileSync(
-          path.join(dir, "Sample.lean"),
-          `${PRELUDE}${Arr.join(
-            Arr.map(nodes, (n, i) => render(nodes, n, i)),
-            "\n"
-          )}\n`
-        );
-        const cache = yield* Effect.acquireRelease(
-          Effect.sync(() => V.makeLeanDriverCache()),
-          (c) => Effect.sync(() => c.dispose())
-        );
-        const [, full, partial] = yield* Effect.all(
-          [
-            followsReference,
-            audit(dir, cache, AXIOMS),
-            audit(dir, cache, Arr.drop(AXIOMS, 1)),
-          ],
-          { concurrency: 3 }
-        );
-        const report = yield* Effect.fromResult(full);
-        const judge = (node: Node, i: number) => {
-          assert.deepStrictEqual(nodes[i], node);
-          if (node.kind !== "theorem") return;
-          const id = i + AXIOMS.length;
-          const claim = Arr.findFirst(
-            report.receipt.claims,
-            (c) => c.name === `n${String(id)}`
-          );
-          assert.isTrue(claim._tag === "Some", `n${String(id)}`);
-          if (claim._tag !== "Some") return;
-          const listed = /axioms: ([^;]+)/u.exec(claim.value.evidence)?.[1];
-          const expected = sorted(reach(nodes, id));
-          assert.deepStrictEqual(
-            listed === undefined ? [] : sorted(Str.split(",")(listed)),
-            expected,
-            `n${String(id)}`
-          );
-          assert.strictEqual(
-            claim.value.status,
-            expected.length === 0 ? "proven" : "assumed"
-          );
-        };
-        yield* replayTapeRuns({
-          drawn,
-          gen,
-          prop: (value, run) =>
-            Effect.sync(() => judge(nodeOf(value, run), fixed.length + run)),
-        });
-        for (const [i, node] of fixed.entries()) judge(node, i);
-        assert.isTrue(Result.isFailure(partial));
-        if (Result.isFailure(partial))
-          assert.strictEqual(partial.failure.code, "unexpected-axiom");
       })
     ),
   60_000

@@ -19,10 +19,10 @@ import {
   type Dep,
   project,
   refused,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const DEPS = [
   "honest",
   "tactics",

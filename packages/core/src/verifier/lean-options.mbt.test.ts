@@ -54,11 +54,7 @@ it.live(
           Effect.sync(() => {
             const outcome = outcomes[index];
             const name = UNSAFE[index]?.name;
-            assert.isTrue(
-              outcome !== undefined && Result.isFailure(outcome),
-              name
-            );
-            if (outcome === undefined || Result.isSuccess(outcome)) return;
+            assert(outcome !== undefined && Result.isFailure(outcome), name);
             assert.match(
               outcome.failure,
               name === "sorry"

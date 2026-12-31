@@ -533,24 +533,31 @@ it.effect(
               never ? false : allow || !ignores,
               name
             );
-            if (Result.isFailure(locked)) return;
-            const rule = locked.success;
-            assert.isTrue(evaluate(files, manifestOf(rule)).accepted, name);
-            assert.isFalse(evaluate(FILES, manifestOf(rule)).accepted, name);
-            const hidden = without(rule, (pins) => ({
-              ...pins,
-              jobs: Arr.map(pins.jobs, ({ job, digest }) => ({ job, digest })),
-              steps: Arr.map(pins.steps, ({ job, stepName = "", digest }) => ({
-                job,
-                stepName,
-                digest,
-              })),
-            }));
-            assert.sameMembers(
-              codesOf(evaluate(files, manifestOf(hidden))),
-              ignores ? [...IGNORED] : [...CONDITION],
-              name
-            );
+            if (Result.isSuccess(locked)) {
+              const rule = locked.success;
+              assert.isTrue(evaluate(files, manifestOf(rule)).accepted, name);
+              assert.isFalse(evaluate(FILES, manifestOf(rule)).accepted, name);
+              const hidden = without(rule, (pins) => ({
+                ...pins,
+                jobs: Arr.map(pins.jobs, ({ job, digest }) => ({
+                  job,
+                  digest,
+                })),
+                steps: Arr.map(
+                  pins.steps,
+                  ({ job, stepName = "", digest }) => ({
+                    job,
+                    stepName,
+                    digest,
+                  })
+                ),
+              }));
+              assert.sameMembers(
+                codesOf(evaluate(files, manifestOf(hidden))),
+                ignores ? [...IGNORED] : [...CONDITION],
+                name
+              );
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

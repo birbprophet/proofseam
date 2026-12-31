@@ -57,11 +57,12 @@ it.effect(
               valid,
               label
             );
-            if (!valid) return;
-            sound += 1;
-            const digest = C.receiptDigest(receipt);
-            assert.strictEqual(digest, referenceDigest(receipt), label);
-            digests.add(`${digest} ${C.reusedOleansEvidence(reusedOleans)}`);
+            if (valid) {
+              sound += 1;
+              const digest = C.receiptDigest(receipt);
+              assert.strictEqual(digest, referenceDigest(receipt), label);
+              digests.add(`${digest} ${C.reusedOleansEvidence(reusedOleans)}`);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

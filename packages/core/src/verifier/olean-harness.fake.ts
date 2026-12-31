@@ -16,7 +16,6 @@ import * as Str from "effect/String";
 
 import * as LeanServices from "./lean-services.fake.ts";
 
-export const TIMEOUT = 120_000;
 const elan = process.env.ELAN_HOME;
 export const LEAN = path.join(
   elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),

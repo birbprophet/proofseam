@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 20
+    timeout-minutes: 15
     defaults: { run: { shell: bash } }
     steps:
       - name: Restrict automated runs to main

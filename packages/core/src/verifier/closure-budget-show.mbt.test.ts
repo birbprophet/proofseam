@@ -13,10 +13,10 @@ import {
   project,
   settled,
   source,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const THEOREMS = [2, 460] as const;
 const BUDGETS = ["default", "below", "exact"] as const;
 

@@ -334,8 +334,7 @@ it.effect(
                   "utf8"
                 );
               const edited = applyLakeEdit({ ...edit, source: original });
-              assert.isTrue(Result.isSuccess(edited), variant);
-              if (Result.isFailure(edited)) return;
+              assert(Result.isSuccess(edited), variant);
               assert.notStrictEqual(edited.success, original);
               assert.include(edited.success, edit.replace);
               sources.set(edit.file, edited.success);

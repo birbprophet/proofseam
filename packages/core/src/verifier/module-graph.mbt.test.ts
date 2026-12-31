@@ -14,10 +14,10 @@ import {
   audit,
   project,
   refused,
-  TIMEOUT,
   withFixture,
 } from "./olean-harness.fake.ts";
 
+const TIMEOUT = 120_000;
 const LEAVES = Arr.makeBy(5, (i) => `Graph.M${String(i)}`);
 const GRAPH_CAP_MIB = 1_536;
 const SHAPES = ["chain", "wide"] as const;

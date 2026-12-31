@@ -99,34 +99,35 @@ it.effect(
               active.length === 0,
               label
             );
-            if (Result.isFailure(result)) return;
-            assert.deepStrictEqual(
-              result.success,
-              {
-                ...(paths.length === 0
-                  ? {}
-                  : {
-                      leanPaths: Arr.map(paths, (p) => path.join("/work", p)),
-                    }),
-                ...(specs.length === 0
-                  ? {}
-                  : {
-                      leanDeps: [
-                        ...Arr.flatMap(plain, ([, want]) =>
-                          want === null ? [] : [want]
-                        ),
-                        ...Arr.flatMap(meta, ([, want]) =>
-                          want === null ? [] : [{ ...want, meta: true }]
-                        ),
-                      ],
-                    }),
-                ...(oleanDir
-                  ? { reuseOleans: true, oleanDir: "/work/out" }
-                  : {}),
-                ...(raw === undefined ? {} : { maxTcbLoc: value ?? 0 }),
-              },
-              label
-            );
+            if (Result.isSuccess(result)) {
+              assert.deepStrictEqual(
+                result.success,
+                {
+                  ...(paths.length === 0
+                    ? {}
+                    : {
+                        leanPaths: Arr.map(paths, (p) => path.join("/work", p)),
+                      }),
+                  ...(specs.length === 0
+                    ? {}
+                    : {
+                        leanDeps: [
+                          ...Arr.flatMap(plain, ([, want]) =>
+                            want === null ? [] : [want]
+                          ),
+                          ...Arr.flatMap(meta, ([, want]) =>
+                            want === null ? [] : [{ ...want, meta: true }]
+                          ),
+                        ],
+                      }),
+                  ...(oleanDir
+                    ? { reuseOleans: true, oleanDir: "/work/out" }
+                    : {}),
+                  ...(raw === undefined ? {} : { maxTcbLoc: value ?? 0 }),
+                },
+                label
+              );
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
@@ -197,8 +198,7 @@ it.effect(
             const result = yield* Effect.result(
               runCli(["verify", "Main", ...args])
             );
-            assert.isTrue(Result.isFailure(result), command);
-            if (Result.isSuccess(result)) return;
+            assert(Result.isFailure(result), command);
             assert.strictEqual(result.failure.code, "usage", command);
             assert.match(result.failure.message, message, command);
           }),
