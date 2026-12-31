@@ -14247,7 +14247,7 @@
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  [\"Date\", \"now\"],\n",
           "replace": "",
-          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -26120,7 +26120,8 @@
     "packages/core/src/witness/symlink-confinement.mbt.test.ts": {
       "covers": [
         "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/core.ts"
+        "packages/core/src/witness/core.ts",
+        "packages/core/src/strict-utf8.ts"
       ],
       "breaks": [
         {
@@ -26146,6 +26147,36 @@
           "find": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);",
           "replace": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootReal)(x);",
           "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const SOURCE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const SOURCE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/strict-utf8.ts",
+          "find": "const OPEN_NOFOLLOW =\n  constants.O_RDONLY |\n  constants.O_NOFOLLOW |",
+          "replace": "const OPEN_NOFOLLOW =\n  constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/strict-utf8.ts",
+          "find": "    if (!fstatSync(fd).isFile()) throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false) throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  unlinkedPath(p.dirname(absolute));",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
         }
       ],
       "timeoutSeconds": 120
@@ -33027,6 +33058,52 @@
           "find": "refusals.push(...strictSpecsRefusals(root));",
           "replace": "refusals.push(...(root === \"\" ? strictSpecsRefusals(root) : []));",
           "killedBy": "strict-zero monotonicity never exits 0 under --strict-zero when normal mode refuses or when a skipped tier has input files"
+        }
+      ]
+    },
+    "packages/cli/src/analyze-source-read.mbt.test.ts": {
+      "covers": ["packages/cli/src/analyze.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "  requireUnlinkedPath({\n    targetPath: path.dirname(absolute),\n    kind: \"directory\",\n  });",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        }
+      ]
+    },
+    "packages/core/src/witness/lean-path-access.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/runtime.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(st))\n    throw new Error(`--lean-path entry is missing or inaccessible: ${x}`);",
+          "replace": "  if (Result.isFailure(st)) return \"\";",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (!st.success.isDirectory())\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(acc))\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
         }
       ]
     }

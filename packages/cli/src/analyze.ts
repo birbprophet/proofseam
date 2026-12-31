@@ -41,6 +41,26 @@ export type AnalyzeLang = W.AnalyzeLang;
 const BASE = "proofseam-baseline.json";
 const JS_RE = /\.[cm]?[jt]sx?$/u;
 const StrArr = S.Array(S.String);
+const ANALYZE_OPEN_FLAGS =
+  fs.constants.O_RDONLY |
+  fs.constants.O_NOFOLLOW |
+  ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
+
+export const readAnalyzeSourceNoFollow = (file: string): string => {
+  const absolute = path.resolve(file);
+  requireUnlinkedPath({
+    targetPath: path.dirname(absolute),
+    kind: "directory",
+  });
+  const fd = fs.openSync(absolute, ANALYZE_OPEN_FLAGS);
+  try {
+    if (!fs.fstatSync(fd).isFile())
+      throw new Error(`Not a regular file: ${file}`);
+    return readUtf8Strict(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
 
 export const AnalyzeMode = S.Literals([
   "check",
@@ -578,11 +598,12 @@ const runAnalysis = E.fn("Proofseam.runAnalyzeReport")(function* (
     yield* E.promise(() => W.prepareRustAnalyzer());
   const src = new Map<string, string>();
   yield* io(() => {
-    for (const f of files)
-      src.set(
-        f.rel,
-        readUtf8Strict(fs.realpathSync.native(path.resolve(root, f.rel)))
-      );
+    for (const f of files) {
+      const target = f.sym
+        ? fs.realpathSync.native(path.resolve(root, f.rel))
+        : path.resolve(root, f.rel);
+      src.set(f.rel, readAnalyzeSourceNoFollow(target));
+    }
   });
   const parsedCache = new Map<string, ReturnType<typeof W.parseJsSync>>();
   const parsedFor = (rel: string, source: string) => {
@@ -650,7 +671,7 @@ const runAnalysis = E.fn("Proofseam.runAnalyzeReport")(function* (
   const aliased = yield* io(() =>
     A.map(mathAliases, (f) => ({
       filename: f.rel,
-      source: readUtf8Strict(f.real),
+      source: readAnalyzeSourceNoFollow(f.real),
     }))
   );
   const raw = [

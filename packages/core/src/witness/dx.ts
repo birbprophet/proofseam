@@ -1190,6 +1190,24 @@ const analyzeIo = <X>(read: () => X) =>
     try: read,
     catch: (e) => AnalyzeError.make({ code: "io", message: String(e) }),
   });
+const SOURCE_OPEN_FLAGS =
+  fs.constants.O_RDONLY |
+  fs.constants.O_NOFOLLOW |
+  ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
+
+export const readSourceNoFollow = (file: string): string => {
+  const absolute = p.resolve(file);
+  unlinkedPath(p.dirname(absolute));
+  const fd = fs.openSync(absolute, SOURCE_OPEN_FLAGS);
+  try {
+    if (!fs.fstatSync(fd).isFile())
+      throw new Error(`Not a regular file: ${file}`);
+    return readUtf8Strict(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
 export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   o: RunAnalyzeInput,
   strictZero: boolean = false
@@ -1277,13 +1295,16 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   if (refusal !== undefined) return yield* scopeError(refusal);
   const scanned = A.filter(files, (file) => C.isInSourceScope({ scope, file }));
   const fs0 = yield* analyzeIo(() =>
-    A.flatMap(A.sort(Order.String)(scanned), (file) =>
-      collectDiagnostics({
-        source: readUtf8Strict(fs.realpathSync.native(p.resolve(root, file))),
+    A.flatMap(A.sort(Order.String)(scanned), (file) => {
+      const target = fs.realpathSync.native(p.resolve(root, file));
+      if (!inRoot(target))
+        throw new Error(`Symlinked file escapes root: ${file}`);
+      return collectDiagnostics({
+        source: readSourceNoFollow(target),
         filename: file,
         lang,
-      })
-    )
+      });
+    })
   );
   const hasB = yield* analyzeIo(
     () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined

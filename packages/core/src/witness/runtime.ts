@@ -703,6 +703,26 @@ const validDep = (x: string, tmp: string, own?: LakeOwn) => {
   );
 };
 
+const requireAccessibleLeanPath = (x: string): string => {
+  const st = Result.try({
+    try: () => fs.statSync(x),
+    catch: (e) => e,
+  });
+  if (Result.isFailure(st))
+    throw new Error(`--lean-path entry is missing or inaccessible: ${x}`);
+  if (!st.success.isDirectory())
+    throw new Error(`--lean-path entry is not a directory: ${x}`);
+  const acc = Result.try({
+    try: () => {
+      fs.accessSync(x, fs.constants.R_OK | fs.constants.X_OK);
+    },
+    catch: (e) => e,
+  });
+  if (Result.isFailure(acc))
+    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);
+  return rp(x);
+};
+
 export const lakeMeta = ({
   lr,
   extra,
@@ -826,11 +846,10 @@ export const lakeMeta = ({
     )
       query = true;
   }
-  for (const x of extra ?? [])
-    if (isD(x)) {
-      const c = rp(x);
-      if (!own || ownerOf(own, c, tmp) !== ("project" as const)) extra0.push(c);
-    }
+  for (const x of extra ?? []) {
+    const c = requireAccessibleLeanPath(x);
+    if (!own || ownerOf(own, c, tmp) !== ("project" as const)) extra0.push(c);
+  }
   return {
     deps: dedupeP(deps),
     extra: dedupeP(extra0),
