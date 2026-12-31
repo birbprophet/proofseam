@@ -399,7 +399,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/ops/src/dogfood-mint.mbt.test.ts", 0.34],
   ["packages/ops/src/dogfood-receipt.mbt.test.ts", 0.43],
   ["packages/ops/src/dogfood-seal.mbt.test.ts", 1.8],
-  ["packages/ops/src/dogfood-statements-2.mbt.test.ts", 2.02],
   ["packages/ops/src/dogfood-statements.mbt.test.ts", 0.23],
   ["packages/ops/src/driver-catch-guard-2.mbt.test.ts", 0.32],
   ["packages/ops/src/driver-catch-guard-3.mbt.test.ts", 0.63],
@@ -2465,7 +2464,6 @@ export interface ScopeContext {
 const isDogfoodFullTrigger = (f: string): boolean =>
   under(f, "packages/cli") ||
   f === "lean/proofseam.lean" ||
-  f === "lean/statement-baseline.json" ||
   under(f, "packages/ops/src/fixtures") ||
   under(f, "rust/proofseam-core") ||
   (f.startsWith("packages/ops/src/dogfood-") && !PROOF_SOURCE.test(f)) ||

@@ -57,7 +57,10 @@ const replaySuite = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
 const EMPTY_TRIGGERS = new Set<string>();
 const SUITES = Arr.map(
   loadFormalSuites(path.join(REPO_ROOT, "specs.json")),
-  (suite) => ({ ...suite, closure: suite.inputs })
+  (suite) => ({
+    ...suite,
+    closure: suite.inputs,
+  })
 );
 const LONGEST_SLOT_SECONDS = 100;
 const BALANCE_SECONDS = 20;
@@ -212,7 +215,6 @@ const EXACT_ROUTES = [
   ["deny.toml", ["rust"]],
   ["lean/proofseam.lean", ["lean", "packages", "core-mbt"]],
   ["lean/proofseam/kcheck/session.lean", ["lean", "packages", "core-mbt"]],
-  ["lean/statement-baseline.json", ["lean", "packages", "core-mbt"]],
   ["formal/seam-run.spock", ["formal"]],
   ["formal/notes.json", ["formal"]],
   ["docs/custom.spock", ["formal"]],
@@ -1578,7 +1580,9 @@ it.effect(
       });
       assert.deepStrictEqual(
         diffSpecsJson({ baseRaw: baseSpecs, headRaw: addedBreak }),
-        { affectedSuites: ["packages/core/src/a.mbt.test.ts"] }
+        {
+          affectedSuites: ["packages/core/src/a.mbt.test.ts"],
+        }
       );
       const addedSuite = JSON.stringify({
         critical: ["packages/core/src/index.ts"],
@@ -1603,7 +1607,9 @@ it.effect(
       });
       assert.deepStrictEqual(
         diffSpecsJson({ baseRaw: baseSpecs, headRaw: addedSuite }),
-        { affectedSuites: ["packages/core/src/c.mbt.test.ts"] }
+        {
+          affectedSuites: ["packages/core/src/c.mbt.test.ts"],
+        }
       );
       const unsafeSpecs = [
         baseSpecs,
@@ -2594,20 +2600,16 @@ it.effect(
         )
       );
       assert.isTrue(Result.isSuccess(parseDogfoodArgs([])));
-      assert.isTrue(
-        Result.isSuccess(parseDogfoodArgs(["--update-statements"]))
-      );
       const badArgsVerdict = yield* exhaustive({
         axes: {
           badArgs: [
             ["--bogus"],
+            ["--update-statements"],
             ["--modules"],
             ["--modules", ""],
             ["--modules", "other.mod"],
             ["--modules", "proofseam.anchor,proofseam.anchor"],
             ["--modules", "proofseam.anchor", "--modules", "proofseam.merkle"],
-            ["--update-statements", "--skip-extras"],
-            ["--update-statements", "--modules", "proofseam.anchor"],
           ],
         },
         prop: ({ badArgs }) =>
