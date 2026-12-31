@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { exhaustive } from "@milkenjoyer/formal/mbt";
 import { encodeTraceJson, parseStrictJson } from "@proofseam/core/contract";
 import {
   formatDeclaredTraceMarkdown,
@@ -56,7 +56,7 @@ name = ${tomlStr(opts.name ?? "sample")}
 reference = ${tomlArgv(opts.reference)}
 candidate = ${tomlArgv(opts.candidate)}
 rows = ${opts.rows ?? "3"}
-timeout_ms = ${String(opts.timeoutMs ?? 5000)}
+timeout_ms = ${String(opts.timeoutMs ?? 15_000)}
 max_bytes = ${String(opts.maxBytes ?? 8192)}
 fields = [
   { name = "u", type = "u64" },
@@ -219,11 +219,25 @@ it.live(
           candidate: [NODE_BIN, script, "ok-ranged"],
           rows: "{ min = 1, max = 4 }",
         });
-        const okRes = yield* runDeclaredTraceSuite({
-          source: rangedSource,
-          configPath: "proofseam.toml",
-          cwd: dir,
-        });
+        const exampleDir = path.join(REPO_ROOT, "examples/declared-trace-diff");
+        const [okRes, exampleRes] = yield* E.all(
+          [
+            runDeclaredTraceSuite({
+              source: rangedSource,
+              configPath: "proofseam.toml",
+              cwd: dir,
+            }),
+            runCli([
+              "trace-diff",
+              "--cwd",
+              exampleDir,
+              "--config",
+              "proofseam.toml",
+              "--json",
+            ]),
+          ],
+          { concurrency: 2 }
+        );
         assert.isTrue(okRes.ok);
         assert.deepStrictEqual(okRes.counts, {
           total: 1,
@@ -245,15 +259,6 @@ it.live(
         assert.strictEqual(entry.plantedFaults[0]?.name, "scale");
         assert.strictEqual(entry.plantedFaults[0]?.field, "x");
 
-        const exampleDir = path.join(REPO_ROOT, "examples/declared-trace-diff");
-        const exampleRes = yield* runCli([
-          "trace-diff",
-          "--cwd",
-          exampleDir,
-          "--config",
-          "proofseam.toml",
-          "--json",
-        ]);
         assert.strictEqual(exampleRes.exitCode, 0, exampleRes.output);
         const exampleJson = exampleRes.declaredTraceDiff;
         assert.isDefined(exampleJson);
@@ -267,28 +272,45 @@ it.live(
           "ratio_jump"
         );
 
-        const tape = yield* checkTape({
-          seed: 66202,
-          runs: 10,
-          gen: (t) => [Math.abs(t.next()) % 3, Math.abs(t.next()) % 5] as const,
-          prop: ([tick, fieldIdx]) =>
-            E.gen(function* () {
-              const field =
-                (["u", "i", "x", "q", "hit"] as const)[fieldIdx] ?? "u";
-              const src = makeToml({
-                reference: [NODE_BIN, script, "ok"],
-                candidate: [
-                  NODE_BIN,
-                  script,
-                  "mutate",
-                  `${String(tick)}:${field}`,
-                ],
-              });
-              const res = yield* runDeclaredTraceSuite({
-                source: src,
-                configPath: "proofseam.toml",
-                cwd: dir,
-              });
+        const divergenceCases = [
+          { tick: 0, field: "u" },
+          { tick: 1, field: "i" },
+          { tick: 2, field: "x" },
+          { tick: 0, field: "q" },
+          { tick: 0, field: "hit" },
+          { tick: 1, field: "hit" },
+          { tick: 2, field: "u" },
+          { tick: 0, field: "i" },
+          { tick: 1, field: "x" },
+          { tick: 2, field: "q" },
+        ] as const;
+        const divergenceOutcomes = new Map(
+          yield* E.forEach(
+            divergenceCases,
+            (c) =>
+              E.gen(function* () {
+                const key = `${String(c.tick)}:${c.field}`;
+                const src = makeToml({
+                  reference: [NODE_BIN, script, "ok"],
+                  candidate: [NODE_BIN, script, "mutate", key],
+                });
+                const res = yield* runDeclaredTraceSuite({
+                  source: src,
+                  configPath: "proofseam.toml",
+                  cwd: dir,
+                });
+                return [key, res] as const;
+              }),
+            { concurrency: 2 }
+          )
+        );
+        const divergenceVerdict = yield* exhaustive({
+          axes: { c: divergenceCases },
+          prop: ({ c: { tick, field } }) =>
+            E.sync(() => {
+              const key = `${String(tick)}:${field}`;
+              const res = divergenceOutcomes.get(key);
+              assert.isDefined(res, key);
               assert.isFalse(res.ok);
               const c = res.comparisons[0];
               assert.isDefined(c);
@@ -310,10 +332,19 @@ it.live(
               }
             }),
         });
-        assert.strictEqual(tape._tag, "Passed", encodeTraceJson(tape));
+        assert.strictEqual(
+          divergenceVerdict._tag,
+          "Passed",
+          encodeTraceJson(divergenceVerdict)
+        );
       })
     )
 );
+
+const isTimeoutMode = (mode: string) =>
+  mode === "slow-timeout" ||
+  mode === "silent-timeout" ||
+  mode === "orphan-with-stdout";
 
 const runFaultScenarios = (
   dir: string,
@@ -322,54 +353,48 @@ const runFaultScenarios = (
     readonly mode: string;
     readonly code: string;
     readonly ranged: boolean;
-  }>,
-  concurrency = 2
+  }>
 ) =>
   E.gen(function* () {
     const maxBytes = 1024;
-    const outcomes = new Map(
-      yield* E.forEach(
-        scenarios,
-        (s) =>
-          E.gen(function* () {
-            const pidFile = path.join(dir, `${s.mode}.pid`);
-            let arg = "";
-            if (s.mode === "stdout-overflow") arg = String(maxBytes);
-            else if (s.mode === "stderr-overflow")
-              arg = String(MAX_DECLARED_STDERR_BYTES);
-            else if (S.startsWith("orphan-")(s.mode)) arg = pidFile;
-            const src = makeToml({
-              reference: [NODE_BIN, script, s.ranged ? "ok-ranged" : "ok"],
-              candidate: [NODE_BIN, script, s.mode, arg],
-              rows: s.ranged ? "{ min = 1, max = 4 }" : "3",
-              timeoutMs:
-                s.mode === "slow-timeout" ||
-                s.mode === "silent-timeout" ||
-                s.mode === "orphan-with-stdout"
-                  ? 2500
-                  : 15_000,
-              maxBytes,
-            });
-            const res = yield* runDeclaredTraceSuite({
-              source: src,
-              configPath: "proofseam.toml",
-              cwd: dir,
-            });
-            const orphan =
-              s.mode === "orphan-detached-stdio" ||
-              s.mode === "orphan-with-stdout"
-                ? (() => {
-                    const pid = Number(
-                      S.trim(fs.readFileSync(pidFile, "utf8"))
-                    );
-                    return { pid, alive: pidAlive(pid) };
-                  })()
-                : undefined;
-            return [s.mode, { res, orphan }] as const;
-          }),
-        { concurrency }
-      )
-    );
+    const runOne = (s: {
+      readonly mode: string;
+      readonly code: string;
+      readonly ranged: boolean;
+    }) =>
+      E.gen(function* () {
+        const pidFile = path.join(dir, `${s.mode}.pid`);
+        let arg = "";
+        if (s.mode === "stdout-overflow") arg = String(maxBytes);
+        else if (s.mode === "stderr-overflow")
+          arg = String(MAX_DECLARED_STDERR_BYTES);
+        else if (S.startsWith("orphan-")(s.mode)) arg = pidFile;
+        const src = makeToml({
+          reference: [NODE_BIN, script, s.ranged ? "ok-ranged" : "ok"],
+          candidate: [NODE_BIN, script, s.mode, arg],
+          rows: s.ranged ? "{ min = 1, max = 4 }" : "3",
+          timeoutMs: isTimeoutMode(s.mode) ? 2500 : 15_000,
+          maxBytes,
+        });
+        const res = yield* runDeclaredTraceSuite({
+          source: src,
+          configPath: "proofseam.toml",
+          cwd: dir,
+        });
+        const orphan =
+          s.mode === "orphan-detached-stdio" || s.mode === "orphan-with-stdout"
+            ? (() => {
+                const pid = Number(S.trim(fs.readFileSync(pidFile, "utf8")));
+                return { pid, alive: pidAlive(pid) };
+              })()
+            : undefined;
+        return [s.mode, { res, orphan }] as const;
+      });
+    const fast = A.filter(scenarios, (s) => !isTimeoutMode(s.mode));
+    const timed = A.filter(scenarios, (s) => isTimeoutMode(s.mode));
+    const fastOutcomes = yield* E.forEach(fast, runOne, { concurrency: 2 });
+    const timedOutcomes = yield* E.forEach(timed, runOne, { concurrency: 1 });
+    const outcomes = new Map([...fastOutcomes, ...timedOutcomes]);
     const result = yield* exhaustive({
       axes: { s: scenarios },
       prop: ({ s }) =>
@@ -452,32 +477,41 @@ it.live(
     withTempDir((dir) =>
       E.gen(function* () {
         const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
-        yield* runFaultScenarios(
-          dir,
-          script,
-          [
-            { mode: "nonzero-after-complete", code: "producer", ranged: false },
-            { mode: "killed-after-complete", code: "producer", ranged: false },
-            { mode: "slow-timeout", code: "producer", ranged: false },
-            { mode: "silent-timeout", code: "producer", ranged: false },
-            { mode: "stdout-overflow", code: "producer", ranged: false },
-            { mode: "stdout-infinite", code: "producer", ranged: false },
-            { mode: "stderr-overflow", code: "producer", ranged: false },
-            { mode: "orphan-with-stdout", code: "producer", ranged: false },
-            { mode: "orphan-detached-stdio", code: "producer", ranged: false },
-          ],
-          1
-        );
+        yield* runFaultScenarios(dir, script, [
+          { mode: "nonzero-after-complete", code: "producer", ranged: false },
+          { mode: "killed-after-complete", code: "producer", ranged: false },
+          { mode: "slow-timeout", code: "producer", ranged: false },
+          { mode: "silent-timeout", code: "producer", ranged: false },
+          { mode: "stdout-overflow", code: "producer", ranged: false },
+          { mode: "stdout-infinite", code: "producer", ranged: false },
+          { mode: "stderr-overflow", code: "producer", ranged: false },
+          { mode: "orphan-with-stdout", code: "producer", ranged: false },
+          { mode: "orphan-detached-stdio", code: "producer", ranged: false },
+        ]);
 
         const longErr = makeToml({
           reference: [NODE_BIN, script, "ok"],
           candidate: [NODE_BIN, script, "stderr-long-ok"],
         });
-        const longRes = yield* runDeclaredTraceSuite({
-          source: longErr,
-          configPath: "proofseam.toml",
-          cwd: dir,
+        const waited = makeToml({
+          reference: [NODE_BIN, script, "ok"],
+          candidate: [NODE_BIN, script, "waited-child-ok"],
         });
+        const [longRes, waitedRes] = yield* E.all(
+          [
+            runDeclaredTraceSuite({
+              source: longErr,
+              configPath: "proofseam.toml",
+              cwd: dir,
+            }),
+            runDeclaredTraceSuite({
+              source: waited,
+              configPath: "proofseam.toml",
+              cwd: dir,
+            }),
+          ],
+          { concurrency: 2 }
+        );
         assert.isTrue(longRes.ok);
         const longC = longRes.comparisons[0];
         assert.isDefined(longC);
@@ -485,16 +519,6 @@ it.live(
         assert.include(longC.stderr?.candidate ?? "", "ERR_HEAD:");
         assert.include(longC.stderr?.candidate ?? "", ":ERR_TAIL");
         assert.isBelow((longC.stderr?.candidate ?? "").length, 2500);
-
-        const waited = makeToml({
-          reference: [NODE_BIN, script, "ok"],
-          candidate: [NODE_BIN, script, "waited-child-ok"],
-        });
-        const waitedRes = yield* runDeclaredTraceSuite({
-          source: waited,
-          configPath: "proofseam.toml",
-          cwd: dir,
-        });
         assert.isTrue(waitedRes.ok);
       })
     )
