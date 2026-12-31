@@ -623,6 +623,41 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:6a863a2283bd46a377b0cd6f8a4ebd876ccde7bbf50aa208c1b86bc76cae61c8",
   },
+  {
+    suite: "mbt packages/core/src/contract/seam-manifest-ratchet.mbt.test.ts",
+    from: 0,
+    to: 208,
+    digest:
+      "sha256:a2728cc070a2a9672558036b88882b05f7c09d108e4df33aa0bcd3f9bb8a8f41",
+  },
+  {
+    suite: "mbt packages/cli/src/seam-manifest-gate.mbt.test.ts",
+    from: 0,
+    to: 10,
+    digest:
+      "sha256:2ffeab89f6bc315126e288079df2527ec98c912f390a1c9658d8c44ee5d8621f",
+  },
+  {
+    suite: "mbt packages/cli/src/planted-fault-gate.mbt.test.ts",
+    from: 6,
+    to: 10,
+    digest:
+      "sha256:c2b379cdbd8b5a7bcffb5959c39fe625e3e89f895248698912fea2667ad6e875",
+  },
+  {
+    suite: "mbt packages/cli/src/check-declared-checks.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:706a076cbc214cec9ec01440969a33ad21dfd03543a3837a4504debbc5e07a49",
+  },
+  {
+    suite: "mbt packages/cli/src/strict-zero.mbt.test.ts",
+    from: 16,
+    to: 17,
+    digest:
+      "sha256:58857c37ef5b2c7064ac3aa25fdbe0f353be32c0daa8d52c59070efe844b02d3",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>

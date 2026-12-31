@@ -200,6 +200,11 @@ it.effect(
           yield* usageError(["--manifest", elsewhere, ...at]),
           "usage"
         );
+        const linkedBase = path.join(root, "linked-base.json");
+        fs.symlinkSync(path.join(root, LOCK), linkedBase);
+        assert.isFalse(
+          (yield* lock(root, "--check", "--base-manifest", linkedBase)).ok
+        );
         fs.rmSync(path.join(root, LOCK));
         assert.isFalse((yield* lock(root, "--check")).ok);
         assert.strictEqual(yield* usageError(["--update", ...at]), "io");
