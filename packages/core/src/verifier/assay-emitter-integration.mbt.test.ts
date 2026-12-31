@@ -274,7 +274,7 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
   cases b <;> rfl
 `
         );
-        const soundRes = yield* VG.verifyModuleWithAssayGate({
+        const sound = yield* VG.verifyModuleWithAssayGate({
           config,
           request: {
             moduleName: "SoundEmitter",
@@ -283,7 +283,9 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
           },
           checkEmitters: true,
           samples: picked.samples,
-        }).pipe(Effect.provide(LeanServices.layer));
+        }).pipe(Effect.provide(LeanServices.layer), Effect.result);
+        assert(Result.isSuccess(sound), JSON.stringify(sound));
+        const soundRes = sound.success;
         assert.isTrue(soundRes.ok);
         assert.deepStrictEqual(soundRes.targets, ["emitScore"]);
         assert.isDefined(soundRes.assay);
@@ -293,7 +295,7 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
         assert.isAbove(soundRes.assay.reports[0]?.killed ?? 0, 0);
         assert.deepStrictEqual(soundRes.assay.reports[0]?.warnings, []);
 
-        const budgetRes = yield* VG.verifyModuleWithAssayGate({
+        const budget = yield* VG.verifyModuleWithAssayGate({
           config: { ...config, maxTcbLoc: 2200 + picked.step },
           request: {
             moduleName: "SoundEmitter",
@@ -302,7 +304,9 @@ theorem emitScore_spec (b : Bool) (x : Nat) :
           },
           checkEmitters: true,
           samples: picked.samples,
-        }).pipe(Effect.provide(LeanServices.layer));
+        }).pipe(Effect.provide(LeanServices.layer), Effect.result);
+        assert(Result.isSuccess(budget), JSON.stringify(budget));
+        const budgetRes = budget.success;
         assert.isTrue(budgetRes.ok);
         assert.notStrictEqual(
           budgetRes.audit.receipt.specHash,

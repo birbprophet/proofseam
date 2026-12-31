@@ -257,7 +257,7 @@ export const LakeToml = S.Struct({
 export class WitnessError extends S.TaggedError<
   WitnessError,
   { readonly brand: unique symbol }
->()("WitnessError", { message: s }) {}
+>()("WitnessError", { message: s, axiomJson: S.optionalKey(s) }) {}
 
 export class GateHit extends S.TaggedError<
   GateHit,
@@ -311,7 +311,14 @@ export const DeclFinding = S.Struct({
 export type DeclFinding = typeof DeclFinding.Type;
 
 export const sourceHashVersion = "proofseam:lean-source/1";
+const AxiomUses = S.Array(S.Struct({ declaration: s, axiom: s }));
+const approvalFields = {
+  acceptedAxiomUses: S.optionalKey(AxiomUses),
+  acceptedAxiomUseCount: S.optionalKey(S.Int),
+};
+
 export const WitnessReport = S.Struct({
+  ...approvalFields,
   sourceHashVersion: S.optionalKey(S.Literal(sourceHashVersion)),
   verdict: DriftKind,
   blocking: S.Boolean,
@@ -335,6 +342,7 @@ export const TheoremHashEntry = S.Struct({
 export type TheoremHashEntry = typeof TheoremHashEntry.Type;
 
 export const StatementImmutabilityReport = S.Struct({
+  ...approvalFields,
   immutable: S.Boolean,
   mode: S.Literals(["lake", "standalone"]),
   toolchain: s,
@@ -347,6 +355,7 @@ export type StatementImmutabilityReport =
   typeof StatementImmutabilityReport.Type;
 
 export interface DiffLeanSpecsInput {
+  readonly allowAxioms?: ReadonlyArray<string> | undefined;
   readonly baseSource?: string | undefined;
   readonly headSource?: string | undefined;
   readonly basePath?: string | undefined;
@@ -365,6 +374,7 @@ export interface VerifyStatementImmutabilityInput extends DiffLeanSpecsInput {
 
 const StrMap = S.Record(s, s);
 export const Raw = S.Struct({
+  acceptedAxiomUses: S.optionalKey(AxiomUses),
   version: s,
   findings: S.Array(DeclFinding),
   baseTheorems: StrMap,

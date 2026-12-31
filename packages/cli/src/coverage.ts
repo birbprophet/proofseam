@@ -328,10 +328,46 @@ export const runCoverageReport = E.fn("Proofseam.runCoverageReport")(function* (
       "config",
       `Config not found: ${C.PROOFSEAM_CONFIG_FILE}`
     );
+  const cfgAbs = path.resolve(root, cfgFile.rel);
+  const hasToml =
+    fs.lstatSync(path.resolve(root, "proofseam.toml"), {
+      throwIfNoEntry: false,
+    }) !== undefined ||
+    fs.lstatSync(path.resolve(path.dirname(cfgAbs), "proofseam.toml"), {
+      throwIfNoEntry: false,
+    }) !== undefined;
+  if (hasToml) {
+    const Rl = yield* E.promise(() => import("@proofseam/core/realize"));
+    const pair = Rl.validateConfigPairAt({ cwd: root, jsonFile: cfgAbs });
+    if (R.isFailure(pair))
+      return yield* fail(
+        pair.failure.code === "io" ? "io" : "config",
+        pair.failure.message
+      );
+  }
   const configRes = decodeCoverageConfigFromRaw(cfgFile.rel, cfgFile.raw);
   if (R.isFailure(configRes)) return yield* configRes.failure;
-  const config = configRes.success;
-
+  return yield* runCoverageSnapshot({
+    root,
+    rawCwd,
+    opts,
+    config: configRes.success,
+    configPath: cfgFile.rel,
+  });
+});
+export const runCoverageSnapshot = E.fnUntraced(function* ({
+  root,
+  rawCwd,
+  opts,
+  config,
+  configPath,
+}: {
+  root: string;
+  rawCwd: string;
+  opts: CoverageOptions;
+  config: W.CoverageConfig;
+  configPath: string;
+}) {
   const seams: Array<W.CoverageSeamRef> = [];
   const specsFile = yield* readConfinedOptional({
     cwd: root,
@@ -372,7 +408,7 @@ export const runCoverageReport = E.fn("Proofseam.runCoverageReport")(function* (
   const files = yield* collectMatchedSources(root, config);
   const report = W.evaluateCoverage({
     config,
-    configPath: cfgFile.rel,
+    configPath,
     specsPath: specsFile?.rel ?? null,
     seamManifestPath: manifestRel,
     files,

@@ -10,21 +10,14 @@ import {
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import {
-  delimiter,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import * as A from "effect/Array";
 import * as R from "effect/Result";
 import * as S from "effect/String";
 
 import { resolveStagedExec } from "../staged-exec.ts";
+import { toolDirs } from "../tool-path.ts";
 import { lst, sanitizedEnv, sortedUnique } from "./proc.ts";
 import {
   extractFunctionNamesAst,
@@ -72,17 +65,14 @@ export const isExecFile = (p: string): boolean => {
 export const resolveExecutable = (nm: string): string | undefined => {
   if (S.includes("/")(nm) || S.includes("\\")(nm))
     return isExecFile(nm) ? resolve(nm) : undefined;
-  for (const d of A.filter(
-    S.split(delimiter)(sanitizedEnv()["PATH"] ?? ""),
-    Boolean
-  ))
+  for (const d of A.filter(toolDirs(sanitizedEnv()), Boolean))
     if (isExecFile(join(d, nm))) return resolve(join(d, nm));
   return undefined;
 };
 
 export const elanBin = (nm: string): string => {
   const p = join(homedir(), ".elan", "bin", nm);
-  return existsSync(p) ? p : nm;
+  return existsSync(p) ? p : (resolveExecutable(nm) ?? nm);
 };
 
 const BAD_SEG = /(?:^|[/\\])(?:\.git|node_modules)(?:[/\\]|$)/iu;

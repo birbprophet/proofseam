@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { NodeServices } from "@effect/platform-node";
 import { assert, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -1104,5 +1105,155 @@ it.effect(
       (root) =>
         Effect.sync(() => fs.rmSync(root, { recursive: true, force: true }))
     ).pipe(Effect.provide(NodeServices.layer)),
+  60_000
+);
+
+it.effect(
+  "governance edits preserve every unrelated workflow and invariant",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          pinned: [true, false],
+          edit: [
+            "add",
+            "replace",
+            "mixed",
+            "missing",
+            "linked",
+            "large",
+            "duplicate",
+            "unknown",
+            "drift",
+          ] as const,
+        },
+        prop: ({ pinned, edit }) =>
+          inRepo((root) =>
+            Effect.gen(function* () {
+              const security = "SECURITY.md";
+              const ready = ".github/workflows/ready.yml";
+              put(
+                root,
+                ready,
+                "name: ready\non: [push, pull_request]\npermissions: { contents: read }\njobs:\n  ready:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+              );
+              put(root, security, "old");
+              put(root, GOV_AGENTS, "stable");
+              const created = yield* lock(
+                root,
+                "--script",
+                "test",
+                "--governance",
+                GOV_AGENTS,
+                ...(edit === "add" ? [] : ["--governance", security])
+              );
+              assert.isTrue(created.ok, JSON.stringify(created));
+              const initial = lockOf(root);
+              const custom = {
+                id: "custom",
+                category: "security",
+                oracleDigest: initial.manifestDigest,
+                sourcePath: "package.json",
+                minAssertions: 1,
+                description: "Custom.",
+              } as const;
+              const before = yield* Effect.fromResult(
+                makeContractLockManifest({
+                  ...initial,
+                  workflows: Arr.map(initial.workflows, ({ pins, ...rule }) =>
+                    rule.id === "ready" && !pinned
+                      ? rule
+                      : { ...rule, ...(pins === undefined ? {} : { pins }) }
+                  ),
+                  invariants: [...initial.invariants, custom],
+                })
+              );
+              const bytes = JSON.stringify(before);
+              put(root, LOCK, bytes);
+              put(
+                root,
+                "observed.json",
+                JSON.stringify([
+                  {
+                    id: custom.id,
+                    oracleDigest: custom.oracleDigest,
+                    assertions: 1,
+                    passed: true,
+                  },
+                ])
+              );
+              put(root, security, "new");
+              const target = path.join(root, security);
+              if (edit === "missing" || edit === "linked")
+                fs.unlinkSync(target);
+              if (edit === "linked") fs.symlinkSync(GOV_AGENTS, target);
+              if (edit === "large")
+                fs.truncateSync(target, C.MAX_GOVERNANCE_FILE_BYTES + 1);
+              if (edit === "drift") put(root, GOV_AGENTS, "changed");
+              if (edit === "mixed") tamper(root, "condition");
+              const args = [
+                "--update",
+                "--observed",
+                path.join(root, "observed.json"),
+                ...(edit === "add"
+                  ? ["--governance", security]
+                  : [
+                      "--replace",
+                      edit === "unknown"
+                        ? "governance:unknown"
+                        : "governance:SECURITY.md",
+                    ]),
+                ...(edit === "duplicate" ? ["--governance", security] : []),
+                ...(edit === "mixed" ? ["--replace", "ci"] : []),
+              ];
+              if (edit === "duplicate" || edit === "unknown")
+                assert.strictEqual(
+                  yield* usageError([...args, "--cwd", root]),
+                  "usage"
+                );
+              else {
+                const report = yield* lock(root, ...args);
+                assert.strictEqual(
+                  report.ok,
+                  edit === "add" || edit === "replace" || edit === "mixed",
+                  JSON.stringify(report)
+                );
+                if (report.ok) {
+                  const after = lockOf(root);
+                  if (edit === "mixed")
+                    assert.notDeepEqual(
+                      after.workflows[0],
+                      before.workflows[0]
+                    );
+                  const expected = yield* Effect.fromResult(
+                    makeContractLockManifest({
+                      ...before,
+                      workflows: Arr.map(before.workflows, (rule, i) =>
+                        edit === "mixed" && rule.id === "ci"
+                          ? (after.workflows[i] ?? rule)
+                          : rule
+                      ),
+                      governanceFiles: [
+                        ...Arr.filter(
+                          before.governanceFiles ?? [],
+                          (entry) => entry.path !== security
+                        ),
+                        {
+                          path: security,
+                          sha256: C.computeGovernanceSha256(Buffer.from("new")),
+                        },
+                      ],
+                    })
+                  );
+                  assert.deepStrictEqual(after, expected);
+                  return;
+                }
+              }
+              assert.strictEqual(lockText(root), bytes);
+            })
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }).pipe(Effect.provide(NodeServices.layer)),
   60_000
 );

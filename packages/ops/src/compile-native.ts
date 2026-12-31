@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
+import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+import { bunSolverEntry, resolveRuntime } from "../../cli/src/runtime.ts";
 
 const cliDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../cli");
 const entry = join(cliDir, "src", "cli.ts");
@@ -40,10 +43,29 @@ const parseOutfile = (argv: ReadonlyArray<string>): string => {
 const outfile = parseOutfile(process.argv.slice(2));
 mkdirSync(dirname(outfile), { recursive: true });
 
+const formal = resolveRuntime("@milkenjoyer/formal")("@milkenjoyer/formal/cli");
+const solver = resolveRuntime("z3-solver")("z3-solver");
+const terminal = resolveRuntime("@effect/ui-opentui")(
+  "@effect/ui-opentui/OpenTui"
+);
+if (realpathSync(bunSolverEntry(formal.file)) !== realpathSync(solver.file))
+  throw new Error("Native formal and CLI must bundle the same z3-solver");
+const wasm = join(dirname(solver.file), "z3-built.wasm");
+if (!WebAssembly.validate(readFileSync(wasm)))
+  throw new Error("Invalid z3-solver z3-built.wasm");
+const encodeVersions = S.encodeSync(
+  S.fromJsonString(S.Record(S.String, S.NonEmptyString))
+);
+const versions = {
+  "@milkenjoyer/formal": formal.version,
+  "z3-solver": solver.version,
+  "@effect/ui-opentui": terminal.version,
+};
+
 const assets = [
   resolveAsset("web-tree-sitter", "web-tree-sitter.wasm"),
   resolveAsset("tree-sitter-rust", "tree-sitter-rust.wasm"),
-  resolveAsset("z3-solver", join("build", "z3-built.wasm")),
+  wasm,
   realpathSync(resolve(cliDir, "..", "core", "src", "witness", "driver.lean")),
 ];
 
@@ -52,6 +74,7 @@ const args = [
   "--compile",
   "--trim",
   "--minify",
+  `--define=PROOFSEAM_NATIVE_VERSIONS=${encodeVersions(versions)}`,
   "--external=@effect/ui-opentui/OpenTuiHost",
   ...Arr.map(assets, (asset) => `--asset=${asset}`),
   "--outfile",

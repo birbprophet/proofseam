@@ -55,9 +55,29 @@ proofseam gate stateful-drift stateful.json --json
 proofseam lock --script test
 proofseam lock --check --base-manifest base-lock.json --json
 proofseam trace-diff --ref-cmd ./ref --port-cmd ./candidate --min-ticks 100 --max-ticks 100 --seed 1 --json
+proofseam trace-diff --config proofseam.toml --name accumulator_step --json
 ```
 
 See [skills/proofseam/SKILL.md](skills/proofseam/SKILL.md) for JSON input shapes and full flag details.
+
+### Configuration files
+
+Proofseam splits configuration across two files:
+
+- `proofseam.json` holds existing settings (`version`, `mode`, `witness`, `realize`, `verifier`, `gates`, `contractLocks`, `traceChecks`, and `coverage`).
+- `proofseam.toml` holds new declarative seams (`[[trace-diff]]`), run with `proofseam trace-diff --config proofseam.toml`.
+
+A setting placed in the wrong file, or the same seam declared in both files, is refused (including by commands that only read `proofseam.json`) whenever a `proofseam.toml` exists. `proofseam check` does not run `proofseam.toml` declarations and reports them as not run in both text and JSON output; under `--strict-zero`, `check`, `analyze`, and `witness analyze` refuse when a `proofseam.toml` with declarations exists so they are run separately with `proofseam trace-diff --config proofseam.toml`. Projects without `proofseam.toml` see no change.
+
+Run the TypeScript and Python example (with exact `u64`/`i64`, `abs` float tolerance, `must_hit` witnesses, and a planted `ratio_jump` fault):
+
+```sh
+proofseam trace-diff --cwd examples/declared-trace-diff --config proofseam.toml --json
+```
+
+### Obligation analysis limits
+
+The witness API accepts a step limit through `workLimit` on obligation analysis or `obligationWorkLimit` on diagnostic collection. Omitting it uses the default budget. Positive infinity disables the cap. Zero and negative limits, including negative infinity, exhaust on the first step. NaN causes an analyzer refusal. Baselines can accept ordinary syntax errors, but cannot accept internal failures or exhaustion.
 
 ## Exit codes
 

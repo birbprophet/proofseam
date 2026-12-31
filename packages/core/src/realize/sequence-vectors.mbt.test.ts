@@ -289,56 +289,74 @@ it.effect(
   30_000
 );
 
+const checkSequence = (values: ReadonlyArray<number>) => {
+  for (const element of ELEMENTS) {
+    const items = Arr.map(values, element.of);
+    const json = Arr.map(items, ([x]) => x);
+    const body = `[${Arr.join(
+      Arr.map(items, ([, x]) => x),
+      ", "
+    )}]`;
+    const length = values.length;
+    const array: RustType = { kind: "array", element: element.type, length };
+    const slice: RustType = { kind: "slice", element: element.type };
+    assert.strictEqual(
+      renderRustType(array),
+      `[${element.rustType}; ${String(length)}]`
+    );
+    assert.strictEqual(renderRustType(slice), `&[${element.rustType}]`);
+    assert.strictEqual(
+      renderAeneasLeanType(array),
+      `Aeneas.Std.Array ${element.leanType} (Aeneas.Std.Usize.ofNat ${String(length)})`
+    );
+    assert.strictEqual(
+      renderAeneasLeanType(slice),
+      `Aeneas.Std.Slice ${element.leanType}`
+    );
+    for (const [type, rust] of [
+      [array, body],
+      [slice, `&${body}`],
+    ] as const) {
+      const ok = { type, value: json };
+      assert.deepStrictEqual(validateRustValue(ok), Result.succeed(json));
+      assert.deepStrictEqual(renderRustLiteral(ok), Result.succeed(rust));
+      for (const value of [[...json, "256"], { 0: json }, "x", null])
+        assert.isTrue(
+          Result.isFailure(validateRustValue({ type, value })),
+          JSON.stringify([type, value])
+        );
+    }
+    const [extra] = element.of(1);
+    const longer = { type: array, value: [...json, extra] };
+    assert.isTrue(Result.isFailure(validateRustValue(longer)));
+    if (json.length > 0)
+      assert.isTrue(
+        Result.isFailure(
+          validateRustValue({ type: array, value: json.slice(1) })
+        )
+      );
+  }
+};
+
 it.prop(
   "encodes arrays and slices as exact Rust literals and refuses any other length",
   [bytes],
-  ([values]) => {
-    for (const element of ELEMENTS) {
-      const items = Arr.map(values, element.of);
-      const json = Arr.map(items, ([x]) => x);
-      const body = `[${Arr.join(
-        Arr.map(items, ([, x]) => x),
-        ", "
-      )}]`;
-      const length = values.length;
-      const array: RustType = { kind: "array", element: element.type, length };
-      const slice: RustType = { kind: "slice", element: element.type };
-      assert.strictEqual(
-        renderRustType(array),
-        `[${element.rustType}; ${String(length)}]`
-      );
-      assert.strictEqual(renderRustType(slice), `&[${element.rustType}]`);
-      assert.strictEqual(
-        renderAeneasLeanType(array),
-        `Aeneas.Std.Array ${element.leanType} (Aeneas.Std.Usize.ofNat ${String(length)})`
-      );
-      assert.strictEqual(
-        renderAeneasLeanType(slice),
-        `Aeneas.Std.Slice ${element.leanType}`
-      );
-      for (const [type, rust] of [
-        [array, body],
-        [slice, `&${body}`],
-      ] as const) {
-        const ok = { type, value: json };
-        assert.deepStrictEqual(validateRustValue(ok), Result.succeed(json));
-        assert.deepStrictEqual(renderRustLiteral(ok), Result.succeed(rust));
-        for (const value of [[...json, "256"], { 0: json }, "x", null])
-          assert.isTrue(
-            Result.isFailure(validateRustValue({ type, value })),
-            JSON.stringify([type, value])
-          );
-      }
-      const [extra] = element.of(1);
-      const longer = { type: array, value: [...json, extra] };
-      assert.isTrue(Result.isFailure(validateRustValue(longer)));
-      if (json.length > 0)
-        assert.isTrue(
-          Result.isFailure(
-            validateRustValue({ type: array, value: json.slice(1) })
-          )
-        );
-    }
-  },
+  ([values]) => checkSequence(values),
+  30_000
+);
+
+it.effect(
+  "checks Rust sequence literals and lengths across boundary bytes",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { length: Arr.range(0, 6), byte: [0, 1, 255] },
+        prop: ({ length, byte }) =>
+          Effect.sync(() =>
+            checkSequence(Arr.makeBy(length, () => byte).slice(0, length))
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
   30_000
 );

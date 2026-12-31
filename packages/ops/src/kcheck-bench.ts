@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   accessSync,
@@ -66,17 +66,84 @@ export type DuelRole = typeof DuelRoleSchema.Type;
 export const ExpectedOutcomeSchema = S.Literals(["killed", "survived"]);
 export type ExpectedOutcome = typeof ExpectedOutcomeSchema.Type;
 
+export const EquivalenceFields = {
+  label: S.optionalKey(S.Literal("equivalent-mutant")),
+  reason: S.optionalKey(S.NonEmptyString),
+  review: S.optionalKey(S.NonEmptyString),
+};
+
 export const MutationEntrySchema = S.Struct({
+  ...EquivalenceFields,
   id: S.NonEmptyString.check(S.isPattern(MUTATION_ID_RE)),
   file: S.NonEmptyString,
   find: S.NonEmptyString,
   replace: S.String,
   expectedOutcome: ExpectedOutcomeSchema,
+  ladder: S.Literals(["WontCompile", "WontLint", "WontHold"]),
+  oracle: S.NonEmptyString.check(S.isPattern(/\S/u)),
 });
 export type MutationEntry = typeof MutationEntrySchema.Type;
 
+export const reviewedEquivalentId = "pr590-fit-bvar-ignore-none";
+
+export const validEquivalence = (entry: MutationEntry): boolean => {
+  if (entry.label === undefined)
+    return (
+      entry.reason === undefined &&
+      entry.review === undefined &&
+      entry.id !== reviewedEquivalentId
+    );
+  const reason = Str.trim(entry.reason ?? "");
+  return (
+    entry.id === reviewedEquivalentId &&
+    entry.file === "rust/proofseam-kcheck-core/src/nbe/constant/fit.rs" &&
+    entry.find === "if known != arg || known == Val::NONE {" &&
+    entry.replace === "if known != arg {" &&
+    entry.ladder === "WontHold" &&
+    entry.oracle === "cargo test -p proofseam-kcheck-core apply_test" &&
+    entry.expectedOutcome === "killed" &&
+    reason.length >= 120 &&
+    Arr.every(
+      [
+        "Val::NONE",
+        "value.rs",
+        "can_push_slot",
+        "fits_ready",
+        "new_app1",
+        "new_app2",
+        "new_app_fixed",
+        "new_app_n",
+      ],
+      (name) => Str.includes(name)(reason)
+    ) &&
+    entry.review ===
+      "https://github.com/birbprophet/proofseam/pull/666#issuecomment-8229022559"
+  );
+};
+
+export const equivalenceSummary = (entries: ReadonlyArray<MutationEntry>) => {
+  const equivalents = Arr.map(
+    Arr.filter(entries, (e) => e.label === "equivalent-mutant"),
+    ({ id, label, reason, review }) => ({ id, label, reason, review })
+  );
+  return { equivalent: equivalents.length, equivalents };
+};
+export type EquivalenceSummary = ReturnType<typeof equivalenceSummary>;
+
+export const formatEquivalence = (summary: EquivalenceSummary): string =>
+  Arr.join(
+    [
+      `equivalent=${String(summary.equivalent)}`,
+      ...Arr.map(
+        summary.equivalents,
+        (e) => `${e.id} equivalent-mutant ${e.reason ?? ""} ${e.review ?? ""}`
+      ),
+    ],
+    "\n"
+  );
+
 export const MutationManifestSchema = S.Struct({
-  version: S.Literal(1),
+  version: S.Literal(2),
   mutations: S.NonEmptyArray(MutationEntrySchema),
 });
 export type MutationManifest = typeof MutationManifestSchema.Type;
@@ -206,7 +273,8 @@ export interface MutationResult {
   readonly restoredExact: boolean;
 }
 
-export interface MutationReplayReport {
+export interface MutationReplayReport extends EquivalenceSummary {
+  readonly sourceUnchanged: boolean;
   readonly total: number;
   readonly killed: number;
   readonly survived: number;
@@ -217,6 +285,7 @@ export interface MutationReplayReport {
 }
 
 export interface MutateCheckRun {
+  readonly evidence?: string;
   readonly exitCode: number | null;
   readonly signal: string | null;
   readonly timedOut: boolean;
@@ -547,7 +616,7 @@ const parseDuelArgs = (
         json = true;
         continue;
       }
-      return yield* Result.fail(`unknown duel flag: ${arg}`);
+      return yield* Result.fail(`unknown duel flag`);
     }
 
     const decoded = yield* Result.mapError(
@@ -609,7 +678,10 @@ const parseMutateArgs = (
           return yield* Result.fail("duplicate --check-cmd flag");
         const val = yield* readFlagValue(args, i, arg);
         i += 1;
-        checkCmd = yield* rejectPathTraversal(val);
+        checkCmd = yield* Result.mapError(
+          rejectPathTraversal(val),
+          () => "invalid --check-cmd path"
+        );
         continue;
       }
       if (arg === "--check-arg") {
@@ -630,7 +702,7 @@ const parseMutateArgs = (
         json = true;
         continue;
       }
-      return yield* Result.fail(`unknown mutate flag: ${arg}`);
+      return yield* Result.fail(`unknown mutate flag`);
     }
 
     const decoded = yield* Result.mapError(
@@ -1343,7 +1415,8 @@ const defaultExecuteTrial = (input: {
       }
     }
 
-    const started = Effect.runSync(Clock.monotonicTimeNanos);
+    const liveClock = Clock.Clock.defaultValue();
+    const started = liveClock.monotonicTimeNanosUnsafe();
     const outFd = openSync(outFile, "w");
     const errFd = openSync(errFile, "w");
     let exitCode: number | null = null;
@@ -1372,7 +1445,7 @@ const defaultExecuteTrial = (input: {
       closeSync(errFd);
     }
     const elapsedSeconds =
-      Number(Effect.runSync(Clock.monotonicTimeNanos) - started) / 1e9;
+      Number(liveClock.monotonicTimeNanosUnsafe() - started) / 1e9;
 
     const stdoutBuf = readFileSync(outFile);
     const stdoutSha256 = sha256Bytes(stdoutBuf);
@@ -1552,6 +1625,8 @@ export const parseMutationManifest = (
     );
     const seenIds = new Set<string>();
     for (const entry of manifest.mutations) {
+      if (!validEquivalence(entry))
+        return yield* Result.fail("invalid equivalent mutation");
       if (seenIds.has(entry.id)) {
         return yield* Result.fail(`duplicate mutation id: ${entry.id}`);
       }
@@ -1615,87 +1690,182 @@ export const restoreExactSingleMatch = (input: {
   return Result.succeed(original);
 };
 
-const copyTreeSafe = (
-  srcDir: string,
-  destDir: string
-): Result.Result<void, string> =>
-  Result.try({
-    try: () => {
-      mkdirSync(destDir, { recursive: true });
-      const entries = Arr.sort(
-        readdirSync(srcDir, { withFileTypes: true }),
-        Order.mapInput(Str.Order, (e: { readonly name: string }) => e.name)
-      );
-      for (const entry of entries) {
-        if (entry.name === ".git" || entry.name === "node_modules") continue;
-        const srcPath = join(srcDir, entry.name);
-        const destPath = join(destDir, entry.name);
-        const st = lstatSync(srcPath);
-        if (st.isSymbolicLink()) {
-          throw new Error(`refusing to copy symbolic link: ${srcPath}`);
-        }
-        if (st.isDirectory()) {
-          const nested = copyTreeSafe(srcPath, destPath);
-          if (Result.isFailure(nested)) {
-            throw new Error(nested.failure);
-          }
-        } else if (st.isFile()) {
-          writeFileSync(destPath, readFileSync(srcPath));
-        }
+const sourceDigest = (root: string, destination?: string): string => {
+  const hash = createHash("sha256");
+  const visit = (relative: string): void => {
+    const dir = join(root, relative);
+    const entries = Arr.sort(readdirSync(dir), Str.Order);
+    for (const name of entries) {
+      if (name === ".git" || name === "node_modules") continue;
+      const path = join(relative, name);
+      const file = join(root, path);
+      const st = lstatSync(file);
+      hash
+        .update(path)
+        .update("\0")
+        .update(String(st.mode & 0o7777))
+        .update("\0");
+      if (st.isDirectory()) {
+        hash.update("D");
+        if (destination !== undefined) mkdirSync(join(destination, path));
+        visit(path);
+      } else if (st.isFile()) {
+        const bytes = readFileSync(file);
+        hash.update(`F${String(bytes.length)}:`).update(bytes);
+        if (destination !== undefined)
+          writeFileSync(join(destination, path), bytes, {
+            flag: "wx",
+            mode: st.mode & 0o777,
+          });
+      } else {
+        throw new Error("unsupported source file");
       }
-    },
-    catch: (err) =>
-      `failed to clone source tree: ${err instanceof Error ? err.message : String(err)}`,
-  });
-
-const defaultRunMutateCheck = (input: {
-  readonly cwd: string;
-  readonly checkCmd: string;
-  readonly checkArgs: ReadonlyArray<string>;
-  readonly timeoutMs: number;
-  readonly mutationId: string;
-}): Result.Result<MutateCheckRun, string> => {
-  const res = spawnSync(input.checkCmd, [...input.checkArgs], {
-    cwd: input.cwd,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: input.timeoutMs,
-    killSignal: "SIGKILL",
-  });
-  if (res.error) {
-    const code = (res.error as NodeJS.ErrnoException).code;
-    if (code === "ETIMEDOUT") {
-      return Result.succeed({
-        exitCode: null,
-        signal: "SIGKILL",
-        timedOut: true,
-      });
     }
-    return Result.fail(
-      `failed to run check command for mutation ${input.mutationId}: ${res.error.message}`
-    );
-  }
-  return Result.succeed({
-    exitCode: res.status,
-    signal: res.signal,
-    timedOut: false,
-  });
+  };
+  visit("");
+  return hash.digest("hex");
 };
 
-export const runMutationReplay = (input: {
-  readonly options: MutateOptions;
-  readonly deps?: MutateRunnerDeps;
-}): Effect.Effect<MutationReplayReport, string> =>
+const encodeEvidence = S.encodeSync(S.fromJsonString(S.Unknown));
+type Cancellation = { aborted: boolean; stop: () => void };
+type CheckInput = Parameters<NonNullable<MutateRunnerDeps["runCheck"]>>[0];
+
+export const installCheckStop = ({
+  cancellation,
+  stop,
+  timedOut,
+}: {
+  readonly cancellation: Cancellation;
+  readonly stop: () => void;
+  readonly timedOut: boolean;
+}): void => {
+  cancellation.stop = stop;
+  if (timedOut || cancellation.aborted) stop();
+};
+
+const defaultRunMutateCheck = (
+  input: CheckInput,
+  cancellation: Cancellation
+): Effect.Effect<MutateCheckRun, string> =>
+  Effect.gen(function* () {
+    let timedOut = false;
+    yield* Effect.forkScoped(
+      Effect.map(Effect.sleep(input.timeoutMs), () => {
+        timedOut = true;
+        cancellation.stop();
+      })
+    );
+    const child = yield* Effect.try({
+      try: () =>
+        spawn(input.checkCmd, [...input.checkArgs], {
+          cwd: input.cwd,
+          detached: true,
+          stdio: ["ignore", "ignore", "ignore", "pipe"],
+        }),
+      catch: () => "cannot launch check",
+    });
+    return yield* Effect.callback<MutateCheckRun, string>((resume) => {
+      const evidence: Array<Buffer> = [];
+      let size = 0;
+      let failed = false;
+      const stop = () => {
+        if (child.pid !== undefined && child.pid > 0) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            if (child.exitCode === null && child.signalCode === null)
+              child.kill("SIGKILL");
+          }
+        }
+      };
+      installCheckStop({ cancellation, stop, timedOut });
+      const channel = child.stdio[3];
+      let ended = false;
+      let status: MutateCheckRun | undefined;
+      const complete = () => {
+        if (status === undefined || !ended) return;
+        const completed = status;
+        cancellation.stop = () => undefined;
+        if (
+          failed ||
+          cancellation.aborted ||
+          timedOut ||
+          status.signal !== null ||
+          status.exitCode === null
+        ) {
+          resume(
+            Effect.fail("check failed to run, timed out or was interrupted")
+          );
+          return;
+        }
+        resume(
+          Effect.map(
+            Effect.fromResult(decodeUtf8Strict(Buffer.concat(evidence))),
+            (value) => ({ ...completed, evidence: value })
+          )
+        );
+      };
+      if (channel) {
+        channel.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 8192) {
+            failed = true;
+            stop();
+          } else evidence.push(chunk);
+        });
+        channel.once("error", () => {
+          failed = true;
+          stop();
+          ended = true;
+          complete();
+        });
+        channel.once("end", () => {
+          ended = true;
+          complete();
+        });
+      }
+      child.once("error", () => {
+        failed = true;
+        ended = true;
+        status = { exitCode: null, signal: null, timedOut: false };
+        complete();
+      });
+      child.once("exit", (exitCode, childSignal) => {
+        stop();
+        status = { exitCode, signal: childSignal, timedOut };
+        complete();
+      });
+    });
+  }).pipe(Effect.scoped, Effect.uninterruptible);
+
+type ReplayInput = { readonly deps?: MutateRunnerDeps } & (
+  | { readonly options: MutateOptions; readonly projected?: never }
+  | {
+      readonly options: Omit<MutateOptions, "manifestPath">;
+      readonly projected: MutationManifest;
+    }
+);
+
+export const runMutationReplay = (
+  input: ReplayInput
+): Effect.Effect<MutationReplayReport, string> =>
   Effect.gen(function* () {
     const { options } = input;
     const deps = input.deps ?? {};
     const precheck = yield* Effect.fromResult(
       Result.gen(function* () {
-        yield* rejectPathTraversal(options.manifestPath);
         yield* rejectPathTraversal(options.sourceRoot);
-        yield* rejectPathTraversal(options.checkCmd);
-        const rawManifest = yield* readUtf8File(options.manifestPath);
-        const manifest = yield* parseMutationManifest(rawManifest);
+        yield* Result.mapError(
+          rejectPathTraversal(options.checkCmd),
+          () => "invalid --check-cmd path"
+        );
+        const manifest =
+          input.projected ??
+          (yield* parseMutationManifest(
+            yield* readUtf8File(
+              yield* rejectPathTraversal(input.options.manifestPath)
+            )
+          ));
         const sourceReal = yield* Result.try({
           try: () => {
             const st = statSync(options.sourceRoot);
@@ -1731,117 +1901,150 @@ export const runMutationReplay = (input: {
       })
     );
 
-    const runCheck = deps.runCheck ?? defaultRunMutateCheck;
+    const { sourceReal, manifest } = precheck;
 
-    return yield* Effect.acquireUseRelease(
-      Effect.fromResult(
-        Result.gen(function* () {
-          const tempCopy = yield* Result.try({
-            try: () => mkdtempSync(join(tmpdir(), "proofseam-kcheck-mut-")),
-            catch: (err) =>
-              `failed to create temp mutation workspace: ${err instanceof Error ? err.message : String(err)}`,
-          });
-          const cloned = copyTreeSafe(precheck.sourceReal, tempCopy);
-          if (Result.isFailure(cloned)) {
-            rmSync(tempCopy, { recursive: true, force: true });
-            return yield* Result.fail(cloned.failure);
-          }
-          return tempCopy;
-        })
-      ),
-      (tempCopy) =>
-        Effect.fromResult(
-          Result.gen(function* () {
-            const results: Array<MutationResult> = [];
-            let killed = 0;
-            let survived = 0;
-            let timedOutCount = 0;
-            let mismatchedExpected = 0;
-
-            for (const entry of precheck.manifest.mutations) {
-              const copyTarget = yield* resolvePathWithinRoot({
-                rootDir: tempCopy,
-                relPath: entry.file,
-              });
-              const originalText = yield* readUtf8File(copyTarget);
-              const mutatedText = yield* applyExactSingleMatch({
-                source: originalText,
-                find: entry.find,
-                replace: entry.replace,
-              });
-              yield* Result.try({
-                try: () => writeFileSync(copyTarget, mutatedText, "utf8"),
-                catch: (err) =>
-                  `failed to write mutated file ${entry.file}: ${err instanceof Error ? err.message : String(err)}`,
-              });
-
-              const checkRes = yield* runCheck({
-                cwd: tempCopy,
-                checkCmd: options.checkCmd,
-                checkArgs: options.checkArgs,
-                timeoutMs: options.timeoutMs,
-                mutationId: entry.id,
-              });
-
-              const restoredText = yield* restoreExactSingleMatch({
-                mutated: mutatedText,
-                find: entry.find,
-                replace: entry.replace,
-                original: originalText,
-              });
-              yield* Result.try({
-                try: () => writeFileSync(copyTarget, restoredText, "utf8"),
-                catch: (err) =>
-                  `failed to restore file ${entry.file}: ${err instanceof Error ? err.message : String(err)}`,
-              });
-              const verifyRestored = yield* readUtf8File(copyTarget);
-              const restoredExact = verifyRestored === originalText;
-              if (!restoredExact) {
-                return yield* Result.fail(
-                  `restoration mismatch for mutation ${entry.id} (${entry.file})`
-                );
-              }
-
-              const isKilled =
-                checkRes.timedOut ||
-                checkRes.signal !== null ||
-                checkRes.exitCode !== 0;
-              const actualOutcome: ExpectedOutcome = isKilled
-                ? "killed"
-                : "survived";
-              const matchesExpected = actualOutcome === entry.expectedOutcome;
-              if (isKilled) killed += 1;
-              else survived += 1;
-              if (checkRes.timedOut) timedOutCount += 1;
-              if (!matchesExpected) mismatchedExpected += 1;
-
-              results.push({
-                id: entry.id,
-                file: entry.file,
-                expectedOutcome: entry.expectedOutcome,
-                actualOutcome,
-                matchesExpected,
-                exitCode: checkRes.exitCode,
-                signal: checkRes.signal,
-                timedOut: checkRes.timedOut,
-                restoredExact,
+    const cancellation: Cancellation = {
+      aborted: false,
+      stop: () => undefined,
+    };
+    const interrupt = () => {
+      cancellation.aborted = true;
+      cancellation.stop();
+    };
+    const snapshot = () =>
+      Effect.try({
+        try: () => sourceDigest(sourceReal),
+        catch: () => "cannot compare source bytes",
+      });
+    const run = (initial: string, entry?: MutationEntry) =>
+      Effect.acquireUseRelease(
+        Effect.try({
+          try: () => mkdtempSync(join(tmpdir(), "proofseam-kcheck-mut-")),
+          catch: () => "cannot create workspace",
+        }),
+        (cwd) =>
+          Effect.gen(function* () {
+            yield* Effect.try({
+              try: () => {
+                if (
+                  Str.startsWith(sourceReal + sep)(realpathSync(cwd)) ||
+                  sourceDigest(sourceReal, cwd) !== initial
+                )
+                  throw new Error("source changed");
+              },
+              catch: () => "cannot copy source or source bytes changed",
+            });
+            if (entry !== undefined) {
+              const target = yield* Effect.fromResult(
+                resolvePathWithinRoot({ rootDir: cwd, relPath: entry.file })
+              );
+              const source = yield* Effect.fromResult(readUtf8File(target));
+              const edited = yield* Effect.fromResult(
+                applyExactSingleMatch({
+                  source,
+                  find: entry.find,
+                  replace: entry.replace,
+                })
+              );
+              yield* Effect.try({
+                try: () => writeFileSync(target, edited),
+                catch: () => "cannot edit workspace",
               });
             }
-
-            return {
-              total: results.length,
-              killed,
-              survived,
-              timedOut: timedOutCount,
-              mismatchedExpected,
-              ok: mismatchedExpected === 0,
-              results,
+            const ctx = {
+              cwd,
+              checkCmd: options.checkCmd,
+              checkArgs: options.checkArgs,
+              timeoutMs: options.timeoutMs,
+              mutationId: entry?.id ?? "",
             };
-          })
-        ),
-      (tempCopy) =>
+            if (cancellation.aborted) return yield* Effect.fail("interrupted");
+            const verdict = yield* Effect.result(
+              deps.runCheck === undefined
+                ? defaultRunMutateCheck(ctx, cancellation)
+                : Effect.fromResult(deps.runCheck(ctx))
+            );
+            const restoredExact = (yield* snapshot()) === initial;
+            if (!restoredExact)
+              return yield* Effect.fail("source bytes changed");
+            const check = yield* Effect.fromResult(verdict);
+            if (
+              check.timedOut ||
+              check.signal !== null ||
+              check.exitCode === null
+            )
+              return yield* Effect.fail("check interrupted");
+            if (check.exitCode === 0) {
+              if (check.evidence)
+                return yield* Effect.fail("unexpected success evidence");
+            } else {
+              if (entry === undefined)
+                return yield* Effect.fail("baseline failed");
+
+              if (
+                check.exitCode !== 1 ||
+                check.evidence !==
+                  encodeEvidence([entry.ladder, entry.oracle]) + "\n"
+              )
+                return yield* Effect.fail("unrecognized check failure");
+            }
+            return { ...check, restoredExact };
+          }),
+        (cwd) =>
+          Effect.sync(() => rmSync(cwd, { recursive: true, force: true }))
+      );
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        process.on("SIGINT", interrupt);
+        process.on("SIGTERM", interrupt);
+      }),
+      () =>
+        Effect.gen(function* () {
+          const initial = yield* snapshot();
+          yield* run(initial);
+          const labels = equivalenceSummary(manifest.mutations);
+          const results: Array<MutationResult> = [];
+          let killed = 0;
+          let mismatchedExpected = 0;
+          for (const entry of manifest.mutations) {
+            const check = yield* run(initial, entry);
+            const actualOutcome = check.exitCode === 0 ? "survived" : "killed";
+            const expectedOutcome =
+              entry.label === "equivalent-mutant"
+                ? "survived"
+                : entry.expectedOutcome;
+            const matchesExpected = actualOutcome === expectedOutcome;
+            if (!matchesExpected) mismatchedExpected += 1;
+            if (entry.label === undefined && actualOutcome === "killed")
+              killed += 1;
+            results.push({
+              id: entry.id,
+              file: entry.file,
+              expectedOutcome,
+              actualOutcome,
+              matchesExpected,
+              exitCode: check.exitCode,
+              signal: check.signal,
+              timedOut: check.timedOut,
+              restoredExact: check.restoredExact,
+            });
+          }
+          return {
+            sourceUnchanged: Arr.every(results, (r) => r.restoredExact),
+            total: results.length,
+            killed,
+            ...labels,
+            survived: results.length - labels.equivalent - killed,
+            timedOut: 0,
+            mismatchedExpected,
+            ok: mismatchedExpected === 0,
+            results,
+          };
+        }),
+      () =>
         Effect.sync(() => {
-          rmSync(tempCopy, { recursive: true, force: true });
+          process.off("SIGINT", interrupt);
+          process.off("SIGTERM", interrupt);
         })
     );
   });
@@ -1868,8 +2071,9 @@ export const formatDuelSummary = (summary: DuelSummary): string => {
 
 export const formatMutationReport = (report: MutationReplayReport): string => {
   const lines: Array<string> = [
-    `total=${String(report.total)} killed=${String(report.killed)} survived=${String(report.survived)} timed_out=${String(report.timedOut)} mismatched=${String(report.mismatchedExpected)} ok=${String(report.ok)}`,
+    `total=${String(report.total)} killed=${String(report.killed)} survived=${String(report.survived)} source_unchanged=${String(report.sourceUnchanged)} timed_out=${String(report.timedOut)} mismatched=${String(report.mismatchedExpected)} ok=${String(report.ok)}`,
   ];
+  lines.push(formatEquivalence(report));
   for (const r of report.results) {
     lines.push(
       `${r.id}\t${r.file}\texpected=${r.expectedOutcome}\tactual=${r.actualOutcome}\tmatch=${String(r.matchesExpected)}\ttimed_out=${String(r.timedOut)}`
@@ -1953,7 +2157,9 @@ const isMain = (): boolean => {
 };
 
 if (isMain()) {
-  const outcome = Effect.runSync(runBenchCli({ argv: process.argv.slice(2) }));
+  const outcome = await Effect.runPromise(
+    runBenchCli({ argv: process.argv.slice(2) })
+  );
   if (outcome.stdout !== "") process.stdout.write(outcome.stdout);
   if (outcome.stderr !== "") process.stderr.write(outcome.stderr);
   process.exitCode = outcome.exitCode;

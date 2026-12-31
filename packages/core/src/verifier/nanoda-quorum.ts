@@ -75,7 +75,7 @@ interface InductiveTypeShape extends InductiveDeclShape {
   readonly all: ReadonlyArray<number>;
   readonly ctors: ReadonlyArray<number>;
   readonly isRec: boolean;
-  readonly isReflexive: boolean;
+  readonly flags: Readonly<Record<string, boolean>>;
   readonly numIndices: number;
   readonly numNested: number;
 }
@@ -102,7 +102,16 @@ interface InductiveShape {
   readonly ctors: ReadonlyArray<InductiveCtorShape>;
   readonly recs: ReadonlyArray<InductiveRecShape>;
 }
+const legacyFlags = ["isReflexive"];
+const currentFlags = [
+  "isImpredicative",
+  "isK",
+  "hasProjections",
+  "hasEta",
+  "hasLargeElim",
+];
 const parseInductiveRow = (
+  v320: boolean,
   v: unknown,
   isName: (x: unknown) => x is number,
   isClosed: (x: unknown) => x is number,
@@ -146,20 +155,26 @@ const parseInductiveRow = (
   };
   const types: Array<InductiveTypeShape> = [];
   for (const t of rawTypes) {
-    if (!isRecord(t) || Rec.keys(t).length !== 11) return undefined;
+    const keys = v320 ? currentFlags : legacyFlags;
+    if (!isRecord(t) || Rec.keys(t).length !== 10 + keys.length)
+      return undefined;
+    const flags: Record<string, boolean> = {};
+    for (const key of keys) {
+      const flag = t[key];
+      if (!hasOwn(t, key) || !isBool(flag)) return undefined;
+      flags[key] = flag;
+    }
     const base = parseBase(t);
     if (
       base === undefined ||
       !hasOwn(t, "all") ||
       !hasOwn(t, "ctors") ||
       !hasOwn(t, "isRec") ||
-      !hasOwn(t, "isReflexive") ||
       !hasOwn(t, "numIndices") ||
       !hasOwn(t, "numNested") ||
       !isNonEmptyNames(t.all) ||
       !isNameArray(t.ctors) ||
       !isBool(t.isRec) ||
-      !isBool(t.isReflexive) ||
       !isNat(t.numIndices) ||
       !isNat(t.numNested)
     )
@@ -169,7 +184,7 @@ const parseInductiveRow = (
       all: t.all,
       ctors: t.ctors,
       isRec: t.isRec,
-      isReflexive: t.isReflexive,
+      flags,
       numIndices: t.numIndices,
       numNested: t.numNested,
     });
@@ -288,28 +303,27 @@ const PINNED_QUOTS = {
   },
 } as const;
 
-const PINNED_INDUCTIVES = {
+const pins310 = {
   Iff: "sha256:b90296c3e507e2092d1522fcee64799f05bf9f7797e27bd082499cf2f2737cf2",
   Eq: "sha256:f62f40a07cd4e57f379759472ea0d6e2270e63067aac0e27a33c97f7e87ee6eb",
   Nonempty:
     "sha256:6fb12596ce24ecb4334592775798ef27284b7d6b42768ec0190482370851f129",
 } as const;
 
+const pins320 = {
+  Iff: "sha256:36fd2c630ea418350380dbda0d1e6fe5ffcbe68475fe3b43dc3df4e9ae2bc97f",
+  Eq: "sha256:f038330c156adea7a8f8a28523d1372ac8514d526cbc12c70d2716cfb06bc7d4",
+  Nonempty:
+    "sha256:08ee68748d5a93989e87852b44df529d6727242f7952602bd7862ef85797d5f9",
+} satisfies Record<keyof typeof pins310, string>;
 const RESERVED_KERNEL_NAMES = new Set<string>([
-  "propext",
-  "Classical.choice",
-  "Quot.sound",
-  "Quot",
-  "Quot.mk",
-  "Quot.lift",
-  "Quot.ind",
-  "Eq",
+  ...Rec.keys(PINNED_AXIOMS),
+  ...Rec.keys(PINNED_QUOTS),
+  ...Rec.keys(pins310),
   "Eq.refl",
   "Eq.rec",
-  "Iff",
   "Iff.intro",
   "Iff.rec",
-  "Nonempty",
   "Nonempty.intro",
   "Nonempty.rec",
 ]);
@@ -355,6 +369,7 @@ type ExprNode =
     }
   | { readonly natVal: string }
   | { readonly strVal: string }
+  | { readonly byteArrayVal: string }
   | { readonly mdata: { readonly expr: number } };
 
 export const LeanExportArtifact = S.Struct({
@@ -363,54 +378,38 @@ export const LeanExportArtifact = S.Struct({
 });
 export type LeanExportArtifact = typeof LeanExportArtifact.Type;
 
-const formatParts = S.Tuple([S.Literal("3"), S.Literal("1"), S.Literal("0")]);
-const version = S.String.check(
-  S.makeFilter((v) => S.is(formatParts)(Str.split(v, ".")))
-);
+const version = S.Literals(["3.1.0", "3.2.0"]);
 const Header = S.Struct({
   meta: S.Struct({
     exporter: S.Struct({ name: S.Literal("lean4export"), version }),
     format: S.Struct({ version }),
     lean: S.Struct({
-      version: S.String.check(S.isPattern(/^4\.\d+\.\d+$/u)),
+      version: S.String.check(
+        S.isPattern(/^4\.\d+\.\d+(?:-rc[1-9]\d{0,2})?$/u)
+      ),
       githash: S.String.check(S.isPattern(/^[a-f0-9]{40}$/u)),
     }),
   }),
 });
 
-type DeclEntry =
-  | {
-      readonly kind: "thm";
-      readonly levelParamCount: number;
-      readonly typeDigest: C.Sha256Digest;
-      readonly deps: ReadonlyArray<string>;
-    }
-  | {
+interface TypedDecl {
+  readonly levelParamCount: number;
+  readonly typeDigest: C.Sha256Digest;
+}
+
+type DeclEntry = { readonly deps: ReadonlyArray<string> } & (
+  | (TypedDecl & { readonly kind: "thm" | "axiom" })
+  | (TypedDecl & {
       readonly kind: "def";
-      readonly levelParamCount: number;
-      readonly typeDigest: C.Sha256Digest;
       readonly valueDigest: C.Sha256Digest;
       readonly safety: "safe";
-      readonly deps: ReadonlyArray<string>;
-    }
-  | {
-      readonly kind: "axiom";
-      readonly levelParamCount: number;
-      readonly typeDigest: C.Sha256Digest;
-      readonly deps: ReadonlyArray<string>;
-    }
-  | {
+    })
+  | (TypedDecl & {
       readonly kind: "quot";
       readonly quotKind: "type" | "ctor" | "lift" | "ind";
-      readonly levelParamCount: number;
-      readonly typeDigest: C.Sha256Digest;
-      readonly deps: ReadonlyArray<string>;
-    }
-  | {
-      readonly kind: "inductive";
-      readonly blockDigest: C.Sha256Digest;
-      readonly deps: ReadonlyArray<string>;
-    };
+    })
+  | { readonly kind: "inductive"; readonly blockDigest: C.Sha256Digest }
+);
 
 interface ExportIndex {
   readonly decls: Map<string, DeclEntry>;
@@ -436,48 +435,43 @@ const exportCache = new WeakMap<object, CachedExport>();
 const cloneExportIndex = (
   src: ExportIndex,
   collectIndex: boolean
-): ExportIndex => {
-  const decls = new Map<string, DeclEntry>();
-  if (collectIndex) {
-    for (const [k, v] of src.decls) decls.set(k, v);
-  }
-  return {
-    decls,
-    theorems: new Set<string>(src.theorems),
-    axioms: new Set<string>(src.axioms),
-  };
+): ExportIndex => ({
+  decls: new Map(collectIndex ? src.decls : []),
+  theorems: new Set(src.theorems),
+  axioms: new Set(src.axioms),
+});
+
+const children = (node: ExprNode): ReadonlyArray<number> => {
+  if ("app" in node) return [node.app.fn, node.app.arg];
+  if ("lam" in node) return [node.lam.type, node.lam.body];
+  if ("forallE" in node) return [node.forallE.type, node.forallE.body];
+  if ("letE" in node) return [node.letE.type, node.letE.value, node.letE.body];
+  if ("proj" in node) return [node.proj.struct];
+  if ("mdata" in node) return [node.mdata.expr];
+  return [];
 };
 
-const pushExprChildren = (stack: Array<number>, node: ExprNode): void => {
-  if ("app" in node) stack.push(node.app.fn, node.app.arg);
-  else if ("lam" in node) stack.push(node.lam.type, node.lam.body);
-  else if ("forallE" in node) stack.push(node.forallE.type, node.forallE.body);
-  else if ("letE" in node)
-    stack.push(node.letE.type, node.letE.value, node.letE.body);
-  else if ("proj" in node) stack.push(node.proj.struct);
-  else if ("mdata" in node) stack.push(node.mdata.expr);
-};
-
-const pushExprChildrenExpanded = (
-  stack: Array<readonly [number, boolean]>,
-  node: ExprNode
-): void => {
-  if ("app" in node) stack.push([node.app.fn, false], [node.app.arg, false]);
-  else if ("lam" in node)
-    stack.push([node.lam.type, false], [node.lam.body, false]);
-  else if ("forallE" in node)
-    stack.push([node.forallE.type, false], [node.forallE.body, false]);
-  else if ("letE" in node)
-    stack.push(
-      [node.letE.type, false],
-      [node.letE.value, false],
-      [node.letE.body, false]
-    );
-  else if ("proj" in node) stack.push([node.proj.struct, false]);
-  else if ("mdata" in node) stack.push([node.mdata.expr, false]);
-};
+const natDeps = ["Nat", "Nat.zero", "Nat.succ"];
+const listDeps = [...natDeps, "List", "List.nil", "List.cons"];
+const stringDeps = [
+  ...listDeps,
+  "String",
+  "String.ofList",
+  "Char",
+  "Char.ofNat",
+];
+const arrayDeps = [...listDeps, "Array", "Array.mk", "UInt8", "UInt8.ofNat"];
+const byteDeps = [...arrayDeps, "ByteArray", "ByteArray.mk"];
 
 const makeReader = (collectIndex: boolean) => {
+  let v320 = false;
+  const header = (value: unknown) => {
+    const decoded = decodeHeader(value);
+    if (Option.isNone(decoded)) return false;
+    const { exporter, format } = decoded.value.meta;
+    v320 = format.version === "3.2.0";
+    return exporter.version === format.version;
+  };
   const names = [""];
   const declared = new Set<number>();
   const references = new Set<number>();
@@ -623,13 +617,15 @@ const makeReader = (collectIndex: boolean) => {
       if (node === undefined) return undefined;
       if (!expanded) {
         stack.push([id, true]);
-        pushExprChildrenExpanded(stack, node);
+        for (const child of children(node)) stack.push([child, false]);
         continue;
       }
       let h: C.Sha256Digest | undefined;
       if ("bvar" in node) h = digest(["bvar", node.bvar]);
       else if ("natVal" in node) h = digest(["natVal", node.natVal]);
       else if ("strVal" in node) h = digest(["strVal", node.strVal]);
+      else if ("byteArrayVal" in node)
+        h = digest(["byteArrayVal", node.byteArrayVal]);
       else if ("sort" in node) {
         const u = hashLevel(node.sort, lp, lm);
         if (u === undefined) return undefined;
@@ -697,8 +693,14 @@ const makeReader = (collectIndex: boolean) => {
         const tn = names[node.proj.typeName];
         if (tn === undefined) return undefined;
         out.add(tn);
+      } else if ("natVal" in node) {
+        for (const name of natDeps) out.add(name);
+      } else if ("strVal" in node) {
+        for (const name of stringDeps) out.add(name);
+      } else if ("byteArrayVal" in node) {
+        for (const name of byteDeps) out.add(name);
       }
-      pushExprChildren(stack, node);
+      for (const child of children(node)) stack.push(child);
     }
     return Arr.fromIterable(out);
   };
@@ -890,6 +892,12 @@ const makeReader = (collectIndex: boolean) => {
         node = { natVal: v };
         d = 0;
         break;
+      case "byteArrayVal":
+        if (!v320 || typeof v !== "string" || !/^(?:[0-9a-f]{2})*$/u.test(v))
+          return false;
+        node = { byteArrayVal: v };
+        d = 0;
+        break;
       case "strVal":
         if (!isWfText(v)) return false;
         node = { strVal: v };
@@ -920,6 +928,7 @@ const makeReader = (collectIndex: boolean) => {
   };
   const readInductiveRow = (v: unknown): boolean => {
     const ind = parseInductiveRow(
+      v320,
       v,
       isName,
       isClosed,
@@ -969,7 +978,7 @@ const makeReader = (collectIndex: boolean) => {
           typeDigest: td,
           isUnsafe: t.isUnsafe,
           isRec: t.isRec,
-          isReflexive: t.isReflexive,
+          ...t.flags,
           numParams: t.numParams,
           numIndices: t.numIndices,
           numNested: t.numNested,
@@ -1028,7 +1037,8 @@ const makeReader = (collectIndex: boolean) => {
       if (isReserved) {
         const t0 = types[0];
         if (types.length !== 1 || t0 === undefined) return false;
-        const pin = lookupPin(PINNED_INDUCTIVES, names[t0.name] ?? "");
+        const pins = v320 ? pins320 : pins310;
+        const pin = lookupPin(pins, names[t0.name] ?? "");
         if (pin === undefined || blockDigest !== pin) return false;
       }
       if (collectIndex) {
@@ -1053,6 +1063,7 @@ const makeReader = (collectIndex: boolean) => {
       !isName(v.name) ||
       !isNameArray(v.levelParams) ||
       !isClosed(v.type) ||
+      v320 ||
       !isQuotKind(v.kind)
     )
       return false;
@@ -1111,6 +1122,7 @@ const makeReader = (collectIndex: boolean) => {
     const pin = lookupPin(PINNED_AXIOMS, aname);
     const td = hashExpr(a.type, a.levelParams);
     if (
+      (v320 && aname === "Quot.sound") ||
       !permitted(aname) ||
       pin === undefined ||
       a.levelParams.length !== pin.levelParamCount ||
@@ -1157,27 +1169,23 @@ const makeReader = (collectIndex: boolean) => {
         return false;
     }
     ended = true;
-    const dName = v.name;
-    const dLevelParams = v.levelParams;
-    const dType = v.type;
-    const dAll = v.all;
-    const dValue = v.value;
-    const dname = names[dName] ?? "";
+    const { name, levelParams, type, all, value } = v;
+    const dname = names[name] ?? "";
     if (RESERVED_KERNEL_NAMES.has(dname)) return false;
-    Arr.forEach(dAll, (i) => references.add(i));
-    if (!dAll.includes(dName)) return false;
+    Arr.forEach(all, (i) => references.add(i));
+    if (!all.includes(name)) return false;
     if (!isDef && dname !== "") theorems.add(dname);
     if (collectIndex) {
-      const td = hashExpr(dType, dLevelParams);
-      const typeDeps = collectDeps(dType);
+      const td = hashExpr(type, levelParams);
+      const typeDeps = collectDeps(type);
       if (td === undefined || typeDeps === undefined) return false;
       if (isDef) {
-        const vd = hashExpr(dValue, dLevelParams);
-        const valDeps = collectDeps(dValue);
+        const vd = hashExpr(value, levelParams);
+        const valDeps = collectDeps(value);
         if (vd === undefined || valDeps === undefined) return false;
         decls.set(dname, {
           kind: "def",
-          levelParamCount: dLevelParams.length,
+          levelParamCount: levelParams.length,
           typeDigest: td,
           valueDigest: vd,
           safety: "safe",
@@ -1186,13 +1194,13 @@ const makeReader = (collectIndex: boolean) => {
       } else {
         decls.set(dname, {
           kind: "thm",
-          levelParamCount: dLevelParams.length,
+          levelParamCount: levelParams.length,
           typeDigest: td,
           deps: typeDeps,
         });
       }
     }
-    return declare(dName);
+    return declare(name);
   };
   const read = (value: unknown): boolean => {
     if (!isRecord(value)) return false;
@@ -1219,6 +1227,7 @@ const makeReader = (collectIndex: boolean) => {
     return false;
   };
   return {
+    header,
     read,
     index: { decls, theorems, axioms },
     complete: () =>
@@ -1269,7 +1278,7 @@ export const parseLeanExportArtifact = ({
         if (Option.isNone(json) || canonical(json.value) !== line) return false;
         value = json.value;
       }
-      if (index === 0) return Option.isSome(decodeHeader(value));
+      if (index === 0) return reader.header(value);
       return reader.read(value);
     }) && reader.complete();
   if (!ok) return undefined;
@@ -1292,21 +1301,11 @@ export const validateLeanExportArtifact = (
   parseLeanExportArtifact({ artifact, collectIndex: false }) !== undefined;
 
 const entryJson = (name: string, e: DeclEntry): S.Json => {
-  if (e.kind === "thm") return ["thm", name, e.levelParamCount, e.typeDigest];
-  if (e.kind === "def")
-    return [
-      "def",
-      name,
-      e.levelParamCount,
-      e.typeDigest,
-      e.valueDigest,
-      e.safety,
-    ];
-  if (e.kind === "axiom")
-    return ["axiom", name, e.levelParamCount, e.typeDigest];
+  if (e.kind === "inductive") return [e.kind, name, e.blockDigest];
   if (e.kind === "quot")
-    return ["quot", name, e.quotKind, e.levelParamCount, e.typeDigest];
-  return ["inductive", name, e.blockDigest];
+    return [e.kind, name, e.quotKind, e.levelParamCount, e.typeDigest];
+  const row = [e.kind, name, e.levelParamCount, e.typeDigest];
+  return e.kind === "def" ? [...row, e.valueDigest, e.safety] : row;
 };
 
 const closureDigest = (
