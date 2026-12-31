@@ -2423,13 +2423,13 @@ export const deriveRuntimeDependents = ({
       file.startsWith(".github/workflows/"),
     ["packages/ops/src/select-shards.mbt.test.ts"]
   );
+  const isWalkRoot = (file: string): boolean =>
+    !file.includes("/") || /^(?:\.github|apps|packages)\//u.test(file);
   addRule(
     "select-shards-imports-walk",
     (file) =>
       CODE_FILE.test(file) &&
-      (!file.includes("/") ||
-        /^(?:\.github|apps|packages)\//u.test(file) ||
-        file.startsWith("examples/")) &&
+      (isWalkRoot(file) || file.startsWith("examples/")) &&
       !file.includes("/node_modules/") &&
       !file.includes("/dist/"),
     ["packages/ops/src/select-shards-imports.mbt.test.ts"]
