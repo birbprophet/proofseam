@@ -29987,12 +29987,6 @@
           "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
         },
         {
-          "file": "packages/core/src/witness/driver.lean",
-          "find": "| some (.inductInfo _) =>\n        for d in step k false do if !vis.contains d then q := q.push d",
-          "replace": "| some (.inductInfo _) => pure ()",
-          "killedBy": "Lean witness detects predicate weakening referenced through structure fields and inductive constructors"
-        },
-        {
           "file": "packages/core/src/witness/dx.ts",
           "find": "if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
           "replace": "if (false && !AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
@@ -30045,6 +30039,12 @@
           "find": "fmtI(r) + formatApprovals(r)",
           "replace": "fmtI(r)",
           "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "| some (.inductInfo _) =>\n        for d in step k false do if !vis.contains d then q := q.push d",
+          "replace": "| some (.inductInfo _) => pure ()",
+          "killedBy": "Lean witness detects predicate weakening referenced through structure fields and inductive constructors"
         }
       ],
       "timeoutSeconds": 120

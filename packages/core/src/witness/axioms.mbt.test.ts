@@ -654,14 +654,28 @@ describe("Lean witness", () => {
                 );
                 if (Result.isSuccess(outcome)) {
                   const rep = outcome.success;
-                  assert.strictEqual(rep.checkedCount, 3);
-                  assert.strictEqual(rep.immutable, !weakened);
-                  assert.deepStrictEqual(
-                    Arr.map(rep.violations, (v) => v.name).sort(),
-                    weakened ? ["indClaim", "nestedClaim", "structClaim"] : []
+                  const claims = ["indClaim", "nestedClaim", "structClaim"];
+                  const statusByName = new Map(
+                    Arr.map(rep.entries, (e) => [e.name, e.status] as const)
                   );
-                  for (const v of rep.violations)
-                    assert.strictEqual(v.status, "changed");
+                  const violatedNames = new Set(
+                    Arr.map(rep.violations, (v) => v.name)
+                  );
+                  assert.isAtLeast(rep.checkedCount, claims.length);
+                  assert.strictEqual(rep.immutable, !weakened);
+                  for (const name of claims) {
+                    assert.strictEqual(
+                      statusByName.get(name),
+                      weakened ? "changed" : "unchanged",
+                      name
+                    );
+                    assert.strictEqual(
+                      violatedNames.has(name),
+                      weakened,
+                      name
+                    );
+                  }
+                  if (!weakened) assert.deepStrictEqual(rep.violations, []);
                 }
               }),
           });
