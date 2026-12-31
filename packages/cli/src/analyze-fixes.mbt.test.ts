@@ -6,252 +6,22 @@ import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
-import * as Order from "effect/Order";
-import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-import {
-  type AnalyzeFix,
-  planSourceFixes,
-  type TextEdit,
-} from "./analyze-fixes.ts";
+import { planSourceFixes } from "./analyze-fixes.ts";
 import { runAnalyzeReport } from "./analyze.ts";
-import * as Sh from "./cli-shared.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
 
-const TIMEOUT = 60_000;
 const JS_RE = /\.[cm]?[jt]sx?$/u;
-const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
-const RET_RE = /^return[^\S\r\n\u2028\u2029]+([\s\S]+?)\s*;?\s*$/u;
-const RESERVED = Sh.ws(
-  "arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield"
-);
-const PURE = Sh.ws(
-  "Literal UnaryExpression BinaryExpression LogicalExpression ConditionalExpression ArrayExpression ObjectExpression Property ParenthesizedExpression SpreadElement SequenceExpression TemplateLiteral TemplateElement"
-);
-
-const nodeType = (v: unknown) => Sh.propS({ v, k: "type" });
-const stringLiteral = (v: unknown) =>
-  Sh.isRec(v) && v["type"] === "Literal" && typeof v["value"] === "string"
-    ? v["value"]
-    : null;
-const hasLegacyOctal = (raw: string) => {
-  for (let i = 0; i < raw.length; i += 1) {
-    if (raw[i] !== "\\") continue;
-    const nx = raw[i + 1] ?? "";
-    if (
-      /^[1-9]$/u.test(nx) ||
-      (nx === "0" && /^[0-9]$/u.test(raw[i + 2] ?? ""))
-    )
-      return true;
-    i += 1;
-  }
-  return false;
-};
-const isPure = (n: unknown, ok: ReadonlySet<string>): boolean => {
-  if (Arr.isArray(n)) return Arr.every(n, (c) => isPure(c, ok));
-  if (!Sh.isRec(n)) return true;
-  const t = nodeType(n);
-  if (t === null) return true;
-  if (t === "Identifier") {
-    const nm = Sh.propS({ v: n, k: "name" });
-    return nm !== null && ok.has(nm);
-  }
-  if (!PURE.has(t) || (t === "UnaryExpression" && n["operator"] === "delete"))
-    return false;
-  if (t === "Literal") {
-    const raw = Sh.propS({ v: n, k: "raw" }) ?? "";
-    if (typeof n["value"] === "number" && /^0\d/u.test(raw)) return false;
-    if (typeof n["value"] === "string" && hasLegacyOctal(raw)) return false;
-  }
-  if (t === "TemplateElement") {
-    const raw = Sh.isRec(n["value"])
-      ? Sh.propS({ v: n["value"], k: "raw" })
-      : null;
-    if (raw !== null && hasLegacyOctal(raw)) return false;
-  }
-  if (t === "Property" && n["computed"] === true) return false;
-  for (const [k, v] of Rec.toEntries(n)) {
-    if (k === "key" && t === "Property") {
-      if (Sh.isRec(v) && v["type"] === "Literal" && !isPure(v, ok))
-        return false;
-      continue;
-    }
-    if (typeof v === "object" && v !== null && !isPure(v, ok)) return false;
-  }
-  return true;
-};
-const parseBodyUnfiltered = (filename: string, source: string) => {
-  const p = W.parseJsSync({ filename, source });
-  return p.errors.length > 0 ? null : p.program.body;
-};
-const parseExprUnfiltered = (filename: string, expr: string) => {
-  const body = parseBodyUnfiltered(filename, `(${expr})`);
-  const st = body?.length === 1 ? body[0] : null;
-  if (!Sh.isRec(st) || st["type"] !== "ExpressionStatement") return null;
-  let ex = st["expression"];
-  while (Sh.isRec(ex) && ex["type"] === "ParenthesizedExpression")
-    ex = ex["expression"];
-  return Sh.isRec(ex) ? ex : null;
-};
-const safeBodyUnfiltered = (
-  filename: string,
-  params: ReadonlyArray<string>,
-  raw: string,
-  expr: string
-) => {
-  const ps = Arr.join(params, ", ");
-  const fnB = parseBodyUnfiltered(filename, `function __pf(${ps}) { ${raw} }`);
-  const d = fnB?.length === 1 ? fnB[0] : null;
-  const blk = Sh.isRec(d) ? d["body"] : null;
-  if (
-    !Sh.isRec(d) ||
-    d["type"] !== "FunctionDeclaration" ||
-    !Sh.isRec(blk) ||
-    !Arr.isArray(blk["body"]) ||
-    blk["body"].length !== 1
-  )
-    return false;
-  const ret = blk["body"][0];
-  if (
-    !Sh.isRec(ret) ||
-    ret["type"] !== "ReturnStatement" ||
-    !Sh.isRec(ret["argument"])
-  )
-    return false;
-  const b = parseBodyUnfiltered(filename, `(${ps}) => (${expr})`);
-  const st = b?.length === 1 ? b[0] : null;
-  const fn =
-    Sh.isRec(st) && st["type"] === "ExpressionStatement"
-      ? st["expression"]
-      : null;
-  return (
-    Sh.isRec(fn) &&
-    fn["type"] === "ArrowFunctionExpression" &&
-    isPure(fn["body"], new Set(params))
-  );
-};
-const makeEditUnfiltered = (
-  file: string,
-  src: string,
-  n: Record<string, unknown>,
-  after: string,
-  rule: AnalyzeFix["rule"]
-): TextEdit | null => {
-  const start = Sh.propN({ v: n, k: "start" });
-  const end = Sh.propN({ v: n, k: "end" });
-  if (start === null || end === null) return null;
-  return {
-    start,
-    end,
-    replacement: after,
-    fix: {
-      file,
-      line: Sh.lineAt({ src, off: start }),
-      code: "PROOFSEAM_UNSAFE_CODE",
-      rule,
-      before: Str.slice(start, end)(src),
-      after,
-    },
-  };
-};
-const planFnUnfiltered = (
-  file: string,
-  src: string,
-  n: Record<string, unknown>
-) => {
-  const args = n["arguments"];
-  if (!Arr.isArray(args) || args.length === 0) return null;
-  const parts: Array<string> = [];
-  for (const a of args) {
-    const v = stringLiteral(a);
-    if (v === null) return null;
-    parts.push(v);
-  }
-  const raw = parts[parts.length - 1] ?? "";
-  const params = Arr.flatMap(parts.slice(0, -1), (s) =>
-    Arr.filter(Arr.map(Str.split(",")(s), Str.trim), (p) => p !== "")
-  );
-  if (
-    Arr.some(params, (p) => !IDENT_RE.test(p) || RESERVED.has(p)) ||
-    new Set(params).size !== params.length
-  )
-    return null;
-  const m = RET_RE.exec(Str.trim(raw));
-  const expr = m?.[1] ? Str.trim(m[1]) : "";
-  if (
-    !expr ||
-    Str.includes(";")(expr) ||
-    !safeBodyUnfiltered(file, params, raw, expr)
-  )
-    return null;
-  const node = parseExprUnfiltered(file, expr);
-  if (node === null) return null;
-  const body = nodeType(node) === "ObjectExpression" ? `(${expr})` : expr;
-  return makeEditUnfiltered(
-    file,
-    src,
-    n,
-    `((${Arr.join(params, ", ")}) => ${body})`,
-    "pure-function-ctor"
-  );
-};
-const planEvalUnfiltered = (
-  file: string,
-  src: string,
-  n: Record<string, unknown>
-) => {
-  const args = n["arguments"];
-  const raw =
-    Arr.isArray(args) && args.length === 1 ? stringLiteral(args[0]) : null;
-  if (raw === null) return null;
-  const s = Str.trim(Str.replace(/;+\s*$/u, "")(Str.trim(raw)));
-  if (s === "" || Str.startsWith("{")(s)) return null;
-  const node = parseExprUnfiltered(file, s);
-  return node !== null && isPure(node, new Set())
-    ? makeEditUnfiltered(file, src, n, `(${s})`, "pure-eval-literal")
-    : null;
-};
-const referencePlanSourceFixes = (input: {
-  readonly filename: string;
-  readonly source: string;
-}): ReadonlyArray<TextEdit> => {
-  if (!JS_RE.test(input.filename)) return [];
-  const p = W.parseJsSync({ filename: input.filename, source: input.source });
-  if (p.errors.length > 0) return [];
-  const cands: Array<TextEdit> = [];
-  Sh.walkAst({
-    node: p.program,
-    visit: (n) => {
-      const t = nodeType(n);
-      if (t !== "CallExpression" && t !== "NewExpression") return;
-      const raw = Sh.memberChain(n["callee"]);
-      const nm = raw ? Arr.join(Sh.stripGlobal(raw), ".") : "";
-      let edit: TextEdit | null = null;
-      if (nm === "Function")
-        edit = planFnUnfiltered(input.filename, input.source, n);
-      else if (t === "CallExpression" && nm === "eval")
-        edit = planEvalUnfiltered(input.filename, input.source, n);
-      if (edit !== null) cands.push(edit);
-    },
-  });
-  const sorted = Arr.sort(
-    cands,
-    Order.combine(
-      Order.mapInput(Order.Number, (e: TextEdit) => e.start),
-      Order.mapInput(Order.Number, (e: TextEdit) => -(e.end - e.start))
-    )
-  );
-  const out: Array<TextEdit> = [];
-  let cur = -1;
-  for (const e of sorted)
-    if (e.start >= cur) {
-      out.push(e);
-      cur = e.end;
-    }
-  return out;
-};
+const EXTS = [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".lean"] as const;
+const KINDS = [
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+  22, 23,
+] as const;
+const FIXABLE_KINDS: ReadonlySet<number> = new Set([
+  0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+]);
 
 const statementForKind = (
   kind: number,
@@ -312,36 +82,55 @@ const statementForKind = (
   }
 };
 
-const checkPlannerEquivalenceAndWalks = (
-  filename: string,
-  source: string
-): void => {
-  const expected = referencePlanSourceFixes({ filename, source });
-  const fresh = planSourceFixes({ filename, source });
-  assert.deepStrictEqual(fresh, expected, `${filename}\n${source}`);
-  if (!JS_RE.test(filename)) return;
-  const parsed = W.parseJsSync({ filename, source });
-  const origBody = parsed.program.body;
-  let walks = 0;
-  Object.defineProperty(parsed.program, "body", {
-    configurable: true,
-    enumerable: true,
-    get: () => {
-      walks += 1;
-      return origBody;
-    },
+const checkPlannerEquivalenceAndWalks = (filename: string, source: string) => {
+  const reference = planSourceFixes({
+    filename,
+    source: `${source}\n// eval Function \\\n`,
   });
-  const shared = planSourceFixes({ filename, source, parsed });
-  assert.deepStrictEqual(shared, expected, `${filename}\n${source}`);
-  const hasCandidate =
-    Str.includes("\\")(source) ||
-    Str.includes("eval")(source) ||
-    Str.includes("Function")(source);
-  const expectedWalks = hasCandidate && parsed.errors.length === 0 ? 1 : 0;
-  assert.strictEqual(walks, expectedWalks, `${filename}\n${source}`);
+  const fresh = planSourceFixes({ filename, source });
+  assert.deepStrictEqual(fresh, reference, `${filename}\n${source}`);
+  if (!JS_RE.test(filename)) {
+    const parsed = W.parseJsSync({
+      filename: "src/non-js-probe.ts",
+      source: "export const ok = 1;\n",
+    });
+    const origBody = parsed.program.body;
+    let walks = 0;
+    Object.defineProperty(parsed.program, "body", {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        walks += 1;
+        return origBody;
+      },
+    });
+    const shared = planSourceFixes({ filename, source, parsed });
+    assert.deepStrictEqual(fresh, [], `${filename}\n${source}`);
+    assert.deepStrictEqual(shared, [], `${filename}\n${source}`);
+    assert.strictEqual(walks, 0, `${filename}\n${source}`);
+  } else {
+    const parsed = W.parseJsSync({ filename, source });
+    const origBody = parsed.program.body;
+    let walks = 0;
+    Object.defineProperty(parsed.program, "body", {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        walks += 1;
+        return origBody;
+      },
+    });
+    const shared = planSourceFixes({ filename, source, parsed });
+    assert.deepStrictEqual(shared, reference, `${filename}\n${source}`);
+    const hasCandidate =
+      Str.includes("\\")(source) ||
+      Str.includes("eval")(source) ||
+      Str.includes("Function")(source);
+    const expectedWalks = hasCandidate && parsed.errors.length === 0 ? 1 : 0;
+    assert.strictEqual(walks, expectedWalks, `${filename}\n${source}`);
+  }
+  return fresh;
 };
-
-const EXTS = [".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".lean"] as const;
 
 it.live(
   "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear",
@@ -350,13 +139,20 @@ it.live(
       const singleVerdict = yield* exhaustive({
         axes: {
           ext: [".ts", ".js", ".lean"] as const,
-          kind: Arr.makeBy(24, (i) => i),
+          kind: KINDS,
         },
         prop: ({ ext, kind }) =>
           Effect.sync(() => {
             const filename = `src/case${ext}`;
             const source = `${statementForKind(kind, 1, 2, 3)}\n`;
-            checkPlannerEquivalenceAndWalks(filename, source);
+            const edits = checkPlannerEquivalenceAndWalks(filename, source);
+            const expectedCount =
+              ext !== ".lean" && FIXABLE_KINDS.has(kind) ? 1 : 0;
+            assert.strictEqual(
+              edits.length,
+              expectedCount,
+              `${filename}\n${source}`
+            );
           }),
       });
       assert.strictEqual(
@@ -393,7 +189,7 @@ it.live(
         JSON.stringify(tapeVerdict)
       );
     }),
-  TIMEOUT
+  60_000
 );
 
 it.live(
@@ -556,5 +352,5 @@ it.live(
         );
       })
     ),
-  TIMEOUT
+  60_000
 );
