@@ -950,7 +950,9 @@ const hasLocalRequireBinding = (code: string): boolean =>
   );
 
 const isExternalPackageSpecifier = (specifier: string): boolean =>
-  PACKAGE_IMPORT.test(specifier) && !/^@proofseam(?:\/|$)/u.test(specifier);
+  PACKAGE_IMPORT.test(specifier) &&
+  !/^@proofseam(?:\/|$)/u.test(specifier) &&
+  !/^(?:node:)?module(?:\/|$)/u.test(specifier);
 
 const isUnmaskedToken = (code: string, index: number, end: number): boolean =>
   !parsesAsModule(`${code.slice(0, index)}1 1${code.slice(end)}`);
@@ -1061,8 +1063,7 @@ const matchConstBindingBefore = (
     nameStart -= 1;
   const name = code.slice(nameStart, nameEnd);
   if (
-    name === "" ||
-    !/^[\p{ID_Start}$_]/u.test(name) ||
+    !/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(name) ||
     name === "require" ||
     name === "createRequire" ||
     name === "import" ||
@@ -1077,17 +1078,8 @@ const matchConstBindingBefore = (
     /[\p{ID_Continue}$]/u.test(code[constStart - 1] ?? "")
   )
     return undefined;
-  const beforeConst = skipBackGaps(code, constStart);
-  if (beforeConst >= 0) {
-    const ch = code[beforeConst] ?? "";
-    if (ch === ".") return undefined;
-    if (
-      beforeConst + 1 >= "export".length &&
-      code.startsWith("export", beforeConst + 1 - "export".length) &&
-      !/[\p{ID_Continue}$]/u.test(code[beforeConst - "export".length] ?? "")
-    )
-      return undefined;
-  }
+  if (!parsesAsModule(`${code.slice(0, constStart)};${code.slice(constStart)}`))
+    return undefined;
   return { name, nameStart };
 };
 
