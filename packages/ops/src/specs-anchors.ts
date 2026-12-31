@@ -609,6 +609,20 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:a9546266b8f25928f323bfc7c49a37bb715be2cc013f953cdf36f93e274b99e4",
   },
+  {
+    suite: "mbt packages/ops/src/dogfood-statements.mbt.test.ts",
+    from: 0,
+    to: 31,
+    digest:
+      "sha256:51f011923feccd3b17201f2b96bf052c2357ce4c0aacac57098a5573190188c1",
+  },
+  {
+    suite: "mbt packages/ops/src/dogfood-statements-2.mbt.test.ts",
+    from: 0,
+    to: 1,
+    digest:
+      "sha256:6a863a2283bd46a377b0cd6f8a4ebd876ccde7bbf50aa208c1b86bc76cae61c8",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>

@@ -158,12 +158,6 @@
       "markers": {}
     },
     {
-      "path": "lean/proofseam/ratchet.lean",
-      "language": "lean",
-      "maxLines": 202,
-      "markers": {}
-    },
-    {
       "path": "lean/proofseam/replay.lean",
       "language": "lean",
       "maxLines": 101,
