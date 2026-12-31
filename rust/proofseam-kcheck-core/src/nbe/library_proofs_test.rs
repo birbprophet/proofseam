@@ -733,8 +733,10 @@ fn prop_arg_erasure_agrees_with_erase_disabled_on_valid_and_invalid_batch() -> R
                 for (slot, erase) in results.iter_mut().zip([false, true]) {
                     core.reset();
                     core.set_erase(erase);
-                    let res = core.open_term(ty).and_then(|goal| {
-                        core.check_goal(val, &super::super::value::Scope::empty(), goal, false)
+                    let res = core.sort_term(ty).and_then(|_| {
+                        core.open_term(ty).and_then(|goal| {
+                            core.check_goal(val, &super::super::value::Scope::empty(), goal, false)
+                        })
                     });
                     core.set_erase(false);
                     *slot = res.is_ok();
