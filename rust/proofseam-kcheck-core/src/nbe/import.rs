@@ -509,9 +509,9 @@ impl Checker {
             if core.heap.has_erased() {
                 core.reset();
             }
-            core.no_erase = true;
+            core.set_no_erase(true);
             let certified = satisfies(&mut core, word, &Header { name, params, ty }, value);
-            core.no_erase = false;
+            core.set_no_erase(false);
             if certified.is_ok() {
                 self.spare = core.retire();
             }

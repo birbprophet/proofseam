@@ -28,6 +28,8 @@ const INITIAL_RECENT_ENTRIES: usize = 16;
 const NONE_ENTRY: u32 = u32::MAX;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
+const FLAG_PERSIST: u8 = 1;
+const FLAG_NO_ERASE: u8 = 2;
 
 #[derive(Clone, Debug)]
 struct RecentNatEntry {
@@ -772,7 +774,6 @@ pub struct Core<'a> {
     pub(super) var_types: BTreeMap<u32, TermId>,
     pub(super) limits: Limits,
     pub(super) v320: bool,
-    pub(super) no_erase: bool,
     pub(super) steps: u64,
     pub(super) ceiling: u64,
     pub(super) speculating: bool,
@@ -782,7 +783,7 @@ pub struct Core<'a> {
     pub(super) outer_eval_frames: usize,
     pub(super) retreats: u32,
     pub(super) fresh_level: u32,
-    pub(super) persist: bool,
+    flags: u8,
     pub(super) list_buffer: Vec<LevelId>,
     pub(super) quote_map: QuoteMap,
     pub(super) import_cache: QuoteMap,
@@ -835,7 +836,6 @@ impl<'a> Core<'a> {
             var_types: BTreeMap::new(),
             limits,
             v320,
-            no_erase: false,
             steps: 0,
             ceiling: limits.max_steps,
             speculating: false,
@@ -845,7 +845,7 @@ impl<'a> Core<'a> {
             outer_eval_frames: 0,
             retreats: 0,
             fresh_level: 0,
-            persist: on.has(9),
+            flags: if on.has(9) { FLAG_PERSIST } else { 0 },
             list_buffer: spare.list_buffer,
             quote_map: spare.quote_map,
             import_cache: spare.import_cache,
@@ -951,8 +951,22 @@ impl<'a> Core<'a> {
     }
 
     #[inline]
+    pub(super) const fn no_erase(&self) -> bool {
+        self.flags & FLAG_NO_ERASE != 0
+    }
+
+    #[inline]
+    pub(super) const fn set_no_erase(&mut self, on: bool) {
+        if on {
+            self.flags |= FLAG_NO_ERASE;
+        } else {
+            self.flags &= !FLAG_NO_ERASE;
+        }
+    }
+
+    #[inline]
     pub(super) fn pmask(&self, name: NameId) -> u64 {
-        if self.no_erase || self.caches.pending.is_some() {
+        if self.no_erase() || self.caches.pending.is_some() {
             return 0;
         }
         self.constant(name).map_or(0, |c| c.pmask)
@@ -990,7 +1004,7 @@ impl<'a> Core<'a> {
 
     pub(super) fn begin(&mut self) {
         let used = core::mem::replace(&mut self.wear, Wear::Used) == Wear::Used;
-        let kept = self.persist && self.heap.size() <= EPOCH >> 3;
+        let kept = (self.flags & FLAG_PERSIST != 0) && self.heap.size() <= EPOCH >> 3;
         if used && !kept {
             self.reset();
         }
