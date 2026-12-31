@@ -112,10 +112,6 @@ const allows = (command: Command, name: string, value: unknown) => {
 };
 const externalPolicies = new Map([
   ["gates[].input", "Boundary inputs can limit scanning or allow dependencies"],
-  [
-    "gates[].manifest",
-    "Seam manifests can defer obligations or replace evidence",
-  ],
   ["contractLocks[].manifest", "Workflow locks can permit exceptions"],
   ["traceChecks.audits[].manifest", "Trace audit manifests can set tolerances"],
 ]);

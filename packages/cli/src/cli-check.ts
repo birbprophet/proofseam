@@ -24,7 +24,6 @@ import { describeMint, mintEvidence } from "./anti-theater.ts";
 import * as B from "./boundary-gate.ts";
 import * as Sh from "./cli-shared.ts";
 import { readConfig, readDeclaredTraceDiffNames } from "./config.ts";
-import { evaluateSeamManifestOnDisk } from "./contract-gates.ts";
 import { runCoverageSnapshot } from "./coverage.ts";
 import { formalWithProver } from "./formal-runner.ts";
 import * as Lk from "./lock-command.ts";
@@ -814,53 +813,6 @@ const runBoundaryGateCheck = (cwd: string, rel: string) =>
       );
     })
   );
-const runSeamManifestGateCheck = (
-  cwd: string,
-  gate: Extract<C.ConfiguredGate, { readonly kind: "seam-manifest" }>
-) =>
-  isolateDeclaredCheck(
-    "gate:seam-manifest",
-    gate.manifest,
-    E.gen(function* () {
-      const file = yield* requireConfinedFile(
-        cwd,
-        gate.manifest,
-        "Seam manifest input"
-      );
-      const baseManifestPath =
-        gate.baseManifest === undefined
-          ? undefined
-          : yield* requireConfinedFile(
-              cwd,
-              gate.baseManifest,
-              "Seam base manifest"
-            );
-      const raw = yield* E.try({
-        try: () => Sh.readUtf8Strict(file),
-        catch: () =>
-          cf("io", `Seam manifest input unreadable: ${gate.manifest}`),
-      });
-      const verdict = evaluateSeamManifestOnDisk({
-        cwd,
-        raw,
-        baseManifestPath,
-      });
-      const summary = verdict.accepted
-        ? "seam-manifest ok"
-        : A.join(
-            A.map(verdict.violations, (v) => `[${v.code}] ${v.message}`),
-            "; "
-          );
-      return checkOut(
-        "gate:seam-manifest",
-        gate.manifest,
-        verdict.accepted,
-        verdict.accepted ? 0 : 2,
-        summary,
-        verdict
-      );
-    })
-  );
 const runContractLockCheck = (cwd: string, lock: C.ContractLockCheckConfig) =>
   isolateDeclaredCheck(
     "contract-lock",
@@ -1185,10 +1137,7 @@ const runDeclaredChecks = (
   E.gen(function* () {
     const gates = yield* E.forEach(
       cfg.gates ?? [],
-      (gate) =>
-        gate.kind === "boundary"
-          ? runBoundaryGateCheck(cwd, gate.input)
-          : runSeamManifestGateCheck(cwd, gate),
+      (gate) => runBoundaryGateCheck(cwd, gate.input),
       { concurrency: 1 }
     );
     const locks = yield* E.forEach(
