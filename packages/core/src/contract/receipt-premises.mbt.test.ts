@@ -67,6 +67,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
+      const completedSound = new Set<string>();
+      const completedUnsound = new Set<string>();
+      const completedNoneSizes = new Set<number>();
+      let completedSoundRuns = 0;
+      let completedUnsoundRuns = 0;
       const verdict = yield* checkTape({
         seed: 0x243_001,
         runs: 1_200,
@@ -112,7 +117,6 @@ it.effect(
               fault === "none" ||
               (size === 0 && ["stale", "swapped", "repeated"].includes(fault));
             const label = JSON.stringify({ fault, size, texts });
-            seen.add(`${fault} ${String(sound)}`);
             const decoded = Schema.decodeResult(C.VerificationReceipt)(receipt);
             assert.strictEqual(Result.isSuccess(decoded), sound, label);
             if (sound) {
@@ -152,13 +156,38 @@ it.effect(
                 referenceDigest(bare),
                 label
               );
+              completedSound.add(fault);
+              if (fault === "none") completedNoneSizes.add(size);
+              completedSoundRuns += 1;
+            } else {
+              completedUnsound.add(fault);
+              completedUnsoundRuns += 1;
             }
+            seen.add(`${fault} ${String(sound)}`);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       for (const fault of FAULTS)
         assert.isTrue(seen.has(`${fault} ${String(fault === "none")}`), fault);
       assert.isTrue(seen.has("repeated true"));
+      assert.sameMembers(
+        [...completedSound],
+        ["none", "stale", "swapped", "repeated"]
+      );
+      assert.sameMembers(
+        [...completedUnsound],
+        [
+          "unlisted",
+          "untagged",
+          "twice",
+          "stale",
+          "swapped",
+          "repeated",
+          "unlistedZero",
+        ]
+      );
+      assert.sameMembers([...completedNoneSizes], [0, 1, 2, 3]);
+      assert.strictEqual(completedSoundRuns + completedUnsoundRuns, 1_200);
     }),
   TIMEOUT
 );

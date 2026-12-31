@@ -428,6 +428,9 @@ it.live(
           }),
       });
       assert.strictEqual(split._tag, "Passed", JSON.stringify(split));
+      const completedAll = new Set<string>();
+      const completedClash = new Set<string>();
+      const completedFilled = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
           count: [1, 40] as const,
@@ -437,43 +440,64 @@ it.live(
         prop: ({ count, clash, marker }) =>
           withRoot((root) =>
             Effect.sync(() => {
+              const key = `${String(count)}:${String(clash)}:${marker}`;
               const fill = path.join(root, ".proofseam-fill");
               const done = path.join(fill, "done");
               fs.mkdirSync(path.join(root, "d"));
               if (marker === "link") fs.symlinkSync("d", fill);
               if (marker === "dir") fs.mkdirSync(fill);
               assert.strictEqual(X.isFillable(root), marker === "dir");
-              if (marker !== "dir") return;
-              const names = upTo(count, (n) => `n${String(n)}`);
-              const links = Arr.map(names, (n) => [
-                "--symlink",
-                `/alias/d/${n}`,
-                `/d/${n}`,
-              ]);
-              const last = path.join(root, "d", `n${String(count - 1)}`);
-              if (clash) write(last, "mine");
-              const out = Result.try(() => X.fillStage({ root, links }));
-              assert.strictEqual(Result.isSuccess(out), !clash);
-              assert.strictEqual(fs.existsSync(done), !clash);
-              if (clash) {
-                assert.strictEqual(fs.readFileSync(last, "utf8"), "mine");
-                return;
+              if (marker === "dir") {
+                const names = upTo(count, (n) => `n${String(n)}`);
+                const links = Arr.map(names, (n) => [
+                  "--symlink",
+                  `/alias/d/${n}`,
+                  `/d/${n}`,
+                ]);
+                const last = path.join(root, "d", `n${String(count - 1)}`);
+                if (clash) write(last, "mine");
+                const out = Result.try(() => X.fillStage({ root, links }));
+                assert.strictEqual(Result.isSuccess(out), !clash);
+                assert.strictEqual(fs.existsSync(done), !clash);
+                if (clash) {
+                  assert.strictEqual(fs.readFileSync(last, "utf8"), "mine");
+                  completedClash.add(key);
+                } else {
+                  assert.sameMembers(
+                    fs.readdirSync(path.join(root, "d")),
+                    names
+                  );
+                  for (const n of names)
+                    assert.strictEqual(
+                      fs.readlinkSync(path.join(root, "d", n)),
+                      `/alias/d/${n}`
+                    );
+                  assert.isTrue(
+                    Result.isFailure(
+                      Result.try(() => X.fillStage({ root, links: [] }))
+                    )
+                  );
+                  completedFilled.add(key);
+                }
               }
-              assert.sameMembers(fs.readdirSync(path.join(root, "d")), names);
-              for (const n of names)
-                assert.strictEqual(
-                  fs.readlinkSync(path.join(root, "d", n)),
-                  `/alias/d/${n}`
-                );
-              assert.isTrue(
-                Result.isFailure(
-                  Result.try(() => X.fillStage({ root, links: [] }))
-                )
-              );
+              completedAll.add(key);
             })
           ),
       });
       assert.strictEqual(verdict.runs, 12);
+      assert.sameMembers(
+        [...completedAll],
+        Arr.flatMap([1, 40], (count) =>
+          Arr.flatMap([false, true], (clash) =>
+            Arr.map(
+              ["absent", "link", "dir"],
+              (marker) => `${String(count)}:${String(clash)}:${marker}`
+            )
+          )
+        )
+      );
+      assert.sameMembers([...completedClash], ["1:true:dir", "40:true:dir"]);
+      assert.sameMembers([...completedFilled], ["1:false:dir", "40:false:dir"]);
     }),
   60_000
 );
