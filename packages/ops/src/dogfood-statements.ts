@@ -18,8 +18,8 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-export const LEAN_DIR = "lean";
-export const LEAN_PROOFSEAM_DIR = "lean/proofseam";
+const LEAN_DIR = "lean";
+const LEAN_PROOFSEAM_DIR = "lean/proofseam";
 export const LEAN_BARREL_PATH = "lean/proofseam.lean";
 const LEAN_MODULE_PATH = /^lean\/(proofseam\/[a-z0-9_/]+)\.lean$/u;
 const ZERO_SHA = Str.repeat(40)("0");
@@ -30,7 +30,7 @@ export interface RetiredLeanModule {
   readonly sha256: C.Sha256Digest;
 }
 
-export const APPROVED_RETIRED_LEAN_MODULES: ReadonlyArray<RetiredLeanModule> = [
+const APPROVED_RETIRED_LEAN_MODULES: ReadonlyArray<RetiredLeanModule> = [
   {
     module: "proofseam.ratchet",
     path: "lean/proofseam/ratchet.lean",
@@ -44,7 +44,7 @@ export type GitRunner = (input: {
   readonly args: ReadonlyArray<string>;
 }) => string | undefined;
 
-export const gitRaw: GitRunner = ({ root, args }) => {
+const gitRaw: GitRunner = ({ root, args }) => {
   const r = spawnSync("git", args, {
     cwd: root,
     encoding: "utf8",
@@ -144,7 +144,7 @@ const walkLeanFiles = (root: string, dir: string): Array<string> =>
     return [Str.replaceAll("\\", "/")(relative(root, full))];
   });
 
-export const readHeadLeanTree = (
+const readHeadLeanTree = (
   root: string
 ): Result.Result<ReadonlyMap<string, string>, string> =>
   Result.try({
