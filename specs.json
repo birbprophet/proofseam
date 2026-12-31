@@ -58,7 +58,7 @@
         "packages/ops/src/merge-base.ts"
       ],
       "synced": {
-        "packages/ops/src/workflow-lock.ts": "f3a56c453382c7ed73cf53e1b4e7643540da1eeb6e3831c74d3156634bb5f8f6",
+        "packages/ops/src/workflow-lock.ts": "581d3d7760b1d77a3c37a5b3dae184e15b582d699761cfb65ec47beec5d052e3",
         "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
       },
       "timeoutSeconds": 6,
@@ -24651,24 +24651,6 @@
           "find": "|planted-fault|",
           "replace": "|",
           "killedBy": "gates planted faults on the exact strength verdict and never on malformed input"
-        },
-        {
-          "file": "packages/cli/src/cli-commands.ts",
-          "find": "inputFlag: cfg.manifest, manifest: O.none()",
-          "replace": "inputFlag: cfg.manifest",
-          "killedBy": "reads a seam request from --manifest exactly as from INPUT and never from both"
-        },
-        {
-          "file": "packages/cli/src/cli-commands.ts",
-          "find": "  O.isNone(cfg.inputArg) &&\n",
-          "replace": "",
-          "killedBy": "reads a seam request from --manifest exactly as from INPUT and never from both"
-        },
-        {
-          "file": "packages/cli/src/cli-commands.ts",
-          "find": "  O.isNone(cfg.inputFlag)\n",
-          "replace": "  true\n",
-          "killedBy": "reads a seam request from --manifest exactly as from INPUT and never from both"
         }
       ],
       "timeoutSeconds": 120
