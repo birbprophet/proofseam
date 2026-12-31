@@ -303,13 +303,16 @@ export const planLeanImmutability = (input: {
     if (baseSrc !== headSrc) changedModules.push(mod);
   }
 
-  const configChanged = Arr.some(
+  const changedConfigs = Arr.filter(
     LEAN_CONFIG_PATHS,
     (configPath) => baseTree.get(configPath) !== headTree.get(configPath)
   );
-  const knownMods = new Set([...baseSources.keys(), ...headSources.keys()]);
+  if (changedConfigs.length > 0)
+    return Result.fail(
+      `Lean toolchain/Lake config changed (${Arr.join(changedConfigs, ", ")}); base and head cannot be compared under a single Lean config without explicit config-change approval`
+    );
 
-  if (changedModules.length === 0 && (!configChanged || knownMods.size === 0))
+  if (changedModules.length === 0)
     return Result.succeed({
       kind: "unchanged",
       affectedModules: [],
@@ -318,6 +321,7 @@ export const planLeanImmutability = (input: {
       headFiles: new Map(),
     });
 
+  const knownMods = new Set([...baseSources.keys(), ...headSources.keys()]);
   const forward = new Map<string, Array<string>>();
   const reverse = new Map<string, Array<string>>();
   for (const mod of knownMods) {
@@ -336,12 +340,10 @@ export const planLeanImmutability = (input: {
     }
   }
 
-  const affectedModules = configChanged
-    ? Arr.sort([...knownMods], Order.String)
-    : Arr.sort(
-        [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],
-        Order.String
-      );
+  const affectedModules = Arr.sort(
+    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],
+    Order.String
+  );
   const closureModules = Arr.sort(
     [...bfs(affectedModules, (mod) => forward.get(mod) ?? [])],
     Order.String

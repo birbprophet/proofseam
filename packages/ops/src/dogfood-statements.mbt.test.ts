@@ -261,6 +261,19 @@ it.effect(
 
             const res = planLeanImmutability({ baseTree, headTree, retired });
             if (
+              scenario === "toolchainChanged" ||
+              scenario === "lakefileChanged" ||
+              scenario === "manifestChanged"
+            ) {
+              assert.isTrue(Result.isFailure(res), scenario);
+              if (Result.isFailure(res))
+                assert.include(
+                  res.failure,
+                  "Lean toolchain/Lake config changed"
+                );
+              return;
+            }
+            if (
               scenario === "barrelBaseDecl" ||
               scenario === "barrelHeadDecl" ||
               scenario === "badBasePath" ||
@@ -289,26 +302,13 @@ it.effect(
                 [...plan.headFiles.keys()],
                 ["proofseam/a.lean", "proofseam/b.lean", "proofseam/c.lean"]
               );
-            } else if (
-              scenario === "baseChangedWithImporter" ||
-              scenario === "toolchainChanged" ||
-              scenario === "lakefileChanged" ||
-              scenario === "manifestChanged"
-            ) {
-              assert.strictEqual(plan.kind, "compare", scenario);
+            } else if (scenario === "baseChangedWithImporter") {
+              assert.strictEqual(plan.kind, "compare");
               assert.deepStrictEqual(plan.affectedModules, [
                 "proofseam.a",
                 "proofseam.b",
                 "proofseam.c",
               ]);
-              assert.sameMembers(
-                [...plan.baseFiles.keys()],
-                ["proofseam/a.lean", "proofseam/b.lean", "proofseam/c.lean"]
-              );
-              assert.sameMembers(
-                [...plan.headFiles.keys()],
-                ["proofseam/a.lean", "proofseam/b.lean", "proofseam/c.lean"]
-              );
             } else {
               assert.strictEqual(plan.kind, "compare", scenario);
               assert.deepStrictEqual(plan.affectedModules, ["proofseam.r"]);

@@ -8436,14 +8436,14 @@
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
-          "replace": "        changedModules,",
+          "find": "    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
+          "replace": "    changedModules,",
           "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "  const configChanged = Arr.some(\n    LEAN_CONFIG_PATHS,\n    (configPath) => baseTree.get(configPath) !== headTree.get(configPath)\n  );",
-          "replace": "  const configChanged = false;",
+          "find": "if (changedConfigs.length > 0)",
+          "replace": "if (false)",
           "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
