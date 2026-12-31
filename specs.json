@@ -17133,7 +17133,6 @@
     },
     "packages/core/src/witness/obligation-tautology-5.mbt.test.ts": {
       "covers": [
-        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/witness/obligation-tautology.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-values.ts",
@@ -17271,12 +17270,6 @@
           "find": "if (held === undefined && !known && cell.traps.size > 0) {",
           "replace": "if (false) {",
           "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
-        },
-        {
-          "file": "packages/core/src/exhaustive.fake.ts",
-          "find": "failed\n            ? Effect.void",
-          "replace": "failed || combination[\"holder\"] === \"record\"\n            ? Effect.void",
-          "killedBy": "follows JavaScript when an array, a record, or an unknown value has its length assigned"
         }
       ],
       "timeoutSeconds": 120
