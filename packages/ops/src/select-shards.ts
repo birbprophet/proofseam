@@ -1057,10 +1057,7 @@ const matchConstBindingBefore = (
   const nameEnd = skipBackGaps(code, eq) + 1;
   if (nameEnd <= 0) return undefined;
   let nameStart = nameEnd;
-  while (
-    nameStart > 0 &&
-    /[\p{ID_Continue}$]/u.test(code[nameStart - 1] ?? "")
-  )
+  while (nameStart > 0 && /[\p{ID_Continue}$]/u.test(code[nameStart - 1] ?? ""))
     nameStart -= 1;
   const name = code.slice(nameStart, nameEnd);
   if (
