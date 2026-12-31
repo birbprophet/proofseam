@@ -42,18 +42,11 @@ theorem sound_iff_all_killed :
     evalVacuityGate req res = .sound ↔ AllKilled req res := by
   unfold evalVacuityGate
   split
-  · rename_i h
+  next h =>
     obtain ⟨r, hr, hs⟩ := h
-    have hn : ¬ AllKilled req res := by
-      intro all
-      rw [all.2.2 r hr] at hs
-      contradiction
-    exact ⟨fun h => by contradiction, fun all => (hn all).elim⟩
-  · split
-    · rename_i all
-      exact ⟨fun _ => all, fun _ => rfl⟩
-    · rename_i hn
-      exact ⟨fun h => by contradiction, fun all => (hn all).elim⟩
+    simp only [reduceCtorEq, false_iff]
+    exact fun all => MutationOutcome.noConfusion (hs.symm.trans (all.2.2 r hr))
+  next => split <;> simp_all <;> assumption
 
 theorem negation_only_never_sound
     (only : ∀ m ∈ req, m.kind = .negateConclusion) :
@@ -86,8 +79,7 @@ theorem vacuity_gate_detects_trivial_proof {target original mutated : String}
     (typechecks : MutationResult.mk ⟨target, .negateConclusion, original, mutated⟩
       .survived ∈ res) :
     evalVacuityGate req res = .vacuous ∧ evalVacuityGate req res ≠ .sound := by
-  rw [survived_mutant_is_vacuous req typechecks]
-  exact ⟨rfl, by decide⟩
+  simp [survived_mutant_is_vacuous req typechecks]
 
 theorem refuted_conjunction_curries {premise claim : Prop} :
     ¬ (premise ∧ claim) ↔ (premise → ¬ claim) :=
@@ -104,5 +96,13 @@ theorem unsatisfiable_conjunct_refutes_any_partner {premise : Prop} :
 theorem refuted_exists_curries {α : Sort u} {premise claim : α → Prop} :
     (¬ ∃ x, premise x ∧ claim x) ↔ ∀ x, premise x → ¬ claim x :=
   ⟨fun h x hp hc => h ⟨x, hp, hc⟩, fun h ⟨x, hp, hc⟩ => h x hp hc⟩
+
+def acceptsPremises (premises hypotheses : Nat) (unconditioned : Bool) : Bool :=
+  premises == 0 || (hypotheses > 0 && !unconditioned)
+
+theorem listed_premises_are_conditioned {premises hypotheses : Nat} {unconditioned : Bool}
+    (listed : 0 < premises) (accepted : acceptsPremises premises hypotheses unconditioned) :
+    0 < hypotheses ∧ unconditioned = false := by
+  simpa [acceptsPremises, Nat.ne_of_gt listed] using accepted
 
 end Proofseam.VacuityGate

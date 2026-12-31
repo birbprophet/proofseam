@@ -222,11 +222,18 @@ it.effect(
         const verdict = yield* exhaustive({
           axes: {
             row: [...PREMISE_KEYS, "blank"] as const,
+            outcome: [
+              "1:unwitnessed",
+              "0:unconditioned",
+              "1:unconditioned",
+              "0:unwitnessed",
+            ] as const,
             size: [0, 1, 2] as const,
           },
-          prop: ({ row, size }) =>
+          prop: ({ row, size, outcome }) =>
             Effect.gen(function* () {
               const forbidden = Arr.take(SEAMS, size);
+              const vacuity = row === "listed" ? outcome : "1:unwitnessed";
               const report = attempt(() =>
                 auditReceipt({
                   req: REQUEST,
@@ -243,7 +250,7 @@ it.effect(
                         : [
                             "n:ROW:Main:theorem:1:0:'Main.ok':'Main.ok'::::",
                             ...PREMISE_ROWS[row],
-                            "n:VAC:Main.ok:1:unwitnessed::groundRfl:0:0",
+                            `n:VAC:Main.ok:${vacuity}::groundRfl:0:0`,
                           ]),
                       "n:END",
                     ]),
@@ -256,7 +263,10 @@ it.effect(
                   forbidden,
                 })
               );
-              if (row !== "listed" && row !== "empty" && row !== "blank") {
+              if (
+                vacuity !== "1:unwitnessed" ||
+                (row !== "listed" && row !== "empty" && row !== "blank")
+              ) {
                 assert.strictEqual(codeOf(report), "spoofing", row);
                 return;
               }
