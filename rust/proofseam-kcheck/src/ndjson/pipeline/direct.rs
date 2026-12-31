@@ -18,22 +18,14 @@ struct RecentEntry {
     value: u32,
 }
 
-impl RecentEntry {
-    const EMPTY: Self = Self {
-        raw: 0,
-        high: 0,
-        value: 0,
-    };
-}
-
 struct RecentRefs {
-    entries: [RecentEntry; RECENT_LEN],
+    entries: [Option<RecentEntry>; RECENT_LEN],
 }
 
 impl RecentRefs {
     const fn new() -> Self {
         Self {
-            entries: [RecentEntry::EMPTY; RECENT_LEN],
+            entries: [None; RECENT_LEN],
         }
     }
 
@@ -45,14 +37,14 @@ impl RecentRefs {
 
     #[inline]
     fn get(&self, raw: u64, high: u8) -> Option<u32> {
-        let entry = self.entries.get(Self::slot(raw))?;
+        let entry = self.entries.get(Self::slot(raw))?.as_ref()?;
         (entry.raw == raw && entry.high == high).then_some(entry.value)
     }
 
     #[inline]
     fn put(&mut self, raw: u64, high: u8, value: u32) {
         if let Some(entry) = self.entries.get_mut(Self::slot(raw)) {
-            *entry = RecentEntry { raw, high, value };
+            *entry = Some(RecentEntry { raw, high, value });
         }
     }
 }

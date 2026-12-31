@@ -108,6 +108,36 @@ fn exercise_recent<const WIDTH: usize>(start: usize) {
     }
 }
 
+fn exercise_adversarial_operands<const WIDTH: usize>(id: usize) {
+    let prev = id.wrapping_sub(1);
+    let tail_arg = format!(",\"fn\":{prev}}},\"ie\":{id}}}\n{:160}", "");
+    let head_fn = format!("{{\"app\":{{\"arg\":{prev},\"fn\":");
+    let tail_fn = format!("}},\"ie\":{id}}}\n{:160}", "");
+    let head_lam = format!("{{\"ie\":{id},\"lam\":{{\"binderInfo\":\"default\",\"body\":");
+    let tail_body = format!(",\"name\":0,\"type\":{prev}}}}}\n{:160}", "");
+    let head_forall = format!(
+        "{{\"forallE\":{{\"binderInfo\":\"default\",\"body\":{prev},\"name\":0,\"type\":"
+    );
+    let tail_forall = format!("}},\"ie\":{id}}}\n{:160}", "");
+    for fill in [0x00_u8, 0xff_u8] {
+        let pad = [fill; WIDTH];
+        for (head, tail) in [
+            (b"{\"app\":{\"arg\":".as_slice(), tail_arg.as_bytes()),
+            (head_fn.as_bytes(), tail_fn.as_bytes()),
+            (head_lam.as_bytes(), tail_body.as_bytes()),
+            (head_forall.as_bytes(), tail_forall.as_bytes()),
+        ] {
+            let mut bytes = Vec::new();
+            bytes.extend_from_slice(head);
+            bytes.extend_from_slice(&pad);
+            bytes.extend_from_slice(tail);
+            let mut direct = Direct::<WIDTH>::new(&bytes, 123, id);
+            assert!(take(&mut direct, id).is_none(), "{id} {fill:#x}");
+            compare::<WIDTH>(&bytes, id, false);
+        }
+    }
+}
+
 #[test]
 fn packed_ids_and_mutations_agree_with_the_general_run_reader() {
     exercise::<2>(&[11, 19, 20, 89, 99]);
@@ -133,4 +163,12 @@ fn packed_ids_and_mutations_agree_with_the_general_run_reader() {
     exercise_recent::<7>(1_500_000);
     exercise_recent::<8>(15_000_000);
     exercise_recent::<9>(150_000_000);
+    exercise_adversarial_operands::<2>(15);
+    exercise_adversarial_operands::<3>(150);
+    exercise_adversarial_operands::<4>(1_500);
+    exercise_adversarial_operands::<5>(15_000);
+    exercise_adversarial_operands::<6>(150_000);
+    exercise_adversarial_operands::<7>(1_500_000);
+    exercise_adversarial_operands::<8>(15_000_000);
+    exercise_adversarial_operands::<9>(150_000_000);
 }
