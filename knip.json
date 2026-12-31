@@ -24,6 +24,7 @@
     },
     "packages/ops": {
       "entry": [
+        "src/contract-mirror-guard.ts",
         "src/driver-catch-guard.ts",
         "src/eager-import-guard.ts",
         "src/kcheck-alloc-guard.ts",
