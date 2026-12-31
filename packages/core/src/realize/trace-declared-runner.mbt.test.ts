@@ -23,7 +23,7 @@ const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../../.."
 );
-const NODE_BIN = process.execPath;
+const SH_BIN = "/bin/sh";
 
 const withTempDir = <X, Err>(fn: (dir: string) => E.Effect<X, Err>) =>
   E.acquireUseRelease(
@@ -69,134 +69,178 @@ must_hit = [{ name = "start", field = "hit", value = true }]
 faults = [{ name = "scale", tick = 0, field = "x", value = 50 }]
 ${opts.extra ?? ""}`;
 
-const PRODUCER_SCRIPT = `
-import fs from "node:fs";
-import { spawn } from "node:child_process";
+const PRODUCER_SCRIPT = `mode="\${1:-ok}"
+arg="\${2:-}"
+arg2="\${3:-}"
 
-const mode = process.argv[2] ?? "ok";
-const arg = process.argv[3] ?? "";
-const count = 3;
-const makeRow = (tick, overrides = {}) => JSON.stringify({
-  tick,
-  state: {
-    u: String(18446744073709551610n + BigInt(tick)),
-    i: String(tick - 1),
-    x: tick * 0.25,
-    q: [1, 0, 0, 0],
-    hit: tick === 0,
-    ...overrides,
-  },
-}) + "\\n";
-const full = (ranged) => {
-  let out = "";
-  for (let t = 0; t < count; t += 1) out += makeRow(t);
-  if (ranged) out += JSON.stringify({ end: count }) + "\\n";
-  return out;
-};
-
-if (mode === "ok") {
-  process.stdout.write(full(false));
-} else if (mode === "ok-ranged") {
-  process.stdout.write(full(true));
-} else if (mode === "mutate") {
-  const [tickStr, field] = arg.split(":");
-  const target = Number(tickStr);
-  for (let t = 0; t < count; t += 1) {
-    const ov = t !== target ? {} : (
-      field === "u" ? { u: String(18446744073709551610n + BigInt(t) - 1n) } :
-      field === "i" ? { i: String(t - 2) } :
-      field === "x" ? { x: t * 0.25 + 5 } :
-      field === "q" ? { q: [0, 1, 0, 0] } :
-      { hit: t !== 0 }
-    );
-    process.stdout.write(makeRow(t, ov));
-  }
-} else if (mode === "empty-output") {
-} else if (mode === "mid-row") {
-  process.stdout.write(full(false).slice(0, 20));
-} else if (mode === "missing-newline") {
-  process.stdout.write(full(false).slice(0, -1));
-} else if (mode === "missing-trailer") {
-  process.stdout.write(full(false));
-} else if (mode === "wrong-trailer") {
-  process.stdout.write(full(false) + JSON.stringify({ end: count + 1 }) + "\\n");
-} else if (mode === "after-trailer-row") {
-  process.stdout.write(full(true) + makeRow(count));
-} else if (mode === "after-trailer-blank") {
-  process.stdout.write(full(true) + "\\n");
-} else if (mode === "after-trailer-garbage") {
-  process.stdout.write(full(true) + "trailing\\n");
-} else if (mode === "too-few-rows") {
-  process.stdout.write(makeRow(0) + makeRow(1));
-} else if (mode === "too-many-rows") {
-  process.stdout.write(full(false) + makeRow(count));
-} else if (mode === "invalid-utf8") {
-  process.stdout.write(Buffer.from([0xff, 0xfe, 0x0a]));
-} else if (mode === "nonzero-after-complete") {
-  process.stdout.write(full(false));
-  process.stderr.write("late failure on stderr\\n");
-  process.exit(7);
-} else if (mode === "killed-after-complete") {
-  process.stdout.write(full(false), () => {
-    process.kill(process.pid, "SIGKILL");
-  });
-  setTimeout(() => {}, 5000);
-} else if (mode === "slow-timeout") {
-  process.stdout.write(full(false));
-  setTimeout(() => {}, 5000);
-} else if (mode === "silent-timeout") {
-  setTimeout(() => {}, 5000);
-} else if (mode === "stdout-overflow") {
-  const bytes = Number(arg) + 1;
-  process.stdout.write("x".repeat(bytes));
-} else if (mode === "stdout-infinite") {
-  const chunk = "y".repeat(65536);
-  const pump = () => {
-    while (process.stdout.write(chunk)) {}
-  };
-  process.stdout.on("drain", pump);
-  pump();
-} else if (mode === "stderr-only") {
-  process.stderr.write("only stderr message\\n");
-} else if (mode === "stderr-long-ok") {
-  process.stderr.write("ERR_HEAD:" + "z".repeat(4096) + ":ERR_TAIL");
-  process.stdout.write(full(false));
-} else if (mode === "stderr-overflow") {
-  const size = Number(arg) + 1024;
-  process.stdout.write(full(false));
-  process.stderr.write("e".repeat(size));
-} else if (mode === "orphan-with-stdout") {
-  const child = spawn("sleep", ["10"], {
-    stdio: ["ignore", "inherit", "ignore"],
-  });
-  if (arg !== "") fs.writeFileSync(arg, String(child.pid));
-  process.stdout.write(full(false));
-} else if (mode === "orphan-detached-stdio") {
-  const child = spawn("sleep", ["10"], {
-    stdio: "ignore",
-  });
-  if (arg !== "") fs.writeFileSync(arg, String(child.pid));
-  process.stdout.write(full(false));
-  child.unref();
-} else if (mode === "waited-child-ok") {
-  const child = spawn("true", [], {
-    stdio: "ignore",
-  });
-  child.on("exit", (code) => {
-    if (code === 0) process.stdout.write(full(false));
-    else process.exit(1);
-  });
-} else if (mode === "echo-env-arg") {
-  const payload = {
-    arg,
-    name: process.env.PROOFSEAM_TRACE_NAME ?? null,
-    maxTicks: process.env.PROOFSEAM_TRACE_MAX_TICKS ?? null,
-    rowsMin: process.env.PROOFSEAM_TRACE_ROWS_MIN ?? null,
-    rowsMax: process.env.PROOFSEAM_TRACE_ROWS_MAX ?? null,
-  };
-  fs.writeFileSync(process.argv[4], JSON.stringify(payload));
-  process.stdout.write(full(false));
+emit_row() {
+  t="$1"
+  mut="\${2:-}"
+  case "$t" in
+    0) u=18446744073709551610; i=-1; x=0; hit=true; mu=18446744073709551609; mi=-2; mx=5; mhit=false ;;
+    1) u=18446744073709551611; i=0; x=0.25; hit=false; mu=18446744073709551610; mi=-1; mx=5.25; mhit=true ;;
+    2) u=18446744073709551612; i=1; x=0.5; hit=false; mu=18446744073709551611; mi=0; mx=5.5; mhit=true ;;
+    3) u=18446744073709551613; i=2; x=0.75; hit=false; mu=18446744073709551612; mi=1; mx=5.75; mhit=true ;;
+  esac
+  q='[1,0,0,0]'
+  case "$mut" in
+    u) u="$mu" ;;
+    i) i="$mi" ;;
+    x) x="$mx" ;;
+    q) q='[0,1,0,0]' ;;
+    hit) hit="$mhit" ;;
+  esac
+  printf '{"tick":%s,"state":{"u":"%s","i":"%s","x":%s,"q":%s,"hit":%s}}\\n' "$t" "$u" "$i" "$x" "$q" "$hit"
 }
+
+emit_full() {
+  emit_row 0
+  emit_row 1
+  emit_row 2
+}
+
+emit_ranged() {
+  emit_full
+  printf '{"end":3}\\n'
+}
+
+case "$mode" in
+  ok)
+    emit_full
+    ;;
+  ok-ranged)
+    emit_ranged
+    ;;
+  mutate)
+    target="\${arg%%:*}"
+    field="\${arg#*:}"
+    for t in 0 1 2; do
+      if [ "$t" = "$target" ]; then emit_row "$t" "$field"; else emit_row "$t"; fi
+    done
+    ;;
+  empty-output)
+    ;;
+  mid-row)
+    printf '{"tick":0,"state":{"'
+    ;;
+  missing-newline)
+    emit_row 0
+    emit_row 1
+    printf '{"tick":2,"state":{"u":"18446744073709551612","i":"1","x":0.5,"q":[1,0,0,0],"hit":false}}'
+    ;;
+  missing-trailer)
+    emit_full
+    ;;
+  wrong-trailer)
+    emit_full
+    printf '{"end":4}\\n'
+    ;;
+  after-trailer-row)
+    emit_ranged
+    emit_row 3
+    ;;
+  after-trailer-blank)
+    emit_ranged
+    printf '\\n'
+    ;;
+  after-trailer-garbage)
+    emit_ranged
+    printf 'trailing\\n'
+    ;;
+  too-few-rows)
+    emit_row 0
+    emit_row 1
+    ;;
+  too-many-rows)
+    emit_full
+    emit_row 3
+    ;;
+  invalid-utf8)
+    printf '\\377\\376\\n'
+    ;;
+  nonzero-after-complete)
+    emit_full
+    printf 'late failure on stderr\\n' >&2
+    exit 7
+    ;;
+  killed-after-complete)
+    (emit_full)
+    kill -KILL $$
+    sleep 5
+    ;;
+  slow-timeout)
+    (emit_full)
+    sleep 5
+    ;;
+  silent-timeout)
+    sleep 5
+    ;;
+  stdout-overflow)
+    n=$((arg + 1))
+    chunk="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    while [ "$n" -ge 32 ]; do
+      printf '%s' "$chunk"
+      n=$((n - 32))
+    done
+    while [ "$n" -gt 0 ]; do
+      printf 'x'
+      n=$((n - 1))
+    done
+    ;;
+  stdout-infinite)
+    c="yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+    c="$c$c$c$c$c$c$c$c"
+    c="$c$c$c$c$c$c$c$c"
+    while printf '%s' "$c"; do :; done
+    ;;
+  stderr-only)
+    printf 'only stderr message\\n' >&2
+    ;;
+  stderr-long-ok)
+    z="zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    z="$z$z$z$z$z$z$z$z"
+    z="$z$z$z$z$z$z$z$z"
+    printf 'ERR_HEAD:%s%s:ERR_TAIL' "$z" "$z" >&2
+    emit_full
+    ;;
+  stderr-overflow)
+    emit_full
+    e="eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    e="$e$e$e$e$e$e$e$e"
+    e="$e$e$e$e$e$e$e$e"
+    e="$e$e$e$e$e$e$e$e"
+    n=$((arg + 1024))
+    while [ "$n" -gt 0 ]; do
+      printf '%s' "$e" >&2
+      n=$((n - 16384))
+    done
+    ;;
+  orphan-with-stdout)
+    sleep 10 </dev/null 2>/dev/null &
+    pid=$!
+    if [ -n "$arg" ]; then printf '%s' "$pid" > "$arg"; fi
+    emit_full
+    ;;
+  orphan-detached-stdio)
+    sleep 10 </dev/null >/dev/null 2>&1 &
+    pid=$!
+    if [ -n "$arg" ]; then printf '%s' "$pid" > "$arg"; fi
+    emit_full
+    ;;
+  waited-child-ok)
+    true </dev/null >/dev/null 2>&1 &
+    wait "$!" || exit 1
+    emit_full
+    ;;
+  echo-env-arg)
+    if [ -n "\${PROOFSEAM_TRACE_NAME+x}" ]; then jn="\\"$PROOFSEAM_TRACE_NAME\\""; else jn="null"; fi
+    if [ -n "\${PROOFSEAM_TRACE_MAX_TICKS+x}" ]; then jmt="\\"$PROOFSEAM_TRACE_MAX_TICKS\\""; else jmt="null"; fi
+    if [ -n "\${PROOFSEAM_TRACE_ROWS_MIN+x}" ]; then jrmin="\\"$PROOFSEAM_TRACE_ROWS_MIN\\""; else jrmin="null"; fi
+    if [ -n "\${PROOFSEAM_TRACE_ROWS_MAX+x}" ]; then jrmax="\\"$PROOFSEAM_TRACE_ROWS_MAX\\""; else jrmax="null"; fi
+    printf '{"arg":"%s","name":%s,"maxTicks":%s,"rowsMin":%s,"rowsMax":%s}' "$arg" "$jn" "$jmt" "$jrmin" "$jrmax" > "$arg2"
+    emit_full
+    ;;
+esac
 `;
 
 const pidAlive = (pid: number): boolean =>
@@ -213,10 +257,10 @@ it.live(
   () =>
     withTempDir((dir) =>
       E.gen(function* () {
-        const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
+        const script = writeFile(dir, "producer.sh", PRODUCER_SCRIPT);
         const rangedSource = makeToml({
-          reference: [NODE_BIN, script, "ok-ranged"],
-          candidate: [NODE_BIN, script, "ok-ranged"],
+          reference: [SH_BIN, script, "ok-ranged"],
+          candidate: [SH_BIN, script, "ok-ranged"],
           rows: "{ min = 1, max = 4 }",
         });
         const exampleDir = path.join(REPO_ROOT, "examples/declared-trace-diff");
@@ -272,18 +316,11 @@ it.live(
           "ratio_jump"
         );
 
-        const divergenceCases = [
-          { tick: 0, field: "u" },
-          { tick: 1, field: "i" },
-          { tick: 2, field: "x" },
-          { tick: 0, field: "q" },
-          { tick: 0, field: "hit" },
-          { tick: 1, field: "hit" },
-          { tick: 2, field: "u" },
-          { tick: 0, field: "i" },
-          { tick: 1, field: "x" },
-          { tick: 2, field: "q" },
-        ] as const;
+        const divergenceTicks = [0, 1, 2] as const;
+        const divergenceFields = ["u", "i", "x", "q", "hit"] as const;
+        const divergenceCases = A.flatMap(divergenceTicks, (tick) =>
+          A.map(divergenceFields, (field) => ({ tick, field }))
+        );
         const divergenceOutcomes = new Map(
           yield* E.forEach(
             divergenceCases,
@@ -291,8 +328,8 @@ it.live(
               E.gen(function* () {
                 const key = `${String(c.tick)}:${c.field}`;
                 const src = makeToml({
-                  reference: [NODE_BIN, script, "ok"],
-                  candidate: [NODE_BIN, script, "mutate", key],
+                  reference: [SH_BIN, script, "ok"],
+                  candidate: [SH_BIN, script, "mutate", key],
                 });
                 const res = yield* runDeclaredTraceSuite({
                   source: src,
@@ -305,8 +342,8 @@ it.live(
           )
         );
         const divergenceVerdict = yield* exhaustive({
-          axes: { c: divergenceCases },
-          prop: ({ c: { tick, field } }) =>
+          axes: { tick: divergenceTicks, field: divergenceFields },
+          prop: ({ tick, field }) =>
             E.sync(() => {
               const key = `${String(tick)}:${field}`;
               const res = divergenceOutcomes.get(key);
@@ -370,10 +407,10 @@ const runFaultScenarios = (
           arg = String(MAX_DECLARED_STDERR_BYTES);
         else if (S.startsWith("orphan-")(s.mode)) arg = pidFile;
         const src = makeToml({
-          reference: [NODE_BIN, script, s.ranged ? "ok-ranged" : "ok"],
-          candidate: [NODE_BIN, script, s.mode, arg],
+          reference: [SH_BIN, script, s.ranged ? "ok-ranged" : "ok"],
+          candidate: [SH_BIN, script, s.mode, arg],
           rows: s.ranged ? "{ min = 1, max = 4 }" : "3",
-          timeoutMs: isTimeoutMode(s.mode) ? 2500 : 15_000,
+          timeoutMs: isTimeoutMode(s.mode) ? 1000 : 15_000,
           maxBytes,
         });
         const res = yield* runDeclaredTraceSuite({
@@ -452,7 +489,7 @@ it.live(
   () =>
     withTempDir((dir) =>
       E.gen(function* () {
-        const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
+        const script = writeFile(dir, "producer.sh", PRODUCER_SCRIPT);
         yield* runFaultScenarios(dir, script, [
           { mode: "empty-output", code: "framing", ranged: false },
           { mode: "mid-row", code: "framing", ranged: false },
@@ -476,7 +513,7 @@ it.live(
   () =>
     withTempDir((dir) =>
       E.gen(function* () {
-        const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
+        const script = writeFile(dir, "producer.sh", PRODUCER_SCRIPT);
         yield* runFaultScenarios(dir, script, [
           { mode: "nonzero-after-complete", code: "producer", ranged: false },
           { mode: "killed-after-complete", code: "producer", ranged: false },
@@ -490,12 +527,12 @@ it.live(
         ]);
 
         const longErr = makeToml({
-          reference: [NODE_BIN, script, "ok"],
-          candidate: [NODE_BIN, script, "stderr-long-ok"],
+          reference: [SH_BIN, script, "ok"],
+          candidate: [SH_BIN, script, "stderr-long-ok"],
         });
         const waited = makeToml({
-          reference: [NODE_BIN, script, "ok"],
-          candidate: [NODE_BIN, script, "waited-child-ok"],
+          reference: [SH_BIN, script, "ok"],
+          candidate: [SH_BIN, script, "waited-child-ok"],
         });
         const [longRes, waitedRes] = yield* E.all(
           [
@@ -529,13 +566,13 @@ it.live(
   () =>
     withTempDir((dir) =>
       E.gen(function* () {
-        const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
+        const script = writeFile(dir, "producer.sh", PRODUCER_SCRIPT);
         const metaArg = "$(echo injected); exit 99 'quoted'";
         const refOut = path.join(dir, "ref-meta.json");
         const candOut = path.join(dir, "cand-meta.json");
         const envToml = makeToml({
-          reference: [NODE_BIN, script, "echo-env-arg", metaArg, refOut],
-          candidate: [NODE_BIN, script, "echo-env-arg", metaArg, candOut],
+          reference: [SH_BIN, script, "echo-env-arg", metaArg, refOut],
+          candidate: [SH_BIN, script, "echo-env-arg", metaArg, candOut],
         });
         const envRes = yield* runDeclaredTraceSuite({
           source: envToml,
@@ -566,17 +603,17 @@ it.live(
 
         const cases = [
           makeToml({
-            reference: [NODE_BIN, script, "ok"],
-            candidate: [NODE_BIN, script, "ok"],
+            reference: [SH_BIN, script, "ok"],
+            candidate: [SH_BIN, script, "ok"],
           }),
           makeToml({
-            reference: [NODE_BIN, script, "ok"],
-            candidate: [NODE_BIN, script, "mutate", "1:x"],
+            reference: [SH_BIN, script, "ok"],
+            candidate: [SH_BIN, script, "mutate", "1:x"],
           }),
           makeToml({
-            reference: [NODE_BIN, script, "nonzero-after-complete"],
+            reference: [SH_BIN, script, "nonzero-after-complete"],
             candidate: [
-              NODE_BIN,
+              SH_BIN,
               script,
               "stderr-overflow",
               String(MAX_DECLARED_STDERR_BYTES),
@@ -642,18 +679,18 @@ it.live(
   () =>
     withTempDir((dir) =>
       E.gen(function* () {
-        const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
+        const script = writeFile(dir, "producer.sh", PRODUCER_SCRIPT);
         const multiToml =
           makeToml({
             name: "passing_one",
-            reference: [NODE_BIN, script, "ok"],
-            candidate: [NODE_BIN, script, "ok"],
+            reference: [SH_BIN, script, "ok"],
+            candidate: [SH_BIN, script, "ok"],
           }) +
           "\n" +
           makeToml({
             name: "failing_one",
-            reference: [NODE_BIN, script, "ok"],
-            candidate: [NODE_BIN, script, "stderr-only"],
+            reference: [SH_BIN, script, "ok"],
+            candidate: [SH_BIN, script, "stderr-only"],
           });
         writeFile(dir, "proofseam.toml", multiToml);
         writeFile(dir, "empty.toml", "");
