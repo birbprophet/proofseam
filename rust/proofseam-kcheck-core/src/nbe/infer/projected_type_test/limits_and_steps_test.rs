@@ -172,7 +172,8 @@ fn check_def_steps(script: &Script, max_steps: u64) -> Made<(Result<(), Code>, u
                 return;
             };
             let ty_term = constant.ty;
-            let super::super::super::constant::Kind::Definition { value, .. } = constant.kind else {
+            let super::super::super::constant::Kind::Definition { value, .. } = constant.kind
+            else {
                 status = Err(Fail::Invalid.into());
                 return;
             };
