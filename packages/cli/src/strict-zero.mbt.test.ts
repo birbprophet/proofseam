@@ -123,7 +123,7 @@ const schemaKeys = (root: AST.AST = configSchema.ast) => {
   return keys;
 };
 
-type Pair = readonly [unknown, unknown];
+type Pair = readonly [unknown] | readonly [unknown, unknown];
 const boundary = { include: ["src/**"] };
 const crate = { path: "crates/a" };
 const dep = { name: "libm", exactVersion: "=0.2.16" };
@@ -183,10 +183,8 @@ const variants = {
   "verifier.antiTheater[].seed": [1, 0],
   "verifier.antiTheater[].artifactPath": ["a", "b"],
   gates: [[input], [{ ...input, input: "other" }]],
-  "gates[].kind": ["boundary", "seam-manifest"],
+  "gates[].kind": ["boundary"],
   "gates[].input": ["a", "b"],
-  "gates[].manifest": ["a", "b"],
-  "gates[].baseManifest": ["base", "other"],
   contractLocks: [[lock], [{ manifest: "other" }]],
   "contractLocks[].manifest": ["a", "b"],
   "contractLocks[].baseManifest": ["base", "other"],
@@ -273,12 +271,6 @@ const buildCase = (key: string, value: unknown) => {
     defaults.set("realize", { check: "verify" });
     defaults.set("realize.crates[]", { ...crate, request: "request" });
   }
-  if (
-    key === "gates[].manifest" ||
-    key === "gates[].baseManifest" ||
-    value === "seam-manifest"
-  )
-    defaults.set("gates[]", { kind: "seam-manifest", manifest: "a" });
   if (key === "traceChecks.diffs[].float32")
     defaults.set("traceChecks.diffs[]", { ...diff, tolerance: "ulp:1" });
   if (key === "traceChecks.diffs[].refCmd")
@@ -474,15 +466,6 @@ describe("strict-zero CLI mode", () => {
           ],
         },
         {
-          settings: { gates: [{ kind: "seam-manifest", manifest }] },
-          reason: "Seam manifests",
-          policies: [
-            '{"openObligations":[{"id":"no-parity","reason":"deferred"}]}',
-            '{"anchor":{"_tag":"bootstrap","reason":"initial"}}',
-            '{"replacements":["previous"]}',
-          ],
-        },
-        {
           settings: { contractLocks: [{ manifest }] },
           reason: "Workflow locks",
           policies: [
@@ -615,7 +598,6 @@ describe("strict-zero CLI mode", () => {
           "gates",
           "gates[].kind",
           "gates[].input",
-          "gates[].manifest",
           "contractLocks",
           "contractLocks[].manifest",
           "traceChecks.audits",

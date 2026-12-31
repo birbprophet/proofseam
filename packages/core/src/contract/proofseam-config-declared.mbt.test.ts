@@ -42,14 +42,7 @@ it.effect(
       const fullConfig = {
         version: 1,
         mode: "gate",
-        gates: [
-          { kind: "boundary", input: ".proofseam/boundary.json" },
-          {
-            kind: "seam-manifest",
-            manifest: ".proofseam/seams.json",
-            baseManifest: ".proofseam/base-seams.json",
-          },
-        ],
+        gates: [{ kind: "boundary", input: ".proofseam/boundary.json" }],
         contractLocks: [
           {
             manifest: ".github/contract-lock.json",
@@ -94,8 +87,6 @@ it.effect(
         axes: {
           target: [
             "boundary.input",
-            "seam.manifest",
-            "seam.baseManifest",
             "lock.manifest",
             "lock.baseManifest",
             "lock.observed",
@@ -121,22 +112,6 @@ it.effect(
                   return {
                     version: 1,
                     gates: [{ kind: "boundary", input: candidate }],
-                  };
-                case "seam.manifest":
-                  return {
-                    version: 1,
-                    gates: [{ kind: "seam-manifest", manifest: candidate }],
-                  };
-                case "seam.baseManifest":
-                  return {
-                    version: 1,
-                    gates: [
-                      {
-                        kind: "seam-manifest",
-                        manifest: "s.json",
-                        baseManifest: candidate,
-                      },
-                    ],
                   };
                 case "lock.manifest":
                   return {
@@ -305,10 +280,6 @@ it.effect(
         [
           "dup-boundary",
           '{"version":1,"gates":[{"kind":"boundary","input":"a.json"},{"kind":"boundary","input":"a.json"}]}',
-        ],
-        [
-          "dup-seam",
-          '{"version":1,"gates":[{"kind":"seam-manifest","manifest":"s.json"},{"kind":"seam-manifest","manifest":"s.json"}]}',
         ],
         [
           "dup-lock",
