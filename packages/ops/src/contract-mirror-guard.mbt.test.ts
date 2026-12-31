@@ -243,7 +243,7 @@ const MALFORMED: ReadonlyArray<
   [
     "dupSame",
     (f) => `export { alpha, alpha } from "${f}";\n`,
-    "cannot parse barrel",
+    "duplicate export 'alpha'",
   ],
   [
     "dupTypeThenValue",
@@ -292,6 +292,11 @@ const MALFORMED: ReadonlyArray<
   [
     "strExport",
     (f) => `export { alpha as "alpha" } from "${f}";\n`,
+    "unexpected export specifier",
+  ],
+  [
+    "strLocal",
+    (f) => `export { "alpha" as beta } from "${f}";\n`,
     "unexpected export specifier",
   ],
   [

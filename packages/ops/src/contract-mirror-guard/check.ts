@@ -71,7 +71,8 @@ const parseBarrel = (
     for (const specifier of node.specifiers) {
       if (
         specifier.type !== "ExportSpecifier" ||
-        specifier.exported.type !== "Identifier"
+        specifier.exported.type !== "Identifier" ||
+        specifier.local.type !== "Identifier"
       ) {
         problems.push(
           `${file}: unexpected export specifier '${specifier.type}'`
