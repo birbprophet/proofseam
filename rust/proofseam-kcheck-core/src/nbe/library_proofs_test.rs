@@ -540,12 +540,10 @@ fn build_f66_pair(
 }
 
 #[test]
-fn prop_arg_erasure_handles_long_spines_and_args_beyond_64() -> Result<()> {
+fn prop_arg_erasure_handles_ten_arg_mixed_spine() -> Result<()> {
     let fail = |err: KernelError| format!("{err:?}");
     let odd = |idx: usize| idx & 1 == 1;
-    let wide = |idx: usize| matches!(idx, 0 | 10 | 63 | 64 | 65);
     let f10_decl = spine_decl("f10", 10, odd);
-    let f66_decl = spine_decl("f66", 66, wide);
     let f10_p1 = spine_app("f10", 10, |i| if odd(i) { "p1" } else { "a" });
     let f10_p2 = spine_app("f10", 10, |i| if odd(i) { "p2" } else { "a" });
     let f10_bad = spine_app("f10", 10, |i| {
@@ -557,6 +555,47 @@ fn prop_arg_erasure_handles_long_spines_and_args_beyond_64() -> Result<()> {
             "a"
         }
     });
+    let script = Script::parse(&format!(
+        "(axiom P () Prop) (axiom Q () Prop) (axiom p1 () P) (axiom p2 () P) (axiom q () Q)
+         (axiom A () Type) (axiom a () A) (axiom R () (-> A Prop))
+         {f10_decl} (axiom h10 () (R {f10_p1}))
+         (thm ok10 () (R {f10_p2}) h10)
+         (thm bad10 () (R {f10_bad}) h10)"
+    ))?;
+    let split = script.items.len().saturating_sub(2);
+    let prefix = script.items.get(..split).ok_or("prefix")?;
+    let [ok10, bad10] = script.items.get(split..).ok_or("tail")? else {
+        return Err("tail".into());
+    };
+    let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
+    for item in prefix {
+        session.admit(item).map_err(fail)?;
+    }
+    session.admit(ok10).map_err(fail)?;
+    let f10_name = session.own.store.intern_name("f10").ok_or("f10")?;
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            assert_eq!(core.constant(f10_name).map(|c| c.pmask), Some(0x2aa));
+        })
+        .map_err(fail)?;
+    let mut bad_session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
+    for item in prefix {
+        bad_session.admit(item).map_err(fail)?;
+    }
+    let res = bad_session.admit(bad10);
+    assert!(
+        matches!(res, Err(KernelError::TypeMismatch { .. })),
+        "{res:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn prop_arg_erasure_handles_66_arg_spine_beyond_mask() -> Result<()> {
+    let fail = |err: KernelError| format!("{err:?}");
+    let wide = |idx: usize| matches!(idx, 0 | 10 | 63 | 64 | 65);
+    let f66_decl = spine_decl("f66", 66, wide);
     let f66_p1 = spine_app("f66", 66, |i| if wide(i) { "p1" } else { "a" });
     let f66_p2 = spine_app("f66", 66, |i| if wide(i) { "p2" } else { "a" });
     let f66_bad63 = spine_app("f66", 66, |i| {
@@ -580,33 +619,26 @@ fn prop_arg_erasure_handles_long_spines_and_args_beyond_64() -> Result<()> {
     let script = Script::parse(&format!(
         "(axiom P () Prop) (axiom Q () Prop) (axiom p1 () P) (axiom p2 () P) (axiom q () Q)
          (axiom A () Type) (axiom a () A) (axiom R () (-> A Prop))
-         {f10_decl} {f66_decl}
-         (axiom h10 () (R {f10_p1})) (axiom h66 () (R {f66_p1}))
-         (thm ok10 () (R {f10_p2}) h10)
+         {f66_decl} (axiom h66 () (R {f66_p1}))
          (thm ok66 () (R {f66_p2}) h66)
-         (thm bad10 () (R {f10_bad}) h10)
          (thm bad63 () (R {f66_bad63}) h66)
          (thm bad65 () (R {f66_bad65}) h66)"
     ))?;
-    let split = script.items.len().saturating_sub(5);
+    let split = script.items.len().saturating_sub(3);
     let prefix = script.items.get(..split).ok_or("prefix")?;
-    let tail = script.items.get(split..).ok_or("tail")?;
-    let [ok10, ok66, bad10, bad63, bad65] = tail else {
+    let [ok66, bad63, bad65] = script.items.get(split..).ok_or("tail")? else {
         return Err("tail".into());
     };
     let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
     for item in prefix {
         session.admit(item).map_err(fail)?;
     }
-    session.admit(ok10).map_err(fail)?;
     session.admit(ok66).map_err(fail)?;
-    let f10_name = session.own.store.intern_name("f10").ok_or("f10")?;
     let f66_name = session.own.store.intern_name("f66").ok_or("f66")?;
     let (term1, term2) = build_f66_pair(&mut session.own.store, f66_name, wide)?;
     session
         .checker
         .inside(&mut session.own.store, |core| {
-            assert_eq!(core.constant(f10_name).map(|c| c.pmask), Some(0x2aa));
             assert_eq!(
                 core.constant(f66_name).map(|c| c.pmask),
                 Some(1_u64 | 0x400_u64 | 0x8000_0000_0000_0000_u64)
@@ -632,7 +664,7 @@ fn prop_arg_erasure_handles_long_spines_and_args_beyond_64() -> Result<()> {
             }
         })
         .map_err(fail)?;
-    for bad in [bad10, bad63, bad65] {
+    for bad in [bad63, bad65] {
         let mut bad_session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
         for item in prefix {
             bad_session.admit(item).map_err(fail)?;
@@ -681,8 +713,8 @@ fn prop_arg_erasure_agrees_with_erase_disabled_on_valid_and_invalid_batch() -> R
         let decls = session.own.declarations(item).ok_or("decls")?;
         let decl = decls.first().ok_or("decl")?;
         let (ty_id, val_id) = match decl {
-            crate::env::Declaration::Definition { header, value, .. } => (header.ty, *value),
-            crate::env::Declaration::Theorem {
+            crate::env::Declaration::Definition { header, value, .. }
+            | crate::env::Declaration::Theorem {
                 header,
                 value: crate::expr::Proof::Term(value),
                 ..
