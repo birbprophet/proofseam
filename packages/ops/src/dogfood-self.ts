@@ -15,7 +15,6 @@ import { NodeServices } from "@effect/platform-node";
 import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
 import { runCli } from "@proofseam/cli";
 import * as C from "@proofseam/core/contract";
-import * as V from "@proofseam/core/verifier";
 import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mint";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
@@ -28,7 +27,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -81,7 +79,6 @@ const KERNEL_CLEAN = [
   "proofseam.morphism",
   "proofseam.quorum",
   "proofseam.quorumkcheck",
-  "proofseam.ratchet",
   "proofseam.replay",
   "proofseam.rustemit",
   "proofseam.scope",
@@ -110,7 +107,6 @@ const LEAN_MODULE_NAME = /^proofseam(?:\.[a-z0-9_]+)+$/u;
 export interface DogfoodArgs {
   readonly modules: ReadonlyArray<string> | undefined;
   readonly skipExtras: boolean;
-  readonly updateStatements: boolean;
 }
 
 class DogfoodOptions extends Context.Service<DogfoodOptions, DogfoodArgs>()(
@@ -122,13 +118,8 @@ export const parseDogfoodArgs = (
 ): Result.Result<DogfoodArgs, string> => {
   let modules: ReadonlyArray<string> | undefined;
   let skipExtras = false;
-  let updateStatements = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i] ?? "";
-    if (arg === "--update-statements") {
-      updateStatements = true;
-      continue;
-    }
     if (arg === "--skip-extras") {
       skipExtras = true;
       continue;
@@ -150,11 +141,7 @@ export const parseDogfoodArgs = (
     }
     return Result.fail(`unknown dogfood flag: ${arg}`);
   }
-  if (updateStatements && (modules !== undefined || skipExtras))
-    return Result.fail(
-      "--update-statements cannot be combined with scoping flags"
-    );
-  return Result.succeed({ modules, skipExtras, updateStatements });
+  return Result.succeed({ modules, skipExtras });
 };
 
 class DogfoodError extends Schema.TaggedError<
@@ -220,10 +207,6 @@ const ProfileScan = Schema.Struct({
   diagnostics: Schema.Array(C.OutsideProfileDiagnostic),
 });
 const Receipts = Schema.Array(C.VerificationReceipt);
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const encodeBaseline = Schema.encodeEffect(
-  Schema.fromJsonString(Statements.StatementBaseline, { space: 2 })
-);
 const encodeReceipt = Schema.encodeEffect(
   Schema.fromJsonString(C.VerificationReceipt)
 );
@@ -522,156 +505,12 @@ const kernelStage = (
     return { receipts, measured: Arr.flatMap(verified, ({ mints }) => mints) };
   }).pipe(Effect.scoped);
 
-const measureStatements = (modules: ReadonlyArray<string>) =>
-  Effect.forEach(
-    modules,
-    (moduleName) =>
-      Effect.gen(function* () {
-        const r = yield* cli(["verify", moduleName, "--show", "--json"]);
-        yield* ensure(r.exitCode === 0, `${moduleName}: ${r.output}`);
-        return yield* Schema.decodeEffect(
-          Schema.fromJsonString(V.StatementInspectReport)
-        )(r.output);
-      }),
-    { concurrency: 4 }
-  );
-
-const trustedBaseline = Effect.gen(function* () {
-  const baseResult = yield* baseFile({
+const statementStage = Effect.gen(function* () {
+  const before = yield* Config.option(Config.String("BASE"));
+  return yield* Statements.checkLeanStatementImmutability({
     root: ROOT,
-    file: Statements.STATEMENT_BASELINE_PATH,
-  });
-  const raw = yield* orFail(baseResult);
-  return raw === undefined
-    ? undefined
-    : yield* orFail(Statements.decodeStatementBaseline(raw));
-});
-
-const subsetBaseline = (
-  baseline: Statements.StatementBaseline,
-  allowed: ReadonlySet<string>
-): Statements.StatementBaseline | undefined => {
-  const modules: Record<
-    string,
-    Statements.StatementBaseline["modules"][string]
-  > = {};
-  for (const [name, entry] of Rec.toEntries(baseline.modules))
-    if (allowed.has(name)) modules[name] = entry;
-  return Rec.keys(modules).length === 0 ? undefined : { ...baseline, modules };
-};
-
-const externalTheoremNames = (
-  baseline: Statements.StatementBaseline,
-  allowed: ReadonlySet<string>
-): ReadonlySet<string> => {
-  const names = new Set<string>();
-  for (const [moduleName, entry] of Rec.toEntries(baseline.modules)) {
-    if (allowed.has(moduleName)) continue;
-    for (const theorem of Rec.keys(entry.theorems)) names.add(theorem);
-  }
-  return names;
-};
-
-const scopeHeadReceipts = (
-  head: ReadonlyArray<C.VerificationReceipt>,
-  external: ReadonlySet<string>,
-  secret: string
-) =>
-  Effect.forEach(
-    head,
-    (receipt) =>
-      Effect.gen(function* () {
-        const claims = Arr.filter(receipt.claims, (c) => !external.has(c.name));
-        if (claims.length === receipt.claims.length) return receipt;
-        const derived = C.deriveReceipt({
-          parent: receipt,
-          patch: { claims, theoremCount: claims.length },
-          secret,
-        });
-        if (Result.isFailure(derived))
-          return yield* fail(`${receipt.moduleName}: ${derived.failure}`);
-        return derived.success;
-      }),
-    { concurrency: 1 }
-  );
-
-const statementStage = (
-  head: ReadonlyArray<C.VerificationReceipt>,
-  secret: string
-) =>
-  Effect.gen(function* () {
-    const opts = yield* DogfoodOptions;
-    const rawBaseline = yield* orFail(
-      Statements.decodeStatementBaseline(
-        readFileSync(join(ROOT, Statements.STATEMENT_BASELINE_PATH), "utf8")
-      )
-    );
-    const rawTrusted = yield* trustedBaseline;
-    if (rawTrusted !== undefined) {
-      const regressions = Statements.statementRegressions({
-        baseline: rawBaseline,
-        trusted: rawTrusted,
-      });
-      yield* ensure(
-        regressions.length === 0,
-        `${Statements.STATEMENT_BASELINE_PATH} weakens the merge base: ${Arr.join(regressions, "; ")}. Restore these statements.`
-      );
-    }
-    const allowed = new Set(Arr.map(head, (r) => r.moduleName));
-    const baseline =
-      opts.modules === undefined
-        ? rawBaseline
-        : (subsetBaseline(rawBaseline, allowed) ?? rawBaseline);
-    const trusted =
-      rawTrusted === undefined || opts.modules === undefined
-        ? rawTrusted
-        : subsetBaseline(rawTrusted, allowed);
-    const scopedHead =
-      opts.modules === undefined
-        ? head
-        : yield* scopeHeadReceipts(
-            head,
-            externalTheoremNames(rawBaseline, allowed),
-            secret
-          );
-    const toolchain = Str.trim(
-      readFileSync(join(ROOT, "lean/lean-toolchain"), "utf8")
-    );
-    const sources = { baseline, trusted, head: scopedHead, toolchain };
-    const measured = Statements.modulesToMeasure(sources);
-    const reports = yield* measureStatements(measured);
-    const pair = yield* orFail(
-      Statements.statementPair({ ...sources, reports, secret })
-    );
-    const dir = yield* tempDir;
-    const file = join(dir, "statements.json");
-    const pairJson = yield* encodeJson(pair);
-    yield* writeFileAtomic(file, pairJson);
-    const gate = yield* cli(["gate", "immutability", file, "--json"]);
-    const verdict = yield* Schema.decodeUnknownEffect(
-      V.StatementImmutabilityVerdict
-    )(gate.gate?.verdict);
-    const theorems = yield* orFail(
-      Statements.judgeStatements({ verdict, head: pair.headReceipt })
-    );
-    yield* ensure(gate.exitCode === 0, "statement gate refused the Lean tree");
-    return {
-      theorems,
-      measured: measured.length,
-      based: trusted !== undefined,
-    };
-  }).pipe(Effect.scoped);
-
-const updateStatements = Effect.gen(function* () {
-  const reports = yield* measureStatements(KERNEL_CLEAN);
-  const baseline = yield* orFail(
-    Statements.nextBaseline({ reports, trusted: yield* trustedBaseline })
-  );
-  const baselineJson = yield* encodeBaseline(baseline);
-  yield* writeFileAtomic(
-    join(ROOT, Statements.STATEMENT_BASELINE_PATH),
-    `${baselineJson}\n`
-  );
+    before: Option.getOrUndefined(Option.filter(before, Str.isNonEmpty)),
+  }).pipe(Effect.mapError((message) => DogfoodError.make({ message })));
 });
 
 const prepareLakeFiles = (root: string) =>
@@ -804,7 +643,10 @@ const lakeStage = Effect.gen(function* () {
         judge("drifted", model("drifted")),
         judge("extended", model("extended")),
       ],
-      { concurrency: 2, discard: true }
+      {
+        concurrency: 2,
+        discard: true,
+      }
     )
   );
   const patternCases = Effect.flatMap(
@@ -905,9 +747,7 @@ const program = Effect.gen(function* () {
     ],
     { concurrency: 3 }
   );
-  const statementsFiber = yield* Effect.forkChild(
-    statementStage(receipts, secret)
-  );
+  const statementsFiber = yield* Effect.forkChild(statementStage);
   const mintStage = attributeMints(measured);
   const mints = yield* Lake.mintThenLake({
     mint: mintStage(receipts),
@@ -958,7 +798,15 @@ const program = Effect.gen(function* () {
         ),
         "; "
       )}. The remaining ${String(receipts.length - mints.length)} modules have kernel receipts only.`,
-      `Statement immutability: ${String(statements.theorems)} theorems match \`${Statements.STATEMENT_BASELINE_PATH}\` (${String(statements.measured)} modules re-elaborated). ${statements.based ? "No statement at the merge base is altered or dropped" : "The merge base has no baseline"}. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
+      `Statement immutability: ${
+        statements.comparedModules === 0
+          ? "no changed Lean modules since merge-base"
+          : `${String(statements.checkedTheorems)} theorems checked across ${String(statements.comparedModules)} changed Lean modules against merge-base \`${Str.slice(0, 12)(statements.base)}\``
+      }${
+        statements.retiredModules.length > 0
+          ? ` (${String(statements.retiredModules.length)} retired)`
+          : ""
+      }. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
       `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${opts.skipExtras ? "skipped (scoped shard)." : `${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`}`,
       `Kernel gaps (unverified): ${
         KERNEL_GAPS.size === 0
@@ -997,7 +845,7 @@ if (isMain()) {
   }
   const opts = parsed.success;
   await Effect.runPromise(
-    (opts.updateStatements ? updateStatements : program).pipe(
+    program.pipe(
       Effect.provideService(DogfoodOptions, opts),
       Effect.provide(NodeServices.layer)
     )

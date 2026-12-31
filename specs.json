@@ -58,7 +58,7 @@
         "packages/ops/src/merge-base.ts"
       ],
       "synced": {
-        "packages/ops/src/workflow-lock.ts": "f8449c61ba5a869a62c9d1e2da102fc547a7678dce2a6acc47ea38e1b91e042c",
+        "packages/ops/src/workflow-lock.ts": "f3a56c453382c7ed73cf53e1b4e7643540da1eeb6e3831c74d3156634bb5f8f6",
         "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
       },
       "timeoutSeconds": 6,
@@ -8422,196 +8422,121 @@
       ]
     },
     "packages/ops/src/dogfood-statements.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/dogfood-statements.ts",
-        "packages/ops/src/dogfood-statements-2.mbt.test.ts"
-      ],
+      "covers": ["packages/ops/src/dogfood-statements.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "C.canonicalJson(entry) === C.canonicalJson(known)",
-          "replace": "true",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "gitLine(runGit, root, [\"rev-parse\", \"--is-shallow-repository\"]) !== \"false\"",
+          "replace": "false",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "trusted?.toolchain === baseline.toolchain &&",
-          "replace": "true &&",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (report === undefined || matching.length !== 1)",
-          "replace": "if (report === undefined)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    report.specHash !== receipt.specHash ||\n    report.toolchain !== receipt.toolchain\n",
-          "replace": "    report.toolchain !== receipt.toolchain\n",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    report.specHash !== receipt.specHash ||\n    report.toolchain !== receipt.toolchain\n",
-          "replace": "    report.specHash !== receipt.specHash\n",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "? claim\n        : { ...claim, evidence: `${claim.evidence}; stmt=${statement}` };",
-          "replace": "? claim\n        : claim;",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (own.success.theoremCount !== statements.success.size)",
+          "find": "if (head === undefined || merged === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (owned.has(name))",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (false) return Result.succeed(merged);",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "before === undefined || before === \"\" || before === ZERO_SHA",
+          "replace": "before === undefined",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (pushed === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (unowned.length > 0)",
+          "find": "if (listedFiles === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (!verdict.accepted)",
+          "find": "if (content === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (verdict.addedTheorems.length > 0)",
+          "find": "(p) => p !== \"\" && (Str.endsWith(\".lean\")(p) || isLeanConfigPath(p))",
+          "replace": "(p) => p !== \"\" && Str.endsWith(\".lean\")(p)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (baseBarrel !== undefined && !W.isImportOnlyLean(baseBarrel))",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (!sameNames(verdict.modulesCompared, modules))",
+          "find": "if (headBarrel !== undefined && !W.isImportOnlyLean(headBarrel))",
           "replace": "if (false)",
-          "killedBy": "refuses verdicts that skip a module or a theorem"
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "return verdict.preservedTheorems.length === theorems",
-          "replace": "return true",
-          "killedBy": "refuses verdicts that skip a module or a theorem"
+          "find": "      pin.module === input.module &&\n      pin.path === input.path &&\n      pin.sha256 === digest",
+          "replace": "      pin.path === input.path &&\n      pin.sha256 === digest",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "toolchains.length === 1 ? toolchains[0] : \"\"",
-          "replace": "toolchains[0]",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
+          "find": "      pin.module === input.module &&\n      pin.path === input.path &&\n      pin.sha256 === digest",
+          "replace": "      pin.module === input.module &&\n      pin.path === input.path",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "Rec.size(t) > 0 ||",
-          "replace": "true ||",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
+          "find": "    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
+          "replace": "    changedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "Rec.size(m) > 0 ||",
-          "replace": "true ||",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "onExcessProperty: \"error\"",
-          "replace": "onExcessProperty: \"ignore\"",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (baseline.toolchain !== toolchain)",
+          "find": "if (changedConfigs.length > 0)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (stale.length > 0)",
+          "find": "    [...bfs(affectedModules, (mod) => forward.get(mod) ?? [])],",
+          "replace": "    affectedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (affectedModules.length === 0)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "return refuseRegressions(input);",
-          "replace": "return Result.void;",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "    report.checkedCount <= 0 ||\n    report.entries.length === 0 ||\n    report.checkedCount !== report.entries.length",
+          "replace": "    false",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "return regressions.length === 0",
-          "replace": "return true",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "if (!report.immutable || report.violations.length > 0 || broken.length > 0)",
+          "replace": "if (!report.immutable)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (next === statement) return [];",
-          "replace": "if (next !== undefined) return [];",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (next === statement) return [];",
-          "replace": "if (next === undefined || next === statement) return [];",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    pinned: { toolchain: input.toolchain },",
-          "replace": "    pinned: {},",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "refuseRegressions({ baseline, trusted: input.trusted })",
-          "replace": "refuseRegressions({ baseline, trusted: undefined })",
-          "killedBy": "never writes a baseline that weakens the merge base"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (Result.isFailure(reconciled)) return Result.fail(reconciled.failure);\n",
-          "replace": "",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (reported !== theorem.transitiveClosureHash)",
-          "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        toolchain: \"any\",",
-          "replace": "        toolchain: report.toolchain,",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        axioms: [],\n        definitions: Arr.map",
-          "replace": "        axioms,\n        definitions: Arr.map",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "          module: \"any\",\n",
-          "replace": "",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        definitions: Arr.map(definitions, (d) => ({\n          ...d,\n          module: \"any\",\n          axioms: [],\n        })),",
-          "replace": "        definitions: [],",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "if (!report.immutable || report.violations.length > 0 || broken.length > 0)",
+          "replace": "if (report.violations.length > 0)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         }
       ]
     },
@@ -14363,7 +14288,7 @@
           "file": "packages/core/src/witness/nondeterminism.ts",
           "find": "  [\"Date\", \"now\"],\n",
           "replace": "",
-          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
         },
         {
           "file": "packages/core/src/witness/nondeterminism.ts",
@@ -20321,20 +20246,6 @@
         }
       ]
     },
-    "packages/ops/src/dogfood-statements-2.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/dogfood-statements.ts",
-        "packages/ops/src/dogfood-statements.mbt.test.ts"
-      ],
-      "breaks": [
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        policy: C.DEFAULT_VERIFICATION_POLICY,\n",
-          "replace": "",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        }
-      ]
-    },
     "packages/core/src/verifier/independent-kernel-receipt-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
@@ -26236,7 +26147,8 @@
     "packages/core/src/witness/symlink-confinement.mbt.test.ts": {
       "covers": [
         "packages/core/src/witness/dx.ts",
-        "packages/core/src/witness/core.ts"
+        "packages/core/src/witness/core.ts",
+        "packages/core/src/strict-utf8.ts"
       ],
       "breaks": [
         {
@@ -26262,6 +26174,36 @@
           "find": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);",
           "replace": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootReal)(x);",
           "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const SOURCE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const SOURCE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/strict-utf8.ts",
+          "find": "const OPEN_NOFOLLOW =\n  constants.O_RDONLY |\n  constants.O_NOFOLLOW |",
+          "replace": "const OPEN_NOFOLLOW =\n  constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/strict-utf8.ts",
+          "find": "    if (!fstatSync(fd).isFile()) throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false) throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  unlinkedPath(p.dirname(absolute));",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
         }
       ],
       "timeoutSeconds": 120
@@ -30060,6 +30002,169 @@
         }
       ]
     },
+    "packages/core/src/witness/axioms.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/driver.lean",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/core/src/witness/plan.ts",
+        "packages/core/src/witness/core.ts",
+        "packages/core/src/witness/report.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "a != n && (!axB.contains a || axCh.contains a)",
+          "replace": "a != n && !bSet.contains a && (!axB.contains a || axCh.contains a)",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "!axB.contains a || axCh.contains a",
+          "replace": "!axB.contains a",
+          "killedBy": "Lean witness reports changed out-of-scope axioms on in-scope dependents under spec roots in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "forbidden a || (a != n",
+          "replace": "(forbidden a && !axB.contains a) || (a != n",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch0.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if false && axH.all ownerAx.contains then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if true then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if !bSet.contains n then findings",
+          "replace": "if !bSet.contains n && !hOnly then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "const lines = A.map(\n      res.findings,\n      (f) => `${f.kind} ${f.name}: ${f.detail}`\n    );",
+          "replace": "const lines = A.map(A.filter(res.findings, (entry) => entry.declKind !== \"theorem\"), (f) => `${f.kind} ${f.name}: ${f.detail}`);",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "const lines = A.map(\n      res.findings,\n      (f) => `${f.kind} ${f.name}: ${f.detail}`\n    );",
+          "replace": "const lines = A.map(A.filter(res.findings, (entry) => entry.declKind !== \"axiom\"), (f) => `${f.kind} ${f.name}: ${f.detail}`);",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "allowed.contains a.toString",
+          "replace": "(allowed.any fun token => a.toString.startsWith token)",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "&& !forbidden a && bSet.contains a",
+          "replace": "&& bSet.contains a",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&\n      (envB.find? a matches some (.axiomInfo _))",
+          "replace": "(!bSet.contains a || (!axCh.contains a && (envB.find? a matches some (.axiomInfo _))))",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch0.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "replace": "if (false && !AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "replace": "if (false && seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "unused.length > 0 || (hOnly",
+          "replace": "(unused.length > 0 && used.size === 0) || (hOnly",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "allowAxioms: cfg.allowAxiom,",
+          "replace": "allowAxioms: cfg.allowAxiom.slice(0, 1),",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/plan.ts",
+          "find": "encodeAxioms(allowAxioms)",
+          "replace": "encodeAxioms([])",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "acceptedAxiomUseCount: acceptedAxiomUses.length",
+          "replace": "acceptedAxiomUseCount: used.size",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "const approvalFields = {\n  acceptedAxiomUses: S.optionalKey(AxiomUses),",
+          "replace": "const approvalFields = {",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/report.ts",
+          "find": "${cl(use.declaration)} uses ${cl(use.axiom)}",
+          "replace": "${cl(use.axiom)}",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "fmtI(r) + formatApprovals(r)",
+          "replace": "fmtI(r)",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "| some (.inductInfo _) =>\n        for d in step k false do if !vis.contains d then q := q.push d",
+          "replace": "| some (.inductInfo _) => pure ()",
+          "killedBy": "Lean witness detects predicate weakening referenced through structure fields and inductive constructors"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
     "packages/core/src/witness/coverage.mbt.test.ts": {
       "covers": [
         "packages/core/src/witness/coverage.ts",
@@ -32986,6 +33091,52 @@
           "find": "refusals.push(...strictSpecsRefusals(root));",
           "replace": "refusals.push(...(root === \"\" ? strictSpecsRefusals(root) : []));",
           "killedBy": "strict-zero monotonicity never exits 0 under --strict-zero when normal mode refuses or when a skipped tier has input files"
+        }
+      ]
+    },
+    "packages/cli/src/analyze-source-read.mbt.test.ts": {
+      "covers": ["packages/cli/src/analyze.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "  requireUnlinkedPath({\n    targetPath: path.dirname(absolute),\n    kind: \"directory\",\n  });",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        }
+      ]
+    },
+    "packages/core/src/witness/lean-path-access.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/runtime.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(st))\n    throw new Error(`--lean-path entry is missing or inaccessible: ${x}`);",
+          "replace": "  if (Result.isFailure(st)) return \"\";",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (!st.success.isDirectory())\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(acc))\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
         }
       ]
     }

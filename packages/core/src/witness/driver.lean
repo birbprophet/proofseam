@@ -18,12 +18,8 @@ def tacs : List String := [
   "intros; simp_all; first | rfl | omega | decide | grind | bv_decide",
   "intro x; cases x <;> first | rfl | omega | decide | grind | bv_decide"
 ]
-def tacsNoBv : List String := [
-  "intros; rfl", "decide", "intros; omega", "intros; decide", "grind",
-  "intros; split <;> first | rfl | omega | decide | grind",
-  "intros; simp_all; first | rfl | omega | decide | grind",
-  "intro x; cases x <;> first | rfl | omega | decide | grind"
-]
+def tacsNoBv : List String :=
+  (tacs.erase "intros; bv_decide").map (·.replace " | bv_decide" "")
 def badExts : List String :=
   ("regularInitAttr builtinInitAttr commandElabAttribute tacticElabAttribute " ++
    "termElabAttribute macroAttribute parserExtension simprocExtension dsimprocExtension " ++
@@ -72,6 +68,11 @@ def auxOwner (env : Environment) (n : Name) : Name :=
     | f + 1, .str p _ => if (declRangeExt.find? env p).isSome then p else go f p
     | f + 1, .num p _ => go f p | _, _ => .anonymous
   let o := go 8 n; if o == .anonymous then go 8 (privateToUserName n) else o
+def proofOwner (env : Environment) (ls : NameSet) (n : Name) : Name :=
+  let rec go : Nat → Name → Name
+    | f + 1, .str p _ => if ls.contains p && !isProofAux env p then p else go f p
+    | f + 1, .num p _ => go f p | _, _ => .anonymous
+  let o := go 8 n; if o == .anonymous then go 8 (privateToUserName n) else o
 def privMod : Name → Name
   | .num p _ => let rec s : Name → Name
       | .str .anonymous "_private" => .anonymous | .str q k => .str (s q) k | .num q k => .num (s q) k | .anonymous => .anonymous
@@ -93,15 +94,28 @@ def localDeps (env : Environment) (ls : NameSet) (wv : Bool) (n : Name) : Array 
     let vs := if wv then ci.value?.map Expr.getUsedConstants |>.getD #[] else #[]
     (ci.type.getUsedConstants ++ vs).filter ls.contains
 def transDeps (env : Environment) (ls : NameSet) (sv : Bool) (r : Name) : NameSet := Id.run do
+  let step (n : Name) (wv : Bool) : Array Name :=
+    let base := localDeps env ls wv n
+    match env.find? n with
+    | some (.inductInfo ind) =>
+      ind.ctors.foldl (fun acc c =>
+        if ls.contains c then acc.push c else acc ++ localDeps env ls false c) base
+    | _ => base
   let mut vis : NameSet := {}
-  let mut q := localDeps env ls sv r
+  let mut q := step r sv
   while !q.isEmpty do
     let k := q.back!
     q := q.pop
     if !vis.contains k then
       vis := vis.insert k
-      if let some (.defnInfo _) := env.find? k then
+      match env.find? k with
+      | some (.defnInfo _) =>
         for d in localDeps env ls true k do if !vis.contains d then q := q.push d
+      | some (.inductInfo _) =>
+        for d in step k false do if !vis.contains d then q := q.push d
+      | some (.ctorInfo _) | some (.recInfo _) | some (.axiomInfo _) | some (.opaqueInfo _) =>
+        for d in localDeps env ls false k do if !vis.contains d then q := q.push d
+      | _ => pure ()
   return vis
 def thmSig (env : Environment) (ls : NameSet) (n : Name) : Option String :=
   let ce (ps : List Name) (e : Expr) := (canonExpr env ps e).getD s!"H:{e.hash}"
@@ -610,40 +624,11 @@ structure AddMeta where
   hasChDep : Bool
   canonKey : Option String
 def analyze (envB envH : Environment) (te? : Option Environment) (extM hasBv : Bool) (bSet hSet ch chT ch0 chT0 : NameSet) (bDefs hDefs bThms hThms bAux hN : Array Name)
-    (covM : NameMap (Array String)) (bCovM : NameMap (Array Name)) (sActive : Bool) (scope : NameSet) : MetaM (Array Json) := do
-  let mut fs : Array Json := #[]; let mut flagged : NameSet := {}; let mut eqD : NameSet := {}
+    (covM : NameMap (Array String)) (bCovM : NameMap (Array Name)) (sActive : Bool) (scope flagged : NameSet) (initial : Array Json) : MetaM (Array Json) := do
+  let mut eqD : NameSet := {}
+  let mut fs := initial
   let keep (n : Name) : Bool := !sActive || scope.contains n
   let causesOf (eqS deps : NameSet) : Array String := let raw := deps.toList.filter fun x => ch0.contains x && !eqS.contains x && !isCompName envH x && !isIndAux envH x && !isProofAux envH x; (raw.eraseDups.toArray.map toString).qsort (· < ·)
-  for n in hN do
-    if let some (.axiomInfo axH) := envH.find? n then
-      if !bSet.contains n then
-        if keep n then fs := fs.push (mkF n.toString "axiom" "SILENT_WEAKENING" "weaker" "new axiom")
-      else if ch.contains n then
-        if let some (.axiomInfo axB) := envB.find? n then
-          let (fwd, bwd) ← proveImpl te? hasBv #[] axH.type axB.type
-          let (k, dir) := if fwd && !bwd then ("SILENT_WEAKENING", "weaker") else ("SPEC_CHANGED", "incomparable")
-          if keep n then fs := fs.push (mkF n.toString "axiom" k dir "axiom modified")
-        else if keep n then fs := fs.push (mkF n.toString "axiom" "SILENT_WEAKENING" "weaker" "axiom replaced non-axiom")
-    else if let some (.opaqueInfo opH) := envH.find? n then
-      if (envB.find? n).all (!ciEqv envB envH · (.opaqueInfo opH)) && keep n then
-        let dk := if envB.find? n matches some (.thmInfo _) then "theorem" else "def"
-        fs := fs.push (mkF n.toString dk "SILENT_WEAKENING" "weaker" "opaque declaration")
-    else
-      let proofCh := match envB.find? n, envH.find? n with
-        | some (.thmInfo tb), some (.thmInfo th) => !Expr.eqv tb.value th.value | some (.defnInfo db), some (.defnInfo dh) => !Expr.eqv db.value dh.value
-        | _, _ => false
-      if !bSet.contains n || ch.contains n || proofCh then
-        let axH ← cAx envH n
-        let axB ← if bSet.contains n then cAx envB n else pure #[]
-        let okA (a : Name) := stdAx.contains a || (!badAx.contains a && bSet.contains a)
-        let nb := axH.filter fun a => !okA a && !axB.contains a
-        if !nb.isEmpty then
-          flagged := flagged.insert n
-          let dk := match envH.find? n with | some (.thmInfo _) => "theorem" | _ => "def"
-          if keep n then fs := fs.push (mkF n.toString dk "SILENT_WEAKENING" "weaker" s!"introduced axiom/sorry: {String.intercalate ", " (nb.toList.map toString)}")
-        else if Compiler.getImplementedBy? envB n != Compiler.getImplementedBy? envH n then
-          flagged := flagged.insert n
-          if keep n then fs := fs.push (mkF n.toString "def" "SILENT_WEAKENING" "weaker" "implemented_by changed")
   let pDef (env : Environment) (ls : NameSet) (n : Name) := ls.contains n && !isRecDef env ls n && match env.find? n with | some (.defnInfo _) => true | _ => false
   let classify (env : Environment) (ls : NameSet) (defs : Array Name) := withEnv env do
     let mut predicates : NameSet := {}; let mut values : NameSet := {}; let mut subjects : NameSet := {}; let mut types : NameSet := {}
@@ -1159,9 +1144,13 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
   let nonce ← ln; let (bMs0, hMs0, sMs0) := (parseMods (← ln), parseMods (← ln), parseMods (← ln))
   let bMs := if bMs0.isEmpty then #[`_PSMod] else bMs0; let hMs := if hMs0.isEmpty then #[`_PSMod] else hMs0
   let sActive := !sMs0.isEmpty
-  let emit (fs : Array Json) (bt ht : Json := .mkObj []) : IO Unit := do
+  let request ← ln
+  let allowed : Array String ← if request.isEmpty then pure #[] else
+    IO.ofExcept (Json.parse request >>= fromJson?)
+  let emit (fs uses : Array Json) (bt ht : Json := .mkObj []) : IO Unit := do
     let j := Json.mkObj [("version", .str Lean.versionString), ("findings", .arr fs), ("baseTheorems", bt), ("headTheorems", ht)]
-    out.putStr s!"PSW:{nonce}:{j.compress}\n"; out.flush
+    let result := if uses.isEmpty then j else j.setObjVal! "acceptedAxiomUses" (.arr uses)
+    out.putStr s!"PSW:{nonce}:{result.compress}\n"; out.flush
   let sr ← findSysroot; initSearchPath sr
   let sysLib := s!"{sr / "lib" / "lean"}{System.FilePath.pathSeparator}"; let sp ← searchPathRef.get
   let core (d : String) (s : ImportState) (is : Array Import) : IO ImportState := do
@@ -1199,35 +1188,15 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
     | _, _ => pure none
   let (_, sH, hR, pH) ← match shared with | some r => pure r | none => load hD hMs doneU default
   let (aH, extH, _, hasExtH) ← auditRaw sysLib sp hD doneU hR pH
-  if let some msg := aH <|> aB then emit #[mkF "_PSMod" "axiom" "SILENT_WEAKENING" "weaker" msg]; return
+  if let some msg := aH <|> aB then emit #[mkF "_PSMod" "axiom" "SILENT_WEAKENING" "weaker" msg] #[]; return
   let extM := extB || extH
   let filt (env : Environment) (ns : Array Name) (p : ConstantInfo → Bool) := do
     let go n := match env.find? n with
       | some ci => pure (p ci && !isGenAux env extM n && !isProofAux env n) | none => pure false
     (·.1) <$> runC env (ns.filterM go)
   let (bN, hN) := (← collectDecls sp bD bMs bR, ← collectDecls sp hD hMs hR)
-  if hOnly then
-    let scopeR := (collectScope sMs0 hR).foldl (init := collectScope sMs0 bR) NameSet.insert
-    let keepR (n : Name) := !sActive || scopeR.contains n
-    let bSetR := bN.foldl NameSet.insert {}
-    let bTR := (← filt bR bN (· matches .thmInfo _)).filter keepR
-    let hTR := (← filt hR hN (· matches .thmInfo _)).filter keepR
-    let mut bad : Array Json := #[]
-    for n in hN do
-      if (hR.find? n matches some (.axiomInfo _)) && !bSetR.contains n && keepR n then
-        bad := bad.push (mkF n.toString "axiom" "SILENT_WEAKENING" "weaker" "new axiom")
-      else if hTR.contains n then
-        let axH ← cAx hR n
-        let axB ← if bSetR.contains n then cAx bR n else pure #[]
-        let okA (a : Name) := stdAx.contains a || (!badAx.contains a && bSetR.contains a)
-        let nb := axH.filter fun a => !okA a && !axB.contains a
-        if !nb.isEmpty then
-          let msg := s!"introduced axiom/sorry: {String.intercalate ", " (nb.toList.map toString)}"
-          bad := bad.push (mkF n.toString "theorem" "SILENT_WEAKENING" "weaker" msg)
-    emit bad (thmMap bR bN bTR) (thmMap hR hN hTR)
-    return
   let hasBv := hasExtB || hasExtH || envNeedsBv bR bN || envNeedsBv hR hN
-  let (envB, envH, te?) ← if extM then do
+  let (envB, envH, te?) ← if hOnly then pure (bR, hR, none) else if extM then do
       unsafe enableInitializersExecution
       searchPathRef.set [sr / "lib" / "lean"]
       let teImps := if hasBv then #[{ module := `Init, importAll := true }, { module := `Std.Tactic.BVDecide }]
@@ -1273,16 +1242,67 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
   let mut revD : NameMap (Array Name) := {}
   for n in hN do for d in localDeps envH hSet true n do
     revD := revD.insert d ((revD.find? d |>.getD #[]).push n)
-  let propSet (s0 : NameSet) : NameSet := Id.run do
+  let propSet (rev : NameMap (Array Name)) (s0 : NameSet) : NameSet := Id.run do
     let mut vis := s0; let mut q := s0.toArray
     while !q.isEmpty do
       let k := q.back!; q := q.pop
-      for nxt in revD.find? k |>.getD #[] do
+      for nxt in rev.find? k |>.getD #[] do
         if !vis.contains nxt then vis := vis.insert nxt; q := q.push nxt
     return vis
-  ch := propSet ch; chT := propSet chT
+  ch := propSet revD ch; chT := propSet revD chT
+  let axCh := Id.run do
+    let mut rev := revD
+    for n in hN do
+      if let some (.ctorInfo c) := envH.find? n then
+        rev := rev.insert n ((rev.find? n |>.getD #[]).push c.induct)
+    return propSet rev (ch0.foldl (init := chT0) NameSet.insert)
   let (fB, fH) := (filt envB bN, filt envH hN)
   let (bThms, hThms) := (← fB (· matches .thmInfo _), ← fH (· matches .thmInfo _))
+  let keep (n : Name) := !sActive || scope.contains n
+  let mut findings := #[]
+  let mut uses := #[]
+  let mut flagged : NameSet := {}
+  for n in hN do
+    let some ci := envH.find? n | continue
+    let axH := (← cAx envH n).filter fun a => !stdAx.contains a
+    if isProofAux envH n && !axH.isEmpty then
+      let o := proofOwner envH hSet n
+      if o != .anonymous && (!keep n || keep o) then
+        let ownerAx := (← cAx envH o).filter fun a => !stdAx.contains a
+        if axH.all ownerAx.contains then continue
+    let axB ← if !axH.isEmpty && bSet.contains n then cAx envB n else pure #[]
+    let forbidden (a : Name) := badAx.contains a || (a.toString.splitOn ".").contains "_native"
+    let extra := axH.filter fun a => forbidden a || (a != n && (!axB.contains a || axCh.contains a))
+    let add (fs : Array Json) (dk msg : String) := if keep n then
+      fs.push (mkF n.toString dk "SILENT_WEAKENING" "weaker" msg) else fs
+    let (accepted, refused) := extra.partition fun a =>
+      allowed.contains a.toString && !forbidden a && bSet.contains a && !axCh.contains a &&
+      (envB.find? a matches some (.axiomInfo _))
+    if keep n then
+      for a in accepted do
+        uses := uses.push <| Json.mkObj [("declaration", .str n.toString), ("axiom", .str a.toString)]
+    if !refused.isEmpty then
+      flagged := flagged.insert n
+      let dk := match ci with
+        | .thmInfo _ => "theorem"
+        | .axiomInfo _ => "axiom"
+        | _ => "def"
+      findings := add findings dk s!"axiom dependency: {String.intercalate ", " (refused.toList.map toString)}"
+    match ci with
+    | .axiomInfo _ =>
+      if !bSet.contains n then findings := add findings "axiom" "new axiom"
+      else if axCh.contains n then findings := add findings "axiom" "axiom modified"
+    | .opaqueInfo _ =>
+      if !hOnly && (envB.find? n).all (!ciEqv envB envH · ci) then
+        let dk := if envB.find? n matches some (.thmInfo _) then "theorem" else "def"
+        findings := add findings dk "opaque declaration"
+    | _ =>
+      if !hOnly && Compiler.getImplementedBy? envB n != Compiler.getImplementedBy? envH n then
+        flagged := flagged.insert n
+        findings := add findings "def" "implemented_by changed"
+  if hOnly then
+    emit findings uses (thmMap bR bN (bThms.filter keep)) (thmMap hR hN (hThms.filter keep))
+    return
   let (bDefs, hDefs) := (← fB (· matches .defnInfo _), ← fH (· matches .defnInfo _))
   let bAux := bN.filter fun n => (envB.find? n matches some (.thmInfo _)) &&
     !bThms.contains n && !isProofAux envB n && !isCompName envB n && !isIndAux envB n
@@ -1294,8 +1314,8 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
     return m
   let (covM, bCovM) := (mkCov envH hSet hThms toString, mkCov envB bSet bThms id)
   let (fs, _) ← runC envB
-    (analyze envB envH te? extM hasBv bSet hSet ch chT ch0 chT0 bDefs hDefs bThms hThms bAux hN covM bCovM sActive scope).run'
-  emit fs
+    (analyze envB envH te? extM hasBv bSet hSet ch chT ch0 chT0 bDefs hDefs bThms hThms bAux hN covM bCovM sActive scope flagged findings).run'
+  emit fs uses
 
 def gTok : List String := "native_decide run_tac run_meta run_elab run_cmd by_elab include_str".splitOn " "
 def gKinds : List Name := [`Lean.byElab, `Lean.includeStr, `Lean.runCmd, `Lean.runElab, `Lean.runMeta,

@@ -421,7 +421,10 @@ const writeModArts = (
     { concurrency: 1, discard: true }
   );
 
+const encodeAxioms = S.encodeSync(S.fromJsonString(S.Array(S.String)));
+
 export const runLean = ({
+  allowAxioms = [],
   c,
   pl,
   o,
@@ -431,6 +434,7 @@ export const runLean = ({
   readonly pl: ReturnType<typeof buildPlan>;
   readonly o: boolean;
   readonly sr?: SArr | undefined;
+  readonly allowAxioms?: SArr | undefined;
 }) => {
   const [rt, drv, , , li] = c;
   const opts = li.opts;
@@ -653,7 +657,7 @@ export const runLean = ({
     const hMs = pl.hR.length === 0 ? ["_PSMod"] : pl.hR;
     const sMs = sr && sr.length > 0 ? A.join(sr, ",") : "";
     const n = randomBytes(8).toString("hex");
-    const si = `${n}\n${A.join(bMs, ",")}\n${A.join(hMs, ",")}\n${sMs}\n`;
+    const si = `${n}\n${A.join(bMs, ",")}\n${A.join(hMs, ",")}\n${sMs}\n${encodeAxioms(allowAxioms)}\n`;
     const eD = { ...rt.env, LEAN_PATH: lpOf([uD]) };
     const av = o ? ["--hashes", bD, hD] : [bD, hD];
     const out = yield* runSb({
