@@ -280,6 +280,132 @@ export const loadLocalFiles = ({
   return Rec.fromEntries(files);
 };
 
+export const readGovernanceFileStatus = ({
+  cwd,
+  file,
+}: {
+  readonly cwd: string;
+  readonly file: string;
+}): C.GovernanceFileStatus => {
+  const pathCheck = S.decodeResult(C.GovernanceFilePath)(file);
+  if (R.isFailure(pathCheck))
+    return {
+      status: "symlink-escape",
+      message: `Invalid governance file path: ${file}`,
+    };
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return { status: "unreadable", message: verifiedCwd.failure };
+  const rootCwd = verifiedCwd.success;
+  const abs = path.resolve(rootCwd, file);
+  const rel = Sh.insideCwd({ cwd: rootCwd, file: abs });
+  if (rel === undefined)
+    return {
+      status: "symlink-escape",
+      message: `Governance file escapes cwd: ${file}`,
+    };
+  const parts = Str.split(path.sep)(rel);
+  let curPath = rootCwd;
+  for (let i = 0; i < parts.length; i += 1) {
+    curPath = path.join(curPath, parts[i] ?? "");
+    const stRes = R.try({
+      try: () => fs.lstatSync(curPath, { throwIfNoEntry: false }),
+      catch: () => `Unable to inspect governance file: ${file}`,
+    });
+    if (R.isFailure(stRes))
+      return { status: "unreadable", message: stRes.failure };
+    const st = stRes.success;
+    if (st === undefined) return { status: "missing" };
+    if (st.isSymbolicLink())
+      return {
+        status: "symlink-escape",
+        message: `Governance file path traverses symlink: ${file}`,
+      };
+    if (i < parts.length - 1 && !st.isDirectory())
+      return {
+        status: "unreadable",
+        message: `Governance file parent is not a directory: ${file}`,
+      };
+    if (i === parts.length - 1 && !st.isFile())
+      return {
+        status: "unreadable",
+        message: `Governance file is not a regular file: ${file}`,
+      };
+    if (i === parts.length - 1 && st.size > C.MAX_GOVERNANCE_FILE_BYTES)
+      return {
+        status: "oversized",
+        message: `Governance file exceeds size cap: ${file} (${String(st.size)} bytes > ${String(C.MAX_GOVERNANCE_FILE_BYTES)})`,
+      };
+  }
+  const realRes = R.try({
+    try: () => fs.realpathSync.native(abs),
+    catch: () => `Unable to resolve governance file: ${file}`,
+  });
+  if (R.isFailure(realRes))
+    return { status: "unreadable", message: realRes.failure };
+  if (
+    realRes.success !== abs ||
+    Sh.insideCwd({ cwd: rootCwd, file: realRes.success }) === undefined
+  )
+    return {
+      status: "symlink-escape",
+      message: `Governance file realpath escapes or traverses symlink: ${file}`,
+    };
+  const openFlags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW;
+  const fdRes = R.try({
+    try: () => fs.openSync(abs, openFlags),
+    catch: () => `Unable to open governance file: ${file}`,
+  });
+  if (R.isFailure(fdRes))
+    return { status: "unreadable", message: fdRes.failure };
+  const fd = fdRes.success;
+  const readRes = R.try({
+    try: (): C.GovernanceFileStatus => {
+      const fst = fs.fstatSync(fd);
+      if (!fst.isFile())
+        return {
+          status: "unreadable",
+          message: `Governance file is not a regular file: ${file}`,
+        };
+      if (fst.size > C.MAX_GOVERNANCE_FILE_BYTES)
+        return {
+          status: "oversized",
+          message: `Governance file exceeds size cap: ${file} (${String(fst.size)} bytes > ${String(C.MAX_GOVERNANCE_FILE_BYTES)})`,
+        };
+      const chunks: Array<Buffer> = [];
+      let total = 0;
+      const chunkSize = 65_536;
+      while (total <= C.MAX_GOVERNANCE_FILE_BYTES) {
+        const toRead = Math.min(
+          chunkSize,
+          C.MAX_GOVERNANCE_FILE_BYTES + 1 - total
+        );
+        const buf = Buffer.allocUnsafe(toRead);
+        const n = fs.readSync(fd, buf, 0, toRead, null);
+        if (n === 0) break;
+        chunks.push(buf.subarray(0, n));
+        total += n;
+      }
+      if (total > C.MAX_GOVERNANCE_FILE_BYTES)
+        return {
+          status: "oversized",
+          message: `Governance file exceeds size cap: ${file} (>${String(C.MAX_GOVERNANCE_FILE_BYTES)} bytes)`,
+        };
+      const sha256 = C.computeGovernanceSha256(Buffer.concat(chunks, total));
+      return { status: "present", sha256 };
+    },
+    catch: () => `Unable to read governance file: ${file}`,
+  });
+  R.try(() => fs.closeSync(fd));
+  return R.isFailure(readRes)
+    ? { status: "unreadable", message: readRes.failure }
+    : readRes.success;
+};
+
 export const evaluateLockOnDisk = ({
   cwd,
   input,
@@ -310,13 +436,28 @@ export const evaluateLockOnDisk = ({
       ({ sourcePath }) => (sourcePath === undefined ? [] : [sourcePath])
     )
   );
+  const govStatuses = new Map<string, C.GovernanceFileStatus>();
+  for (const entry of input.manifest.governanceFiles ?? []) {
+    govStatuses.set(
+      entry.path,
+      readGovernanceFileStatus({ cwd, file: entry.path })
+    );
+  }
+  const {
+    governanceFileContents: _ignoredContents,
+    governanceFileStatuses: _ignoredStatuses,
+    ...restInput
+  } = input;
   return C.evaluateContractLock({
-    ...input,
+    ...restInput,
     workflows: Rec.fromEntries(workflows),
     localFiles: loadLocalFiles({ cwd, workflows: [...workflows.values()] }),
     sourcePaths: Arr.filter(named, (file) =>
       R.isSuccess(readConfinedBytes(cwd, file))
     ),
+    ...(input.manifest.governanceFiles === undefined
+      ? {}
+      : { governanceFileStatuses: Rec.fromEntries(govStatuses) }),
   });
 };
 
@@ -694,6 +835,19 @@ export const executeContractLockGate = ({
         );
         return yield* finishStructuredGate("contract-lock", false, verdict);
       }
+      if (Sh.isRec(parsed.success)) {
+        const manifestEntry = Arr.findFirst(
+          Rec.toEntries(parsed.success),
+          ([key]) => key === "manifest"
+        );
+        const rawManifest =
+          manifestEntry._tag === "Some" ? manifestEntry.value[1] : undefined;
+        const dupGovernance = C.duplicateGovernanceFindings(rawManifest);
+        if (dupGovernance.length > 0) {
+          const verdict = C.evaluateContractLockJson(raw.success);
+          return yield* finishStructuredGate("contract-lock", false, verdict);
+        }
+      }
       const decoded = S.decodeUnknownResult(C.ContractLockGateInput)(
         parsed.success,
         Sh.STRICT
@@ -905,6 +1059,250 @@ export const evaluateAdversarialRevertCostOnDisk = ({
     });
   }
   return C.evaluateAdversarialRevertCostSeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
+
+const MAX_HOST_PREMISE_SOURCE_BYTES = C.MAX_HOST_PREMISE_SOURCE_CHARS * 4;
+
+export const evaluateHostPremiseWitnessOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.HostPremiseWitnessVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseHostPremiseWitness(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeHostPremiseWitnessInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseHostPremiseWitness(decoded.failure);
+  const sources: Array<C.HostPremiseWitnessSource> = [];
+  for (const file of C.hostPremiseWitnessSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_HOST_PREMISE_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseHostPremiseWitness(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateHostPremiseWitnessSeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
+
+const MAX_ENV_BINDING_SOURCE_BYTES = C.MAX_ENV_BINDING_SOURCE_CHARS * 4;
+
+export const evaluateEnvBindingOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.EnvBindingVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseEnvBindingSeam(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeEnvBindingInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseEnvBindingSeam(decoded.failure);
+  const sources: Array<C.EnvBindingSource> = [];
+  for (const file of C.envBindingSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_ENV_BINDING_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseEnvBindingSeam(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateEnvBindingSeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
+
+const MAX_TEST_RECEIPT_SOURCE_BYTES = C.MAX_TEST_RECEIPT_SOURCE_CHARS * 4;
+
+export const evaluateTestReceiptIntegrityOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.TestReceiptIntegrityVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseTestReceiptIntegrity(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeTestReceiptIntegrityInputJson(raw);
+  if (R.isFailure(decoded))
+    return C.refuseTestReceiptIntegrity(decoded.failure);
+  const sources: Array<C.TestReceiptIntegritySource> = [];
+  for (const file of C.testReceiptIntegritySourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_TEST_RECEIPT_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseTestReceiptIntegrity(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateTestReceiptIntegritySeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
+
+const MAX_CACHE_SCOPE_SOURCE_BYTES = C.MAX_CACHE_SCOPE_SOURCE_CHARS * 4;
+
+export const evaluateCacheScopeKeyOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.CacheScopeKeyVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseCacheScopeKey(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeCacheScopeKeyInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseCacheScopeKey(decoded.failure);
+  const sources: Array<C.CacheScopeKeySource> = [];
+  for (const file of C.cacheScopeKeySourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_CACHE_SCOPE_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseCacheScopeKey(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateCacheScopeKeySeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
+
+const MAX_CONFIG_PARITY_SOURCE_BYTES = C.MAX_CONFIG_PARITY_SOURCE_CHARS * 4;
+
+export const evaluateConfigParityOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.ConfigParityVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseConfigParitySeam(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeConfigParityInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseConfigParitySeam(decoded.failure);
+  const sourcePaths = C.configParitySourcePaths(decoded.success);
+  if (sourcePaths.length > C.MAX_CONFIG_PARITY_SOURCES)
+    return C.refuseConfigParitySeam(
+      `Sources count ${String(sourcePaths.length)} exceeds limit ${String(C.MAX_CONFIG_PARITY_SOURCES)}`
+    );
+  const sources: Array<C.ConfigParitySource> = [];
+  for (const file of sourcePaths) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_CONFIG_PARITY_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseConfigParitySeam(outcome.message);
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateConfigParitySeamWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
+
+const MAX_TARGETED_MUTATION_SOURCE_BYTES =
+  C.MAX_TARGETED_MUTATION_SOURCE_CHARS * 4;
+
+export const evaluateTargetedMutationOnDisk = ({
+  cwd,
+  raw,
+}: {
+  readonly cwd: string;
+  readonly raw: string;
+}): C.TargetedMutationVerdict => {
+  const verifiedCwd = Sh.verifyUnlinkedPath({
+    targetPath: cwd,
+    kind: "directory",
+    label: "Working directory",
+  });
+  if (R.isFailure(verifiedCwd))
+    return C.refuseTargetedMutation(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.decodeTargetedMutationInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseTargetedMutation(decoded.failure);
+  const sources: Array<C.TargetedMutationSource> = [];
+  for (const file of C.targetedMutationSourcePaths(decoded.success)) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: MAX_TARGETED_MUTATION_SOURCE_BYTES,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseTargetedMutationWithCode({
+        message: outcome.message,
+        code: "oversized-input",
+      });
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateTargetedMutationWithSources({
     input: decoded.success,
     sources,
   });

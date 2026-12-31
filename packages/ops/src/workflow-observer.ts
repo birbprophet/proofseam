@@ -442,6 +442,9 @@ export const relock = (input: {
       C.makeContractLockManifest({
         workflows: input.manifest.workflows,
         invariants: Arr.map(seen, (s) => s.entry),
+        ...(input.manifest.governanceFiles === undefined
+          ? {}
+          : { governanceFiles: input.manifest.governanceFiles }),
       }),
       (e) => e.message
     );

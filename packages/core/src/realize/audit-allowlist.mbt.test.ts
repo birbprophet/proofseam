@@ -1,3 +1,7 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
 import { assert, it } from "@effect/vitest";
 import {
   AllowedNoStdDep,
@@ -16,21 +20,80 @@ import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
-import { HEADER, packageToml, withFixture } from "./crate-fixture.fake.ts";
+import { HEADER, packageToml } from "./crate-fixture.fake.ts";
 
 await Effect.runPromise(prepareRustSyntax());
 
+interface ReusableFixture {
+  readonly root: string;
+  readonly writeFile: (rel: string, content: string) => void;
+  readonly removePath: (rel: string) => void;
+}
+
+const writeFixtureFiles = (
+  root: string,
+  files: Readonly<Record<string, string>>
+): void => {
+  for (const [rel, text] of Rec.toEntries(files)) {
+    const file = path.join(root, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+};
+
+const withReusableFixture = <A, E, R>(i: {
+  readonly prefix: string;
+  readonly baseFiles: Readonly<Record<string, string>>;
+  readonly use: (fixture: ReusableFixture) => Effect.Effect<A, E, R>;
+}): Effect.Effect<A, E, R> =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      const root = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), i.prefix))
+      );
+      writeFixtureFiles(root, i.baseFiles);
+      const written = new Map<string, string>();
+      for (const [rel, text] of Rec.toEntries(i.baseFiles))
+        written.set(rel, text);
+      return { root, written };
+    }),
+    ({ root, written }) =>
+      i.use({
+        root,
+        writeFile: (rel, content) => {
+          if (written.get(rel) === content) return;
+          const file = path.join(root, rel);
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, content);
+          written.set(rel, content);
+        },
+        removePath: (rel) => {
+          const target = path.join(root, rel);
+          fs.rmSync(target, { recursive: true, force: true });
+          const prefix = `${rel}/`;
+          for (const key of written.keys()) {
+            if (key === rel || Str.startsWith(prefix)(key)) written.delete(key);
+          }
+        },
+      }),
+    ({ root }) =>
+      Effect.sync(() => fs.rmSync(root, { recursive: true, force: true }))
+  );
+
 const LIBM = { name: "libm", exactVersion: "=0.2.16" };
+
 const FULL: CrateAllowlist = {
   allowedNoStdDeps: [LIBM],
   allowedFeatures: ["bar", "default", "libm/default"],
   allowedCrateTypes: ["cdylib"],
 };
+
 type Shape = {
   readonly lib: string;
   readonly deps: string;
@@ -38,8 +101,11 @@ type Shape = {
   readonly dev: string;
   readonly use: string;
 };
+
 const BARE_LIBM = 'libm = "=0.2.16"';
+
 const PINNED_LIBM = 'libm = { version = "=0.2.16", default-features = false }';
+
 const SHAPE: Shape = {
   lib: '["rlib", "cdylib"]',
   deps: 'libm = { version = "=0.2.16", default-features = false }\nb = { path = "../b", features = ["bar"] }',
@@ -47,6 +113,7 @@ const SHAPE: Shape = {
   dev: "",
   use: "",
 };
+
 const files = (shape: Shape) => ({
   "Cargo.toml": `[workspace]\nmembers = ["a", "b"]\nresolver = "3"\n[workspace.dependencies]\n${shape.shared}\n`,
   "a/Cargo.toml": packageToml({
@@ -57,6 +124,7 @@ const files = (shape: Shape) => ({
   "b/Cargo.toml": packageToml({ name: "b", rest: "[features]\nbar = []\n" }),
   "b/src/lib.rs": `${HEADER}pub fn g(x: u32) -> u32 { x }\n`,
 });
+
 const flag = [false, true] as const;
 
 const firstRefusal = (i: {
@@ -72,45 +140,6 @@ const firstRefusal = (i: {
   if (!i.defaults) return ["CRATE_FEATURE_REJECTED", "libm/default"];
   return i.path ? undefined : ["CRATE_FEATURE_REJECTED", "b/bar"];
 };
-
-it.effect(
-  "refuses malformed or conflicting allowlist input before auditing",
-  () =>
-    Effect.gen(function* () {
-      const configs = yield* exhaustive({
-        axes: { entry: REFUSED_ENTRIES },
-        prop: ({ entry }) =>
-          Effect.sync(() => {
-            const text = JSON.stringify({
-              version: 1,
-              realize: { crates: [{ path: "a", ...entry }] },
-            });
-            assert.isTrue(Result.isFailure(decodeProofseamConfig(text)), text);
-          }),
-      });
-      assert.strictEqual(configs._tag, "Passed", JSON.stringify(configs));
-      const config = JSON.stringify({
-        version: 1,
-        realize: { crates: [{ path: "a", ...FULL }] },
-      });
-      const flags = yield* exhaustive({
-        axes: { args: REFUSED_FLAGS },
-        prop: ({ args }) =>
-          withFixture({
-            files: { ...files(SHAPE), "proofseam.json": config },
-            use: (cwd) =>
-              Effect.gen(function* () {
-                const error = yield* Effect.flip(
-                  runCli(["audit", "--cwd", cwd, ...args])
-                );
-                assert.strictEqual(error.code, "usage", error.message);
-              }),
-          }),
-      });
-      assert.strictEqual(flags._tag, "Passed", JSON.stringify(flags));
-    }),
-  60_000
-);
 
 const SHAPES: ReadonlyArray<Partial<Shape> & { readonly pass: boolean }> = [
   { pass: true },
@@ -197,33 +226,8 @@ const SHAPES: ReadonlyArray<Partial<Shape> & { readonly pass: boolean }> = [
   { deps: "", dev: PINNED_LIBM, use: "extern crate libm;\n", pass: false },
 ];
 
-it.effect(
-  "accepts names that only look like a dev crate, except where macros could turn them into paths",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          at: SHELLS,
-          mention: MENTIONS,
-          bound: ["", "fn h() -> impl X + use<> {}\n"] as const,
-          listed: LISTED,
-        },
-        prop: ({ at, mention, bound, listed }) =>
-          Effect.sync(() => {
-            const code = `${bound}${Str.replaceAll("@", mention)(at.shell)}`;
-            assert.strictEqual(
-              refuses(code, listed),
-              at.opaque && listed === "dev",
-              JSON.stringify([code, listed])
-            );
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  60_000
-);
-
 const LISTED = ["production", "dev", "both", "none"] as const;
+
 const refuses = (code: string, listed: (typeof LISTED)[number]) =>
   validateCrateRustSource({
     src: `${HEADER}${code}\n`,
@@ -233,6 +237,7 @@ const refuses = (code: string, listed: (typeof LISTED)[number]) =>
     devOnlyCrates: listed === "dev" ? ["libm"] : [],
     excludeCfgTest: true,
   }) !== undefined;
+
 const ROOTS = [
   "use @::sqrt;",
   "use{@::sqrt};",
@@ -263,6 +268,7 @@ const MODULES = [
   { text: "#[x(mod libm {})]\nfn h() {}\n", declares: false },
   { text: '#[doc = "mod libm {}"]\nfn h() {}\n', declares: false },
 ] as const;
+
 const DECOYS = [
   { text: "", expands: false },
   { text: "const _: &str = stringify!(mod r#part;);\n", expands: false },
@@ -290,136 +296,6 @@ const DECOYS = [
   { text: "#[x(mod r#part;)]\nfn d() {}\n", expands: true },
 ] as const;
 
-it.effect(
-  "keeps malformed, undeclared, and unsupported manifest shapes refused under a full allowlist",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: { shape: SHAPES, excludeCfgTest: flag },
-        prop: ({ shape: { pass, ...shape }, excludeCfgTest }) =>
-          withFixture({
-            files: files({ ...SHAPE, ...shape }),
-            use: (cwd) =>
-              Effect.gen(function* () {
-                const report = yield* auditRustCrate({
-                  cwd,
-                  crateDir: "a",
-                  trimWorkspace: true,
-                  excludeCfgTest,
-                  allowlist: {
-                    ...FULL,
-                    allowedFeatures: ["bar", "baz", "default"],
-                  },
-                });
-                assert.strictEqual(
-                  report.verdict,
-                  pass && (excludeCfgTest || shape.dev === undefined)
-                    ? "pass"
-                    : "rejected",
-                  JSON.stringify([shape, excludeCfgTest, report.issues])
-                );
-              }),
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  60_000
-);
-
-it.effect(
-  "refuses each unlisted dependency, feature, and crate type and records what was allowed",
-  () =>
-    Effect.gen(function* () {
-      const digests = new Map<string, string>();
-      const verdict = yield* exhaustive({
-        axes: {
-          dep: flag,
-          defaults: flag,
-          own: flag,
-          path: flag,
-          type: flag,
-          via: ["flags", "config", "both"] as const,
-        },
-        prop: (c) => {
-          const allowlist: CrateAllowlist = {
-            allowedNoStdDeps: c.dep ? [LIBM] : [],
-            allowedFeatures: [
-              ...(c.path ? ["bar"] : []),
-              ...(c.own ? ["default"] : []),
-              ...(c.defaults ? ["libm/default"] : []),
-            ],
-            allowedCrateTypes: c.type ? ["cdylib"] : [],
-          };
-          const flags = [
-            ...(c.dep ? ["--allow-dep", "libm@=0.2.16"] : []),
-            ...Arr.flatMap(allowlist.allowedFeatures, (f) => [
-              "--allow-feature",
-              f,
-            ]),
-            ...(c.type ? ["--allow-crate-type", "cdylib"] : []),
-          ];
-          const config = JSON.stringify({
-            version: 1,
-            mode: "gate",
-            realize: {
-              crates: [
-                {
-                  path: "a",
-                  trimWorkspace: true,
-                  ...(c.via === "flags" ? {} : allowlist),
-                },
-              ],
-            },
-          });
-          return withFixture({
-            files: {
-              ...files({
-                ...SHAPE,
-                deps: `${BARE_LIBM}\nb = { path = "../b", features = ["bar"] }`,
-              }),
-              "proofseam.json": config,
-            },
-            use: (cwd) =>
-              Effect.gen(function* () {
-                const result = yield* runCli([
-                  "audit",
-                  "--cwd",
-                  cwd,
-                  ...(c.via === "config" ? [] : flags),
-                ]);
-                const report = result.audit?.crates[0];
-                assert.deepStrictEqual(report?.options.allowlist, allowlist);
-                const key = JSON.stringify(allowlist);
-                const digest = report?.allowlistDigest ?? "";
-                assert.strictEqual(digests.get(key) ?? digest, digest);
-                digests.set(key, digest);
-                assert.include(result.output, digest);
-                const refusal = firstRefusal(c);
-                assert.strictEqual(result.exitCode, refusal ? 2 : 0);
-                assert.strictEqual(
-                  report?.verdict,
-                  refusal ? "rejected" : "pass"
-                );
-                const hit = Arr.findFirst(
-                  report?.diagnostics ?? [],
-                  (d) => d.severity === "error"
-                );
-                assert.deepStrictEqual(
-                  hit._tag === "Some"
-                    ? [hit.value.code, hit.value.symbol]
-                    : undefined,
-                  refusal
-                );
-              }),
-          });
-        },
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      assert.strictEqual(new Set(digests.values()).size, 32);
-    }),
-  60_000
-);
-
 const SHELLS = [
   { shell: "fn g() { @; }", opaque: false },
   { shell: "fn g() { if !(@) {} }", opaque: false },
@@ -430,6 +306,7 @@ const SHELLS = [
   { shell: "fn g() { core::m![1, { @ }]; }", opaque: true },
   { shell: "#[x(@)]\nfn g() {}", opaque: true },
 ] as const;
+
 const MENTIONS = [
   "libm",
   "crate::libm::f()",
@@ -437,6 +314,241 @@ const MENTIONS = [
   "x.libm::<u8>()",
   "libm::<u8>()",
 ] as const;
+
+const REFUSED_ENTRIES = [
+  { allowedNoStdDeps: [{ name: "libm", exactVersion: "0.2.16" }] },
+  { allowedNoStdDeps: [{ name: "Libm", exactVersion: "=0.2.16" }] },
+  { allowedNoStdDeps: ["libm"] },
+  { allowedFeatures: ["dep:x"] },
+  { allowedFeatures: ["libm/arch"] },
+  { allowedFeatures: "bar" },
+  { allowedCrateTypes: ["dylib"] },
+  { allowedCrateTypes: ["staticlib"] },
+  { allowedCrateTypes: ["bin"] },
+];
+
+const REFUSED_FLAGS = [
+  ["--allow-dep", "libm"],
+  ["--allow-dep", "libm@0.2.16"],
+  ["--allow-dep", "libm@=0.2"],
+  ["--allow-dep", "libm@=0.2.16@=0.2.16"],
+  ["--allow-dep", "libm@=0.2.15"],
+  ["--allow-feature", "dep:x"],
+  ["--allow-feature", "libm/arch"],
+  ["--allow-crate-type", "dylib"],
+] as const;
+
+const DUP_CONFIGS = {
+  unique: '{"version":1,"realize":{"crates":[{"path":"a"}]}}',
+  realizeLast:
+    '{"version":1,"realize":{"crates":[{"path":"a"}]},"realize":{"crates":[]}}',
+  realizeFirst:
+    '{"version":1,"realize":{"crates":[]},"realize":{"crates":[{"path":"a"}]}}',
+  realizeEscaped:
+    '{"version":1,"realize":{"crates":[{"path":"a"}]},"real\\u0069ze":{"crates":[]}}',
+  cratesLast: '{"version":1,"realize":{"crates":[{"path":"a"}],"crates":[]}}',
+  cratesFirst: '{"version":1,"realize":{"crates":[],"crates":[{"path":"a"}]}}',
+} as const;
+
+const pins = Arbitrary.array(
+  Arbitrary.schema(
+    Schema.Struct({
+      name: Schema.Literals(["libm", "bitflags", "fixed"]),
+      patch: Schema.Literals([0, 1]),
+    })
+  ),
+  { maxLength: 5 }
+);
+
+it.effect(
+  "refuses malformed or conflicting allowlist input before auditing",
+  () =>
+    Effect.gen(function* () {
+      const configs = yield* exhaustive({
+        axes: { entry: REFUSED_ENTRIES },
+        prop: ({ entry }) =>
+          Effect.sync(() => {
+            const text = JSON.stringify({
+              version: 1,
+              realize: { crates: [{ path: "a", ...entry }] },
+            });
+            assert.isTrue(Result.isFailure(decodeProofseamConfig(text)), text);
+          }),
+      });
+      assert.strictEqual(configs._tag, "Passed", JSON.stringify(configs));
+      const config = JSON.stringify({
+        version: 1,
+        realize: { crates: [{ path: "a", ...FULL }] },
+      });
+      const flags = yield* withReusableFixture({
+        prefix: "proofseam-fixture-",
+        baseFiles: { ...files(SHAPE), "proofseam.json": config },
+        use: ({ root }) =>
+          exhaustive({
+            axes: { args: REFUSED_FLAGS },
+            prop: ({ args }) =>
+              Effect.gen(function* () {
+                const error = yield* Effect.flip(
+                  runCli(["audit", "--cwd", root, ...args])
+                );
+                assert.strictEqual(error.code, "usage", error.message);
+              }),
+          }),
+      });
+      assert.strictEqual(flags._tag, "Passed", JSON.stringify(flags));
+    }),
+  60_000
+);
+
+it.effect(
+  "refuses duplicate config keys in decodeProofseamConfig and realize audit and verify",
+  () =>
+    withReusableFixture({
+      prefix: "proofseam-fixture-",
+      baseFiles: { ...files(SHAPE), "req.json": "{}" },
+      use: (fixture) =>
+        Effect.gen(function* () {
+          const verdict = yield* exhaustive({
+            axes: {
+              command: ["decode", "audit", "verify"] as const,
+              name: [
+                "unique",
+                "realizeLast",
+                "realizeFirst",
+                "realizeEscaped",
+                "cratesLast",
+                "cratesFirst",
+              ] as const,
+            },
+            prop: ({ command, name }) => {
+              const raw = DUP_CONFIGS[name];
+              if (command === "decode")
+                return Effect.sync(() => {
+                  const dec = decodeProofseamConfig(raw);
+                  if (name === "unique")
+                    assert.isTrue(Result.isSuccess(dec), name);
+                  else {
+                    assert.isTrue(Result.isFailure(dec), name);
+                    if (Result.isFailure(dec)) {
+                      assert.match(dec.failure.message, /duplicate/iu);
+                      assert.include(
+                        dec.failure.message,
+                        Str.startsWith("realize")(name) ? "realize" : "crates"
+                      );
+                    }
+                  }
+                });
+              fixture.writeFile("proofseam.json", raw);
+              return Effect.gen(function* () {
+                const args =
+                  command === "audit"
+                    ? ["audit", "--cwd", fixture.root]
+                    : [
+                        "verify",
+                        fixture.root,
+                        "--request",
+                        "req.json",
+                        "--cwd",
+                        fixture.root,
+                      ];
+                if (name === "unique") {
+                  if (command === "audit") {
+                    const ok = yield* runCli(args);
+                    assert.strictEqual(ok.exitCode, 0, ok.output);
+                    assert.strictEqual(
+                      ok.audit?.crates[0]?.verdict,
+                      "rejected"
+                    );
+                  } else {
+                    const ran = yield* runCli(args);
+                    assert.strictEqual(ran.verify?.outcome._tag, "Rejected");
+                  }
+                  return;
+                }
+                const error = yield* Effect.flip(runCli(args));
+                assert.strictEqual(error.code, "config", error.message);
+                assert.match(error.message, /duplicate/iu);
+                assert.include(
+                  error.message,
+                  Str.startsWith("realize")(name) ? "realize" : "crates"
+                );
+              });
+            },
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        }),
+    }),
+  60_000
+);
+
+it.effect(
+  "keeps malformed, undeclared, and unsupported manifest shapes refused under a full allowlist",
+  () =>
+    withReusableFixture({
+      prefix: "proofseam-fixture-",
+      baseFiles: files(SHAPE),
+      use: (fixture) =>
+        Effect.gen(function* () {
+          for (const { pass, ...shape } of SHAPES) {
+            for (const [rel, text] of Rec.toEntries(
+              files({ ...SHAPE, ...shape })
+            ))
+              fixture.writeFile(rel, text);
+            const verdict = yield* exhaustive({
+              axes: { excludeCfgTest: flag },
+              prop: ({ excludeCfgTest }) =>
+                Effect.gen(function* () {
+                  const report = yield* auditRustCrate({
+                    cwd: fixture.root,
+                    crateDir: "a",
+                    trimWorkspace: true,
+                    excludeCfgTest,
+                    allowlist: {
+                      ...FULL,
+                      allowedFeatures: ["bar", "baz", "default"],
+                    },
+                  });
+                  assert.strictEqual(
+                    report.verdict,
+                    pass && (excludeCfgTest || shape.dev === undefined)
+                      ? "pass"
+                      : "rejected",
+                    JSON.stringify([shape, excludeCfgTest, report.issues])
+                  );
+                }),
+            });
+            assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          }
+        }),
+    }),
+  60_000
+);
+
+it.effect(
+  "accepts names that only look like a dev crate, except where macros could turn them into paths",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          at: SHELLS,
+          mention: MENTIONS,
+          bound: ["", "fn h() -> impl X + use<> {}\n"] as const,
+          listed: LISTED,
+        },
+        prop: ({ at, mention, bound, listed }) =>
+          Effect.sync(() => {
+            const code = `${bound}${Str.replaceAll("@", mention)(at.shell)}`;
+            assert.strictEqual(
+              refuses(code, listed),
+              at.opaque && listed === "dev",
+              JSON.stringify([code, listed])
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    }),
+  60_000
+);
 
 it.effect(
   "refuses every spelling of a path into a crate that production code does not depend on",
@@ -469,171 +581,153 @@ it.effect(
   60_000
 );
 
-const REFUSED_ENTRIES = [
-  { allowedNoStdDeps: [{ name: "libm", exactVersion: "0.2.16" }] },
-  { allowedNoStdDeps: [{ name: "Libm", exactVersion: "=0.2.16" }] },
-  { allowedNoStdDeps: ["libm"] },
-  { allowedFeatures: ["dep:x"] },
-  { allowedFeatures: ["libm/arch"] },
-  { allowedFeatures: "bar" },
-  { allowedCrateTypes: ["dylib"] },
-  { allowedCrateTypes: ["staticlib"] },
-  { allowedCrateTypes: ["bin"] },
-];
-const REFUSED_FLAGS = [
-  ["--allow-dep", "libm"],
-  ["--allow-dep", "libm@0.2.16"],
-  ["--allow-dep", "libm@=0.2"],
-  ["--allow-dep", "libm@=0.2.16@=0.2.16"],
-  ["--allow-dep", "libm@=0.2.15"],
-  ["--allow-feature", "dep:x"],
-  ["--allow-feature", "libm/arch"],
-  ["--allow-crate-type", "dylib"],
-] as const;
+it.effect(
+  "refuses each unlisted dependency, feature, and crate type and records what was allowed",
+  () =>
+    withReusableFixture({
+      prefix: "proofseam-fixture-",
+      baseFiles: files({
+        ...SHAPE,
+        deps: `${BARE_LIBM}\nb = { path = "../b", features = ["bar"] }`,
+      }),
+      use: (fixture) =>
+        Effect.gen(function* () {
+          const digests = new Map<string, string>();
+          const verdict = yield* exhaustive({
+            axes: {
+              dep: flag,
+              defaults: flag,
+              own: flag,
+              path: flag,
+              type: flag,
+              via: ["flags", "config", "both"] as const,
+            },
+            prop: (c) => {
+              const allowlist: CrateAllowlist = {
+                allowedNoStdDeps: c.dep ? [LIBM] : [],
+                allowedFeatures: [
+                  ...(c.path ? ["bar"] : []),
+                  ...(c.own ? ["default"] : []),
+                  ...(c.defaults ? ["libm/default"] : []),
+                ],
+                allowedCrateTypes: c.type ? ["cdylib"] : [],
+              };
+              const flags = [
+                ...(c.dep ? ["--allow-dep", "libm@=0.2.16"] : []),
+                ...Arr.flatMap(allowlist.allowedFeatures, (f) => [
+                  "--allow-feature",
+                  f,
+                ]),
+                ...(c.type ? ["--allow-crate-type", "cdylib"] : []),
+              ];
+              const config = JSON.stringify({
+                version: 1,
+                mode: "gate",
+                realize: {
+                  crates: [
+                    {
+                      path: "a",
+                      trimWorkspace: true,
+                      ...(c.via === "flags" ? {} : allowlist),
+                    },
+                  ],
+                },
+              });
+              fixture.writeFile("proofseam.json", config);
+              return Effect.gen(function* () {
+                const result = yield* runCli([
+                  "audit",
+                  "--cwd",
+                  fixture.root,
+                  ...(c.via === "config" ? [] : flags),
+                ]);
+                const report = result.audit?.crates[0];
+                assert.deepStrictEqual(report?.options.allowlist, allowlist);
+                const key = JSON.stringify(allowlist);
+                const digest = report?.allowlistDigest ?? "";
+                assert.strictEqual(digests.get(key) ?? digest, digest);
+                digests.set(key, digest);
+                assert.include(result.output, digest);
+                const refusal = firstRefusal(c);
+                assert.strictEqual(result.exitCode, refusal ? 2 : 0);
+                assert.strictEqual(
+                  report?.verdict,
+                  refusal ? "rejected" : "pass"
+                );
+                const hit = Arr.findFirst(
+                  report?.diagnostics ?? [],
+                  (d) => d.severity === "error"
+                );
+                assert.deepStrictEqual(
+                  hit._tag === "Some"
+                    ? [hit.value.code, hit.value.symbol]
+                    : undefined,
+                  refusal
+                );
+              });
+            },
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(new Set(digests.values()).size, 32);
+        }),
+    }),
+  60_000
+);
 
 it.effect(
   "checks a module file whenever production code declares it, with or without r#",
   () =>
-    Effect.gen(function* () {
-      const names = ["part", "r#part"] as const;
-      const verdict = yield* exhaustive({
-        axes: {
-          production: ["", ...names] as const,
-          test: ["", ...names] as const,
-          layout: ["part.rs", "part/mod.rs", "part/inner.rs"] as const,
-          safe: flag,
-          decoy: DECOYS,
-        },
-        prop: ({ production, test, layout, safe, decoy }) => {
-          const use = `${decoy.text}${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production}${layout === "part/inner.rs" ? " { pub mod inner; }" : ";"}\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
-          return withFixture({
-            files: {
-              ...files({ ...SHAPE, use }),
-              [`a/src/${layout}`]: safe
-                ? "pub fn h() {}\n"
-                : "pub fn h() { unsafe {} }\n",
-            },
-            use: (cwd) =>
-              Effect.gen(function* () {
-                const report = yield* auditRustCrate({
-                  cwd,
-                  crateDir: "a",
-                  trimWorkspace: true,
-                  excludeCfgTest: true,
-                  allowlist: FULL,
-                });
-                const clash =
-                  test !== "" && (production !== "" || decoy.expands);
-                const testOnly = production === "" && test !== "";
-                assert.strictEqual(
-                  report.verdict,
-                  clash || !(safe || testOnly) ? "rejected" : "pass",
-                  JSON.stringify([use, layout, report.issues])
+    withReusableFixture({
+      prefix: "proofseam-fixture-",
+      baseFiles: files(SHAPE),
+      use: (fixture) =>
+        Effect.gen(function* () {
+          const names = ["part", "r#part"] as const;
+          const layouts = ["part.rs", "part/mod.rs", "part/inner.rs"] as const;
+          for (const layout of layouts) {
+            fixture.removePath("a/src/part.rs");
+            fixture.removePath("a/src/part");
+            const verdict = yield* exhaustive({
+              axes: {
+                production: ["", ...names] as const,
+                test: ["", ...names] as const,
+                safe: flag,
+                decoy: DECOYS,
+              },
+              prop: ({ production, test, safe, decoy }) => {
+                const use = `${decoy.text}${production === "" ? "" : `#[cfg(not(test))]\npub mod ${production}${layout === "part/inner.rs" ? " { pub mod inner; }" : ";"}\n`}${test === "" ? "" : `#[cfg(test)]\nmod ${test};\n`}`;
+                fixture.writeFile(
+                  "a/src/lib.rs",
+                  `${HEADER}${use}pub fn f(raw: u32) -> u32 { let r = (&raw, 1u32); *r.0 }\n`
                 );
-              }),
-          });
-        },
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    }),
-  60_000
-);
-
-const DUP_CONFIGS = {
-  unique: '{"version":1,"realize":{"crates":[{"path":"a"}]}}',
-  realizeLast:
-    '{"version":1,"realize":{"crates":[{"path":"a"}]},"realize":{"crates":[]}}',
-  realizeFirst:
-    '{"version":1,"realize":{"crates":[]},"realize":{"crates":[{"path":"a"}]}}',
-  realizeEscaped:
-    '{"version":1,"realize":{"crates":[{"path":"a"}]},"real\\u0069ze":{"crates":[]}}',
-  cratesLast: '{"version":1,"realize":{"crates":[{"path":"a"}],"crates":[]}}',
-  cratesFirst: '{"version":1,"realize":{"crates":[],"crates":[{"path":"a"}]}}',
-} as const;
-
-it.effect(
-  "refuses duplicate config keys in decodeProofseamConfig and realize audit and verify",
-  () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          command: ["decode", "audit", "verify"] as const,
-          name: [
-            "unique",
-            "realizeLast",
-            "realizeFirst",
-            "realizeEscaped",
-            "cratesLast",
-            "cratesFirst",
-          ] as const,
-        },
-        prop: ({ command, name }) => {
-          const raw = DUP_CONFIGS[name];
-          if (command === "decode")
-            return Effect.sync(() => {
-              const dec = decodeProofseamConfig(raw);
-              if (name === "unique") assert.isTrue(Result.isSuccess(dec), name);
-              else {
-                assert.isTrue(Result.isFailure(dec), name);
-                if (Result.isFailure(dec)) {
-                  assert.match(dec.failure.message, /duplicate/iu);
-                  assert.include(
-                    dec.failure.message,
-                    Str.startsWith("realize")(name) ? "realize" : "crates"
+                fixture.writeFile(
+                  `a/src/${layout}`,
+                  safe ? "pub fn h() {}\n" : "pub fn h() { unsafe {} }\n"
+                );
+                return Effect.gen(function* () {
+                  const report = yield* auditRustCrate({
+                    cwd: fixture.root,
+                    crateDir: "a",
+                    trimWorkspace: true,
+                    excludeCfgTest: true,
+                    allowlist: FULL,
+                  });
+                  const clash =
+                    test !== "" && (production !== "" || decoy.expands);
+                  const testOnly = production === "" && test !== "";
+                  assert.strictEqual(
+                    report.verdict,
+                    clash || !(safe || testOnly) ? "rejected" : "pass",
+                    JSON.stringify([use, layout, report.issues])
                   );
-                }
-              }
+                });
+              },
             });
-          return withFixture({
-            files: {
-              ...files(SHAPE),
-              "proofseam.json": raw,
-              "req.json": "{}",
-            },
-            use: (cwd) =>
-              Effect.gen(function* () {
-                const args =
-                  command === "audit"
-                    ? ["audit", "--cwd", cwd]
-                    : ["verify", cwd, "--request", "req.json", "--cwd", cwd];
-                if (name === "unique") {
-                  if (command === "audit") {
-                    const ok = yield* runCli(args);
-                    assert.strictEqual(ok.exitCode, 0, ok.output);
-                    assert.strictEqual(
-                      ok.audit?.crates[0]?.verdict,
-                      "rejected"
-                    );
-                  } else {
-                    const ran = yield* runCli(args);
-                    assert.strictEqual(ran.verify?.outcome._tag, "Rejected");
-                  }
-                  return;
-                }
-                const error = yield* Effect.flip(runCli(args));
-                assert.strictEqual(error.code, "config", error.message);
-                assert.match(error.message, /duplicate/iu);
-                assert.include(
-                  error.message,
-                  Str.startsWith("realize")(name) ? "realize" : "crates"
-                );
-              }),
-          });
-        },
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+            assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          }
+        }),
     }),
   60_000
-);
-
-const pins = Arbitrary.array(
-  Arbitrary.schema(
-    Schema.Struct({
-      name: Schema.Literals(["libm", "bitflags", "fixed"]),
-      patch: Schema.Literals([0, 1]),
-    })
-  ),
-  { maxLength: 5 }
 );
 
 it.prop(

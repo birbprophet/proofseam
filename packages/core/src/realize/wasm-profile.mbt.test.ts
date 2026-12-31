@@ -168,12 +168,18 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const verdict = yield* exhaustive({
-          axes: {
-            profile: PROFILES,
-            abiKind: ["absent", "mismatch"] as const,
-          },
-          prop: ({ profile, abiKind }) =>
+        const abiKinds = ["absent", "mismatch"] as const;
+        const pairs = Arr.flatMap(PROFILES, (profile) =>
+          Arr.map(abiKinds, (abiKind) => ({ profile, abiKind }))
+        );
+        const expectedPairs = Arr.map(
+          pairs,
+          ({ profile, abiKind }) => `${profile}:${abiKind}`
+        );
+        assert.strictEqual(expectedPairs.length, 8);
+        const results = yield* Effect.forEach(
+          pairs,
+          ({ profile, abiKind }) =>
             Effect.acquireUseRelease(
               Effect.sync(() => {
                 const root = fs.realpathSync(
@@ -210,8 +216,7 @@ it.effect(
                     workspaceRoot: ws,
                     request: REQUEST,
                   });
-                  assert.strictEqual(prep._tag, "Ok", JSON.stringify(prep));
-                  if (prep._tag !== "Ok") return;
+                  assert(prep._tag === "Ok", JSON.stringify(prep));
                   const wr = yield* buildWasm({
                     p: prep.data,
                     t: fakeToolchain(cargo),
@@ -224,13 +229,6 @@ it.effect(
                     Str.split("\n")(fs.readFileSync(logFile, "utf8")),
                     (l) => l.length > 0
                   );
-                  assert.isTrue(calls.length >= 1, profile);
-                  assert.isTrue(
-                    Str.startsWith("check ")(calls[0] ?? "") &&
-                      !Str.includes("--release")(calls[0] ?? "") &&
-                      Str.includes(path.join(ws, "Cargo.toml"))(calls[0] ?? ""),
-                    JSON.stringify(calls)
-                  );
                   const settled = settleWasmResult({
                     wr,
                     wasmAbi:
@@ -238,45 +236,10 @@ it.effect(
                     base: { coverage: prep.data.coverage },
                     deadCodeDiags: prep.data.deadCodeDiags,
                   });
-                  if (profile === "valid") {
-                    assert.isTrue(Result.isSuccess(wr), JSON.stringify(wr));
-                    assert.strictEqual(calls.length, 2, JSON.stringify(calls));
-                    assert.isTrue(
-                      Str.startsWith("build ")(calls[1] ?? "") &&
-                        Str.includes("--release")(calls[1] ?? "") &&
-                        Str.includes("wasm_harness")(calls[1] ?? ""),
-                      JSON.stringify(calls)
-                    );
-                    if (abiKind === "absent") {
-                      assert.isUndefined(settled);
-                    } else {
-                      assert.strictEqual(settled?._tag, "Rejected");
-                      if (settled?._tag === "Rejected") {
-                        assert.strictEqual(settled.stage, "wasm");
-                        assert.isTrue(
-                          Str.includes("ABI closure failed")(settled.reason)
-                        );
-                      }
-                    }
-                    return;
-                  }
-                  assert.isTrue(Result.isFailure(wr), JSON.stringify(wr));
-                  assert.strictEqual(
-                    calls.length,
-                    profile === "releaseFail" ? 2 : 1,
-                    JSON.stringify(calls)
-                  );
-                  assert.strictEqual(settled?._tag, "Rejected");
-                  if (settled?._tag === "Rejected") {
-                    assert.strictEqual(settled.stage, "wasm");
-                    assert.isTrue(
-                      Arr.some(
-                        settled.diagnostics,
-                        (d) => d.code === "CRATE_WASM_CHECK_FAILED"
-                      ),
-                      JSON.stringify(settled.diagnostics)
-                    );
-                  }
+                  return [
+                    `${profile}:${abiKind}`,
+                    { ws, wr, calls, settled },
+                  ] as const;
                 }),
               ({ root, shimDir }) =>
                 Effect.sync(() => {
@@ -284,8 +247,72 @@ it.effect(
                   fs.rmSync(shimDir, { recursive: true, force: true });
                 })
             ),
+          { concurrency: 4 }
+        );
+        const byPair = new Map(results);
+        const completed = new Set<string>();
+        const verdict = yield* exhaustive({
+          axes: {
+            profile: PROFILES,
+            abiKind: abiKinds,
+          },
+          prop: ({ profile, abiKind }) =>
+            Effect.sync(() => {
+              const key = `${profile}:${abiKind}` as const;
+              const entry = byPair.get(key);
+              assert.isDefined(entry, key);
+              const { ws, wr, calls, settled } = entry;
+              assert.isTrue(calls.length >= 1, profile);
+              assert.isTrue(
+                Str.startsWith("check ")(calls[0] ?? "") &&
+                  !Str.includes("--release")(calls[0] ?? "") &&
+                  Str.includes(path.join(ws, "Cargo.toml"))(calls[0] ?? ""),
+                JSON.stringify(calls)
+              );
+              if (profile === "valid") {
+                assert.isTrue(Result.isSuccess(wr), JSON.stringify(wr));
+                assert.strictEqual(calls.length, 2, JSON.stringify(calls));
+                assert.isTrue(
+                  Str.startsWith("build ")(calls[1] ?? "") &&
+                    Str.includes("--release")(calls[1] ?? "") &&
+                    Str.includes("wasm_harness")(calls[1] ?? ""),
+                  JSON.stringify(calls)
+                );
+                if (abiKind === "absent") {
+                  assert.isUndefined(settled);
+                } else {
+                  assert.strictEqual(settled?._tag, "Rejected");
+                  if (settled?._tag === "Rejected") {
+                    assert.strictEqual(settled.stage, "wasm");
+                    assert.isTrue(
+                      Str.includes("ABI closure failed")(settled.reason)
+                    );
+                  }
+                }
+              } else {
+                assert.isTrue(Result.isFailure(wr), JSON.stringify(wr));
+                assert.strictEqual(
+                  calls.length,
+                  profile === "releaseFail" ? 2 : 1,
+                  JSON.stringify(calls)
+                );
+                assert.strictEqual(settled?._tag, "Rejected");
+                if (settled?._tag === "Rejected") {
+                  assert.strictEqual(settled.stage, "wasm");
+                  assert.isTrue(
+                    Arr.some(
+                      settled.diagnostics,
+                      (d) => d.code === "CRATE_WASM_CHECK_FAILED"
+                    ),
+                    JSON.stringify(settled.diagnostics)
+                  );
+                }
+              }
+              completed.add(key);
+            }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.sameMembers([...completed], expectedPairs);
       })
     ),
   30_000

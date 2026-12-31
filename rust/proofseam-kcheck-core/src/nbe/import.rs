@@ -11,7 +11,7 @@ use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
 use super::state::{Core, Spare, Switches};
-use super::table::index;
+use super::table::{Kept, index, try_box};
 use super::tables::Tables;
 use super::term::TermId;
 use super::words::WORDS;
@@ -40,7 +40,7 @@ enum Task {
         ty: TermId,
         body: Body,
     },
-    Family(Box<Block>),
+    Family(Box<[Block; 1]>),
 }
 
 #[derive(Debug)]
@@ -62,7 +62,7 @@ pub struct Checker {
     identity: Identity,
     counts: EnvCounts,
     failed: bool,
-    spare: Option<Box<Spare>>,
+    spare: Option<Box<[Spare; 1]>>,
     #[cfg(test)]
     pub(super) steps: u64,
 }
@@ -70,6 +70,8 @@ pub struct Checker {
 pub struct Inspector<'a> {
     core: Core<'a>,
     items: &'a [Item],
+    #[cfg(test)]
+    replays: u32,
 }
 
 pub struct Worker<'a> {
@@ -153,6 +155,18 @@ impl Worker<'_> {
     }
 
     #[cfg(test)]
+    pub(super) const fn replays(&self) -> u32 {
+        self.inspector.replays
+    }
+
+    #[cfg(test)]
+    pub(super) fn attempt(&mut self, kept: Kept) -> (u64, Result<(), KernelError>) {
+        let batch = 0..self.inspector.items.len();
+        let found = self.inspector.attempt(batch, kept);
+        (self.inspector.core.steps, found.map_err(|(_, err)| err))
+    }
+
+    #[cfg(test)]
     pub(super) fn spent(
         &mut self,
         items: impl Iterator<Item = usize>,
@@ -167,12 +181,36 @@ impl Worker<'_> {
 }
 
 impl Inspector<'_> {
-    pub fn inspect(&mut self, mut batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+    pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+        if !self.core.caches.enabled(10) {
+            return self.attempt(batch, Kept::Latest);
+        }
+        match self.attempt(batch.clone(), Kept::Every) {
+            Ok(()) => Ok(()),
+            Err((
+                _,
+                KernelError::StepLimitExceeded
+                | KernelError::DepthLimitExceeded
+                | KernelError::ArenaExhausted,
+            )) => {
+                #[cfg(test)]
+                {
+                    self.replays = self.replays.saturating_add(1);
+                }
+                self.core = self.core.afresh();
+                self.attempt(batch, Kept::Latest)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn attempt(&mut self, mut batch: Range<usize>, kept: Kept) -> Result<(), (usize, KernelError)> {
         let before = |at: usize| {
             let item = at.checked_sub(1).and_then(|at| self.items.get(at));
             item.map_or(0, |item| index(item.terms))
         };
-        self.core.renew(before(batch.start)..before(batch.end));
+        self.core
+            .renew(before(batch.start)..before(batch.end), kept);
         batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
     }
 
@@ -197,6 +235,7 @@ impl Inspector<'_> {
             }
             Task::Family(block) => {
                 core.look_back(index(item.visible));
+                let [block] = block.as_ref();
                 let certified = admit_family(core, block)?;
                 let foretold = core.library.holds(&core.own, core.visible);
                 if certified.is_some() || !foretold {
@@ -289,7 +328,7 @@ impl Checker {
     fn worker_over<'a>(
         &'a self,
         tables: &'a Tables,
-        spare: Option<Box<Spare>>,
+        spare: Option<Box<[Spare; 1]>>,
     ) -> Result<Worker<'a>, KernelError> {
         if self.failed {
             return Err(KernelError::InvalidExpr);
@@ -307,7 +346,7 @@ impl Checker {
     fn inspector_over<'a>(
         &'a self,
         tables: &'a Tables,
-        spare: Option<Box<Spare>>,
+        spare: Option<Box<[Spare; 1]>>,
     ) -> Result<Inspector<'a>, KernelError> {
         if !tables.belongs_to(&self.identity) {
             return Err(KernelError::InvalidExpr);
@@ -316,6 +355,8 @@ impl Checker {
         Ok(Inspector {
             core: Core::new(tables, library, limits, on, self.v320, spare),
             items: &self.items,
+            #[cfg(test)]
+            replays: 0,
         })
     }
 
@@ -590,7 +631,7 @@ impl Checker {
         draft.affordable().map_err(|code| refuse(tables, code))?;
         let mut certified = None;
         let task = if foretold == Ok(true) {
-            Task::Family(Box::new(block))
+            Task::Family(try_box(block).ok_or_else(|| refuse(tables, Fail::Nodes.into()))?)
         } else {
             let spare = self.spare.take();
             let mut core = self.inspector_over(tables, spare)?.core;
@@ -636,7 +677,7 @@ impl Checker {
     ) -> Result<(), KernelError> {
         self.guarded(tables, |own, tables| {
             let core = &mut own.inspector(tables)?.core;
-            core.renew(0..tables.terms.base_len());
+            core.renew(0..tables.terms.base_len(), Kept::Every);
             core.look_back(own.library.constants.len());
             work(core);
             Ok(())

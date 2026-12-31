@@ -9,15 +9,21 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { remediationForCode, runAnalyzeReport } from "./analyze.ts";
+import {
+  AnalyzeLang,
+  remediationForCode,
+  runAnalyzeReport,
+} from "./analyze.ts";
 import * as B from "./boundary-gate.ts";
 import { CLI_VERSION, decJson, encJson, isRec, STRICT } from "./cli-shared.ts";
+import { runCoverageReport } from "./coverage.ts";
 import * as Audit from "./mcp-audit.ts";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 const ExplainArgs = S.Struct({ code: S.String });
 const AnalyzeArgs = S.Struct({
   cwd: S.optionalKey(S.String),
+  lang: S.optionalKey(AnalyzeLang),
   preview: S.optionalKey(S.Boolean),
   fix: S.optionalKey(S.Boolean),
   dryRun: S.optionalKey(S.Boolean),
@@ -25,6 +31,12 @@ const AnalyzeArgs = S.Struct({
   include: S.optionalKey(S.Array(S.String)),
   exclude: S.optionalKey(S.Array(S.String)),
   mathPaths: S.optionalKey(S.Array(S.String)),
+});
+const CoverageArgs = S.Struct({
+  cwd: S.optionalKey(S.String),
+  config: S.optionalKey(S.String),
+  specs: S.optionalKey(S.String),
+  seamManifest: S.optionalKey(S.String),
 });
 export interface McpToolDefinition {
   readonly name: string;
@@ -53,6 +65,11 @@ export const MCP_TOOLS: ReadonlyArray<McpToolDefinition> = [
     "proofseam_analyze",
     "Run proofseam analyze (preview, safe mechanical fix/dry-run, or monotonic baseline ratchet) and return structured PROOFSEAM_* diagnostics with remediation hints.",
     AnalyzeArgs
+  ),
+  def(
+    "proofseam_coverage",
+    "Run proofseam coverage to detect unseamed exported TS/JS and Rust boundaries against declared boundary globs fail-closed.",
+    CoverageArgs
   ),
   def(
     "proofseam_gate_boundary",
@@ -132,6 +149,7 @@ const handleAnalyze = (args: unknown) =>
     const ran = yield* E.result(
       runAnalyzeReport({
         cwd: o.cwd ?? ".",
+        lang: o.lang,
         preview: o.preview,
         fix: o.fix,
         dryRun: o.dryRun,
@@ -146,6 +164,32 @@ const handleAnalyze = (args: unknown) =>
         {
           ok: false,
           code: `PROOFSEAM_ANALYZE_${T.toUpperCase(ran.failure.code)}`,
+          errorKind: ran.failure.code,
+          message: ran.failure.message,
+        },
+        true
+      );
+    return okRes({ ...ran.success.report, exitCode: ran.success.exitCode });
+  });
+const handleCoverage = (args: unknown) =>
+  E.gen(function* () {
+    const raw: unknown = args === undefined ? {} : args;
+    const d = S.decodeUnknownResult(CoverageArgs)(raw, STRICT);
+    if (R.isFailure(d)) return badArg(d.failure.message);
+    const o = d.success;
+    const ran = yield* E.result(
+      runCoverageReport({
+        cwd: o.cwd ?? ".",
+        config: o.config,
+        specs: o.specs,
+        seamManifest: o.seamManifest,
+      })
+    );
+    if (R.isFailure(ran))
+      return okRes(
+        {
+          ok: false,
+          code: `PROOFSEAM_COVERAGE_${T.toUpperCase(ran.failure.code)}`,
           errorKind: ran.failure.code,
           message: ran.failure.message,
         },
@@ -190,6 +234,8 @@ export const callMcpTool: {
     return E.succeed(R.succeed(handleExplain(args)));
   if (name === "proofseam_analyze")
     return E.map(handleAnalyze(args), R.succeed);
+  if (name === "proofseam_coverage")
+    return E.map(handleCoverage(args), R.succeed);
   if (name === "proofseam_gate_boundary")
     return E.succeed(R.succeed(handleBoundary(args)));
   if (name === "audit_assumptions" || name === "spec_audit")

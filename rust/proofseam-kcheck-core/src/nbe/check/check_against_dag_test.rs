@@ -1,3 +1,4 @@
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -7,6 +8,7 @@ use super::super::fail::{Fail, Res};
 use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random};
 use super::super::state::{Core, Switches};
+use super::super::table::{hash1, pair};
 use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
 use super::super::value::{Scope, Val};
@@ -871,7 +873,7 @@ fn budget_monotone_check_against_closed_single_open_and_random_dags() -> Made<()
 fn inner_steps(core: &mut Core<'_>, lam: TermId, scope: &Scope, goal: Option<Val>) -> Res<u64> {
     let before = core.steps;
     if let Some(expected) = goal {
-        inner_memo::check_against(core, lam, scope, expected)?;
+        inner_memo::check_against(core, (lam, Val::NONE), scope, expected)?;
     } else {
         let vars = core.heap.vars_len();
         let result = inner_memo::check_body(core, lam, scope);
@@ -1322,7 +1324,7 @@ fn wide_probe_and_saturation_preserve_heap_and_near_entries() -> Made<()> {
                 let expected = core.eval(pi, &scope)?;
                 let size = core.heap.size();
                 for _ in 0..2 {
-                    inner_memo::check_against(core, lam, &scope, expected)?;
+                    inner_memo::check_against(core, (lam, Val::NONE), &scope, expected)?;
                     let base = core.heap.vars_len();
                     inner_memo::check_body(core, lam, &scope)?;
                     core.heap.truncate_vars(base);
@@ -1604,15 +1606,23 @@ fn mixed_far_budget_cliffs() -> Made<()> {
     Ok(())
 }
 
-fn exact_local(core: &Core<'_>, term: TermId, depth: u32) -> bool {
-    let here = |child| exact_local(core, child, depth);
-    let under = |body| exact_local(core, body, depth.saturating_add(1));
+fn exact_local(
+    core: &Core<'_>,
+    term: TermId,
+    depth: u32,
+    visit: &mut impl FnMut(TermId, u32) -> bool,
+) -> bool {
+    if !visit(term, depth) {
+        return false;
+    }
+    let mut check = |child, d| exact_local(core, child, d, visit);
+    let inner = depth.saturating_add(1);
     match core.node(term) {
         Node::BVar(idx) => idx == depth,
-        Node::Lam(t, b) | Node::Pi(t, b) => here(t) || under(b),
-        Node::Let(t, v, b) => here(t) || here(v) || under(b),
-        Node::App(f, x) => here(f) || here(x),
-        Node::Proj { value, .. } => here(value),
+        Node::Lam(t, b) | Node::Pi(t, b) => check(t, depth) || check(b, inner),
+        Node::Let(t, v, b) => check(t, depth) || check(v, depth) || check(b, inner),
+        Node::App(f, x) => check(f, depth) || check(x, depth),
+        Node::Proj { value, .. } => check(value, depth),
         _ => false,
     }
 }
@@ -1655,9 +1665,133 @@ fn local_dependencies_match_exhaustive_dag_walks() -> Made<()> {
         for term in roots {
             assert_eq!(
                 inner_memo::uses_local(&core.heap, term),
-                exact_local(&core, term, 0),
+                exact_local(&core, term, 0, &mut |_, _| true),
                 "seed={seed} depth={depth} term={term:?}"
             );
+        }
+    }
+    Ok(())
+}
+
+fn wrap_local(tables: &mut Tables, prop: ExportId, mut term: ExportId) -> Made<TermId> {
+    for _ in 0..32 {
+        term = push_node(tables, ExportNode::Lam(prop, term))?;
+    }
+    term_of(tables, term)
+}
+
+#[test]
+fn wide_local_walks_match_exact_term_depth_sets() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for width in [2, 16] {
+        for depth in [30, 31, 40] {
+            let (mut tables, prop, ty, _) = base_tables(BIG_LIMITS)?;
+            let inner = push_node(&mut tables, ExportNode::Lam(ty, prop))?;
+            let combine = push_node(&mut tables, ExportNode::Lam(ty, inner))?;
+            let leaf = push_node(&mut tables, ExportNode::BVar(33))?;
+            let mut layer = vec![leaf; width];
+            for _ in 0..depth {
+                let mut right = layer.clone();
+                right.rotate_left(3_usize.wrapping_rem(width));
+                for (left, right) in layer.iter_mut().zip(right) {
+                    let partial = push_node(&mut tables, ExportNode::App(combine, *left))?;
+                    *left = push_node(&mut tables, ExportNode::App(partial, right))?;
+                }
+            }
+            let tail = layer.into_iter().try_fold(prop, |acc, item| {
+                push_node(&mut tables, ExportNode::App(acc, item))
+            })?;
+            let nested = push_node(&mut tables, ExportNode::Lam(prop, tail))?;
+            let both = push_node(&mut tables, ExportNode::App(tail, nested))?;
+            let absent = wrap_local(&mut tables, prop, tail)?;
+            let present = wrap_local(&mut tables, prop, both)?;
+            let core = Core::new(&tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+            for (term, used) in [(absent, false), (present, true)] {
+                let mut seen = BTreeSet::new();
+                let model = exact_local(&core, term, 0, &mut |id, d| seen.insert((id, d)));
+                assert_eq!(model, used);
+                assert_eq!(
+                    inner_memo::uses_local(&core.heap, term),
+                    model,
+                    "{width} {depth}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn colliding_local_keys_wrap_and_rehash_without_hiding_a_reference() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    let (mut tables, prop, _, _) = base_tables(BIG_LIMITS)?;
+    let mut tail = prop;
+    let mut count = 0_usize;
+    let mut roots = Vec::new();
+    for _ in 0..65_536 {
+        let index = if count == 129 { 32 } else { 33 };
+        let leaf = push_node(&mut tables, ExportNode::BVar(index))?;
+        let id = term_of(&tables, leaf)?;
+        if hash1(pair(id.0.wrapping_add(1), 32)) & 255 != 255 {
+            continue;
+        }
+        let shared = push_node(&mut tables, ExportNode::App(leaf, leaf))?;
+        tail = push_node(&mut tables, ExportNode::App(tail, shared))?;
+        count = count.saturating_add(1);
+        if matches!(count, 64 | 65 | 129 | 130) {
+            roots.push((wrap_local(&mut tables, prop, tail)?, index == 32));
+        }
+        if count == 130 {
+            break;
+        }
+    }
+    assert_eq!(count, 130);
+    let core = Core::new(&tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+    for (term, used) in roots {
+        let mut seen = BTreeSet::new();
+        let model = exact_local(&core, term, 0, &mut |id, d| seen.insert((id, d)));
+        assert_eq!(model, used);
+        assert_eq!(inner_memo::uses_local(&core.heap, term), model);
+    }
+    Ok(())
+}
+
+#[test]
+fn shared_walk_growth_matches_unique_keys_and_fails_closed() -> Made<()> {
+    let lib = Library::new(Vec::new());
+    for diamonds in [63_usize, 64, 65, 128, 129, 257] {
+        let (mut tables, prop, _, _) = base_tables(BIG_LIMITS)?;
+        let mut tail = push_node(&mut tables, ExportNode::BVar(33))?;
+        for _ in 0..diamonds {
+            tail = push_node(&mut tables, ExportNode::App(tail, tail))?;
+        }
+        let term = wrap_local(&mut tables, prop, tail)?;
+        let core = Core::new(&tables, &lib, BIG_LIMITS, Switches::ALL, true, None);
+        let mut seen = BTreeSet::new();
+        assert!(!exact_local(&core, term, 0, &mut |id, d| seen.insert((id, d))));
+        let mut sizes = Vec::new();
+        assert!(!inner_memo::uses_local_with(
+            &core.heap,
+            term,
+            |words, n| {
+                sizes.push(words.len().saturating_add(n));
+                words.try_reserve_exact(n).ok()
+            }
+        ));
+        let expected: Vec<_> = [256, 512, 1024]
+            .into_iter()
+            .filter(|&size| size < diamonds.saturating_mul(4))
+            .collect();
+        assert_eq!(sizes, expected);
+        for fail in sizes {
+            assert!(inner_memo::uses_local_with(&core.heap, term, |words, n| {
+                let requested = if words.len().saturating_add(n) == fail {
+                    usize::MAX
+                } else {
+                    n
+                };
+                words.try_reserve_exact(requested).ok()
+            }));
         }
     }
     Ok(())
@@ -1675,6 +1809,9 @@ fn shared_diamonds_and_exhausted_walks_preserve_local_dependencies() -> Made<()>
         }
         let mut deep = push_node(&mut tables, ExportNode::BVar(idx))?;
         for _ in 0..65_536 {
+            if idx == 33 {
+                let _ = push_node(&mut tables, ExportNode::App(deep, deep))?;
+            }
             deep = push_node(&mut tables, ExportNode::Proj(NameId(0), 0, deep))?;
         }
         for _ in 0..32 {
@@ -1691,6 +1828,14 @@ fn shared_diamonds_and_exhausted_walks_preserve_local_dependencies() -> Made<()>
     for (diamond, deep, used) in roots {
         assert_eq!(inner_memo::uses_local(&core.heap, diamond), used);
         assert!(inner_memo::uses_local(&core.heap, deep));
+        if !used {
+            let mut peak = 0;
+            assert!(inner_memo::uses_local_with(&core.heap, deep, |words, n| {
+                peak = peak.max(words.len().saturating_add(n));
+                words.try_reserve_exact(n).ok()
+            }));
+            assert_eq!(peak, 1 << 17);
+        }
     }
     Ok(())
 }

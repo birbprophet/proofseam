@@ -10,11 +10,11 @@ const EMPTY: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]
 pub(in super::super) struct ProjAnchor {
-    pub(super) val: Val,
+    pub(super) chain: u32,
     pub(super) len: usize,
-    pub(super) extent: u32,
-    pub(super) root: u32,
 }
+
+const _: () = assert!(core::mem::size_of::<ProjAnchor>() <= 2 * core::mem::size_of::<usize>());
 
 #[derive(Clone, Debug)]
 pub(in super::super) struct ProjEntry {

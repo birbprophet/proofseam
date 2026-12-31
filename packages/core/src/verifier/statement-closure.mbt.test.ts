@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -11,6 +11,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { casesOf, it } from "../split-suite.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
 import {
   accepted,
@@ -29,6 +30,8 @@ const LOCAL = `theorem Local.half_le (n : Nat) (h : 2 ≤ n) : 1 ≤ n := Nat.le
 const main = (proof: string) =>
   `import Dep\nimport Local\ntheorem Main.ok : Dep.twice 3 = 6 := ${proof}\n`;
 const PINS = ["none", "right", "wrong"] as const;
+const CLOSURE_PARTS = ["full", "tampered", "imports"] as const;
+const KEPT_PARTS = casesOf(CLOSURE_PARTS);
 
 const names = (
   theorems: ReadonlyArray<V.InspectedTheoremStatement> | undefined
@@ -36,9 +39,12 @@ const names = (
 
 it.live(
   "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin",
-  () =>
-    withFixture({
-      deps: ["honest", "swapped"],
+  () => {
+    const runFull = Arr.contains(KEPT_PARTS, "full");
+    const runTampered = runFull || Arr.contains(KEPT_PARTS, "tampered");
+    const runImports = runFull || Arr.contains(KEPT_PARTS, "imports");
+    return withFixture({
+      deps: runTampered ? ["honest", "swapped"] : ["honest"],
       run: (root, cache) =>
         Effect.gen(function* () {
           const fixture = (name: string, proof: string) =>
@@ -47,10 +53,7 @@ it.live(
               name,
               files: { Main: main(proof), Local: LOCAL },
             });
-          const [base, head] = [
-            fixture("base", "rfl"),
-            fixture("head", "by decide"),
-          ];
+          const base = fixture("base", "rfl");
           const honest = path.join(root, "deps", "honest");
           const swapped = path.join(root, "deps", "swapped");
           const pinOf = (dir: string, from: string) =>
@@ -70,10 +73,6 @@ it.live(
                   })
                 )
             );
-          const [pin, wrong] = yield* Effect.all(
-            [pinOf(base, honest), pinOf(base, swapped)],
-            { concurrency: 2 }
-          );
           const pinned = (from: string, sha256: C.Sha256Digest) => ({
             leanPaths: [from],
             leanDeps: [{ root: "Dep", sha256 }],
@@ -107,6 +106,55 @@ it.live(
                 Effect.result
               )
             );
+          const tamperedRun = (config: V.LeanPolicyConfig) =>
+            inspect({
+              dir: base,
+              config,
+              beforeSpawn: (args) => {
+                if (!args.includes("build")) return;
+                const staged = Str.split(path.delimiter)(
+                  args[args.indexOf("LEAN_PATH") + 1] ?? ""
+                )[1];
+                assert.include(staged, "ps-show-dep-");
+                const target = path.join(staged ?? "", "Dep", "Base.olean");
+                fs.rmSync(target, { force: true });
+                fs.copyFileSync(
+                  path.join(swapped, "Dep", "Base.olean"),
+                  target
+                );
+              },
+            });
+          if (!runFull) {
+            const pin = yield* pinOf(base, honest);
+            const config = pinned(honest, pin);
+            if (runTampered) {
+              const tampered = yield* tamperedRun(config);
+              assert.isTrue(
+                Result.isFailure(tampered) &&
+                  tampered.failure.code === "spoofing",
+                JSON.stringify(tampered)
+              );
+            }
+            if (runImports) {
+              const baseStatements = yield* Effect.fromResult(
+                yield* inspect({ dir: base, config })
+              );
+              assert.deepStrictEqual(names(baseStatements.theorems), [
+                ["Main", "Main.ok"],
+              ]);
+              assert.deepStrictEqual(names(baseStatements.importedTheorems), [
+                ["Dep", "Dep.four"],
+                ["Dep.Base", "Dep.twice_eq"],
+                ["Local", "Local.half_le"],
+              ]);
+            }
+            return;
+          }
+          const head = fixture("head", "by decide");
+          const [pin, wrong] = yield* Effect.all(
+            [pinOf(base, honest), pinOf(base, swapped)],
+            { concurrency: 2 }
+          );
           const config = pinned(honest, pin);
           const [unpinnedNone, unpinnedWrong, runs] = yield* Effect.all(
             [
@@ -120,30 +168,11 @@ it.live(
                   baseAudit: audit({ dir: base, cache, config }),
                   headAudit: audit({ dir: head, cache, config }),
                   baseShown: inspect({ dir: base, config }),
-                  tampered: inspect({
-                    dir: base,
-                    config,
-                    beforeSpawn: (args) => {
-                      if (!args.includes("build")) return;
-                      const staged = Str.split(path.delimiter)(
-                        args[args.indexOf("LEAN_PATH") + 1] ?? ""
-                      )[1];
-                      assert.include(staged, "ps-show-dep-");
-                      const target = path.join(
-                        staged ?? "",
-                        "Dep",
-                        "Base.olean"
-                      );
-                      fs.rmSync(target, { force: true });
-                      fs.copyFileSync(
-                        path.join(swapped, "Dep", "Base.olean"),
-                        target
-                      );
-                    },
-                  }),
+                  tampered: tamperedRun(config),
                 },
                 {
-                  concurrency: 2,
+                  concurrency:
+                    process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
                 }
               ),
             ],
@@ -220,6 +249,7 @@ it.live(
           assert.isTrue(compared.accepted, JSON.stringify(compared));
           assert.strictEqual(compared.preservedTheorems.length, 4);
         }),
-    }),
+    });
+  },
   TIMEOUT
 );

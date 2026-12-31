@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -47,12 +46,11 @@ it.live(
       Effect.gen(function* () {
         const put = putFile(dir);
         put("ext/Dep.lean", DEP);
-        yield* Effect.sync(() =>
-          execFileSync(LEAN, ["-j1", "-o", "Dep.olean", "Dep.lean"], {
-            cwd: path.join(dir, "ext"),
-            env: { PATH: path.dirname(LEAN) },
-          })
-        );
+        yield* LeanServices.buildFixture({
+          lean: LEAN,
+          cwd: path.join(dir, "ext"),
+          steps: [["-o", "Dep.olean", "Dep.lean"]],
+        });
         put("lean/Main.lean", mainWith("Dep.pos n h"));
         const pinned = (flags: ReadonlyArray<string>) =>
           runCli([

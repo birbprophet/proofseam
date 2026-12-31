@@ -36,7 +36,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
           sparse-checkout: |
             package.json
             specs.json
@@ -64,7 +63,6 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
           fetch-tags: false
           persist-credentials: false
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
@@ -80,7 +78,7 @@ jobs:
           vp run semguard:check
           vp exec toolchain guard
   packages:
-    name: packages
+    name: packages (${{ matrix.shard }})
     needs: [select]
     if: needs.select.outputs.packages == 'true'
     runs-on: ubuntu-latest
@@ -88,12 +86,15 @@ jobs:
       contents: read
     timeout-minutes: 10
     defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
@@ -104,25 +105,26 @@ jobs:
             args: ["--frozen-lockfile"]
       - name: Check packages
         env:
-          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages
+          PACKAGES_CACHE_PATH: ${{ runner.temp }}/vitest-ready-${{ github.run_id }}-${{ github.run_attempt }}-packages-${{ matrix.shard }}
+          PACKAGES_SHARD: ${{ matrix.shard }}/2
         run: |
           set -euo pipefail
-          VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --reporter=default --reporter=github-actions
-  rust:
-    name: rust
+          [[ "$PACKAGES_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]
+          VITEST_FS_MODULE_CACHE_PATH="$PACKAGES_CACHE_PATH" vp test run --project packages --project integration-realize --project integration-cli --shard "$PACKAGES_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions
+  rust-check:
+    name: rust-check
     needs: [select]
     if: needs.select.outputs.rust == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 15
+    timeout-minutes: 10
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 1
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Rust toolchain
@@ -141,7 +143,7 @@ jobs:
           cache-toolchain: true
           run-install: |
             args: ["--frozen-lockfile", "--ignore-scripts"]
-      - name: Cache Cargo and mold
+      - name: Cache Cargo tools and registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -151,11 +153,9 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            rust/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
+            cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
       - name: Finish installing pinned Rust toolchain and tools
         run: |
           set -euo pipefail
@@ -203,11 +203,260 @@ jobs:
             echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
             echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
           fi
-      - name: Check Rust
+      - name: Check Rust lint
         run: |
           set -euo pipefail
           vp run rust:check
-          vp run rust:test
+  rust:
+    name: rust (${{ matrix.part }})
+    needs: [select]
+    if: needs.select.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    strategy:
+      fail-fast: true
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+      - name: Start installing pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
+          dir="$(mktemp -d "$RUNNER_TEMP/rusttc.XXXXXX")"
+          echo "RUSTTC_DIR=$dir" >> "$GITHUB_ENV"
+          (rustup toolchain install "$rust_tc" --profile minimal --no-self-update && touch "$dir/ok") > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
+      - name: Cache Cargo and mold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/proofseam/mold
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/cargo-machete
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
+      - name: Restore Rust target cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust/target
+          key: cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
+            cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-core-opt2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+      - name: Finish installing pinned Rust toolchain and tools
+        run: |
+          set -euo pipefail
+          tail --pid="$(cat "$RUSTTC_DIR/pid")" -f /dev/null
+          cat "$RUSTTC_DIR/log"
+          test -f "$RUSTTC_DIR/ok"
+          if [ "$(uname -s)" = "Linux" ]; then
+            case "$(uname -m)" in
+              x86_64)
+                mold_sha=4c999e19ffa31afa5aa429c679b665d5e2ca5a6b6832ad4b79668e8dcf3d8ec1
+                mold_triple=x86_64-linux
+                ;;
+              aarch64)
+                mold_sha=c799b9ccae8728793da2186718fbe53b76400a9da396184fac0c64aa3298ec37
+                mold_triple=aarch64-linux
+                ;;
+              *) echo "Unsupported arch" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            mold_dir="$HOME/.cache/proofseam/mold/${MOLD_VERSION}"
+            if [ ! -x "$mold_dir/bin/mold" ]; then
+              mkdir -p "$mold_dir"
+              curl -fsSL --retry 3 "https://github.com/rui314/mold/releases/download/v${MOLD_VERSION}/mold-${MOLD_VERSION}-${mold_triple}.tar.gz" -o "$tmp/mold.tar.gz"
+              echo "${mold_sha}  $tmp/mold.tar.gz" | sha256sum -c -
+              tar -xzf "$tmp/mold.tar.gz" -C "$mold_dir" --strip-components=1
+            fi
+            echo "$mold_dir/bin" >> "$GITHUB_PATH"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
+      - name: Check Rust
+        env:
+          CARGO_INCREMENTAL: "1"
+          CARGO_PROFILE_DEV_OPT_LEVEL: "2"
+          RUST_PART: ${{ matrix.part }}
+        run: |
+          set -euo pipefail
+          [[ "$RUST_PART" =~ ^[12]$ ]]
+          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib --no-run
+          list_file="$(mktemp)"
+          out="$(mktemp)"
+          trap 'rm -f "$list_file" "$out"' EXIT
+          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --list --format=terse > "$list_file"
+          list_out="$(cat "$list_file")"
+          expected_total="$(printf '%s\n' "$list_out" | LC_ALL=C awk '/: test$/ { n++ } END { print n + 0 }')"
+          [ "$expected_total" -gt 0 ]
+          sorted="$(printf '%s\n' "$list_out" | sed -n 's/: test$//p' | LC_ALL=C sort)"
+          all_tests=()
+          while IFS= read -r test_name || [ -n "$test_name" ]; do
+            if [ -n "$test_name" ]; then
+              all_tests+=("$test_name")
+            fi
+          done <<< "$sorted"
+          [ "${#all_tests[@]}" -eq "$expected_total" ]
+          unique_count="$(printf '%s\n' "${all_tests[@]}" | LC_ALL=C sort -u | wc -l | tr -d '[:space:]')"
+          [ "$unique_count" -eq "$expected_total" ]
+          mine=()
+          for ((i = 0; i < ${#all_tests[@]}; i++)); do
+            if (( i % 2 == RUST_PART - 1 )); then
+              mine+=("${all_tests[i]}")
+            fi
+          done
+          expected_part1=$(( (expected_total + 1) / 2 ))
+          expected_part2=$(( expected_total / 2 ))
+          [ $(( expected_part1 + expected_part2 )) -eq "$expected_total" ]
+          if [ "$RUST_PART" = "1" ]; then
+            expected_mine="$expected_part1"
+          else
+            expected_mine="$expected_part2"
+          fi
+          [ "${#mine[@]}" -eq "$expected_mine" ]
+          [ "${#mine[@]}" -gt 0 ]
+          echo "proofseam-kcheck-core part $RUST_PART/2: running ${#mine[@]} of ${#all_tests[@]} lib tests"
+          cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --lib -- --exact "${mine[@]}" | tee "$out"
+          passed="$(sed -nE 's/^test result: ok\. ([0-9]+) passed; 0 failed; 0 ignored; 0 measured;.*$/\1/p' "$out" | tail -n 1)"
+          if [ "$passed" != "${#mine[@]}" ]; then
+            echo "::error::expected ${#mine[@]} passed tests in part $RUST_PART/2, got ${passed:-none}" >&2
+            exit 1
+          fi
+          if [ "$RUST_PART" = "1" ]; then
+            cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --doc
+          else
+            meta="$(cargo metadata --manifest-path rust/Cargo.toml --no-deps --format-version 1)"
+            pkg_count="$(printf '%s\n' "$meta" | jq -er '[.packages[] | select(.name == "proofseam-kcheck-core")] | length')"
+            [ "$pkg_count" -eq 1 ]
+            unexpected="$(printf '%s\n' "$meta" | jq -er '[.packages[] | select(.name == "proofseam-kcheck-core") | .targets[] | select(.kind | any(. != "lib" and . != "rlib" and . != "test"))] | map(.name + ":" + (.kind | join(","))) | join(" ")')"
+            if [ -n "$unexpected" ]; then
+              echo "::error::uncovered proofseam-kcheck-core targets: $unexpected" >&2
+              exit 1
+            fi
+            test_targets_raw="$(printf '%s\n' "$meta" | jq -er '[.packages[] | select(.name == "proofseam-kcheck-core") | .targets[] | select(.kind | index("test")) | .name] | sort | join("\n")')"
+            if [ -n "$test_targets_raw" ]; then
+              test_targets=()
+              while IFS= read -r target || [ -n "$target" ]; do
+                if [ -n "$target" ]; then
+                  test_targets+=("$target")
+                fi
+              done <<< "$test_targets_raw"
+              for target in "${test_targets[@]}"; do
+                cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core --test "$target"
+              done
+            fi
+          fi
+      - name: Save Rust target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust/target
+          key: cargo-core-opt2-inc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+  rust-cli:
+    name: rust-cli
+    needs: [select]
+    if: needs.select.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          fetch-tags: false
+          persist-credentials: false
+      - name: Start installing pinned Rust toolchain
+        run: |
+          set -euo pipefail
+          rust_tc="$(grep -m1 -E '^\s*channel\s*=' rust-toolchain.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          echo "RUSTUP_TOOLCHAIN=$rust_tc" >> "$GITHUB_ENV"
+          dir="$(mktemp -d "$RUNNER_TEMP/rusttc.XXXXXX")"
+          echo "RUSTTC_DIR=$dir" >> "$GITHUB_ENV"
+          (rustup toolchain install "$rust_tc" --profile minimal --no-self-update && touch "$dir/ok") > "$dir/log" 2>&1 < /dev/null &
+          echo "$!" > "$dir/pid"
+      - name: Cache Cargo and mold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/proofseam/mold
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/cargo-machete
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
+      - name: Restore Rust target cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust/target
+          key: cargo-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            cargo-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
+            cargo-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+      - name: Finish installing pinned Rust toolchain and tools
+        run: |
+          set -euo pipefail
+          tail --pid="$(cat "$RUSTTC_DIR/pid")" -f /dev/null
+          cat "$RUSTTC_DIR/log"
+          test -f "$RUSTTC_DIR/ok"
+          if [ "$(uname -s)" = "Linux" ]; then
+            case "$(uname -m)" in
+              x86_64)
+                mold_sha=4c999e19ffa31afa5aa429c679b665d5e2ca5a6b6832ad4b79668e8dcf3d8ec1
+                mold_triple=x86_64-linux
+                ;;
+              aarch64)
+                mold_sha=c799b9ccae8728793da2186718fbe53b76400a9da396184fac0c64aa3298ec37
+                mold_triple=aarch64-linux
+                ;;
+              *) echo "Unsupported arch" >&2; exit 1 ;;
+            esac
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            mold_dir="$HOME/.cache/proofseam/mold/${MOLD_VERSION}"
+            if [ ! -x "$mold_dir/bin/mold" ]; then
+              mkdir -p "$mold_dir"
+              curl -fsSL --retry 3 "https://github.com/rui314/mold/releases/download/v${MOLD_VERSION}/mold-${MOLD_VERSION}-${mold_triple}.tar.gz" -o "$tmp/mold.tar.gz"
+              echo "${mold_sha}  $tmp/mold.tar.gz" | sha256sum -c -
+              tar -xzf "$tmp/mold.tar.gz" -C "$mold_dir" --strip-components=1
+            fi
+            echo "$mold_dir/bin" >> "$GITHUB_PATH"
+            echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+          fi
+      - name: Check Rust CLI
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path rust/Cargo.toml --workspace --exclude proofseam-kcheck-core
+      - name: Save Rust target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust/target
+          key: cargo-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
   shards:
     name: shard (${{ matrix.shard.id }})
     needs: [select]
@@ -228,8 +477,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: ${{ (matrix.shard.dogfood == true || (matrix.shard.formal == true && matrix.shard.formal_scoped == true && !matrix.shard.formal_targets)) && '0' || '1' }}
           fetch-tags: false
           persist-credentials: false
       - name: Start installing pinned Lean and minimal Rust toolchains
@@ -374,7 +622,7 @@ jobs:
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "4"
-        run: lake build --wfail proofseam Assay
+        run: lake build --wfail proofseam Assay pbt
       - name: Check formal models
         if: matrix.shard.formal == true
         env:
@@ -460,16 +708,16 @@ jobs:
               files+=("$file")
             done
             [ "${#files[@]}" -gt 0 ]
-            vp test run --project integration-witness --project integration-verifier --maxWorkers=3 --reporter=default --reporter=github-actions "${files[@]}"
+            vp test run --project integration-witness --project integration-verifier --maxWorkers=4 --reporter=default --reporter=github-actions "${files[@]}"
           elif [[ "$CORE_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]]; then
-            vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=3 --reporter=default --reporter=github-actions
+            vp test run --project integration-witness --project integration-verifier --shard "$CORE_SHARD" --maxWorkers=4 --reporter=default --reporter=github-actions
           else
             echo "::error::missing CORE_FILES and invalid CORE_SHARD=$CORE_SHARD" >&2
             exit 1
           fi
   ready:
     name: ready
-    needs: [select, static, packages, rust, shards]
+    needs: [select, static, packages, rust-check, rust, rust-cli, shards]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -482,7 +730,9 @@ jobs:
           SELECT_RESULT: ${{ needs.select.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           PACKAGES_RESULT: ${{ needs.packages.result }}
+          RUST_CHECK_RESULT: ${{ needs.rust-check.result }}
           RUST_RESULT: ${{ needs.rust.result }}
+          RUST_CLI_RESULT: ${{ needs.rust-cli.result }}
           SHARDS_RESULT: ${{ needs.shards.result }}
           HAS_PACKAGES: ${{ needs.select.outputs.packages }}
           HAS_RUST: ${{ needs.select.outputs.rust }}
@@ -490,18 +740,26 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$SELECT_RESULT" != "success" ] || [ "$STATIC_RESULT" != "success" ]; then
-            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust_check=$RUST_CHECK_RESULT rust=$RUST_RESULT rust_cli=$RUST_CLI_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
             exit 1
           fi
           if [ "$PACKAGES_RESULT" != "success" ] && { [ "$PACKAGES_RESULT" != "skipped" ] || [ "$HAS_PACKAGES" != "false" ]; }; then
-            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust_check=$RUST_CHECK_RESULT rust=$RUST_RESULT rust_cli=$RUST_CLI_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            exit 1
+          fi
+          if [ "$RUST_CHECK_RESULT" != "success" ] && { [ "$RUST_CHECK_RESULT" != "skipped" ] || [ "$HAS_RUST" != "false" ]; }; then
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust_check=$RUST_CHECK_RESULT rust=$RUST_RESULT rust_cli=$RUST_CLI_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
             exit 1
           fi
           if [ "$RUST_RESULT" != "success" ] && { [ "$RUST_RESULT" != "skipped" ] || [ "$HAS_RUST" != "false" ]; }; then
-            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust_check=$RUST_CHECK_RESULT rust=$RUST_RESULT rust_cli=$RUST_CLI_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            exit 1
+          fi
+          if [ "$RUST_CLI_RESULT" != "success" ] && { [ "$RUST_CLI_RESULT" != "skipped" ] || [ "$HAS_RUST" != "false" ]; }; then
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust_check=$RUST_CHECK_RESULT rust=$RUST_RESULT rust_cli=$RUST_CLI_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
             exit 1
           fi
           if [ "$SHARDS_RESULT" != "success" ] && { [ "$SHARDS_RESULT" != "skipped" ] || [ "$HAS_SHARDS" != "false" ]; }; then
-            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust=$RUST_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
+            echo "::error::select=$SELECT_RESULT static=$STATIC_RESULT packages=$PACKAGES_RESULT rust_check=$RUST_CHECK_RESULT rust=$RUST_RESULT rust_cli=$RUST_CLI_RESULT shards=$SHARDS_RESULT has_packages=$HAS_PACKAGES has_rust=$HAS_RUST has_shards=$HAS_SHARDS" >&2
             exit 1
           fi

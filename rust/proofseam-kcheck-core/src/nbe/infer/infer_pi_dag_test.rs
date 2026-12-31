@@ -1810,3 +1810,74 @@ fn far_val_hint_isolates_pending_rollback_and_reset() -> Made<()> {
     })();
     run.map_err(|e| format!("{e:?}"))
 }
+
+fn higher_order_run(core: &mut Core<'_>, range: u32, mixed: bool) -> Res<()> {
+    let zero = core.levels.zero();
+    let prop = core.sort(zero)?;
+    let s = core.make(Node::Sort(zero))?;
+    let far = core.make(Node::BVar(range.saturating_sub(1)))?;
+    let body = core.make(Node::BVar(range))?;
+    let domain = if mixed {
+        let inner = core.make(Node::Pi(s, s))?;
+        let _ = core.make(Node::Pi(inner, inner))?;
+        inner
+    } else {
+        far
+    };
+    let mut term = core.make(Node::Pi(domain, body))?;
+    for _ in 0..6 {
+        term = core.make(Node::Pi(term, term))?;
+    }
+    let _ = core.make(Node::Pi(term, term))?;
+    let mut tail = core.heap.scope(0)?;
+    for _ in 1..range {
+        tail = core.heap.deepen(&tail, prop)?;
+    }
+    for i in 1..=12 {
+        let tag = core.heap.make(Cell::Const {
+            name: NameId(i),
+            levels: 0,
+        })?;
+        let dead = core.heap.local(0, tag)?;
+        let scope = core.heap.deepen(&tail, dead)?;
+        let pi = core.heap.close(Shape::Pi, term, &scope)?;
+        let vars = core.heap.vars_len();
+        let before = core.steps;
+        let sort = core.infer_pi(pi)?;
+        assert_eq!(format_sort(core, sort), "(Sort (s 0))");
+        assert_eq!(core.heap.vars_len(), vars);
+        assert_eq!(core.caches.recall.held(), 0);
+        let enabled = core.caches.enabled(0);
+        let size = match (enabled, mixed, range) {
+            (false, _, _) => 0,
+            (true, true, _) => 256,
+            (true, false, 135) => 2404,
+            _ => 37187,
+        };
+        assert!(core.caches.infer_pi.size() <= size);
+        if enabled && !mixed && range == 4096 && i > 1 {
+            assert_eq!(before, core.steps);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn higher_order_far_cliffs_match_uncached_sorts_and_fit_main() {
+    for (range, mixed, main) in [
+        (135, false, [1237, 529, 7]),
+        (135, true, [1240, 529, 8]),
+        (4096, false, [1237, 4168, 7]),
+        (4096, true, [1240, 4168, 8]),
+    ] {
+        let run = |core: &mut Core<'_>| higher_order_run(core, range, mixed);
+        let all = fresh_cliffs(Switches::ALL, run);
+        let none = fresh_cliffs(Switches::NONE, run);
+        for ((got, limit), uncached) in all.into_iter().zip(main).zip(none) {
+            assert!(
+                got <= limit && got <= uncached,
+                "{range} {mixed} {all:?} {none:?}"
+            );
+        }
+    }
+}

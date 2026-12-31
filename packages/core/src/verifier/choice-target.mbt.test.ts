@@ -62,30 +62,36 @@ it.live(
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-          const gated = yield* Effect.result(
-            VG.verifyModuleWithAssayGate({
-              config,
-              request,
-              assayTargets: ["pick"],
-            })
+          const [gated, minted] = yield* Effect.all(
+            [
+              Effect.result(
+                VG.verifyModuleWithAssayGate({
+                  config,
+                  request,
+                  assayTargets: ["pick"],
+                })
+              ),
+              Effect.result(
+                mintAntiTheaterReceipt({
+                  projectDir: dir,
+                  moduleName: "Main",
+                  specHash: C.Sha256Digest.make(report.receipt.specHash),
+                  target: "pick",
+                  theorem: "bump_eq",
+                  entry: "bump",
+                  seed: 1,
+                  artifactPath: path.join(dir, "Main.lean"),
+                  driverCache: cache,
+                })
+              ),
+            ],
+            { concurrency: 2 }
           );
           assert.isTrue(Result.isFailure(gated));
           if (Result.isFailure(gated)) {
             assert.strictEqual(gated.failure.code, "definition-choice");
             assert.include(gated.failure.message, "emitter target");
           }
-          const minted = yield* Effect.result(
-            mintAntiTheaterReceipt({
-              projectDir: dir,
-              moduleName: "Main",
-              specHash: C.Sha256Digest.make(report.receipt.specHash),
-              target: "pick",
-              theorem: "bump_eq",
-              entry: "bump",
-              seed: 1,
-              artifactPath: path.join(dir, "Main.lean"),
-            })
-          );
           assert.isTrue(Result.isFailure(minted));
           if (Result.isFailure(minted))
             assert.include(minted.failure.message, "emitter target");

@@ -1,0 +1,22 @@
+[[trace-diff]]
+name = "accumulator_step"
+reference = ["node", "reference.ts"]
+candidate = [
+  "python3",
+  "-c",
+  "import json, sys; base = 18446744073709551610; count = 4; [sys.stdout.write(json.dumps({'tick': t, 'state': {'counter': str(base + t), 'signed_delta': str(t - 2), 'ratio': t / 4, 'active': t >= 2}}, separators=(',', ':')) + '\\n') for t in range(count)]; sys.stdout.write(json.dumps({'end': count}, separators=(',', ':')) + '\\n')",
+]
+rows = { min = 1, max = 4 }
+timeout_ms = 5000
+max_bytes = 4096
+fields = [
+  { name = "counter", type = "u64" },
+  { name = "signed_delta", type = "i64" },
+  { name = "ratio", type = "float", comparator = "abs", epsilon = 0.01, range = { min = 0, max = 10 } },
+  { name = "active", type = "boolean" },
+]
+must_hit = [
+  { name = "reached_active", field = "active", value = true },
+  { name = "large_counter", field = "counter", op = "gte", value = "18446744073709551612" },
+]
+faults = [{ name = "ratio_jump", tick = 1, field = "ratio", value = 5.0 }]

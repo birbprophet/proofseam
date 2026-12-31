@@ -1,3 +1,5 @@
+import { isProxy } from "node:util/types";
+
 import * as A from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
@@ -629,4 +631,593 @@ export const rustGenericRole = (kind: string): RustGenericRole => {
   return RUST_NESTED_TYPES.has(kind) || RUST_NAMED_TYPES.has(kind)
     ? "type"
     : "unhandled";
+};
+
+export type AstNodeClassification =
+  | "Handled"
+  | "ProvenInert"
+  | "TraverseChildren";
+
+export type AstWalkControl = "continue" | "stop";
+
+export interface AstNodeLocation {
+  readonly column?: number | undefined;
+  readonly end?: number | undefined;
+  readonly line?: number | undefined;
+  readonly start?: number | undefined;
+}
+
+export interface AstChildEntry<N> {
+  readonly edge: string;
+  readonly node: N;
+}
+
+export interface AstWalkContext<N> {
+  readonly ancestors: ReadonlyArray<N>;
+  readonly parent?: N | undefined;
+  readonly depth: number;
+  readonly kind: string;
+  readonly path: ReadonlyArray<string>;
+}
+
+export interface AstNodeClassificationTable {
+  readonly handled: ReadonlySet<string>;
+  readonly provenInert: ReadonlySet<string>;
+  readonly traverseChildren: ReadonlySet<string>;
+}
+
+export type ClassificationOutcome =
+  | {
+      readonly _tag: "Classified";
+      readonly classification: AstNodeClassification;
+    }
+  | {
+      readonly _tag: "Unclassified";
+      readonly reason: "ambiguous-classification" | "unclassified";
+    };
+
+export interface UnhandledAstNode<N = unknown> extends AstNodeLocation {
+  readonly _tag: "UnhandledAstNode";
+  readonly kind: string;
+  readonly node: N;
+  readonly path: ReadonlyArray<string>;
+  readonly reason: "ambiguous-classification" | "unclassified";
+}
+
+export interface AstWalkerAdapter<
+  N,
+  Children extends Iterable<AstChildEntry<N>> = ReadonlyArray<AstChildEntry<N>>,
+> {
+  readonly childrenOf: (node: N) => Children;
+  readonly kindOf: (node: N) => string;
+  readonly locationOf: (node: N) => AstNodeLocation;
+}
+
+export interface AstWalkerPreset<N> {
+  readonly adapter: AstWalkerAdapter<N>;
+  readonly name: string;
+  readonly provenInert: ReadonlySet<string>;
+  readonly traverseChildren: ReadonlySet<string>;
+}
+
+export interface AstWalkInput<N> {
+  readonly adapter: AstWalkerAdapter<N, Iterable<AstChildEntry<N>>>;
+  readonly classification: AstNodeClassificationTable;
+  readonly handlers?:
+    | Readonly<
+        Record<
+          string,
+          (node: N, context: AstWalkContext<N>) => AstWalkControl | void
+        >
+      >
+    | undefined;
+  readonly onHandled?:
+    | ((node: N, context: AstWalkContext<N>) => AstWalkControl | void)
+    | undefined;
+  readonly onVisit?:
+    | ((
+        node: N,
+        classification: AstNodeClassification,
+        context: AstWalkContext<N>
+      ) => void)
+    | undefined;
+  readonly root: N;
+}
+
+export interface AstWalkResult<N> {
+  readonly handledCount: number;
+  readonly inertCount: number;
+  readonly ok: boolean;
+  readonly traversedCount: number;
+  readonly unhandled: ReadonlyArray<UnhandledAstNode<N>>;
+  readonly visitedCount: number;
+}
+
+export interface RustTreeNode {
+  readonly endIndex?: number | undefined;
+  readonly namedChildren: ReadonlyArray<RustTreeNode | null>;
+  readonly startIndex?: number | undefined;
+  readonly startPosition?:
+    | { readonly column: number; readonly row: number }
+    | undefined;
+  readonly type: string;
+}
+
+export const classifyAstNodeKind = (input: {
+  readonly kind: string;
+  readonly table: AstNodeClassificationTable;
+}): ClassificationOutcome => {
+  const { kind, table } = input;
+  const inHandled = table.handled.has(kind);
+  const inTraverse = table.traverseChildren.has(kind);
+  const inInert = table.provenInert.has(kind);
+  const count = (inHandled ? 1 : 0) + (inTraverse ? 1 : 0) + (inInert ? 1 : 0);
+  if (count === 0) return { _tag: "Unclassified", reason: "unclassified" };
+  if (count > 1)
+    return { _tag: "Unclassified", reason: "ambiguous-classification" };
+  if (inHandled) return { _tag: "Classified", classification: "Handled" };
+  if (inTraverse)
+    return { _tag: "Classified", classification: "TraverseChildren" };
+  return { _tag: "Classified", classification: "ProvenInert" };
+};
+
+export const classifyWithPreset = <N>(input: {
+  readonly excludeKinds?:
+    | ReadonlyArray<string>
+    | ReadonlySet<string>
+    | undefined;
+  readonly extraProvenInert?:
+    | ReadonlyArray<string>
+    | ReadonlySet<string>
+    | undefined;
+  readonly extraTraverseChildren?:
+    | ReadonlyArray<string>
+    | ReadonlySet<string>
+    | undefined;
+  readonly handled?: ReadonlyArray<string> | ReadonlySet<string> | undefined;
+  readonly preset: AstWalkerPreset<N>;
+}): AstNodeClassificationTable => {
+  const { preset } = input;
+  const handled = new Set(input.handled ?? []);
+  const excluded = new Set(input.excludeKinds ?? []);
+  const traverseChildren = new Set<string>();
+  const provenInert = new Set<string>();
+  for (const kind of preset.traverseChildren)
+    if (!handled.has(kind) && !excluded.has(kind)) traverseChildren.add(kind);
+  for (const kind of preset.provenInert)
+    if (!handled.has(kind) && !excluded.has(kind)) provenInert.add(kind);
+  for (const kind of input.extraTraverseChildren ?? [])
+    if (!handled.has(kind) && !excluded.has(kind)) traverseChildren.add(kind);
+  for (const kind of input.extraProvenInert ?? [])
+    if (!handled.has(kind) && !excluded.has(kind)) provenInert.add(kind);
+  return { handled, provenInert, traverseChildren };
+};
+
+interface Trail<N> {
+  readonly parent: Trail<N> | undefined;
+  readonly node: N;
+  readonly edge: string;
+  readonly depth: number;
+}
+
+const trace = <N, T>(
+  trail: Trail<N> | undefined,
+  pick: (entry: Trail<N>) => T
+) => {
+  const items: Array<T> = [];
+  for (let entry = trail; entry !== undefined; entry = entry.parent)
+    items[entry.depth - 1] = pick(entry);
+  return items;
+};
+
+class WalkContext<N> implements AstWalkContext<N> {
+  readonly kind: string;
+  readonly depth: number;
+  readonly parent: N | undefined;
+  readonly #trail: Trail<N> | undefined;
+  #ancestors?: ReadonlyArray<N>;
+  #path?: ReadonlyArray<string>;
+
+  constructor(kind: string, trail: Trail<N> | undefined) {
+    this.kind = kind;
+    this.depth = trail?.depth ?? 0;
+    this.parent = trail?.node;
+    this.#trail = trail;
+  }
+
+  get ancestors() {
+    return (this.#ancestors ??= trace(this.#trail, (entry) => entry.node));
+  }
+
+  get path() {
+    return (this.#path ??= trace(this.#trail, (entry) => entry.edge));
+  }
+}
+
+function* iterate<T>(items: Iterable<T>) {
+  for (const item of items) yield item;
+}
+
+const arrayValues: unknown = Object.getOwnPropertyDescriptor(
+  Array.prototype,
+  "values"
+)?.value;
+const plainArray = <T>(items: Iterable<T>): items is Array<T> =>
+  A.isArray(items) &&
+  !isProxy(items) &&
+  Object.getPrototypeOf(items) === Array.prototype &&
+  Object.getOwnPropertyDescriptor(items, Symbol.iterator) === undefined &&
+  Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)?.value ===
+    arrayValues;
+const each = <T>(items: Iterable<T>) =>
+  plainArray(items) ? items : iterate(items);
+
+export const walkAst = <N>(input: AstWalkInput<N>): AstWalkResult<N> => {
+  const { adapter, classification, handlers, onHandled, onVisit, root } = input;
+  const unhandled: Array<UnhandledAstNode<N>> = [];
+  const active = new Set<unknown>();
+  let visitedCount = 0;
+  let handledCount = 0;
+  let traversedCount = 0;
+  let inertCount = 0;
+
+  interface Frame {
+    readonly node: N;
+    readonly trail: Trail<N> | undefined;
+    readonly children:
+      | Array<AstChildEntry<N>>
+      | Generator<AstChildEntry<N>, void>;
+    index: number;
+  }
+  const pending: Array<Frame> = [];
+  const visit = (node: N, trail: Trail<N> | undefined) => {
+    const kind = adapter.kindOf(node);
+    const outcome = classifyAstNodeKind({ kind, table: classification });
+    if (outcome._tag === "Unclassified") {
+      const loc = adapter.locationOf(node);
+      unhandled.push({
+        _tag: "UnhandledAstNode",
+        kind,
+        node,
+        path: trace(trail, (entry) => entry.edge),
+        reason: outcome.reason,
+        ...(loc.line === undefined ? {} : { line: loc.line }),
+        ...(loc.column === undefined ? {} : { column: loc.column }),
+        ...(loc.start === undefined ? {} : { start: loc.start }),
+        ...(loc.end === undefined ? {} : { end: loc.end }),
+      });
+      return;
+    }
+    visitedCount += 1;
+    const role = outcome.classification;
+    let context: WalkContext<N> | undefined;
+    if (onVisit) {
+      context = new WalkContext(kind, trail);
+      onVisit(node, role, context);
+    }
+    if (role === "Handled") {
+      handledCount += 1;
+      const control = handlers?.[kind]?.(
+        node,
+        (context ??= new WalkContext(kind, trail))
+      );
+      const general = onHandled?.(
+        node,
+        context ?? new WalkContext(kind, trail)
+      );
+      if (control === "stop" || general === "stop") return;
+    }
+    if (role === "ProvenInert") {
+      inertCount += 1;
+      return;
+    }
+    if (role === "TraverseChildren") traversedCount += 1;
+    if (active.has(node)) return;
+    const children = each(adapter.childrenOf(node));
+    if (A.isArray(children) && children.length === 0) return;
+    active.add(node);
+    pending.push({ node, trail, index: 0, children });
+  };
+  visit(root, undefined);
+  try {
+    while (pending.length > 0) {
+      const frame = pending.pop();
+      if (frame === undefined) break;
+      const { children } = frame;
+      let child: AstChildEntry<N>;
+      if (A.isArray(children)) {
+        if (frame.index >= children.length) {
+          active.delete(frame.node);
+          continue;
+        }
+        const entry = children[frame.index++];
+        if (entry === undefined) throw new TypeError("Missing AST child");
+        child = entry;
+      } else {
+        const next = children.next();
+        if (next.done) {
+          active.delete(frame.node);
+          continue;
+        }
+        child = next.value;
+      }
+      pending.push(frame);
+      visit(child.node, {
+        parent: frame.trail,
+        node: frame.node,
+        edge: child.edge,
+        depth: (frame.trail?.depth ?? 0) + 1,
+      });
+    }
+  } catch (error) {
+    for (const frame of pending.reverse()) {
+      try {
+        if (!A.isArray(frame.children)) frame.children.return(undefined);
+      } catch {
+        continue;
+      }
+    }
+    throw error;
+  }
+  return {
+    handledCount,
+    inertCount,
+    ok: unhandled.length === 0,
+    traversedCount,
+    unhandled,
+    visitedCount,
+  };
+};
+
+export const JS_AST_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "end",
+  "extra",
+  "innerComments",
+  "leadingComments",
+  "loc",
+  "range",
+  "start",
+  "trailingComments",
+  "type",
+]);
+
+const JS_FILE_METADATA_KEYS: ReadonlySet<string> = new Set([
+  "comments",
+  "errors",
+  "tokens",
+]);
+
+const isNonAstJsDescriptor = (
+  parentKind: string,
+  key: string,
+  value: JsNode
+): boolean => {
+  if (value instanceof RegExp) return true;
+  if (typeof value["type"] === "string") return false;
+  if (
+    parentKind === "TemplateElement" &&
+    key === "value" &&
+    (typeof value["raw"] === "string" || typeof value["cooked"] === "string")
+  )
+    return true;
+  if (
+    parentKind === "Literal" &&
+    key === "regex" &&
+    typeof value["pattern"] === "string"
+  )
+    return true;
+  return false;
+};
+
+export const jsChildEntries = (
+  node: JsNode
+): ReadonlyArray<AstChildEntry<JsNode>> => {
+  const parentKind = jsKind(node);
+  const out: Array<AstChildEntry<JsNode>> = [];
+  for (const prop of Rec.keys(node)) {
+    if (JS_AST_METADATA_KEYS.has(prop)) continue;
+    if (parentKind === "File" && JS_FILE_METADATA_KEYS.has(prop)) continue;
+    const value = node[prop];
+    if (A.isArray(value)) {
+      for (const [index, child] of value.entries()) {
+        if (isJsNode(child) && !isNonAstJsDescriptor(parentKind, prop, child))
+          out.push({ edge: `${prop}[${String(index)}]`, node: child });
+      }
+    } else if (
+      isJsNode(value) &&
+      !isNonAstJsDescriptor(parentKind, prop, value)
+    ) {
+      out.push({ edge: prop, node: value });
+    }
+  }
+  return out;
+};
+
+const jsLocationOf = (node: JsNode): AstNodeLocation => {
+  const loc = node["loc"];
+  const startPos = isJsNode(loc) ? loc["start"] : undefined;
+  const line =
+    isJsNode(startPos) && typeof startPos["line"] === "number"
+      ? startPos["line"]
+      : undefined;
+  const column =
+    isJsNode(startPos) && typeof startPos["column"] === "number"
+      ? startPos["column"]
+      : undefined;
+  const start = typeof node["start"] === "number" ? node["start"] : undefined;
+  const end = typeof node["end"] === "number" ? node["end"] : undefined;
+  return {
+    ...(line === undefined ? {} : { line }),
+    ...(column === undefined ? {} : { column }),
+    ...(start === undefined ? {} : { start }),
+    ...(end === undefined ? {} : { end }),
+  };
+};
+
+const TS_JS_PROVEN_INERT: ReadonlySet<string> = new Set([
+  "BreakStatement",
+  "ContinueStatement",
+  "DebuggerStatement",
+  "DirectiveLiteral",
+  "EmptyStatement",
+  "ExportDefaultSpecifier",
+  "ExportNamespaceSpecifier",
+  "ExportSpecifier",
+  "ImportAttribute",
+  "ImportDefaultSpecifier",
+  "ImportNamespaceSpecifier",
+  "ImportSpecifier",
+  "InterpreterDirective",
+  "JSXClosingElement",
+  "JSXClosingFragment",
+  "JSXEmptyExpression",
+  "JSXIdentifier",
+  "JSXMemberExpression",
+  "JSXNamespacedName",
+  "JSXOpeningFragment",
+  "JSXText",
+  "MetaProperty",
+  "PrivateIdentifier",
+  "PrivateName",
+  "Super",
+  "TSAnyKeyword",
+  "TSBigIntKeyword",
+  "TSBooleanKeyword",
+  "TSExternalModuleReference",
+  "TSImportEqualsDeclaration",
+  "TSIntrinsicKeyword",
+  "TSNamespaceExportDeclaration",
+  "TSNeverKeyword",
+  "TSNullKeyword",
+  "TSNumberKeyword",
+  "TSObjectKeyword",
+  "TSQualifiedName",
+  "TSStringKeyword",
+  "TSSymbolKeyword",
+  "TSThisType",
+  "TSUndefinedKeyword",
+  "TSUnknownKeyword",
+  "TSVoidKeyword",
+  "TemplateElement",
+  "ThisExpression",
+]);
+
+const TS_JS_TRAVERSE_CHILDREN: ReadonlySet<string> = new Set([
+  ...JS_STRUCTURAL,
+  "AccessorProperty",
+  "BigIntLiteral",
+  "BooleanLiteral",
+  "ClassAccessorProperty",
+  "ClassMethod",
+  "ClassPrivateMethod",
+  "ClassPrivateProperty",
+  "ClassProperty",
+  "Directive",
+  "ExportAllDeclaration",
+  "File",
+  "ImportDeclaration",
+  "Literal",
+  "NullLiteral",
+  "NumericLiteral",
+  "ObjectMethod",
+  "ObjectProperty",
+  "OptionalCallExpression",
+  "OptionalMemberExpression",
+  "RegExpLiteral",
+  "StringLiteral",
+  "TSArrayType",
+  "TSCallSignatureDeclaration",
+  "TSClassImplements",
+  "TSConditionalType",
+  "TSConstructSignatureDeclaration",
+  "TSConstructorType",
+  "TSDeclareMethod",
+  "TSExpressionWithTypeArguments",
+  "TSFunctionType",
+  "TSImportType",
+  "TSIndexSignature",
+  "TSIndexedAccessType",
+  "TSInferType",
+  "TSInterfaceBody",
+  "TSInterfaceDeclaration",
+  "TSInterfaceHeritage",
+  "TSIntersectionType",
+  "TSLiteralType",
+  "TSMappedType",
+  "TSMethodSignature",
+  "TSNamedTupleMember",
+  "TSOptionalType",
+  "TSParenthesizedType",
+  "TSPropertySignature",
+  "TSRestType",
+  "TSTemplateLiteralType",
+  "TSTupleType",
+  "TSTypeAliasDeclaration",
+  "TSTypeAnnotation",
+  "TSTypeLiteral",
+  "TSTypeOperator",
+  "TSTypeParameter",
+  "TSTypeParameterDeclaration",
+  "TSTypeParameterInstantiation",
+  "TSTypePredicate",
+  "TSTypeQuery",
+  "TSTypeReference",
+  "TSUnionType",
+]);
+
+export const TS_JS_WALKER_PRESET: AstWalkerPreset<JsNode> = {
+  adapter: {
+    childrenOf: jsChildEntries,
+    kindOf: jsKind,
+    locationOf: jsLocationOf,
+  },
+  name: "ts-js",
+  provenInert: TS_JS_PROVEN_INERT,
+  traverseChildren: TS_JS_TRAVERSE_CHILDREN,
+};
+
+const rustChildEntries = (
+  node: RustTreeNode
+): ReadonlyArray<AstChildEntry<RustTreeNode>> => {
+  const out: Array<AstChildEntry<RustTreeNode>> = [];
+  for (const [index, child] of node.namedChildren.entries()) {
+    if (child === null || RUST_COMMENTS.has(child.type)) continue;
+    out.push({ edge: `namedChildren[${String(index)}]`, node: child });
+  }
+  return out;
+};
+
+const rustLocationOf = (node: RustTreeNode): AstNodeLocation => ({
+  ...(node.startPosition === undefined
+    ? {}
+    : {
+        column: node.startPosition.column,
+        line: node.startPosition.row + 1,
+      }),
+  ...(node.startIndex === undefined ? {} : { start: node.startIndex }),
+  ...(node.endIndex === undefined ? {} : { end: node.endIndex }),
+});
+
+const RUST_WALKER_PROVEN_INERT: ReadonlySet<string> = new Set(
+  A.filter(A.fromIterable(RUST_INERT), (kind) => kind !== "attribute")
+);
+
+const RUST_WALKER_TRAVERSE_CHILDREN: ReadonlySet<string> = new Set([
+  ...RUST_STRUCTURAL,
+  "attribute",
+  "attribute_item",
+  "float_literal",
+  "inner_attribute_item",
+  "integer_literal",
+]);
+
+export const RUST_WALKER_PRESET: AstWalkerPreset<RustTreeNode> = {
+  adapter: {
+    childrenOf: rustChildEntries,
+    kindOf: (node) => node.type,
+    locationOf: rustLocationOf,
+  },
+  name: "rust",
+  provenInert: RUST_WALKER_PROVEN_INERT,
+  traverseChildren: RUST_WALKER_TRAVERSE_CHILDREN,
 };

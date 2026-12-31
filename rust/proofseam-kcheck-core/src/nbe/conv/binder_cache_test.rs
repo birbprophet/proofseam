@@ -7,7 +7,10 @@ use super::super::super::state::{Core, Switches};
 use super::super::super::tables::Tables;
 use super::super::super::term::{Node, TermId};
 use super::super::super::value::{Scope, Val};
-use super::{FvWork, MAX_CAPTURE_RANGE, SPARSE_CAP, TAG_SPARSE, WARM_WORDS};
+use super::{
+    FarRun, FvWork, Recorder, SMALL_CAP, SPARSE_CAP, TAG_SPARSE, WARM_WORDS, finish,
+    try_box_far_run, try_box_far_run_with,
+};
 use crate::expr::ExportNode;
 use crate::level::Level;
 use crate::limits::Limits;
@@ -696,7 +699,7 @@ fn dense_fallback_preserves_legacy_range_256_budgets_and_soundness() -> Res<()> 
         assert!(warm_total <= main_steps);
         assert!(warm_total < none_total);
         assert!(warm.heap.warm_binders.words.len() <= WARM_WORDS);
-        if usize::try_from(captures).unwrap_or(usize::MAX) > SPARSE_CAP {
+        if usize::try_from(captures).unwrap_or(usize::MAX) > SMALL_CAP {
             check_dense_fallback_tamper(&mut warm, prop_w, tail_w, captures, offset, depth)?;
         }
     }
@@ -793,13 +796,13 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
 
     let mut work = FvWork::new();
     assert!(work.collect(&core.heap.terms, app, 0));
-    assert_eq!(work.active, alloc::vec![30, 70]);
+    assert!(work.active.iter().copied().eq([30, 70]));
 
     let pi3 = core.make(Node::Pi(prop, pi2))?;
     let app3 = core.make(Node::App(pi3, b70))?;
     let mut work3 = FvWork::new();
     assert!(work3.collect(&core.heap.terms, app3, 0));
-    assert_eq!(work3.active, alloc::vec![29, 70]);
+    assert!(work3.active.iter().copied().eq([29, 70]));
 
     let b34 = core.make(Node::BVar(34))?;
     let mut pi5 = b34;
@@ -809,7 +812,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
     let app5 = core.make(Node::App(pi5, b70))?;
     let mut work5 = FvWork::new();
     assert!(work5.collect(&core.heap.terms, app5, 0));
-    assert_eq!(work5.active, alloc::vec![29, 70]);
+    assert!(work5.active.iter().copied().eq([29, 70]));
 
     let mut pi33 = b32;
     for _ in 0..33_u32 {
@@ -818,7 +821,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
     let app33 = core.make(Node::App(pi33, b70))?;
     let mut work33 = FvWork::new();
     assert!(work33.collect(&core.heap.terms, app33, 0));
-    assert_eq!(work33.active, alloc::vec![70]);
+    assert!(work33.active.iter().copied().eq([70]));
 
     let mut inner = prop;
     for _ in 0..10_u32 {
@@ -877,8 +880,8 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
 fn over_sparse_cap_far_run_skips_safely_without_rollover_or_corruption() -> Res<()> {
     let tables = Tables::new(BIG, BIG.max_nodes);
     let library = Library::new(Vec::new());
-    let sparse_plus = u32::try_from(SPARSE_CAP.saturating_add(16)).unwrap_or(200);
-    let dense_plus = MAX_CAPTURE_RANGE.saturating_add(16);
+    let sparse_plus = u32::try_from(SPARSE_CAP.saturating_add(16)).map_err(|_| Fail::Nodes)?;
+    let dense_plus = u32::try_from(SPARSE_CAP.saturating_add(1)).map_err(|_| Fail::Nodes)?;
     for (count, base_offset) in [(sparse_plus, 200_u32), (dense_plus, 16_u32)] {
         let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
         let mut none = Core::new(&tables, &library, BIG, Switches::NONE, true, None);
@@ -947,6 +950,220 @@ fn build_dense_capture_pair(
         changed = core.make(Node::Pi(v, changed))?;
     }
     Ok((prop, orig, changed))
+}
+
+#[test]
+fn wide_capture_boundaries_match_uncached_and_keep_shared_suffixes() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    for count in [128_u32, 129, 144, 256, 512, 1024, 2047, 2048] {
+        for switches in [Switches::ALL, Switches::NONE] {
+            let mut core = Core::new(&tables, &library, BIG, switches, true, None);
+            let (prop, tail, changed) = build_dense_capture_pair(&mut core, count, 301, 0)?;
+            let zero = core.levels.zero();
+            let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
+            let dom = core.sort(zero)?;
+            let other = core.sort(one)?;
+            let spec = |tag, tail, right_cap| PairSpec {
+                root: 0,
+                tail,
+                prop,
+                tag,
+                step0: dom,
+                filler: dom,
+                left_cap: dom,
+                right_cap,
+                depth: count.saturating_add(298),
+                lam: false,
+            };
+            let (a, b) = wrap_pair(&mut core, spec(0, tail, dom))?;
+            assert!(core.conv(a, b)?);
+            let admitted = switches == Switches::ALL && count <= 2047;
+            let warm = &core.heap.warm_binders;
+            let protected = warm.last_outer;
+            let words = &warm.words;
+            assert!(words.len() <= super::WARM_RUN.saturating_mul(2));
+            if admitted {
+                let start = if count > 128 {
+                    let &[term, _, _, at, len] = warm.split_wide().1.ok_or(Fail::Invalid)?;
+                    assert_eq!(term, tail.0);
+                    assert_eq!(len, count.saturating_mul(2).saturating_add(2));
+                    assert_ne!(protected, Some(at));
+                    usize::try_from(at).map_err(|_| Fail::Nodes)?
+                } else {
+                    0
+                };
+                let words = words.get(start..).ok_or(Fail::Invalid)?;
+                assert_eq!(words.get(..2), Some([TAG_SPARSE, count].as_slice()));
+                let end = usize::try_from(count.saturating_mul(2).saturating_add(2))
+                    .map_err(|_| Fail::Nodes)?;
+                let pairs = words.get(2..end).ok_or(Fail::Invalid)?;
+                assert!(
+                    pairs
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .zip(301_u32..)
+                        .all(|(&pair, idx)| pair == [idx, dom.0])
+                );
+            }
+            let (a, b) = wrap_pair(&mut core, spec(1, tail, dom))?;
+            let (eq, steps, nodes) = measure_conv(&mut core, a, b)?;
+            assert!(eq);
+            assert_eq!((steps, nodes) == (4, 0), admitted);
+            if admitted {
+                assert_eq!(core.heap.warm_binders.last_outer, protected);
+            }
+            let (a, b) = wrap_pair(&mut core, spec(2, changed, dom))?;
+            let (eq, steps, _) = measure_conv(&mut core, a, b)?;
+            assert!(eq);
+            if count == 129 && switches == Switches::ALL {
+                assert!(steps <= 8);
+            }
+            let saved = core.heap.warm_binders.clone();
+            core.caches.begin_pending();
+            let (a, b) = wrap_pair(&mut core, spec(3, tail, other))?;
+            assert!(!core.conv(a, b)?);
+            core.caches.end_pending();
+            assert_eq!(core.heap.warm_binders, saved);
+            let (a, b) = wrap_pair(&mut core, spec(4, tail, Val::NONE))?;
+            assert_eq!(core.conv(a, b), Err(Fail::Loose.into()));
+            core.reset();
+            assert_eq!(core.heap.warm_binders, WarmBinders::default());
+        }
+    }
+    Ok(())
+}
+
+fn cleared_suffix_run(
+    core: &mut Core<'_>,
+    count: u32,
+    switches: Switches,
+    fill: (usize, usize),
+) -> Res<()> {
+    let (prop, original, changed) = build_dense_capture_pair(core, count, 301, 0)?;
+    let dom = core.sort(core.levels.zero())?;
+    if fill != (0, 0) {
+        let warm = &mut core.heap.warm_binders;
+        warm.evictions = core.caches.recall.evictions;
+        warm.words.resize(fill.0, 0);
+        warm.slots.resize(fill.1, [0; 5]);
+    }
+    for (tag, tail) in [(0, original), (1, changed)] {
+        let (a, b) = wrap_pair(
+            core,
+            PairSpec {
+                root: 0,
+                tail,
+                prop,
+                tag,
+                step0: dom,
+                filler: dom,
+                left_cap: dom,
+                right_cap: dom,
+                depth: count.saturating_add(298),
+                lam: false,
+            },
+        )?;
+        assert!(core.conv(a, b)?);
+        if tag == 0 {
+            let warm = &core.heap.warm_binders;
+            if switches == Switches::ALL {
+                let start = usize::try_from(warm.last_outer.ok_or(Fail::Invalid)?)
+                    .map_err(|_| Fail::Nodes)?;
+                assert_eq!(
+                    warm.words.get(start..start.saturating_add(2)),
+                    Some([TAG_SPARSE, 128].as_slice())
+                );
+                assert_eq!(warm.split_wide().1.is_some(), fill == (0, 0));
+                assert_eq!(warm.evictions, core.caches.recall.evictions);
+            } else {
+                assert_eq!(warm, &WarmBinders::default());
+            }
+            core.caches.recall.clear();
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn cleared_wide_prefix_preserves_shared_suffix_at_exact_limits() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    for (count, all, none, nodes) in [(129_u32, 142_u64, 279_u64, 430_u32), (144, 172, 309, 445)] {
+        for (switches, steps) in [(Switches::ALL, all), (Switches::NONE, none)] {
+            let run = |limits: Limits, fill| {
+                let mut core = Core::new(&tables, &library, limits, switches, true, None);
+                cleared_suffix_run(&mut core, count, switches, fill)
+            };
+            let exact = Limits {
+                max_steps: steps,
+                max_nodes: nodes,
+                max_depth: 2,
+            };
+            let empty = (0, 0);
+            run(exact, empty)?;
+            if switches == Switches::ALL {
+                run(exact, (WARM_WORDS.saturating_sub(super::WARM_RUN), 0))?;
+                run(exact, (0, super::WARM_SLOTS))?;
+            }
+            let mut low = exact;
+            low.max_steps = steps.saturating_sub(1);
+            assert_eq!(run(low, empty), Err(Fail::Steps.into()));
+            low = exact;
+            low.max_nodes = nodes.saturating_sub(1);
+            assert_eq!(run(low, empty), Err(Fail::Nodes.into()));
+            low = exact;
+            low.max_depth = 1;
+            assert_eq!(run(low, empty), Err(Fail::Depth.into()));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn shifted_wide_domains_match_shadowing_model_and_visit_limit() -> Res<()> {
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+    let prop = core.make(Node::Sort(core.levels.zero()))?;
+    for count in [128_u32, 129, 2047, 2048] {
+        let mut body = core.make(Node::BVar(0))?;
+        for idx in (1..=count).rev() {
+            let var = core.make(Node::BVar(idx))?;
+            body = core.make(Node::App(body, var))?;
+        }
+        let root = core.make(Node::Lam(prop, body))?;
+        let mut work = FvWork::new();
+        assert_eq!(work.collect(&core.heap.terms, root, 31), count <= 2047);
+        if count > 2047 {
+            assert!(work.dom_spans.is_empty());
+            continue;
+        }
+        let visits = work.visits;
+        assert!(work.collect(&core.heap.terms, root, 31));
+        assert_eq!(work.visits, visits);
+        assert!(
+            work.active
+                .iter()
+                .copied()
+                .eq(31..31_u32.saturating_add(count))
+        );
+        work.active.remove_bound(31);
+        assert!(
+            work.active
+                .iter()
+                .copied()
+                .eq(32..31_u32.saturating_add(count))
+        );
+        let mut limited = FvWork::new();
+        limited.visits = super::FV_VISIT_CAP.saturating_sub(visits).saturating_add(1);
+        assert!(!limited.collect(&core.heap.terms, root, 31));
+        assert_eq!(limited.visits, super::FV_VISIT_CAP);
+        assert!(limited.dom_spans.is_empty());
+        assert_eq!(limited.active.len(), 0);
+    }
+    Ok(())
 }
 
 fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library) -> Res<()> {
@@ -1507,5 +1724,164 @@ fn reset_clears_warm_binders_and_matches_fresh_core() -> Res<()> {
     )?;
     let (_, steps_fresh, _) = measure_conv(&mut fresh, af, bf)?;
     assert_eq!(steps_after, steps_fresh);
+    Ok(())
+}
+
+fn make_far_run(step: usize, scope: Scope, frame: Scope) -> FarRun {
+    FarRun {
+        start_step: step,
+        base_scope: scope,
+        base_frame: frame,
+        doms: Vec::new(),
+        locals: Vec::new(),
+    }
+}
+
+fn check_far_conv_matches_uncached(
+    tables: &Tables,
+    library: &Library,
+    mismatch: bool,
+) -> Res<bool> {
+    let mut cached = Core::new(tables, library, BIG, Switches::ALL, true, None);
+    let mut reference = Core::new(tables, library, BIG, Switches::NONE, true, None);
+    let (prop_c, tail_c) = build_none_far_tail(&mut cached, 512, false)?;
+    let (prop_r, tail_r) = build_none_far_tail(&mut reference, 512, false)?;
+    let zero_c = cached.levels.zero();
+    let one_c = cached.levels.succ(zero_c).ok_or(Fail::Nodes)?;
+    let zero_r = reference.levels.zero();
+    let one_r = reference.levels.succ(zero_r).ok_or(Fail::Nodes)?;
+    let dom_c = cached.sort(zero_c)?;
+    let dom_r = reference.sort(zero_r)?;
+    let right_c = if mismatch { cached.sort(one_c)? } else { dom_c };
+    let right_r = if mismatch {
+        reference.sort(one_r)?
+    } else {
+        dom_r
+    };
+    let (lhs_c, rhs_c) = wrap_pair(
+        &mut cached,
+        PairSpec {
+            root: 0,
+            tail: tail_c,
+            prop: prop_c,
+            tag: u32::from(mismatch),
+            step0: dom_c,
+            filler: Val::NONE,
+            left_cap: dom_c,
+            right_cap: right_c,
+            depth: 512,
+            lam: false,
+        },
+    )?;
+    let (lhs_r, rhs_r) = wrap_pair(
+        &mut reference,
+        PairSpec {
+            root: 0,
+            tail: tail_r,
+            prop: prop_r,
+            tag: u32::from(mismatch),
+            step0: dom_r,
+            filler: Val::NONE,
+            left_cap: dom_r,
+            right_cap: right_r,
+            depth: 512,
+            lam: false,
+        },
+    )?;
+    let got = cached.conv(lhs_c, rhs_c)?;
+    let expected = reference.conv(lhs_r, rhs_r)?;
+    assert_eq!(got, expected);
+    Ok(got)
+}
+
+#[test]
+fn far_run_reservation_failure_abandons_cleanly_without_corrupting_state() -> Res<()> {
+    assert_eq!(
+        core::mem::size_of::<Recorder>(),
+        core::mem::size_of::<usize>().saturating_mul(5)
+    );
+    let tables = Tables::new(BIG, BIG.max_nodes);
+    let library = Library::new(Vec::new());
+    let mut core = Core::new(&tables, &library, BIG, Switches::ALL, true, None);
+    let (prop, far_tail) = build_none_far_tail(&mut core, 512, false)?;
+    let mut near_open = core.make(Node::BVar(10))?;
+    for _ in 0..10_u32 {
+        near_open = core.make(Node::Pi(prop, near_open))?;
+    }
+    let zero = core.levels.zero();
+    let dom = core.sort(zero)?;
+    let mut scope = Scope::empty();
+    core.heap.extend(&mut scope, dom)?;
+    let mut recorder_empty = Recorder::new();
+    let mut calls = 0_usize;
+    assert!(try_box_far_run_with(make_far_run(1, scope, scope), |_| None).is_none());
+    assert!(try_box_far_run_with(make_far_run(1, scope, scope), |_| Some(())).is_none());
+    assert!(try_box_far_run(make_far_run(1, scope, scope)).is_some());
+    recorder_empty.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 1),
+        |run| {
+            calls = calls.saturating_add(1);
+            try_box_far_run_with(run, |_| None)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert!(recorder_empty.far_run.is_none());
+    assert!(recorder_empty.far_aborted);
+    assert!(recorder_empty.staged.is_empty());
+    recorder_empty.track_step(prop, dom);
+    recorder_empty.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 2),
+        |run| {
+            calls = calls.saturating_add(1);
+            try_box_far_run(run)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert!(recorder_empty.staged.is_empty());
+    finish(&mut core.heap, &recorder_empty, prop, None, 0, 0);
+    assert_eq!(core.heap.warm_binders, WarmBinders::default());
+
+    let mut recorder_mixed = Recorder::new();
+    recorder_mixed.stage(&core.heap.terms, near_open, &scope, &scope, 1, 1);
+    assert_eq!(recorder_mixed.staged.len(), 1);
+    recorder_mixed.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 2),
+        |run| try_box_far_run_with(run, |_| Some(())),
+    );
+    assert_eq!(recorder_mixed.staged.len(), 1);
+    assert!(recorder_mixed.far_run.is_none());
+    assert!(recorder_mixed.far_aborted);
+    recorder_mixed.track_step(prop, dom);
+    finish(&mut core.heap, &recorder_mixed, prop, None, 0, 0);
+    assert_eq!(core.heap.warm_binders.words.len(), 1);
+
+    let mut recorder_ok = Recorder::new();
+    recorder_ok.stage_with(
+        &core.heap.terms,
+        far_tail,
+        (&scope, &scope),
+        (1, 1),
+        try_box_far_run,
+    );
+    assert_eq!(recorder_ok.staged.len(), 1);
+    assert!(recorder_ok.far_run.is_some());
+    assert!(!recorder_ok.far_aborted);
+    recorder_ok.track_step(prop, dom);
+    assert_eq!(
+        recorder_ok.far_run.as_deref().map(|[fr]| fr.doms.len()),
+        Some(1)
+    );
+
+    assert!(check_far_conv_matches_uncached(&tables, &library, false)?);
+    assert!(!check_far_conv_matches_uncached(&tables, &library, true)?);
     Ok(())
 }

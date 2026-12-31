@@ -15,6 +15,13 @@ import * as Str from "effect/String";
 import * as C from "../contract/index.ts";
 import { readUtf8Strict } from "../strict-utf8.ts";
 import {
+  extractUniqueAuditTimeoutFlag,
+  parseAuditTimeoutMs,
+  truncateDiagnosticTail,
+} from "./audit-diagnostics.ts";
+import { runIsolatedControl, runIsolatedControls } from "./audit-runner.ts";
+import { validateConfigPairAt } from "./config-pair.ts";
+import {
   auditRustCrate,
   CrateAuditReport,
   formatCrateAllowlist,
@@ -34,17 +41,27 @@ import {
   VerifiedToolchainProvenance,
 } from "./rust-toolchain.ts";
 import {
-  auditTraceSeamCoverage,
+  auditTraceSeamCoverageIsolatedWithConfig,
+  decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,
   formatTraceAuditText,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
+  type TraceSeamAuditRefusal,
+  type TraceSeamAuditResult,
 } from "./trace-audit.ts";
+import {
+  type DeclaredTraceSuiteReport,
+  formatDeclaredTraceMarkdown,
+  formatDeclaredTraceText,
+  runDeclaredTraceSuite,
+} from "./trace-declared-runner.ts";
 import {
   diffTraceDetailed,
   hashEntrypointFile,
   parseTraceJsonl,
   runTraceCommand,
+  type TraceDiffReceiptWithCoverage,
   type TraceSideSteps,
 } from "./trace-diff.ts";
 
@@ -60,7 +77,7 @@ const fail = (code: RealizeCliError["code"], message: string) =>
   RealizeCliError.make({ code, message });
 
 export const USAGE = `proofseam-realize audit [CRATE_DIR] [--trim-workspace] [--exclude-cfg-test] [--json | --markdown] [--gate]
-  [--config PATH] [--cwd DIR] [--allow-external]
+  [--config PATH] [--cwd DIR] [--allow-external] [--audit-timeout-ms MS]
   [--allow-dep NAME@=X.Y.Z]... [--allow-feature NAME]... [--allow-crate-type cdylib]...
 proofseam-realize verify WORKSPACE_DIR --request PATH [--trim-workspace] [--exclude-cfg-test] [--json | --markdown] [--gate]
   [--config PATH] [--cwd DIR] [--expected-charon-commit SHA] [--expected-aeneas-version VERSION]
@@ -75,28 +92,33 @@ verify needs at least one conformance vector unless the request sets "vectorPoli
 "vectorPolicy": "kernel" also has the Lean kernel check each expected value against the spec.
 Expected pins also come from realize.toolchainPins in proofseam.json; a flag must agree with the config.
 The Charon pin must be the full 40-character lowercase commit; both pins must match exactly.
+proofseam-realize trace-diff --config PATH [--name NAME] [--cwd DIR] [--json | --markdown]
 proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD) ...
-proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
+proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--audit-timeout-ms MS] [--json | --markdown]
 Exit 0 on success, 1 on usage, IO, or config error, 2 on a blocked gate.
 trace-diff and trace-audit exit 1 on a non-equivalent verdict or a refused seam.`;
 
-export const TRACE_DIFF_USAGE = `proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD)
+export const TRACE_DIFF_USAGE = `proofseam-realize trace-diff --config PATH [--name NAME] [--cwd DIR] [--json | --markdown]
+proofseam-realize trace-diff (--ref-trace PATH | --ref-cmd CMD) (--port-trace PATH | --port-cmd CMD)
   [--seam ID] [--ref-entry PATH] [--port-entry PATH] [--negative-control-trace PATH | --negative-control-cmd CMD]
   [--negative-control-entry PATH] [--tolerance exact|ulp:N|abs:E] [--float32]
   [--field-tolerance PREFIX=SPEC,...] [--min-ticks N] [--max-ticks N] [--seed S] [--timeout-ms N]
-  [--out-receipt PATH] [--out-vector PATH] [--cwd DIR] [--json | --markdown]
+  [--audit-timeout-ms MS] [--require-state-revisit] [--out-receipt PATH] [--out-vector PATH] [--cwd DIR] [--json | --markdown]
+With --config, runs declared [[trace-diff]] entries from proofseam.toml (or only --name NAME); legacy flags may not be mixed with --config.
 Steps both traces in lockstep and compares actions, then state, then events at every tick.
 Traces are JSONL: one {"tick","state","actions"?,"events"?} object per line.
 CMD runs without a shell; its stdout must be a JSONL trace. --seed and --max-ticks reach
 commands as PROOFSEAM_TRACE_SEED and PROOFSEAM_TRACE_MAX_TICKS.
 --ref-entry and --port-entry bind the receipt to entrypoint file digests for trace-audit.
+--require-state-revisit rejects forward-only traces that never revisit an earlier canonical state.
 The failing vector records minimal differing state key paths and the preceding action.
 An optional negative control must diverge; otherwise the check fails with VACUOUS_CHECK and exit 1.
 --negative-control is an alias for --negative-control-trace.
 Exit 0 only on an equivalent verdict; 1 on a diverged or incomplete verdict or any error.`;
 
-export const TRACE_AUDIT_USAGE = `proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--json | --markdown]
-Checks that every seam in the manifest has an intact, fresh, equivalent trace-diff receipt.
+export const TRACE_AUDIT_USAGE = `proofseam-realize trace-audit --manifest PATH [RECEIPT...] [--cwd DIR] [--audit-timeout-ms MS] [--json | --markdown]
+Checks that every seam in the manifest has an intact, fresh, equivalent trace-diff receipt,
+including state-revisit coverage when coverage.requireStateRevisit is enabled.
 Exit 0 when every seam passes; 1 on any refusal or error.`;
 
 const Coverage = S.Struct({
@@ -177,8 +199,9 @@ export interface CliResult {
   readonly exitCode: 0 | 1 | 2;
   readonly audit?: CrateAuditSummary | undefined;
   readonly verify?: CrateVerifySummary | undefined;
-  readonly traceDiff?: C.TraceDiffReceipt | undefined;
-  readonly traceAudit?: C.TraceSeamAuditReport | undefined;
+  readonly traceDiff?: TraceDiffReceiptWithCoverage | undefined;
+  readonly declaredTraceDiff?: DeclaredTraceSuiteReport | undefined;
+  readonly traceAudit?: TraceSeamAuditResult | undefined;
 }
 
 const readText = (file: string, what: string) =>
@@ -193,10 +216,24 @@ const writeOut = (file: string, data: string) =>
 const loadCfg = E.fnUntraced(function* (cwd: string, exp: string | undefined) {
   const file = path.resolve(cwd, exp ?? C.PROOFSEAM_CONFIG_FILE);
   const st = lst(file);
-  if (!st && exp === undefined) return undefined;
+  if (!st && exp === undefined) {
+    const pair = validateConfigPairAt({ cwd });
+    if (Res.isFailure(pair))
+      return yield* fail(
+        pair.failure.code === "io" ? "io" : "config",
+        pair.failure.message
+      );
+    return undefined;
+  }
   if (!st) return yield* fail("config", `Config not found: ${exp ?? ""}`);
   if (!st.isFile())
     return yield* fail("config", `Config is not a regular file: ${file}`);
+  const pair = validateConfigPairAt({ cwd, jsonFile: file });
+  if (Res.isFailure(pair))
+    return yield* fail(
+      pair.failure.code === "io" ? "io" : "config",
+      pair.failure.message
+    );
   const raw = yield* readText(file, "Config");
   const dec = C.decodeProofseamConfig(raw);
   if (Res.isFailure(dec))
@@ -396,7 +433,7 @@ const fileSide = E.fnUntraced(function* (
   if (O.isNone(d))
     return yield* fail(
       "io",
-      `${label} entrypoint is not a regular file: ${entry}`
+      `${label} entrypoint must be a regular file inside the working directory without symbolic links: ${entry}`
     );
   return {
     entry: { entrypoint: entry, digest: d.value },
@@ -466,13 +503,14 @@ export const resolveExpectedPins = (i: {
   });
 };
 
-const auditCmd = (set: SetRes) =>
+const auditCmd = (set: SetRes, snapshot?: C.ProofseamConfig) =>
   Command.make(
     "audit",
     {
       ...crateFlags,
       crateDir: Argument.String("crateDir").pipe(Argument.optional),
       allowExternal: bFlag("allow-external"),
+      auditTimeoutMs: oFlag("audit-timeout-ms"),
       allowDep: manyFlag("allow-dep", S.NonEmptyString),
       allowFeature: manyFlag("allow-feature", C.AllowedCrateFeature),
       allowCrateType: manyFlag("allow-crate-type", C.AllowedCrateType),
@@ -480,8 +518,11 @@ const auditCmd = (set: SetRes) =>
     (cfg) =>
       E.gen(function* () {
         yield* chkFmt(cfg);
+        const auditTimeoutMs = yield* useRes(
+          parseAuditTimeoutMs(ov(cfg.auditTimeoutMs))
+        );
         const cwd = path.resolve(ov(cfg.cwd) ?? ".");
-        const config = yield* loadCfg(cwd, ov(cfg.config));
+        const config = snapshot ?? (yield* loadCfg(cwd, ov(cfg.config)));
         const gate = cfg.gate || config?.mode === "gate";
         const es = config?.realize?.crates ?? [];
         const dArg = ov(cfg.crateDir);
@@ -524,22 +565,92 @@ const auditCmd = (set: SetRes) =>
             )
           )
         );
-        const crates = yield* E.forEach(
+        const crateResults = yield* E.forEach(
           planned,
           (t) =>
-            auditRustCrate({
-              cwd,
-              crateDir: t.dir,
-              trimWorkspace:
-                cfg.trimWorkspace || t.entry?.trimWorkspace === true,
-              excludeCfgTest:
-                cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
-              maxFileBytes: t.entry?.maxFileBytes,
-              allowExternal: t.ext,
-              allowlist: t.allowlist,
-            }).pipe(E.mapError((e) => fail("audit", e.message))),
+            E.gen(function* () {
+              let candidateReport: CrateAuditReport | undefined;
+              const ctrl = yield* runIsolatedControl(
+                {
+                  id: t.dir,
+                  run: () =>
+                    auditRustCrate({
+                      cwd,
+                      crateDir: t.dir,
+                      trimWorkspace:
+                        cfg.trimWorkspace || t.entry?.trimWorkspace === true,
+                      excludeCfgTest:
+                        cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
+                      maxFileBytes: t.entry?.maxFileBytes,
+                      allowExternal: t.ext,
+                      allowlist: t.allowlist,
+                    }).pipe(
+                      E.map((r) => {
+                        candidateReport = r;
+                        return {
+                          status:
+                            r.verdict === "pass"
+                              ? ("PASS" as const)
+                              : ("FAIL" as const),
+                          exitCode: r.verdict === "pass" ? 0 : 1,
+                          stderr: A.join(r.issues, "\n"),
+                        };
+                      }),
+                      E.catch((e) =>
+                        E.succeed({
+                          status: "INFRA_ERROR" as const,
+                          exitCode: null,
+                          stderr: truncateDiagnosticTail(e.message, {}).text,
+                        })
+                      )
+                    ),
+                },
+                {
+                  ...(auditTimeoutMs === undefined
+                    ? {}
+                    : { timeoutMs: auditTimeoutMs }),
+                  maxTimeoutRetries: 0,
+                }
+              );
+              const infraOrTimeout =
+                ctrl.status === "TIMEOUT" || ctrl.status === "INFRA_ERROR";
+              const report = infraOrTimeout ? undefined : candidateReport;
+              const resolved: CrateAuditReport =
+                report ??
+                ({
+                  crate: t.dir,
+                  crateName: null,
+                  edition: null,
+                  verdict: "rejected",
+                  options: {
+                    trimWorkspace:
+                      cfg.trimWorkspace || t.entry?.trimWorkspace === true,
+                    excludeCfgTest:
+                      cfg.excludeCfgTest || t.entry?.excludeCfgTest === true,
+                    maxFileBytes: t.entry?.maxFileBytes ?? 262_144,
+                    maxFiles: 0,
+                    maxTotalBytes: 0,
+                    maxDepth: 0,
+                    allowlist: t.allowlist,
+                  },
+                  workspaceRoot: null,
+                  workspaceTrimmed: false,
+                  memberPaths: [],
+                  fileCount: 0,
+                  crateSourceHash: null,
+                  allowlistDigest: "",
+                  functions: [],
+                  targetFunctions: [],
+                  excludedFunctions: [],
+                  issues: [ctrl.errorTail],
+                  diagnostics: [],
+                } satisfies CrateAuditReport);
+              return { report: resolved, infraOrTimeout };
+            }),
           { concurrency: 1 }
         );
+        const crates = A.map(crateResults, (x) => x.report);
+        const hasInfraOrTimeout = A.some(crateResults, (x) => x.infraOrTimeout);
         const ok = A.every(crates, (c) => c.verdict === "pass");
         const s: CrateAuditSummary = {
           tool: "proofseam-realize",
@@ -557,7 +668,10 @@ const auditCmd = (set: SetRes) =>
           auditMd,
           auditTxt
         );
-        set({ output, exitCode: s.blocking ? 2 : 0, audit: s });
+        let exitCode: 0 | 1 | 2 = 0;
+        if (s.blocking) exitCode = 2;
+        else if (hasInfraOrTimeout) exitCode = 1;
+        set({ output, exitCode, audit: s });
       })
   );
 
@@ -632,6 +746,8 @@ const traceDiffCmd = (set: SetRes) =>
     "trace-diff",
     {
       ...outFlags,
+      config: oFlag("config"),
+      name: oFlag("name"),
       refTrace: oFlag("ref-trace"),
       portTrace: oFlag("port-trace"),
       refCmd: oFlag("ref-cmd"),
@@ -649,13 +765,81 @@ const traceDiffCmd = (set: SetRes) =>
       maxTicks: oFlag("max-ticks"),
       seed: oFlag("seed"),
       timeoutMs: oFlag("timeout-ms"),
+      auditTimeoutMs: oFlag("audit-timeout-ms"),
       outReceipt: oFlag("out-receipt"),
       outVector: oFlag("out-vector"),
       float32: bFlag("float32"),
+      requireStateRevisit: bFlag("require-state-revisit"),
     },
     (cfg) =>
       E.gen(function* () {
         yield* chkFmt(cfg);
+        const configArg = ov(cfg.config);
+        const nameArg = ov(cfg.name);
+        if (configArg !== undefined) {
+          const hasLegacy =
+            ov(cfg.refTrace) !== undefined ||
+            ov(cfg.portTrace) !== undefined ||
+            ov(cfg.refCmd) !== undefined ||
+            ov(cfg.portCmd) !== undefined ||
+            ov(cfg.seam) !== undefined ||
+            ov(cfg.refEntry) !== undefined ||
+            ov(cfg.portEntry) !== undefined ||
+            ov(cfg.negativeControl) !== undefined ||
+            ov(cfg.negativeControlTrace) !== undefined ||
+            ov(cfg.negativeControlCmd) !== undefined ||
+            ov(cfg.negativeControlEntry) !== undefined ||
+            ov(cfg.tolerance) !== undefined ||
+            ov(cfg.fieldTolerance) !== undefined ||
+            ov(cfg.minTicks) !== undefined ||
+            ov(cfg.maxTicks) !== undefined ||
+            ov(cfg.seed) !== undefined ||
+            ov(cfg.timeoutMs) !== undefined ||
+            ov(cfg.auditTimeoutMs) !== undefined ||
+            ov(cfg.outReceipt) !== undefined ||
+            ov(cfg.outVector) !== undefined ||
+            cfg.float32 ||
+            cfg.requireStateRevisit;
+          if (hasLegacy)
+            return yield* fail(
+              "usage",
+              "--config cannot be combined with legacy trace-diff flags"
+            );
+          const cwd = path.resolve(ov(cfg.cwd) ?? ".");
+          const configPath = path.resolve(cwd, configArg);
+          const st = lst(configPath);
+          if (!st) return yield* fail("io", `Config not found: ${configArg}`);
+          if (!st.isFile())
+            return yield* fail(
+              "config",
+              `Config is not a regular file: ${configPath}`
+            );
+          const pair = validateConfigPairAt({ cwd, tomlFile: configPath });
+          if (Res.isFailure(pair))
+            return yield* fail(pair.failure.code, pair.failure.message);
+          const source = yield* readText(configPath, "Config");
+          const report = yield* runDeclaredTraceSuite({
+            source,
+            configPath: configArg,
+            cwd,
+            name: nameArg,
+          }).pipe(E.mapError((e) => fail(e.code, e.message)));
+          const output = fmtT(
+            report,
+            cfg.json,
+            cfg.markdown,
+            formatDeclaredTraceMarkdown,
+            formatDeclaredTraceText
+          );
+          set({
+            output,
+            exitCode: report.ok ? 0 : 1,
+            declaredTraceDiff: report,
+          });
+          return;
+        }
+        if (nameArg !== undefined)
+          return yield* fail("usage", "--name requires --config");
         const minTicks = yield* useRes(
           intOpt(ov(cfg.minTicks), "--min-ticks", 1)
         );
@@ -664,6 +848,9 @@ const traceDiffCmd = (set: SetRes) =>
         );
         const timeoutMs = yield* useRes(
           intOpt(ov(cfg.timeoutMs), "--timeout-ms", 1)
+        );
+        const auditTimeoutMs = yield* useRes(
+          parseAuditTimeoutMs(ov(cfg.auditTimeoutMs))
         );
         const tol = yield* useRes(
           parseTol(
@@ -693,6 +880,7 @@ const traceDiffCmd = (set: SetRes) =>
                 seed,
                 maxTicks,
                 timeoutMs,
+                auditTimeoutMs,
               }).pipe(E.mapError((e) => fail("trace", e.message)));
         const reqSide = (k: "ref" | "port", label: string) => {
           const [tr, cmd, ent] =
@@ -713,10 +901,27 @@ const traceDiffCmd = (set: SetRes) =>
         ];
         if (nT !== undefined && nC !== undefined)
           return yield* fail("usage", "Use one negative control source");
-        const [ref, port] = yield* E.all(
-          [reqSide("ref", "reference"), reqSide("port", "port")],
+        const [refRes, portRes] = yield* E.all(
+          [
+            E.result(reqSide("ref", "reference")),
+            E.result(reqSide("port", "port")),
+          ],
           { concurrency: 2 }
         );
+        if (Res.isFailure(refRes) || Res.isFailure(portRes)) {
+          const msgs = A.filter(
+            [
+              Res.isFailure(refRes) ? refRes.failure.message : "",
+              Res.isFailure(portRes) ? portRes.failure.message : "",
+            ],
+            Str.isNonEmpty
+          );
+          let firstCode: RealizeCliError["code"] = "trace";
+          if (Res.isFailure(refRes)) firstCode = refRes.failure.code;
+          else if (Res.isFailure(portRes)) firstCode = portRes.failure.code;
+          return yield* fail(firstCode, A.join(msgs, "\n"));
+        }
+        const [ref, port] = [refRes.success, portRes.success];
         const neg =
           nT !== undefined || nC !== undefined
             ? yield* runSide(nT, nC, nE, "negative control")
@@ -729,6 +934,9 @@ const traceDiffCmd = (set: SetRes) =>
           ...(minTicks === undefined ? {} : { expectedMinTicks: minTicks }),
           ...(maxTicks === undefined ? {} : { maxTicks }),
           ...(seed === undefined ? {} : { seed }),
+          ...(cfg.requireStateRevisit
+            ? { coverage: { requireStateRevisit: true } }
+            : {}),
           negativeControl: neg
             ? { portSteps: neg.steps, port: neg.entry }
             : undefined,
@@ -766,42 +974,114 @@ const traceAuditCmd = (set: SetRes) =>
       ...outFlags,
       receipts: Argument.String("receipts").pipe(Argument.variadic()),
       manifest: rFlag("manifest"),
+      auditTimeoutMs: oFlag("audit-timeout-ms"),
     },
     (cfg) =>
       E.gen(function* () {
         yield* chkFmt(cfg);
+        const auditTimeoutMs = yield* useRes(
+          parseAuditTimeoutMs(ov(cfg.auditTimeoutMs))
+        );
         const cwd = path.resolve(ov(cfg.cwd) ?? ".");
         const text = yield* readText(
           path.resolve(cwd, cfg.manifest),
           "Manifest"
         );
-        const man = Res.flatMap(C.decodeTraceJson(text), (m) =>
-          Res.mapError(C.decodeTraceSeamManifest(m), (e) => e.message)
+        const man = Res.flatMap(
+          Res.mapError(C.parseStrictJson(text), (e) => e.message),
+          (m) => decodeTraceSeamCoverageManifest(m)
         );
         if (Res.isFailure(man))
           return yield* fail(
             "config",
             `Invalid trace seam manifest ${cfg.manifest}: ${man.failure}`
           );
-        const receipts = yield* E.forEach(
-          cfg.receipts,
-          (p) =>
-            readText(path.resolve(cwd, p), "Receipt").pipe(
-              E.map((t) => Res.getOrElse(C.decodeTraceJson(t), () => null))
-            ),
-          { concurrency: 1 }
-        );
+        const timeoutCfg = {
+          ...(auditTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: auditTimeoutMs }),
+          maxTimeoutRetries: 0 as const,
+        };
+        const receiptEntries: Array<{
+          readonly path: string;
+          readonly value: unknown;
+        }> = [];
+        const receiptRefusals: Array<TraceSeamAuditRefusal> = [];
+        if (cfg.receipts.length > 0) {
+          const parsedMap = new Map<string, unknown>();
+          const receiptBatch = yield* runIsolatedControls(
+            A.map(cfg.receipts, (p, idx) => ({
+              id: `receipt:${String(idx)}:${p}`,
+              run: () =>
+                readText(path.resolve(cwd, p), "Receipt").pipe(
+                  E.map((t) => {
+                    const parsed = Res.map(
+                      C.parseStrictJson(t),
+                      C.reviveTraceJson
+                    );
+                    if (Res.isFailure(parsed)) {
+                      return {
+                        status: "FAIL" as const,
+                        exitCode: 1,
+                        stderr: `Receipt parse error (${p}): ${parsed.failure.message}`,
+                      };
+                    }
+                    parsedMap.set(
+                      `receipt:${String(idx)}:${p}`,
+                      parsed.success
+                    );
+                    return {
+                      status: "PASS" as const,
+                      exitCode: 0,
+                    };
+                  }),
+                  E.catch((e) =>
+                    E.succeed({
+                      status: "INFRA_ERROR" as const,
+                      exitCode: null,
+                      stderr: e.message,
+                    })
+                  )
+                ),
+            })),
+            timeoutCfg
+          );
+          for (const ctrl of receiptBatch.controls) {
+            if (ctrl.status === "PASS" && parsedMap.has(ctrl.id)) {
+              receiptEntries.push({
+                path: ctrl.id,
+                value: parsedMap.get(ctrl.id),
+              });
+            } else {
+              receiptRefusals.push({
+                seamId: "*",
+                reason: "malformed-receipt",
+                message:
+                  ctrl.errorTail !== ""
+                    ? `${ctrl.id}: ${ctrl.errorTail}`
+                    : `${ctrl.id}: ${ctrl.status}`,
+              });
+            }
+          }
+        }
         const live = new Map<string, string>();
         for (const s of man.success.seams)
           for (const ent of [s.referenceEntrypoint, s.portEntrypoint]) {
             const d = hashEntrypointFile(cwd, ent);
             if (O.isSome(d)) live.set(ent, d.value);
           }
-        const report = auditTraceSeamCoverage(
-          man.success.seams,
-          receipts,
-          live
-        );
+        const isolated = yield* auditTraceSeamCoverageIsolatedWithConfig({
+          requirements: man.success.seams,
+          receipts: A.map(receiptEntries, (e) => e.value),
+          live,
+          timeoutConfig: timeoutCfg,
+        });
+        const mergedRefusals = [...isolated.audit.refusals, ...receiptRefusals];
+        const report: TraceSeamAuditResult = {
+          ...isolated.audit,
+          ok: isolated.audit.ok && receiptRefusals.length === 0,
+          refusals: mergedRefusals,
+        };
         const output = fmtT(
           report,
           cfg.json,
@@ -823,16 +1103,18 @@ const CLI_CTX = E.runSync(
   )
 );
 
-export const runCli = E.fn("Realize.runCli")(function* (
-  av: ReadonlyArray<string>
+const execute = E.fn("Realize.runCli")(function* (
+  av: ReadonlyArray<string>,
+  snapshot?: C.ProofseamConfig
 ): E.fn.Return<CliResult, RealizeCliError> {
+  yield* useRes(extractUniqueAuditTimeoutFlag(av));
   let result: CliResult | undefined;
   let helpPath: ReadonlyArray<string> | undefined;
   let ver: string | undefined;
   const set: SetRes = (r) => (result = r);
   const cmd = Command.make("proofseam-realize").pipe(
     Command.withSubcommands([
-      auditCmd(set),
+      auditCmd(set, snapshot),
       verifyCmd(set),
       traceDiffCmd(set),
       traceAuditCmd(set),
@@ -861,3 +1143,30 @@ export const runCli = E.fn("Realize.runCli")(function* (
   if (helpPath) return { output: usageFor(helpPath), exitCode: 0 };
   return yield* fail("usage", `Missing subcommand\n${USAGE}`);
 });
+
+export const runCli = (av: ReadonlyArray<string>) => execute(av);
+export const runSnapshotAudit = ({
+  cwd,
+  crates,
+  auditTimeoutMs,
+}: {
+  cwd: string;
+  crates: NonNullable<C.ProofseamConfig["realize"]>["crates"];
+  auditTimeoutMs: number | undefined;
+}) =>
+  execute(
+    [
+      "audit",
+      "--gate",
+      "--cwd",
+      cwd,
+      ...(auditTimeoutMs === undefined
+        ? []
+        : ["--audit-timeout-ms", String(auditTimeoutMs)]),
+    ],
+    {
+      version: 1,
+      mode: "gate",
+      realize: { crates: A.map(crates, (crate) => ({ path: crate.path })) },
+    }
+  );

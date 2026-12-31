@@ -7,6 +7,7 @@ import {
   CoverageManifest,
   MutationBreak,
   parseStrictJson,
+  parseWorkflowYaml,
   sha256Digest,
 } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
@@ -15,6 +16,12 @@ import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+import {
+  referenceProblems,
+  Test,
+  type Reference,
+} from "./specs-anchors-tests.ts";
 
 const encodeJson = S.encodeSync(S.fromJsonString(S.Unknown));
 
@@ -66,12 +73,15 @@ const parseJson = (bytes: Buffer): Result.Result<S.Json, string> =>
 const place = (suite: string, index: number): string =>
   `${suite} breaks[${index}]`;
 
+const Twin = S.Struct({ path: RepoFile, test: S.NonEmptyString });
+const decodeTwin = S.decodeUnknownResult(Twin, strict);
 const parseSuites = (input: {
   readonly bytes: Buffer;
   readonly origin: string;
-}): Result.Result<Suites, string> =>
+}) =>
   Result.gen(function* () {
     const {
+      specs = {},
       mbt,
       proofs = {},
       security = {},
@@ -87,7 +97,7 @@ const parseSuites = (input: {
           ([suite, { breaks }]) => [`${name} ${suite}`, breaks] as const
         )
     );
-    return yield* Result.all(
+    const decoded = yield* Result.all(
       R.map(R.fromEntries(suites), (breaks, suite) =>
         Result.all(
           Arr.map(breaks, (edit, index) =>
@@ -100,6 +110,12 @@ const parseSuites = (input: {
         )
       )
     );
+    const configs = Arr.flatMap([mbt, proofs, security], (section) =>
+      Arr.flatMap(R.toEntries(section), ([file, entry]) =>
+        entry.config === undefined ? [] : [{ file, config: entry.config }]
+      )
+    );
+    return { suites: decoded, specs, configs };
   }).pipe(
     Result.mapError(
       (problem) => `cannot read ${SPECS_PATH} ${input.origin}: ${problem}`
@@ -348,6 +364,251 @@ const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:bb3a8fcffe16c9eda4910152057dc8676dbc04292a67c48ec3106f0485c3ecce",
   },
+  {
+    suite: "mbt packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+    from: 1,
+    to: 3,
+    digest:
+      "sha256:a41b4a309a0ccb45e40ffe67268dc03de9732d62d4f0ad67c62357f84e9ed4d9",
+  },
+  {
+    suite: "mbt packages/cli/src/policy-check-integration.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:31b21713df0bdaa7845198b5da5ea84092b98807bc9da93866585a6f6df4e8c9",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+    from: 5,
+    to: 10,
+    digest:
+      "sha256:6312633994507734b6ff3aa279ca014f80101af345b2aae56f7421db995baa1e",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/choice-target.mbt.test.ts",
+    from: 2,
+    to: 4,
+    digest:
+      "sha256:4ff7eed033af35d2854e25c7f55f2a194f7d99d2d9813c03c956e6d9f5336ef7",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/axiom-closure.mbt.test.ts",
+    from: 2,
+    to: 4,
+    digest:
+      "sha256:00034756f1eb545acc86451bfca689af6217626e13c6d5ed66a3248ba72947fa",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/olean-reuse.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:d3ed81b763be54b224c882ba40c1f606002522292646e5c8fa7faf17d8b6981e",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/choice-spec.mbt.test.ts",
+    from: 2,
+    to: 4,
+    digest:
+      "sha256:db548c43fd05e9bb65b74c3c0f615c1d1991adca12149cf397ddd139311deda7",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/statement-closure.mbt.test.ts",
+    from: 2,
+    to: 4,
+    digest:
+      "sha256:33e92b1d27b3fd0027f69552fee4c403404ead0295e0a2e6c35fc8795bc77af7",
+  },
+  {
+    suite: "mbt packages/cli/src/verify-refusal-3.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:ea55572f3c20ad547cc6c4ac8efc5b05e15b05d52cb58526f66e3add4f197206",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/meta-compare.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:ccc5caf513d9439b9e9747a7466e07c78ab5e84a806c27bbaeb03699036818f4",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/meta-provenance.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:9b1854a796ff604b28612f6a0c6f2b53e1af3df36d2684caeef58ca240b2d878",
+  },
+  {
+    suite: "mbt packages/core/src/witness/zero-magic-constant.mbt.test.ts",
+    from: 79,
+    to: 157,
+    digest:
+      "sha256:80a1da3728455e8173841f9cae329f60c6ef3f85c2e5c328d10d90ad6e269324",
+  },
+  {
+    suite: "mbt packages/ops/src/specs-anchors.mbt.test.ts",
+    from: 22,
+    to: 43,
+    digest:
+      "sha256:efc7397d34af0a43a23be52fa1b8e406164d1ca58bd7250ce9a3950fdc372566",
+  },
+  {
+    suite:
+      "mbt packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts",
+    from: 33,
+    to: 65,
+    digest:
+      "sha256:eefd2e768cef6b037e1a99c933c267067ccaa4b79feecdae55bcdf283d2d35f5",
+  },
+  {
+    suite: "mbt packages/cli/src/base-statements.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:5d06f8433fbc125c8d947fecc650c2247942f7f1b50f0a277ef7741f84177d16",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/olean-boundary.mbt.test.ts",
+    from: 2,
+    to: 4,
+    digest:
+      "sha256:740582d4e66844c1a11724b5a0951a536d8e80f7b1a3693c46632c534f9cb7e6",
+  },
+  {
+    suite: "mbt packages/core/src/witness/zero-magic-constant.mbt.test.ts",
+    from: 40,
+    to: 79,
+    digest:
+      "sha256:f010625d1a1febd0ac078518996f63a90754fe732a6c197203927c23f721a6c3",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+    from: 3,
+    to: 5,
+    digest:
+      "sha256:871caa866d72eb45265686126c6658fa8e38bfb16ece86534180c7f91e667c93",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/choice-spec-2.mbt.test.ts",
+    from: 1,
+    to: 3,
+    digest:
+      "sha256:451747199c20540ee9e3622ff2fe1c585bf759f3a2a82f1fe133f4ff526b9583",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-2.mbt.test.ts",
+    from: 40,
+    to: 79,
+    digest:
+      "sha256:684623209feba567fc34f58e9ad1c2344b6bfce5eff53c898edd2ebc00a5a0c8",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+    from: 3,
+    to: 5,
+    digest:
+      "sha256:30d32e937e960d770ad5d2a9dec2c3ba8917684a2089f94b833011db4d8895ac",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:4ffbf28af9b2bd67c9553487358bc35b2011575fb207233d16fb1a9a2e24c335",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/decidable-audit.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:08cd470353a0583ca31cb878c50e8d74ce870e30bd6a2846902c53901406b628",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts",
+    from: 8,
+    to: 16,
+    digest:
+      "sha256:3d792dcfa435394f518aa4753d25a1418ade90cd58a69df0971788efe6de8bfb",
+  },
+  {
+    suite: "mbt packages/core/src/contract/shell-scan.mbt.test.ts",
+    from: 43,
+    to: 85,
+    digest:
+      "sha256:ee6f89de916d53cba55edb27f508e4797fe45c468c6240cacbb9d3f55e45041b",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/statement-closure-2.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:cea0f9a229f306f04f1d56784e4f3bc191c225079adc01fdc1458ecc6b8d042d",
+  },
+  {
+    suite:
+      "mbt packages/core/src/contract/adversarial-seam-harness.mbt.test.ts",
+    from: 42,
+    to: 84,
+    digest:
+      "sha256:644525eab792370256104ad76e30ca23b84c7256879f08be7e51ba7566f0b969",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/axiom-closure-2.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:e780005f592a00b4b88f1f08deb4fa7a93ddb49dfb3081f0d644cd56073c13e3",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:f10a28b45527baa2d41387e98ebf4524174e2b6eff9639783d4c34d07a7f0d67",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/decidable-audit.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:1f36dea064249d5eb916653cc881f68cb4b591aaa95b9289915506f9a23a0640",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/meta-compare.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:2321a9aff82d9a4853a5095267be5ac39b1c8bc3ce8436cd92c3f4b2c1d43812",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/module-graph.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:10fe2ea6f50da5b3d7d5b44cd0b3cdfe50edab1f65e1801bc91e08fa18a2777d",
+  },
+  {
+    suite: "mbt packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts",
+    from: 5,
+    to: 10,
+    digest:
+      "sha256:5dee902dfee000d5ba6320c931516fc9c6cfbe4a41984ce7279105f21b81747c",
+  },
+  {
+    suite:
+      "mbt packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+    from: 2,
+    to: 3,
+    digest:
+      "sha256:a9546266b8f25928f323bfc7c49a37bb715be2cc013f953cdf36f93e274b99e4",
+  },
 ];
 
 const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
@@ -462,6 +723,13 @@ const baseCommits = (input: {
   Result.gen(function* () {
     const { root, refs } = input;
     if (refs.length === 0) return [];
+    if (
+      (yield* gitLine(root, ["rev-parse", "--is-shallow-repository"])) !==
+      "false"
+    )
+      return yield* Result.fail(
+        "cannot verify the merge base without full history"
+      );
     const head = yield* gitLine(root, ["rev-parse", "--verify", "HEAD"]);
     const merged = yield* Result.all(
       Arr.map(refs, (ref) =>
@@ -548,24 +816,195 @@ export const configuredRefs = (input: {
   );
 };
 
-export const checkSpecs = (input: {
+const decodeTests = S.decodeUnknownResult(
+  S.fromJsonString(
+    S.Struct({
+      errors: S.Array(S.String),
+      tests: S.Record(RepoFile, S.Array(Test)),
+    })
+  )
+);
+const workflow = ".github/workflows/ready.yml";
+const readWorkflow = S.decodeUnknownResult(
+  S.Struct({
+    jobs: S.Record(
+      S.String,
+      S.Struct({
+        needs: S.optionalKey(S.Array(S.String)),
+        steps: S.optionalKey(
+          S.Array(S.Struct({ run: S.optionalKey(S.String) }))
+        ),
+      })
+    ),
+  })
+);
+const requiredProjects = (root: string) =>
+  Result.gen(function* () {
+    const bytes = yield* readTarget({ root, file: workflow });
+    const yaml = yield* Result.mapError(
+      parseWorkflowYaml(bytes.toString("utf8")),
+      String
+    );
+    const { jobs } = yield* Result.mapError(readWorkflow(yaml), String);
+    const projects = new Set<string>();
+    for (const job of jobs["ready"]?.needs ?? []) {
+      for (const { run = "" } of jobs[job]?.steps ?? []) {
+        for (const line of Str.split("\n")(run)) {
+          const command =
+            /^\s*(?:[A-Z_]+="[^"]*"\s+)*vp test run ((?:--project [\w-]+ )*--project [\w-]+)(?: --(?:shard "\$[A-Z_]+"|maxWorkers=\d+|reporter=[\w-]+))*\s*$/u;
+          const flags = command.exec(line)?.[1];
+          if (flags !== undefined)
+            for (const name of Str.split(" --project ")(
+              Str.replace(/^--project /u, "")(flags)
+            ))
+              projects.add(name);
+        }
+      }
+    }
+    if (projects.size === 0)
+      return yield* Result.fail("cannot determine required Vitest projects");
+    return [...projects];
+  });
+interface Collection {
+  readonly files: ReadonlyArray<string>;
+  readonly configs: ReadonlyArray<{
+    readonly file: string;
+    readonly config: string;
+  }>;
+  readonly twins: ReadonlyArray<string>;
+  readonly projects: ReadonlyArray<string>;
+}
+const collect = (root: string, input: Collection) => {
+  const run = spawnSync(
+    "node",
+    [join(import.meta.dirname, "specs-anchors-collect.ts")],
+    {
+      cwd: root,
+      input: encodeJson(input),
+      encoding: "utf8",
+      timeout: 50_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 16_777_216,
+      env: { ...process.env, FORMAL_MUTANT_PLAN: undefined },
+    }
+  );
+  if (run.status !== 0 && !run.stdout)
+    return Result.fail(
+      `Vitest could not collect test names: ${String(run.error ?? "")} ${Arr.lastNonEmpty(Str.split("\n")(Str.trim(run.stderr)))}`
+    );
+  return Result.mapBoth(decodeTests(run.stdout), {
+    onSuccess: ({ errors, tests }) => ({
+      errors:
+        run.status !== 0 && errors.length === 0
+          ? [`Vitest collection failed: ${run.stderr}`]
+          : errors,
+      files: new Map(R.toEntries(tests)),
+    }),
+    onFailure: ({ message }) => `invalid Vitest collection: ${message}`,
+  });
+};
+
+interface Manifest {
+  readonly configs?: Collection["configs"];
+  readonly suites: Suites;
+  readonly specs: NonNullable<CoverageManifest["specs"]>;
+}
+export const referencesOf = ({ suites, specs }: Manifest) =>
+  Result.gen(function* () {
+    const references: Reference[] = Arr.flatMap(
+      R.toEntries(suites),
+      ([suite, breaks]) =>
+        Arr.map(breaks, ({ killedBy }, i) => ({
+          at: place(suite, i) + " killedBy",
+          file: Str.replace(/^\S+ /u, "")(suite),
+          name: killedBy,
+        }))
+    );
+    for (const [model, spec] of R.toEntries(specs)) {
+      const ref = spec["twinTestRef"];
+      if (ref === undefined) continue;
+      const at = `specs ${model} twinTestRef`;
+      const { path, test } = yield* Result.mapError(
+        decodeTwin(ref),
+        ({ message }) => `${at}: ${message}`
+      );
+      references.push({ file: path, at, name: test });
+    }
+    return references;
+  });
+
+const auditTests = (root: string, manifest: Manifest) =>
+  Result.gen(function* () {
+    const refs = yield* referencesOf(manifest);
+    const files = Arr.dedupe(Arr.map(refs, (ref) => ref.file));
+    for (const file of files)
+      yield* Result.mapError(
+        readTarget({ root, file }),
+        (problem) => `${file}: ${problem}`
+      );
+    const twins = Arr.dedupe(
+      Arr.map(
+        Arr.filter(refs, (ref) => Str.endsWith(" twinTestRef")(ref.at)),
+        (ref) => ref.file
+      )
+    );
+    const projects =
+      twins.length === 0
+        ? []
+        : yield* Result.mapError(
+            requiredProjects(root),
+            (message) => `${workflow}: ${message}`
+          );
+    const collected = yield* collect(root, {
+      files,
+      configs: manifest.configs ?? [],
+      twins,
+      projects,
+    });
+    return [
+      ...collected.errors,
+      ...referenceProblems({ references: refs, files: collected.files }),
+    ];
+  });
+
+interface CheckInput {
   readonly root: string;
   readonly configured: ReadonlyArray<string>;
   readonly retirements?: ReadonlyArray<Retirement>;
-}): Result.Result<string, ReadonlyArray<string>> =>
+}
+const check = (
+  input: CheckInput,
+  audit: (
+    root: string,
+    manifest: Manifest
+  ) => Result.Result<ReadonlyArray<string>, string>
+): Result.Result<string, ReadonlyArray<string>> =>
   Result.gen(function* () {
     const { root, retirements = APPROVED_RETIREMENTS } = input;
     const bytes = yield* Result.mapError(
       readTarget({ root, file: SPECS_PATH }),
       (problem) => `${SPECS_PATH}: ${problem}`
     );
-    const suites = yield* parseSuites({ bytes, origin: "in the working tree" });
-    const commits = yield* baseCommits({ root, refs: yield* baseRefs(input) });
+    const manifest = yield* parseSuites({
+      bytes,
+      origin: "in the working tree",
+    });
+    const { suites } = manifest;
+    const refs = yield* baseRefs(input);
+    const commits = yield* baseCommits({ root, refs });
     const problems = [...auditAnchors({ root, suites })];
     for (const commit of commits) {
       const baseBytes = yield* specsAt(root, commit);
+      if (
+        baseBytes === undefined &&
+        Arr.contains(refs, MAIN_REF) &&
+        (yield* specsAt(root, MAIN_REF)) !== undefined
+      )
+        return yield* Result.fail(
+          `specs.json is missing at ${commit} but present on origin/main. Update the branch from main.`
+        );
       if (baseBytes === undefined || baseBytes.equals(bytes)) continue;
-      const base = yield* parseSuites({
+      const { suites: base } = yield* parseSuites({
         bytes: baseBytes,
         origin: `at ${commit}`,
       });
@@ -577,6 +1016,7 @@ export const checkSpecs = (input: {
         })
       );
     }
+    if (problems.length === 0) problems.push(...(yield* audit(root, manifest)));
     const triples = Arr.flatten(R.values(suites));
     return {
       problems,
@@ -592,3 +1032,7 @@ export const checkSpecs = (input: {
       problems.length === 0 ? Result.succeed(summary) : Result.fail(problems)
     )
   );
+
+export const checkAnchors = (input: CheckInput) =>
+  check(input, () => Result.succeed([]));
+export const checkSpecs = (input: CheckInput) => check(input, auditTests);

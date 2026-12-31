@@ -8,22 +8,70 @@ import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Order from "effect/Order";
 import * as Str from "effect/String";
 import { Language, Parser } from "web-tree-sitter";
 
 import {
+  type AstChildEntry,
+  type AstNodeClassification,
+  type AstNodeClassificationTable,
+  type AstNodeLocation,
+  type AstWalkContext,
+  type AstWalkControl,
+  type AstWalkerAdapter,
+  type AstWalkerPreset,
+  type AstWalkInput,
+  type AstWalkResult,
   auditSyntax,
+  type ClassificationOutcome,
+  classifyAstNodeKind,
+  classifyWithPreset,
+  JS_AST_METADATA_KEYS,
   JS_GRAMMAR,
   type JsNode,
+  jsChildEntries,
   jsKind,
   jsPatternParts,
   type NodeRole,
   RUST_GRAMMAR,
+  RUST_WALKER_PRESET,
   rustGenericRole,
   rustRole,
+  type RustTreeNode,
+  TS_JS_WALKER_PRESET,
+  type UnhandledAstNode,
+  walkAst,
 } from "./ast-walker.ts";
+import { scanJsProgram } from "./dx.ts";
+import {
+  classifyTsProfile,
+  classifyTsProgram,
+  extractJsModule,
+  parseJsSync,
+} from "./js-parse.ts";
+import {
+  analyzeNondeterminism,
+  nondeterminismOffsets,
+} from "./nondeterminism.ts";
+import {
+  canTriggerObligation,
+  collectExportedFunctions,
+} from "./obligation-helpers.ts";
+import {
+  findUnhandledObligationNodes,
+  hasObligationTrigger,
+} from "./obligation-syntax.ts";
+import {
+  analyzeObligations,
+  detectTautologicalObligations,
+} from "./obligation-tautology.ts";
 
 const TIMEOUT = 60_000;
+
+const iterableOf = <T>(items: Iterable<T>): Iterable<T> => ({
+  [Symbol.iterator]: () => items[Symbol.iterator](),
+});
 
 const TS_FILE = "src/math/case.ts";
 const RS_FILE = "programs/vault/math/case.rs";
@@ -720,6 +768,1276 @@ describe("@proofseam/core shared fail-closed AST walker MBT", () => {
             }),
         });
         assert.strictEqual(rs._tag, "Passed", JSON.stringify(rs));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "matches recursive iteration on live children and late-bound handlers",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            form: ["array", "iterable", "custom"] as const,
+            depth: [0, 1, 4],
+            width: [0, 2, 5],
+            mode: [
+              "replace",
+              "grow",
+              "shrink",
+              "missing",
+              "getter",
+              "receiver",
+              "next",
+              "bind",
+              "install",
+              "stop",
+              "error",
+            ] as const,
+          },
+          prop: ({ form, depth, width, mode }) =>
+            Effect.sync(() => {
+              const run = (recursive: boolean) => {
+                const events: Array<string> = [];
+                const entry = (node: string) => ({ node, edge: node });
+                const live = [entry("A"), entry("B")];
+                let replaceNext = () => {};
+                if (mode === "missing") {
+                  live.length = 1;
+                  live.length = 2;
+                }
+                if (mode === "getter")
+                  Object.defineProperty(live, 1, {
+                    get() {
+                      events.push("getter");
+                      throw new RangeError("second");
+                    },
+                  });
+                const tree = new Map([
+                  ["root", live],
+                  ["A", Arr.makeBy(width, (i) => entry(`leaf${i}`))],
+                ]);
+                let root = "root";
+                for (let i = 0; i < depth; i += 1) {
+                  const parent = `wrap${i}`;
+                  tree.set(parent, [entry(root), entry("B")]);
+                  root = parent;
+                }
+                const entriesOf = (node: string) => {
+                  const children = tree.get(node) ?? [];
+                  if (mode === "bind" && node === "root") {
+                    const siblings = [
+                      { node: "A", edge: "0" },
+                      { node: "unknown", edge: "1" },
+                    ];
+                    if (form === "array") return siblings;
+                    const raw = siblings.values();
+                    const done = () => ({ done: true });
+                    const next = Object.assign(() => raw.next(), {
+                      bind: () => done,
+                      call: done,
+                      apply: done,
+                    });
+                    Object.defineProperty(siblings, Symbol.iterator, {
+                      value: () => ({ next }),
+                    });
+                    return siblings;
+                  }
+                  if (mode === "next" && node === "root" && form !== "array") {
+                    const iterator = children[Symbol.iterator]();
+                    Object.defineProperty(children, Symbol.iterator, {
+                      value: () => iterator,
+                    });
+                    replaceNext = () => {
+                      iterator.next = () => ({ done: true, value: undefined });
+                    };
+                    return children;
+                  }
+                  if (form === "array") return children;
+                  Object.defineProperty(children, Symbol.iterator, {
+                    value: function* () {
+                      try {
+                        for (let i = 0; i < children.length; i += 1) {
+                          events.push(`read ${node} ${i}`);
+                          yield children[i];
+                        }
+                      } finally {
+                        events.push(`close ${node}`);
+                      }
+                    },
+                  });
+                  return children;
+                };
+                const childrenOf = (node: string) => {
+                  const entries = entriesOf(node);
+                  return form === "iterable" ? iterableOf(entries) : entries;
+                };
+                const callbacks = {
+                  A(): AstWalkControl | void {
+                    events.push("A");
+                    if (mode === "replace") live[1] = entry("unknown");
+                    if (mode === "grow") live.push(entry("unknown"));
+                    if (mode === "shrink") live.pop();
+                    if (mode === "receiver") this.B();
+                    if (mode === "next") replaceNext();
+                    if (mode === "stop") return "stop";
+                    if (mode === "error") throw new Error("handler");
+                  },
+                  B() {
+                    events.push("B");
+                  },
+                };
+                const handlers: Partial<typeof callbacks> =
+                  mode === "install" ? { B: callbacks.B } : callbacks;
+                const visit = (node: string, parent: string | undefined) => {
+                  events.push(`visit ${node} ${parent}`);
+                  if (mode === "install" && node === "A")
+                    handlers.A = () => {
+                      events.push("installed");
+                    };
+                };
+                const unknown: Array<string> = [];
+                const reference = (node: string, parent?: string) => {
+                  if (node === "unknown") {
+                    unknown.push(node);
+                    return;
+                  }
+                  visit(node, parent);
+                  if (
+                    (node === "A" || node === "B") &&
+                    handlers[node]?.() === "stop"
+                  )
+                    return;
+                  for (const child of childrenOf(node))
+                    reference(child.node, node);
+                };
+                try {
+                  if (recursive) {
+                    reference(root);
+                    return { events, ok: unknown.length === 0, unknown };
+                  }
+                  const result = walkAst<string>({
+                    root,
+                    handlers,
+                    adapter: {
+                      childrenOf,
+                      kindOf: (node) =>
+                        node === "unknown" || node === "A" || node === "B"
+                          ? node
+                          : "tree",
+                      locationOf: () => ({}),
+                    },
+                    classification: {
+                      handled: new Set(["A", "B"]),
+                      traverseChildren: new Set(["tree"]),
+                      provenInert: new Set(),
+                    },
+                    onVisit: (node, _, ctx) => visit(node, ctx.parent),
+                  });
+                  return {
+                    events,
+                    ok: result.ok,
+                    unknown: Arr.map(result.unhandled, (u) => u.node),
+                  };
+                } catch (error) {
+                  return {
+                    events,
+                    error: error instanceof Error ? error.name : String(error),
+                  };
+                }
+              };
+              assert.deepStrictEqual(run(false), run(true));
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "matches closed-form counts on deep and wide trees",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: { shape: ["deep", "wide"] as const, iterable: [false, true] },
+          prop: ({ shape, iterable }) =>
+            Effect.sync(() => {
+              const deep = shape === "deep";
+              const size = deep ? 100_000 : 500_000;
+              const entry = (node: number) => ({ node, edge: "child" });
+              let count = 0;
+              let maxDepth = 0;
+              const result = walkAst<number>({
+                root: 0,
+                adapter: {
+                  childrenOf: (node) => {
+                    const entries = () => {
+                      if (deep) return node < size ? [entry(node + 1)] : [];
+                      return node === 0
+                        ? Arr.makeBy(size, (i) => entry(i + 1))
+                        : [];
+                    };
+                    const items = entries();
+                    return iterable ? iterableOf(items) : items;
+                  },
+                  kindOf: () => "tree",
+                  locationOf: () => ({}),
+                },
+                classification: {
+                  handled: new Set(),
+                  traverseChildren: new Set(["tree"]),
+                  provenInert: new Set(),
+                },
+                onVisit: (node, _, ctx) => {
+                  if (node === count) count += 1;
+                  maxDepth = Math.max(maxDepth, ctx.depth);
+                },
+              });
+              assert.isTrue(result.ok);
+              assert.strictEqual(count, size + 1);
+              assert.strictEqual(result.visitedCount, size + 1);
+              assert.strictEqual(maxDepth, deep ? size : 1);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "matches a reference oracle for Handled, TraverseChildren, ProvenInert, Unclassified, and Ambiguous nodes",
+    () =>
+      Effect.gen(function* () {
+        interface SynthNode {
+          readonly id: number;
+          readonly kind: string;
+          readonly stop: boolean;
+          readonly parent: SynthNode | undefined;
+          readonly edge: string;
+          readonly children: Array<SynthNode>;
+        }
+        const synthKinds = [
+          "HandledKind",
+          "TraverseKind",
+          "TraverseKind",
+          "InertKind",
+          "UnknownKind",
+          "AmbiguousKind",
+        ] as const;
+        const table: AstNodeClassificationTable = {
+          handled: new Set(["HandledKind", "AmbiguousKind"]),
+          traverseChildren: new Set(["RootKind", "TraverseKind"]),
+          provenInert: new Set(["InertKind", "AmbiguousKind"]),
+        };
+        const adapter: AstWalkerAdapter<SynthNode> = {
+          childrenOf: (node): ReadonlyArray<AstChildEntry<SynthNode>> =>
+            Arr.map(node.children, (child) => ({
+              edge: child.edge,
+              node: child,
+            })),
+          kindOf: (node) => node.kind,
+          locationOf: (node): AstNodeLocation => ({
+            column: node.id,
+            end: node.id + 1,
+            line: node.id + 1,
+            start: node.id,
+          }),
+        };
+        const adapters: ReadonlyArray<AstWalkInput<SynthNode>["adapter"]> = [
+          adapter,
+          {
+            ...adapter,
+            childrenOf: (node) => iterableOf(adapter.childrenOf(node)),
+          },
+        ];
+        const both = (
+          check: (input: AstWalkInput<SynthNode>["adapter"]) => void
+        ) =>
+          Effect.sync(() => {
+            for (const input of adapters) check(input);
+          });
+        const synthAncestors = (node: SynthNode): ReadonlyArray<SynthNode> =>
+          node.parent === undefined
+            ? []
+            : [...synthAncestors(node.parent), node.parent];
+        const synthPath = (node: SynthNode): ReadonlyArray<string> =>
+          node.parent === undefined
+            ? []
+            : [...synthPath(node.parent), node.edge];
+
+        const verdict = yield* checkTape({
+          seed: 0x299_0010,
+          runs: 350,
+          gen: (t) =>
+            Arr.makeBy(12, (idx) => ({
+              parent: t.pick([0, 1, 2, 3, 4, 5, 6]) ?? 0,
+              kind: t.pick(synthKinds) ?? "TraverseKind",
+              stop: t.pick([false, false, true]) ?? false,
+              edge: `child_${String(idx)}`,
+            })),
+          prop: (rows) =>
+            both((input) => {
+              const root: SynthNode = {
+                id: 0,
+                kind: "RootKind",
+                stop: false,
+                parent: undefined,
+                edge: "",
+                children: [],
+              };
+              const nodes: Array<SynthNode> = [root];
+              for (const row of rows) {
+                const parent = nodes[row.parent % nodes.length] ?? root;
+                const node: SynthNode = {
+                  id: nodes.length,
+                  kind: row.kind,
+                  stop: row.stop,
+                  parent,
+                  edge: row.edge,
+                  children: [],
+                };
+                parent.children.push(node);
+                nodes.push(node);
+              }
+              const visitedEvents: Array<string> = [];
+              const handledIds: Array<number> = [];
+              const walkInput: AstWalkInput<SynthNode> = {
+                adapter: input,
+                classification: table,
+                handlers: {
+                  HandledKind: (
+                    node,
+                    ctx: AstWalkContext<SynthNode>
+                  ): AstWalkControl => {
+                    handledIds.push(node.id);
+                    assert.strictEqual(ctx.kind, node.kind);
+                    assert.deepStrictEqual(ctx.path, synthPath(node));
+                    assert.strictEqual(ctx.depth, synthAncestors(node).length);
+                    return node.stop ? "stop" : "continue";
+                  },
+                },
+                onVisit: (
+                  node,
+                  classification: AstNodeClassification,
+                  ctx: AstWalkContext<SynthNode>
+                ) => {
+                  visitedEvents.push(`${classification}:${String(node.id)}`);
+                  assert.strictEqual(ctx.ancestors.length, ctx.depth);
+                },
+                root,
+              };
+              const result: AstWalkResult<SynthNode> = walkAst(walkInput);
+              const blocksDescent = (node: SynthNode): boolean => {
+                const out: ClassificationOutcome = classifyAstNodeKind({
+                  kind: node.kind,
+                  table,
+                });
+                if (out._tag === "Unclassified") return true;
+                if (out.classification === "ProvenInert") return true;
+                return out.classification === "Handled" && node.stop;
+              };
+              const expectedVisited: Array<string> = [];
+              const expectedHandled: Array<number> = [];
+              const expectedUnhandled: Array<string> = [];
+              for (const node of nodes) {
+                const above = synthAncestors(node);
+                if (Arr.some(above, blocksDescent)) continue;
+                const out = classifyAstNodeKind({ kind: node.kind, table });
+                if (out._tag === "Unclassified") {
+                  expectedUnhandled.push(
+                    `${out.reason}:${node.kind}:${Arr.join(synthPath(node), ".")}`
+                  );
+                } else {
+                  expectedVisited.push(
+                    `${out.classification}:${String(node.id)}`
+                  );
+                  if (out.classification === "Handled")
+                    expectedHandled.push(node.id);
+                }
+              }
+              const actualUnhandled = Arr.map(
+                result.unhandled,
+                (u: UnhandledAstNode<SynthNode>) => {
+                  assert.strictEqual(u._tag, "UnhandledAstNode");
+                  assert.strictEqual(u.line, u.node.id + 1);
+                  return `${u.reason}:${u.kind}:${Arr.join(u.path, ".")}`;
+                }
+              );
+              assert.deepStrictEqual(
+                new Set(visitedEvents),
+                new Set(expectedVisited)
+              );
+              assert.strictEqual(
+                Arr.length(visitedEvents),
+                Arr.length(expectedVisited)
+              );
+              assert.deepStrictEqual(
+                new Set(handledIds),
+                new Set(expectedHandled)
+              );
+              assert.strictEqual(
+                Arr.length(handledIds),
+                Arr.length(expectedHandled)
+              );
+              assert.deepStrictEqual(
+                new Set(actualUnhandled),
+                new Set(expectedUnhandled)
+              );
+              assert.strictEqual(
+                actualUnhandled.length,
+                expectedUnhandled.length
+              );
+              assert.strictEqual(result.ok, expectedUnhandled.length === 0);
+              assert.strictEqual(
+                result.visitedCount,
+                result.handledCount + result.traversedCount + result.inertCount
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const cyclic: SynthNode = {
+          id: 99,
+          kind: "TraverseKind",
+          stop: false,
+          parent: undefined,
+          edge: "self",
+          children: [],
+        };
+        cyclic.children.push(cyclic);
+        for (const input of adapters) {
+          const cyclicResult = walkAst<SynthNode>({
+            adapter: input,
+            classification: table,
+            root: cyclic,
+          });
+          assert.isTrue(cyclicResult.ok);
+          assert.strictEqual(cyclicResult.visitedCount, 2);
+        }
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "excludes explicit metadata keys and prototype properties while walking every own AST child",
+    () =>
+      Effect.gen(function* () {
+        const requiredMeta = [
+          "loc",
+          "start",
+          "end",
+          "range",
+          "extra",
+          "leadingComments",
+          "trailingComments",
+          "innerComments",
+          "type",
+        ] as const;
+        for (const key of requiredMeta)
+          assert.isTrue(JS_AST_METADATA_KEYS.has(key), key);
+
+        const verdict = yield* exhaustive({
+          axes: {
+            metaKey: requiredMeta,
+            shape: ["single", "array"] as const,
+          },
+          prop: ({ metaKey, shape }) =>
+            Effect.sync(() => {
+              const sentinel = { type: "PoisonCommentOrMeta" };
+              const metaValue = shape === "array" ? [sentinel] : sentinel;
+              const realChild = { type: "NumericLiteral", value: 999 };
+              const realListItem = { type: "NumericLiteral", value: 1000 };
+              const base: JsNode = {
+                type: "AssignmentPattern",
+                __proto__: { inherited: { type: "PoisonProto" } },
+                left: { type: "Identifier", name: "rate" },
+                right: realChild,
+                decorators: [null, realListItem],
+                [metaKey]: metaKey === "type" ? "AssignmentPattern" : metaValue,
+              };
+              const entries = jsChildEntries(base);
+              const edges = Arr.map(entries, (e) => e.edge);
+              assert.deepStrictEqual(edges, ["left", "right", "decorators[1]"]);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const regexEntries = jsChildEntries({
+          type: "Literal",
+          regex: { pattern: "abc", flags: "g" },
+          value: /abc/g,
+        });
+        assert.deepStrictEqual(regexEntries, []);
+        const tplEntries = jsChildEntries({
+          type: "TemplateElement",
+          value: { raw: "x", cooked: "x" },
+        });
+        assert.deepStrictEqual(tplEntries, []);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "exhaustively walks real Babel and ESTree parses of adversarial TS/JS syntax and fails closed on unknown or omitted kinds",
+    () =>
+      Effect.gen(function* () {
+        const parseBabel = (source: string, estree: boolean): JsNode => {
+          const file = parse(source, {
+            sourceType: "module",
+            createParenthesizedExpressions: true,
+            plugins: [
+              ...(estree ? (["estree"] as const) : []),
+              "decorators-legacy",
+              "typescript",
+              ...(Str.includes("</")(source) ? (["jsx"] as const) : []),
+            ],
+          });
+          return { ...(estree ? file.program : file) };
+        };
+        const adversarialCases: ReadonlyArray<{
+          readonly expected: ReadonlyArray<number>;
+          readonly label: string;
+          readonly source: string;
+        }> = [
+          {
+            label: "default-param-destructuring",
+            source:
+              "/* lead */ function fee(/* inner */ { rate = /* def */ 999 }) { return rate; } // trail",
+            expected: [999],
+          },
+          {
+            label: "computed-keys-object-pattern-class-interface",
+            source:
+              "const o = { [101]: 102 }; function f({ [103]: x }: { [104]: number }) { return x; } class C { [105]() { return 106; } [107] = 108; } interface I { [109]: number; [110](): void; }",
+            expected: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110],
+          },
+          {
+            label: "decorators-every-target",
+            source:
+              "@dec(201) class C { @field(202) x = 203; @method(204) m(@param(205) a = 206) { return a; } }",
+            expected: [201, 202, 203, 204, 205, 206],
+          },
+          {
+            label: "satisfies-and-as-const",
+            source:
+              "const x = (301 as const) satisfies number; const y = { k: 302 } as const satisfies Record<string, number>;",
+            expected: [301, 302],
+          },
+          {
+            label: "class-static-block",
+            source: "class C { static { const fee = 401; this.v = 402; } }",
+            expected: [401, 402],
+          },
+          {
+            label: "type-arguments-and-instantiation",
+            source:
+              "const a = scale<501>(amount); const b = scale<502>; type T = Box<503>;",
+            expected: [501, 502, 503],
+          },
+          {
+            label: "nested-destructuring-patterns",
+            source:
+              "function g({ a: [{ [601]: b = 602 }, ...rest] = [603] } = { a: [604] }) { return [b, rest]; }",
+            expected: [601, 602, 603, 604],
+          },
+        ];
+
+        const classification = classifyWithPreset({
+          handled: ["NumericLiteral", "Literal"],
+          preset: TS_JS_WALKER_PRESET,
+        });
+
+        const verdict = yield* exhaustive({
+          axes: {
+            estree: [false, true] as const,
+            item: adversarialCases,
+          },
+          prop: ({ estree, item }) =>
+            Effect.sync(() => {
+              const found: Array<number> = [];
+              const res = walkAst({
+                adapter: TS_JS_WALKER_PRESET.adapter,
+                classification,
+                onHandled: (node) => {
+                  const v = node["value"];
+                  if (typeof v === "number") found.push(v);
+                },
+                root: parseBabel(item.source, estree),
+              });
+              assert.isTrue(
+                res.ok,
+                `${item.label} (estree=${String(estree)}): ${JSON.stringify(res.unhandled)}`
+              );
+              assert.deepStrictEqual(
+                Arr.sort(found, Order.Number),
+                Arr.sort(item.expected, Order.Number),
+                `${item.label} (estree=${String(estree)})`
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const syntaxVerdict = yield* exhaustive({
+          axes: {
+            estree: [false, true] as const,
+            source: JS_SYNTAX,
+          },
+          prop: ({ estree, source }) =>
+            Effect.sync(() => {
+              const res = walkAst({
+                adapter: TS_JS_WALKER_PRESET.adapter,
+                classification: classifyWithPreset({
+                  preset: TS_JS_WALKER_PRESET,
+                }),
+                root: parseBabel(source, estree),
+              });
+              assert.isTrue(
+                res.ok,
+                `estree=${String(estree)} ${source}: ${JSON.stringify(res.unhandled)}`
+              );
+            }),
+        });
+        assert.strictEqual(
+          syntaxVerdict._tag,
+          "Passed",
+          JSON.stringify(syntaxVerdict)
+        );
+
+        const alienVerdict = yield* exhaustive({
+          axes: {
+            alien: [
+              { type: "DoExpression", body: { type: "BlockStatement" } },
+              { type: "TSFutureType", target: { type: "Identifier" } },
+              { type: "WithStatement", object: { type: "Identifier" } },
+              { value: 999 },
+            ] as const,
+          },
+          prop: ({ alien }) =>
+            Effect.sync(() => {
+              const root: JsNode = {
+                type: "Program",
+                body: [
+                  {
+                    type: "FunctionDeclaration",
+                    id: { type: "Identifier", name: "fee" },
+                    params: [
+                      {
+                        type: "AssignmentPattern",
+                        left: { type: "Identifier", name: "rate" },
+                        right: alien,
+                      },
+                    ],
+                    body: { type: "BlockStatement", body: [] },
+                  },
+                ],
+              };
+              const res = walkAst({
+                adapter: TS_JS_WALKER_PRESET.adapter,
+                classification: classifyWithPreset({
+                  preset: TS_JS_WALKER_PRESET,
+                }),
+                root,
+              });
+              assert.isFalse(res.ok);
+              assert.strictEqual(res.unhandled.length, 1);
+              assert.strictEqual(res.unhandled[0]?._tag, "UnhandledAstNode");
+              assert.strictEqual(res.unhandled[0]?.kind, jsKind(alien));
+              assert.strictEqual(res.unhandled[0]?.reason, "unclassified");
+              assert.deepStrictEqual(res.unhandled[0]?.path, [
+                "body[0]",
+                "params[0]",
+                "right",
+              ]);
+            }),
+        });
+        assert.strictEqual(
+          alienVerdict._tag,
+          "Passed",
+          JSON.stringify(alienVerdict)
+        );
+
+        const omittedRes = walkAst({
+          adapter: TS_JS_WALKER_PRESET.adapter,
+          classification: classifyWithPreset({
+            excludeKinds: ["AssignmentPattern"],
+            preset: TS_JS_WALKER_PRESET,
+          }),
+          root: parseBabel(
+            "function fee({ rate = 999 }) { return rate; }",
+            false
+          ),
+        });
+        assert.isFalse(omittedRes.ok);
+        assert.strictEqual(omittedRes.unhandled[0]?.kind, "AssignmentPattern");
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "keeps TS/JS and Rust presets strictly disjoint, covers every tree-sitter-rust node kind, and fails closed on unknown Rust nodes",
+    () =>
+      Effect.gen(function* () {
+        const checkPresetDisjoint = <N>(preset: AstWalkerPreset<N>): void => {
+          assert.isTrue(Str.isNonEmpty(preset.name));
+          const table = classifyWithPreset({ preset });
+          for (const kind of preset.provenInert) {
+            assert.isFalse(
+              preset.traverseChildren.has(kind),
+              `${preset.name} overlap: ${kind}`
+            );
+            assert.deepStrictEqual(classifyAstNodeKind({ kind, table }), {
+              _tag: "Classified",
+              classification: "ProvenInert",
+            });
+          }
+          for (const kind of preset.traverseChildren) {
+            assert.deepStrictEqual(classifyAstNodeKind({ kind, table }), {
+              _tag: "Classified",
+              classification: "TraverseChildren",
+            });
+          }
+        };
+        checkPresetDisjoint(TS_JS_WALKER_PRESET);
+        checkPresetDisjoint(RUST_WALKER_PRESET);
+
+        const rustKinds = Arr.dedupe(
+          Arr.filter(
+            Arr.makeBy(rust.nodeTypeCount, (id) =>
+              rust.nodeTypeIsNamed(id) && rust.nodeTypeIsVisible(id)
+                ? (rust.nodeTypeForId(id) ?? "")
+                : ""
+            ),
+            Str.isNonEmpty
+          )
+        );
+        const rustTable = classifyWithPreset({
+          extraProvenInert: [],
+          extraTraverseChildren: [],
+          handled: ["integer_literal", "float_literal"],
+          preset: RUST_WALKER_PRESET,
+        });
+        const grammarVerdict = yield* exhaustive({
+          axes: {
+            kind: rustKinds,
+            alien: [false, true] as const,
+          },
+          prop: ({ kind, alien }) =>
+            Effect.sync(() => {
+              const name = alien ? `future_${kind}` : kind;
+              const out = classifyAstNodeKind({ kind: name, table: rustTable });
+              assert.strictEqual(out._tag === "Unclassified", alien, name);
+            }),
+        });
+        assert.strictEqual(
+          grammarVerdict._tag,
+          "Passed",
+          JSON.stringify(grammarVerdict)
+        );
+
+        const parser = new Parser();
+        parser.setLanguage(rust);
+        const rustCases: ReadonlyArray<{
+          readonly expected: ReadonlyArray<string>;
+          readonly source: string;
+        }> = [
+          {
+            source:
+              "/* lead */ fn f(amount: u64) -> u64 { scale::<10000>(amount) } // trail",
+            expected: ["10000"],
+          },
+          {
+            source:
+              "fn f(amount: u64) -> u64 { scale::<{ 10000 + 25 }>(amount) }",
+            expected: ["10000", "25"],
+          },
+          {
+            source: "#[fee(999)] fn f(amount: u64) -> u64 { amount + 7 }",
+            expected: ["999", "7"],
+          },
+          {
+            source: "struct S<const N: usize = 777>([u8; 888]);",
+            expected: ["777", "888"],
+          },
+        ];
+
+        const parseVerdict = yield* exhaustive({
+          axes: { item: rustCases },
+          prop: ({ item }) =>
+            Effect.sync(() => {
+              const tree = parser.parse(item.source);
+              assert.isNotNull(tree);
+              const literals: Array<string> = [];
+              const res = walkAst<RustTreeNode>({
+                adapter: RUST_WALKER_PRESET.adapter,
+                classification: rustTable,
+                onHandled: (node) => {
+                  const text =
+                    "text" in node && typeof node.text === "string"
+                      ? node.text
+                      : "";
+                  literals.push(text);
+                },
+                root: tree.rootNode,
+              });
+              assert.isTrue(res.ok, JSON.stringify(res.unhandled));
+              assert.deepStrictEqual(literals, [...item.expected]);
+              tree.delete();
+            }),
+        });
+        parser.delete();
+        assert.strictEqual(
+          parseVerdict._tag,
+          "Passed",
+          JSON.stringify(parseVerdict)
+        );
+
+        const syntheticRust: RustTreeNode = {
+          type: "source_file",
+          startIndex: 0,
+          endIndex: 20,
+          startPosition: { row: 0, column: 0 },
+          namedChildren: [
+            null,
+            {
+              type: "type_arguments",
+              startIndex: 8,
+              endIndex: 18,
+              startPosition: { row: 0, column: 8 },
+              namedChildren: [
+                {
+                  type: "future_const_generic_expr",
+                  startIndex: 10,
+                  endIndex: 15,
+                  startPosition: { row: 0, column: 10 },
+                  namedChildren: [],
+                },
+              ],
+            },
+          ],
+        };
+        const syntheticRes = walkAst({
+          adapter: RUST_WALKER_PRESET.adapter,
+          classification: rustTable,
+          root: syntheticRust,
+        });
+        assert.isFalse(syntheticRes.ok);
+        assert.strictEqual(syntheticRes.unhandled.length, 1);
+        assert.strictEqual(
+          syntheticRes.unhandled[0]?.kind,
+          "future_const_generic_expr"
+        );
+        assert.strictEqual(syntheticRes.unhandled[0]?.line, 1);
+        assert.strictEqual(syntheticRes.unhandled[0]?.column, 10);
+        assert.deepStrictEqual(syntheticRes.unhandled[0]?.path, [
+          "namedChildren[1]",
+          "namedChildren[0]",
+        ]);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "fails closed on unhandled AST nodes in js-parse module and profile analyzers while preserving valid profile findings",
+    () =>
+      Effect.gen(function* () {
+        const aliens: ReadonlyArray<{
+          readonly column: number;
+          readonly line: number;
+          readonly node: JsNode;
+          readonly start: number;
+        }> = [
+          {
+            start: 19,
+            line: 2,
+            column: 4,
+            node: {
+              type: "DoExpression",
+              start: 19,
+              end: 27,
+              loc: { start: { line: 2, column: 4 } },
+              body: { type: "BlockStatement", body: [] },
+            },
+          },
+          {
+            start: 33,
+            line: 3,
+            column: 6,
+            node: {
+              type: "TSFutureType",
+              start: 33,
+              end: 41,
+              loc: { start: { line: 3, column: 6 } },
+              target: { type: "Identifier", name: "x" },
+            },
+          },
+          {
+            start: 51,
+            line: 4,
+            column: 2,
+            node: {
+              value: 42,
+              start: 51,
+              end: 53,
+              loc: { start: { line: 4, column: 2 } },
+            },
+          },
+        ];
+        const placements: ReadonlyArray<(alien: JsNode) => JsNode> = [
+          (alien) => ({
+            type: "Program",
+            body: [
+              {
+                type: "FunctionDeclaration",
+                id: { type: "Identifier", name: "fee" },
+                params: [
+                  {
+                    type: "AssignmentPattern",
+                    left: { type: "Identifier", name: "rate" },
+                    right: alien,
+                  },
+                ],
+                body: { type: "BlockStatement", body: [] },
+              },
+            ],
+          }),
+          (alien) => ({
+            type: "Program",
+            body: [
+              {
+                type: "ExpressionStatement",
+                expression: {
+                  type: "ObjectExpression",
+                  properties: [
+                    {
+                      type: "Property",
+                      computed: true,
+                      key: alien,
+                      value: { type: "Literal", value: 1 },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        ];
+
+        const verdict = yield* exhaustive({
+          axes: { alien: aliens, place: placements },
+          prop: ({ alien, place }) =>
+            Effect.sync(() => {
+              const program = place(alien.node);
+              const mod = extractJsModule({
+                program,
+                source: 'import("./lazy.ts")',
+              });
+              assert.deepStrictEqual(mod.dynamicImports, [
+                { start: alien.start },
+              ]);
+              const diags = classifyTsProgram({
+                program,
+                filePath: "src/app.ts",
+              });
+              assert.strictEqual(diags.length, 1);
+              assert.strictEqual(diags[0]?.profileRow, "typescript.syntax");
+              assert.strictEqual(
+                diags[0]?.construct,
+                `unhandled AST node (${jsKind(alien.node)})`
+              );
+              assert.strictEqual(diags[0]?.line, alien.line);
+              assert.strictEqual(diags[0]?.column, alien.column + 1);
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const withMod = parseJsSync({
+          filename: "src/case.cjs",
+          source: 'with (x) { f(); }\nconst s = "import(";\n',
+        }).module;
+        assert.isAbove(withMod.dynamicImports.length, 0);
+
+        const profileDiags = classifyTsProfile(
+          "with (x) { eval(y); delete o.k; import('./a'); }",
+          "src/case.cjs"
+        );
+        const constructs = new Set(Arr.map(profileDiags, (d) => d.construct));
+        assert.isTrue(constructs.has("with"));
+        assert.isTrue(constructs.has("eval"));
+        assert.isTrue(constructs.has("delete"));
+        assert.isTrue(constructs.has("import()"));
+        assert.isFalse(
+          Arr.some(profileDiags, (d) =>
+            Str.startsWith("unhandled AST node")(d.construct)
+          )
+        );
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings",
+    () =>
+      Effect.gen(function* () {
+        const aliens: ReadonlyArray<JsNode> = [
+          {
+            type: "DoExpression",
+            start: 14,
+            loc: { start: { line: 2, column: 2 } },
+            body: { type: "BlockStatement", body: [] },
+          },
+          {
+            type: "TSFutureType",
+            start: 28,
+            loc: { start: { line: 3, column: 0 } },
+          },
+          {
+            type: "WithStatement",
+            start: 42,
+            loc: { start: { line: 4, column: 0 } },
+            object: { type: "Identifier", name: "x" },
+            body: { type: "BlockStatement", body: [] },
+          },
+          {
+            value: 7,
+            start: 56,
+            loc: { start: { line: 5, column: 1 } },
+          },
+        ];
+
+        const verdict = yield* exhaustive({
+          axes: { alien: aliens },
+          prop: ({ alien }) =>
+            Effect.sync(() => {
+              const expectedStart =
+                typeof alien["start"] === "number" ? alien["start"] : 0;
+              const program: JsNode = {
+                type: "Program",
+                body: [
+                  {
+                    type: "FunctionDeclaration",
+                    id: { type: "Identifier", name: "f" },
+                    params: [
+                      {
+                        type: "AssignmentPattern",
+                        left: { type: "Identifier", name: "x" },
+                        right: alien,
+                      },
+                    ],
+                    body: { type: "BlockStatement", body: [] },
+                  },
+                ],
+              };
+              const ndAnalysis = analyzeNondeterminism(program);
+              assert.strictEqual(ndAnalysis.unhandled.length, 1);
+              assert.strictEqual(ndAnalysis.unhandled[0]?.kind, jsKind(alien));
+              assert.deepStrictEqual(ndAnalysis.offsets, [expectedStart]);
+              assert.deepStrictEqual(nondeterminismOffsets(program), [
+                expectedStart,
+              ]);
+
+              const scan = scanJsProgram(program);
+              assert.strictEqual(scan.unhandled.length, 1);
+              assert.strictEqual(scan.unhandled[0]?.kind, jsKind(alien));
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const withDiags = W.collectDiagnostics({
+          filename: "src/case.cjs",
+          source: "with (x) { f(); }\n",
+        });
+        assert.isTrue(
+          Arr.some(
+            withDiags,
+            (d) =>
+              d.code === "PROOFSEAM_ANALYZER_REFUSAL" &&
+              Str.includes("WithStatement")(d.message)
+          ),
+          JSON.stringify(withDiags)
+        );
+
+        const validDiags = W.collectDiagnostics({
+          filename: "src/case.ts",
+          source:
+            'import { randomUUID } from "node:crypto";\nexport const id = () => randomUUID();\nexport const run = (s: string) => eval(s);\n',
+        });
+        const codes = new Set(Arr.map(validDiags, (d) => d.code));
+        assert.isTrue(codes.has("PROOFSEAM_NONDETERMINISM"));
+        assert.isTrue(codes.has("PROOFSEAM_UNSAFE_CODE"));
+        assert.isFalse(codes.has("PROOFSEAM_ANALYZER_REFUSAL"));
+
+        const declareAnalysis = analyzeNondeterminism(
+          parseJs("declare const Date: { now(): number };")
+        );
+        assert.deepStrictEqual(declareAnalysis.offsets, []);
+        assert.deepStrictEqual(declareAnalysis.unhandled, []);
+      }),
+    TIMEOUT
+  );
+
+  it.effect(
+    "fails closed on unhandled AST nodes across obligation analyzers and helper traversals",
+    () =>
+      Effect.gen(function* () {
+        const aliens: ReadonlyArray<JsNode> = [
+          { type: "DoExpression", start: 11, body: { type: "BlockStatement" } },
+          { type: "TSFutureType", start: 23 },
+          {
+            type: "WithStatement",
+            start: 37,
+            object: { type: "Identifier", name: "x" },
+            body: { type: "BlockStatement", body: [] },
+          },
+          { value: 9, start: 49 },
+        ];
+
+        const verdict = yield* exhaustive({
+          axes: { alien: aliens },
+          prop: ({ alien }) =>
+            Effect.sync(() => {
+              const expectedStart =
+                typeof alien["start"] === "number" ? alien["start"] : 0;
+              const runtimeBody: ReadonlyArray<unknown> = [
+                {
+                  type: "ExportNamedDeclaration",
+                  declaration: {
+                    type: "FunctionDeclaration",
+                    id: { type: "Identifier", name: "exportedFn" },
+                    params: [
+                      {
+                        type: "AssignmentPattern",
+                        left: { type: "Identifier", name: "x" },
+                        right: alien,
+                      },
+                    ],
+                    body: { type: "BlockStatement", body: [] },
+                  },
+                },
+              ];
+              const runtimeProgram: JsNode = {
+                type: "Program",
+                body: runtimeBody,
+              };
+              const unhandled = findUnhandledObligationNodes(runtimeProgram);
+              assert.strictEqual(unhandled.length, 1);
+              assert.strictEqual(unhandled[0]?.kind, jsKind(alien));
+              assert.isTrue(hasObligationTrigger(runtimeProgram));
+              assert.isTrue(canTriggerObligation(runtimeProgram));
+              assert.strictEqual(
+                collectExportedFunctions(runtimeProgram).size,
+                0
+              );
+
+              const syntheticParsed: ReturnType<typeof parseJsSync> = {
+                errors: [],
+                module: {
+                  dynamicImports: [],
+                  staticExports: [],
+                  staticImports: [],
+                },
+                program: {
+                  type: "Program",
+                  body: runtimeBody,
+                },
+              };
+              assert.deepStrictEqual(
+                analyzeObligations({ parsed: syntheticParsed, source: "" }),
+                [{ kind: "unresolved", offset: expectedStart }]
+              );
+
+              const siblingAlienProgram: JsNode = {
+                type: "Program",
+                body: [
+                  {
+                    type: "ExportNamedDeclaration",
+                    declaration: {
+                      type: "FunctionDeclaration",
+                      id: { type: "Identifier", name: "cleanFn" },
+                      params: [],
+                      body: { type: "BlockStatement", body: [] },
+                    },
+                  },
+                  alien,
+                ],
+              };
+              assert.strictEqual(
+                collectExportedFunctions(siblingAlienProgram).size,
+                0
+              );
+
+              const typeOnlyBody: ReadonlyArray<unknown> = [
+                {
+                  type: "VariableDeclaration",
+                  kind: "const",
+                  declarations: [
+                    {
+                      type: "VariableDeclarator",
+                      id: {
+                        type: "Identifier",
+                        name: "v",
+                        typeAnnotation: {
+                          type: "TSTypeAnnotation",
+                          typeAnnotation: alien,
+                        },
+                      },
+                      init: { type: "Literal", value: 1 },
+                    },
+                  ],
+                },
+              ];
+              const typeOnlyAlienProgram: JsNode = {
+                type: "Program",
+                body: typeOnlyBody,
+              };
+              assert.isTrue(canTriggerObligation(typeOnlyAlienProgram));
+              assert.strictEqual(
+                findUnhandledObligationNodes(typeOnlyAlienProgram).length,
+                1
+              );
+              assert.deepStrictEqual(
+                analyzeObligations({
+                  parsed: {
+                    errors: [],
+                    module: {
+                      dynamicImports: [],
+                      staticExports: [],
+                      staticImports: [],
+                    },
+                    program: {
+                      type: "Program",
+                      body: typeOnlyBody,
+                    },
+                  },
+                  source: "",
+                }),
+                [{ kind: "unresolved", offset: expectedStart }]
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        assert.deepStrictEqual(
+          detectTautologicalObligations({
+            filename: "src/case.cjs",
+            source: "with (x) { const a = 1; }\n",
+          }),
+          [{ kind: "unresolved", offset: 0 }]
+        );
+
+        const cleanSyntaxVerdict = yield* exhaustive({
+          axes: { source: JS_SYNTAX },
+          prop: ({ source }) =>
+            Effect.sync(() => {
+              assert.deepStrictEqual(
+                findUnhandledObligationNodes(parseJs(source)),
+                []
+              );
+            }),
+        });
+        assert.strictEqual(
+          cleanSyntaxVerdict._tag,
+          "Passed",
+          JSON.stringify(cleanSyntaxVerdict)
+        );
       }),
     TIMEOUT
   );

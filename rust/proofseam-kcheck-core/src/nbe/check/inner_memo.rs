@@ -1,14 +1,16 @@
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{Key, WIDE};
-use super::super::table::{Memo, hash1, index, pair};
+use super::super::table::{Memo, hash1, index, pair, try_box};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
 use super::super::value::{Cell, Heap, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
-const TAG: u32 = 1_u32 << 31;
+const NEAR: u32 = 31;
+const TAG: u32 = 1_u32 << NEAR;
 const FIT_BODY_CLOSED: u64 = 1;
 const FIT_CLOSED: u64 = 2;
 pub(super) const FITS_INNER_LIMIT: usize = 1 << 18;
@@ -24,6 +26,8 @@ const MAX_WORDS: usize = 1 << 18;
 const MAX_BUFFER: usize = 1 << 16;
 pub(super) const MAX_KEY: usize = 1024;
 const WINDOW: usize = 8;
+const INITIAL_LOCAL_SLOTS: usize = 64;
+const MAX_LOCAL_SLOTS: usize = 16_384;
 
 pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 
@@ -31,14 +35,192 @@ pub(super) type Tables<'s, 'a> = (&'s Heap<'a>, &'s mut Memo, &'s mut Far);
 pub(in crate::nbe) struct Far {
     regular: Arena,
     deep: Arena,
-    unused: [Option<TermId>; 2],
+    fast: [u32; 2],
+    local: Option<Box<[LocalCache; 1]>>,
+    #[cfg(target_pointer_width = "32")]
+    _pad: u32,
+}
+
+#[derive(Clone, Debug)]
+struct LocalCache {
+    slots: Box<[u32]>,
+    len: usize,
+}
+
+impl LocalCache {
+    fn try_new_with(
+        mut reserve: impl FnMut(&mut Vec<u32>, usize) -> Option<()>,
+    ) -> Option<Box<[Self; 1]>> {
+        let mut slots = Vec::new();
+        reserve(&mut slots, INITIAL_LOCAL_SLOTS)?;
+        if slots.capacity() != INITIAL_LOCAL_SLOTS {
+            return None;
+        }
+        slots.resize(INITIAL_LOCAL_SLOTS, 0);
+        try_box(Self {
+            slots: slots.into_boxed_slice(),
+            len: 0,
+        })
+    }
+
+    fn clear(&mut self) {
+        if self.len != 0 {
+            self.slots.fill(0);
+            self.len = 0;
+        }
+    }
+
+    const fn size(&self) -> usize {
+        self.slots
+            .len()
+            .saturating_mul(size_of::<u32>())
+            .saturating_add(size_of::<Self>())
+    }
+
+    const fn pack(term: TermId) -> Option<u32> {
+        match term.0.checked_add(1) {
+            Some(key) if key < TAG => Some(key),
+            _ => None,
+        }
+    }
+
+    fn get_packed(&self, key: u32) -> Option<bool> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let base = index(hash1(u64::from(key)));
+        for offset in 0..WINDOW {
+            let at = base.wrapping_add(offset) & mask;
+            let entry = *self.slots.get(at)?;
+            if entry == 0 {
+                return None;
+            }
+            if entry & !TAG == key {
+                return Some(entry & TAG != 0);
+            }
+        }
+        None
+    }
+
+    fn probe_slot(&self, key: u32) -> Slot {
+        let Some(mask) = self.slots.len().checked_sub(1) else {
+            return Slot::Full;
+        };
+        let base = index(hash1(u64::from(key)));
+        for offset in 0..WINDOW {
+            let at = base.wrapping_add(offset) & mask;
+            let Some(&entry) = self.slots.get(at) else {
+                return Slot::Full;
+            };
+            if entry == 0 {
+                return Slot::Vacant(at);
+            }
+            if entry & !TAG == key {
+                return Slot::Hit;
+            }
+        }
+        Slot::Full
+    }
+
+    fn grow_with(&mut self, mut reserve: impl FnMut(&mut Vec<u32>, usize) -> Option<()>) -> bool {
+        let Some(next) = self.slots.len().checked_mul(2) else {
+            return false;
+        };
+        if next > MAX_LOCAL_SLOTS {
+            return false;
+        }
+        let mut grown = Vec::new();
+        if reserve(&mut grown, next).is_none() || grown.capacity() != next {
+            return false;
+        }
+        grown.resize(next, 0);
+        let mask = next.wrapping_sub(1);
+        for &entry in &*self.slots {
+            if entry == 0 {
+                continue;
+            }
+            let key = entry & !TAG;
+            let base = index(hash1(u64::from(key)));
+            let mut placed = false;
+            for offset in 0..WINDOW {
+                let at = base.wrapping_add(offset) & mask;
+                if let Some(slot) = grown.get_mut(at)
+                    && *slot == 0
+                {
+                    *slot = entry;
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                return false;
+            }
+        }
+        self.slots = grown.into_boxed_slice();
+        true
+    }
+
+    fn insert_packed(&mut self, entry: u32) -> bool {
+        self.insert_packed_with(entry, |words, n| words.try_reserve_exact(n).ok())
+    }
+
+    fn insert_packed_with(
+        &mut self,
+        entry: u32,
+        reserve: impl FnMut(&mut Vec<u32>, usize) -> Option<()>,
+    ) -> bool {
+        let key = entry & !TAG;
+        if key == 0 {
+            return false;
+        }
+        let initial = self.probe_slot(key);
+        if matches!(initial, Slot::Hit) {
+            return true;
+        }
+        let need_grow =
+            self.len >= self.slots.len().wrapping_shr(1) || matches!(initial, Slot::Full);
+        if need_grow && self.slots.len() < MAX_LOCAL_SLOTS {
+            if self.grow_with(reserve)
+                && let Slot::Vacant(at) = self.probe_slot(key)
+                && let Some(slot) = self.slots.get_mut(at)
+            {
+                *slot = entry;
+                self.len = self.len.saturating_add(1);
+                return true;
+            }
+            return false;
+        }
+        if let Slot::Vacant(at) = initial
+            && let Some(slot) = self.slots.get_mut(at)
+        {
+            *slot = entry;
+            self.len = self.len.saturating_add(1);
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Clone, Debug)]
 struct Arena {
-    slots: Vec<(u32, u32)>,
+    slots: Option<Box<[Entry; SLOTS]>>,
+    charged: usize,
+    live: usize,
     words: Vec<u32>,
     buf: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Entry {
+    end: u32,
+    span: u16,
+    hint: u16,
+}
+
+impl Entry {
+    fn key(self, words: &[u32]) -> Option<&[u32]> {
+        let end = index(self.end & !TAG);
+        let start = end.checked_sub(usize::from(self.span).saturating_add(1))?;
+        words.get(start..end)
+    }
 }
 
 enum Slot {
@@ -52,18 +234,81 @@ impl Far {
         Self {
             regular: Arena::new(),
             deep: Arena::new(),
-            unused: [None; 2],
+            fast: [0; 2],
+            local: None,
+            #[cfg(target_pointer_width = "32")]
+            _pad: 0,
         }
     }
 
     pub(in crate::nbe) fn clear(&mut self) {
         self.regular.clear();
         self.deep.clear();
-        self.unused = [None; 2];
+        self.fast = [0; 2];
+        if let Some([cache]) = self.local.as_deref_mut() {
+            cache.clear();
+        }
     }
 
     pub(in crate::nbe) const fn size(&self) -> usize {
-        self.regular.size().saturating_add(self.deep.size())
+        self.regular
+            .size()
+            .saturating_add(self.deep.size())
+            .saturating_add(match &self.local {
+                Some(caches) => {
+                    let [cache] = &**caches;
+                    cache.size()
+                }
+                None => 0,
+            })
+    }
+
+    fn local_get(&self, term: TermId) -> Option<bool> {
+        let key = LocalCache::pack(term)?;
+        for &entry in &self.fast {
+            if entry != 0 && entry & !TAG == key {
+                return Some(entry & TAG != 0);
+            }
+        }
+        self.local
+            .as_deref()
+            .and_then(|[cache]| cache.get_packed(key))
+    }
+
+    fn local_insert(&mut self, term: TermId, used: bool) {
+        let Some(key) = LocalCache::pack(term) else {
+            return;
+        };
+        let entry = if used { key | TAG } else { key };
+        let [first, second] = self.fast;
+        if (first != 0 && first & !TAG == key) || (second != 0 && second & !TAG == key) {
+            return;
+        }
+        if first == 0 {
+            self.fast = [entry, second];
+            return;
+        }
+        if second == 0 {
+            self.fast = [first, entry];
+            return;
+        }
+        if self.local.is_none() {
+            let Some(mut created) =
+                LocalCache::try_new_with(|words, n| words.try_reserve_exact(n).ok())
+            else {
+                return;
+            };
+            let [cache] = &mut *created;
+            if !cache.insert_packed(first) || !cache.insert_packed(second) {
+                return;
+            }
+            self.local = Some(created);
+        }
+        if let Some([cache]) = self.local.as_deref_mut()
+            && cache.insert_packed(entry)
+        {
+            self.fast = [second, entry];
+        }
     }
 
     #[cfg(test)]
@@ -71,8 +316,8 @@ impl Far {
         self.regular.held().saturating_add(self.deep.held())
     }
 
-    const fn arena(&mut self, len: usize) -> &mut Arena {
-        if len > MAX_KEY {
+    const fn arena(&mut self, deep: bool) -> &mut Arena {
+        if deep {
             &mut self.deep
         } else {
             &mut self.regular
@@ -86,21 +331,76 @@ impl Far {
         scope: &Scope,
         goal: Option<(TermId, &Scope)>,
     ) -> FitProbe {
-        let term = Capture::new(heap, term, scope);
-        let goal = goal.map(|(id, frame)| Capture::new(heap, id, frame));
-        let len = term
-            .len()
-            .saturating_add(goal.as_ref().map_or(0, Capture::len));
-        let arena = self.arena(len);
-        let start = arena.buf.len();
-        if start.saturating_add(len) > MAX_BUFFER {
+        if !heap.current(scope) || goal.is_some_and(|(_, frame)| !heap.current(frame)) {
             return FitProbe::Skip;
         }
-        term.append(heap, &mut arena.buf);
-        if let Some(goal) = goal {
-            goal.append(heap, &mut arena.buf);
+        let term = Capture::new(heap, term, scope);
+        let goal = goal.map(|(id, frame)| Capture::new(heap, id, frame));
+        let Some(len) = term.len().and_then(|n| {
+            n.checked_add(match &goal {
+                Some(goal) => goal.len()?,
+                None => 0,
+            })
+        }) else {
+            return FitProbe::Skip;
+        };
+        if len > MAX_BUFFER {
+            return FitProbe::Skip;
         }
-        arena.probe(start)
+        let deep = len > MAX_KEY;
+        let term_chain = if deep { term.chain(heap) } else { None };
+        let goal_chain = if deep {
+            goal.as_ref().and_then(|goal| goal.chain(heap))
+        } else {
+            None
+        };
+        let Some(key_len) = term.key_len(term_chain).and_then(|n| {
+            n.checked_add(match &goal {
+                Some(goal) => goal.key_len(goal_chain)?,
+                None => 0,
+            })
+        }) else {
+            return FitProbe::Skip;
+        };
+        let compact = key_len < len;
+        let arena = self.arena(deep);
+        let fits = arena
+            .buf
+            .len()
+            .checked_add(key_len)
+            .is_some_and(|total| total <= MAX_BUFFER);
+        let query = Lookup {
+            term: &term,
+            term_chain,
+            goal: goal.as_ref(),
+            goal_chain,
+            len,
+            key_len,
+            compact,
+        };
+        if !fits {
+            return arena.lookup_only(heap, &query);
+        }
+        let start = arena.buf.len();
+        let need = start.saturating_add(key_len);
+        if arena.buf.capacity() < need {
+            let target = need
+                .checked_next_power_of_two()
+                .unwrap_or(MAX_BUFFER)
+                .min(MAX_BUFFER);
+            if arena
+                .buf
+                .try_reserve_exact(target.saturating_sub(start))
+                .is_err()
+            {
+                return arena.lookup_only(heap, &query);
+            }
+        }
+        term.append(heap, &mut arena.buf, term_chain);
+        if let Some(goal) = goal {
+            goal.append(heap, &mut arena.buf, goal_chain);
+        }
+        arena.probe(heap, start, len)
     }
 }
 
@@ -124,64 +424,356 @@ impl<'s> Capture<'s> {
         }
     }
 
-    fn len(&self) -> usize {
+    fn len(&self) -> Option<usize> {
         2_usize
-            .saturating_add(index(self.mask.count_ones()))
-            .saturating_add(index(self.range.saturating_sub(31)))
+            .checked_add(index(self.mask.count_ones()))?
+            .checked_add(index(self.range.saturating_sub(NEAR)))
     }
 
-    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>) {
-        buf.push(self.term.0);
+    fn key_len(&self, chain: Option<u32>) -> Option<usize> {
+        2_usize
+            .checked_add(index(self.mask.count_ones()))?
+            .checked_add(if chain.is_some() {
+                1
+            } else {
+                index(self.range.saturating_sub(NEAR))
+            })
+    }
+
+    fn chain(&self, heap: &Heap<'_>) -> Option<u32> {
+        if self.range > NEAR.saturating_add(1) {
+            heap.capture_chain(self.scope, self.range)
+        } else {
+            None
+        }
+    }
+
+    fn words<'a>(
+        &'a self,
+        heap: &'a Heap<'_>,
+        chain: Option<u32>,
+    ) -> impl Iterator<Item = u32> + 'a {
+        let header = if chain.is_some() {
+            self.term.0 | TAG
+        } else {
+            self.term.0
+        };
+        let mut mask = self.mask;
+        let mut pending = chain;
+        let mut far = if chain.is_some() {
+            0..0
+        } else {
+            NEAR..self.range
+        };
+        let near = core::iter::from_fn(move || {
+            if mask == 0 {
+                return None;
+            }
+            let idx = mask.trailing_zeros();
+            mask &= mask.wrapping_sub(1);
+            Some(heap.peek(self.scope, idx).0)
+        });
+        let tail = core::iter::from_fn(move || {
+            if let Some(id) = pending.take() {
+                return Some(id);
+            }
+            far.next().map(|idx| heap.peek(self.scope, idx).0)
+        });
+        core::iter::once(header)
+            .chain(core::iter::once(self.root))
+            .chain(near)
+            .chain(tail)
+    }
+
+    fn append(self, heap: &Heap<'_>, buf: &mut Vec<u32>, chain: Option<u32>) {
+        buf.push(if chain.is_some() {
+            self.term.0 | TAG
+        } else {
+            self.term.0
+        });
         buf.push(self.root);
         let mut mask = self.mask;
         while mask != 0 {
             buf.push(heap.peek(self.scope, mask.trailing_zeros()).0);
             mask &= mask.wrapping_sub(1);
         }
-        for idx in 31..self.range {
+        if let Some(chain) = chain {
+            buf.push(chain);
+            return;
+        }
+        for idx in NEAR..self.range {
             buf.push(heap.peek(self.scope, idx).0);
         }
     }
 }
 
+struct Lookup<'a, 's> {
+    term: &'a Capture<'s>,
+    term_chain: Option<u32>,
+    goal: Option<&'a Capture<'s>>,
+    goal_chain: Option<u32>,
+    len: usize,
+    key_len: usize,
+    compact: bool,
+}
+
+impl<'a> Lookup<'a, '_> {
+    fn key_words(&'a self, heap: &'a Heap<'_>) -> impl Iterator<Item = u32> + 'a {
+        self.term.words(heap, self.term_chain).chain(
+            self.goal
+                .into_iter()
+                .flat_map(|g| g.words(heap, self.goal_chain)),
+        )
+    }
+
+    fn full_words(&'a self, heap: &'a Heap<'_>) -> impl Iterator<Item = u32> + 'a {
+        self.term
+            .words(heap, None)
+            .chain(self.goal.into_iter().flat_map(|g| g.words(heap, None)))
+    }
+}
+
+fn ensure_slots(slots: &mut Option<Box<[Entry; SLOTS]>>) -> Option<&mut [Entry; SLOTS]> {
+    if slots.is_none() {
+        let mut table = Vec::new();
+        if table.try_reserve_exact(SLOTS).is_err() || table.capacity() != SLOTS {
+            return None;
+        }
+        table.resize(SLOTS, Entry::default());
+        *slots = table.into_boxed_slice().try_into().ok();
+    }
+    slots.as_deref_mut()
+}
+
+fn expanded<'a>(heap: &'a Heap<'_>, key: &'a [u32]) -> impl Iterator<Item = u32> + 'a {
+    let mut rest = key;
+    core::iter::from_fn(move || {
+        let (&header, words) = rest.split_first()?;
+        let term = TermId(header & !TAG);
+        let info = heap.terms.get(term);
+        let near = index((info.mask & !TAG).count_ones()).saturating_add(1);
+        let far = index(heap.terms.range(term, info).saturating_sub(NEAR));
+        let compact = header & TAG != 0;
+        let len = if compact {
+            near
+        } else {
+            near.saturating_add(far)
+        };
+        let (prefix, tail) = words.split_at_checked(len)?;
+        let chain = if compact {
+            let (&chain, tail) = tail.split_first()?;
+            rest = tail;
+            chain
+        } else {
+            rest = tail;
+            0
+        };
+        Some(
+            core::iter::once(term.0)
+                .chain(prefix.iter().copied())
+                .chain(heap.chain_values(chain).take(far).map(|v| v.0)),
+        )
+    })
+    .flatten()
+}
+
+fn digest(words: impl Iterator<Item = u32>) -> u32 {
+    words.fold(0, |h, w| hash1(pair(h, w)))
+}
+
 impl Arena {
     const fn new() -> Self {
         Self {
-            slots: Vec::new(),
+            slots: None,
+            charged: 0,
+            live: 0,
             words: Vec::new(),
             buf: Vec::new(),
         }
     }
 
     fn clear(&mut self) {
-        self.slots.clear();
+        if (self.charged != 0 || !self.words.is_empty())
+            && let Some(slots) = &mut self.slots
+        {
+            slots.fill(Entry::default());
+        }
+        self.charged = 0;
+        self.live = 0;
         self.words.clear();
         self.buf.clear();
     }
 
     const fn size(&self) -> usize {
-        self.slots
-            .capacity()
-            .saturating_mul(size_of::<(u32, u32)>())
+        let slots = if self.slots.is_some() { SLOTS } else { 0 };
+        slots
+            .saturating_mul(size_of::<Entry>())
             .saturating_add(self.words.capacity().saturating_mul(size_of::<u32>()))
             .saturating_add(self.buf.capacity().saturating_mul(size_of::<u32>()))
     }
 
-    #[cfg(test)]
-    fn held(&self) -> usize {
-        self.slots.iter().filter(|(_, len)| *len != 0).count()
+    fn slots(&self) -> &[Entry] {
+        self.slots.as_deref().map_or(&[], |slots| slots.as_slice())
     }
 
-    fn probe(&mut self, start: usize) -> FitProbe {
+    #[cfg(test)]
+    fn held(&self) -> usize {
+        self.slots().iter().filter(|entry| entry.end != 0).count()
+    }
+
+    fn hinted(&self, key: &[u32]) -> bool {
+        let at = index(digest(key.iter().copied())) & SLOTS.wrapping_sub(1);
+        let Some(hint) = self
+            .slots()
+            .get(at)
+            .and_then(|entry| entry.hint.checked_sub(1))
+        else {
+            return false;
+        };
+        self.slots()
+            .get(usize::from(hint))
+            .and_then(|entry| entry.key(&self.words))
+            == Some(key)
+    }
+
+    fn hinted_words(&self, hash: u32, key: impl Iterator<Item = u32>) -> bool {
+        let at = index(hash) & SLOTS.wrapping_sub(1);
+        let Some(hint) = self
+            .slots()
+            .get(at)
+            .and_then(|entry| entry.hint.checked_sub(1))
+        else {
+            return false;
+        };
+        self.slots()
+            .get(usize::from(hint))
+            .and_then(|entry| entry.key(&self.words))
+            .is_some_and(|found| found.iter().copied().eq(key))
+    }
+
+    fn hit_words(
+        &self,
+        heap: &Heap<'_>,
+        query: &Lookup<'_, '_>,
+        hash: u32,
+        overflow: bool,
+    ) -> bool {
+        for offset in 0..WINDOW {
+            let at = index(hash).wrapping_add(offset) & SLOTS.wrapping_sub(1);
+            let Some(found) = self
+                .slots()
+                .get(at)
+                .filter(|entry| overflow || entry.end & TAG == 0)
+                .and_then(|entry| entry.key(&self.words))
+            else {
+                return false;
+            };
+            if found.len() == query.key_len && found.iter().copied().eq(query.key_words(heap)) {
+                return true;
+            }
+            if found.len() <= query.len
+                && (query.compact || found.len() < query.len)
+                && expanded(heap, found).eq(query.full_words(heap))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn lookup_only(&self, heap: &Heap<'_>, query: &Lookup<'_, '_>) -> FitProbe {
+        if self.slots.is_none() || query.len > MAX_BUFFER || query.key_len > MAX_BUFFER {
+            return FitProbe::Skip;
+        }
+        let key_hash = digest(query.key_words(heap));
+        if query.compact && self.hinted_words(key_hash, query.key_words(heap)) {
+            return FitProbe::Hit;
+        }
+        let hash = if query.compact {
+            digest(query.full_words(heap))
+        } else {
+            key_hash
+        };
+        let overflow = self
+            .live
+            .checked_add(query.len)
+            .is_none_or(|total| total > MAX_BUFFER)
+            || self.charged.saturating_add(query.len) > MAX_WORDS;
+        if self.hit_words(heap, query, hash, overflow) {
+            FitProbe::Hit
+        } else {
+            FitProbe::Skip
+        }
+    }
+
+    fn probe(&mut self, heap: &Heap<'_>, start: usize, len: usize) -> FitProbe {
         let end = self.buf.len();
         let Some(key) = self.buf.get(start..) else {
             return FitProbe::Skip;
         };
-        let hash = key.iter().fold(0, |h, &w| hash1(pair(h, w)));
-        let result = match self.locate(key, hash) {
+        if len > MAX_BUFFER {
+            self.buf.truncate(start);
+            return FitProbe::Skip;
+        }
+        let compact = key.len() < len;
+        if compact && self.hinted(key) {
+            self.buf.truncate(start);
+            return FitProbe::Hit;
+        }
+        let hash = if compact {
+            digest(expanded(heap, key))
+        } else {
+            digest(key.iter().copied())
+        };
+        let logical_fits = self
+            .live
+            .checked_add(len)
+            .is_some_and(|total| total <= MAX_BUFFER);
+        let overflow = !logical_fits || self.charged.saturating_add(len) > MAX_WORDS;
+        let result = match self.locate(heap, key, hash, overflow) {
             Slot::Hit => FitProbe::Hit,
-            Slot::Vacant(_) if self.words.len().saturating_add(key.len()) <= MAX_WORDS => {
-                return FitProbe::Miss(FitKey::Far { start, end, hash });
+            Slot::Vacant(_) if !overflow => {
+                let Some(next_live) = self
+                    .live
+                    .checked_add(len)
+                    .filter(|&total| total <= MAX_BUFFER)
+                else {
+                    self.buf.truncate(start);
+                    return FitProbe::Skip;
+                };
+                let Ok(span) = len
+                    .checked_sub(1)
+                    .ok_or(())
+                    .and_then(|n| u16::try_from(n).map_err(|_| ()))
+                else {
+                    self.buf.truncate(start);
+                    return FitProbe::Skip;
+                };
+                self.live = next_live;
+                return FitProbe::Miss(FitKey::Far {
+                    start,
+                    end,
+                    hash,
+                    span,
+                });
+            }
+            Slot::Vacant(_)
+                if compact
+                    && self
+                        .words
+                        .len()
+                        .checked_add(key.len())
+                        .is_some_and(|total| {
+                            total <= MAX_WORDS
+                                && (total <= self.charged || (!logical_fits && total <= MAX_BUFFER))
+                        }) =>
+            {
+                return FitProbe::Miss(FitKey::Extra {
+                    start,
+                    end,
+                    hash,
+                    logical_overflow: !logical_fits,
+                });
             }
             Slot::Vacant(_) | Slot::Full => FitProbe::Skip,
         };
@@ -189,47 +781,209 @@ impl Arena {
         result
     }
 
-    fn locate(&self, key: &[u32], hash: u32) -> Slot {
+    fn locate(&self, heap: &Heap<'_>, key: &[u32], hash: u32, overflow: bool) -> Slot {
         for offset in 0..WINDOW {
             let at = index(hash).wrapping_add(offset) & SLOTS.wrapping_sub(1);
-            let Some(&(start, len)) = self.slots.get(at).filter(|(_, len)| *len != 0) else {
+            let Some(found) = self
+                .slots()
+                .get(at)
+                .filter(|entry| overflow || entry.end & TAG == 0)
+                .and_then(|entry| entry.key(&self.words))
+            else {
                 return Slot::Vacant(at);
             };
-            let span = index(start)..index(start.saturating_add(len));
-            if self.words.get(span) == Some(key) {
+            if found == key || expanded(heap, found).eq(expanded(heap, key)) {
                 return Slot::Hit;
             }
         }
         Slot::Full
     }
 
-    fn insert(&mut self, start: usize, end: usize, hash: u32) {
+    fn evict_extra(&mut self) {
+        let Some(slots) = self.slots.as_deref_mut() else {
+            self.words.clear();
+            return;
+        };
+        for slot in &mut *slots {
+            if slot.end & TAG != 0 {
+                slot.end = 0;
+                slot.span = 0;
+            }
+        }
+        for i in 0..slots.len() {
+            let Some(hint) = slots.get(i).and_then(|slot| slot.hint.checked_sub(1)) else {
+                continue;
+            };
+            if slots
+                .get(usize::from(hint))
+                .is_none_or(|slot| slot.end == 0)
+                && let Some(slot) = slots.get_mut(i)
+            {
+                slot.hint = 0;
+            }
+        }
+        let mut cursor = 0_usize;
+        let mut dst = 0_usize;
+        loop {
+            let mut next: Option<(usize, usize, usize)> = None;
+            for (idx, slot) in slots.iter().enumerate() {
+                if slot.end == 0 {
+                    continue;
+                }
+                let end = index(slot.end);
+                if end > self.words.len() {
+                    continue;
+                }
+                let Some(start) = end.checked_sub(usize::from(slot.span).saturating_add(1)) else {
+                    continue;
+                };
+                if start >= cursor && next.is_none_or(|(_, best, _)| start < best) {
+                    next = Some((idx, start, end));
+                }
+            }
+            let Some((idx, start, end)) = next else {
+                break;
+            };
+            let next_dst = dst.saturating_add(end.saturating_sub(start));
+            let Ok(new_end) = u32::try_from(next_dst) else {
+                break;
+            };
+            if start != dst {
+                self.words.copy_within(start..end, dst);
+            }
+            if let Some(slot) = slots.get_mut(idx) {
+                slot.end = new_end;
+            }
+            cursor = end;
+            dst = next_dst;
+        }
+        self.words.truncate(dst);
+    }
+
+    fn insert(&mut self, heap: &Heap<'_>, start: usize, end: usize, hash: u32, len: usize) {
         let Some(key) = self.buf.get(start..end) else {
             return;
         };
-        if self.words.len().saturating_add(key.len()) > MAX_WORDS {
+        let total = self.charged.saturating_add(len);
+        if total > MAX_WORDS {
             return;
         }
-        let Slot::Vacant(at) = self.locate(key, hash) else {
+        let Slot::Vacant(initial) = self.locate(heap, key, hash, false) else {
             return;
         };
-        let (Ok(base), Ok(len)) = (u32::try_from(self.words.len()), u32::try_from(key.len()))
+        let at = if self
+            .words
+            .len()
+            .checked_add(key.len())
+            .is_none_or(|words| words > MAX_WORDS)
+        {
+            self.evict_extra();
+            let Some(key) = self.buf.get(start..end) else {
+                return;
+            };
+            if self
+                .words
+                .len()
+                .checked_add(key.len())
+                .is_none_or(|words| words > MAX_WORDS)
+            {
+                return;
+            }
+            let Slot::Vacant(at) = self.locate(heap, key, hash, false) else {
+                return;
+            };
+            at
+        } else {
+            initial
+        };
+        let Some(key) = self.buf.get(start..end) else {
+            return;
+        };
+        let Some(slots) = ensure_slots(&mut self.slots) else {
+            return;
+        };
+        let need = self.words.len().saturating_add(key.len());
+        let reserved = if self.words.capacity() >= need {
+            Ok(())
+        } else if len > MAX_KEY || self.words.capacity().saturating_mul(2) > MAX_WORDS {
+            self.words.try_reserve_exact(key.len())
+        } else {
+            self.words.try_reserve(key.len())
+        };
+        if reserved.is_err() {
+            return;
+        }
+        self.words.extend_from_slice(key);
+        self.charged = total;
+        Entry::publish(slots, at, self.words.len(), key, key.len() < len, false);
+    }
+
+    fn insert_extra(
+        &mut self,
+        heap: &Heap<'_>,
+        start: usize,
+        end: usize,
+        hash: u32,
+        logical_overflow: bool,
+    ) {
+        let Some(key) = self.buf.get(start..end) else {
+            return;
+        };
+        let Some(total) = self.words.len().checked_add(key.len()) else {
+            return;
+        };
+        if total > MAX_WORDS
+            || !(total <= self.charged || (logical_overflow && total <= MAX_BUFFER))
+        {
+            return;
+        }
+        let Slot::Vacant(at) = self.locate(heap, key, hash, true) else {
+            return;
+        };
+        let Some(slots) = ensure_slots(&mut self.slots) else {
+            return;
+        };
+        if self.words.capacity() < total && self.words.try_reserve_exact(key.len()).is_err() {
+            return;
+        }
+        self.words.extend_from_slice(key);
+        Entry::publish(slots, at, self.words.len(), key, true, true);
+    }
+}
+
+impl Entry {
+    fn publish(slots: &mut [Self], at: usize, end: usize, key: &[u32], compact: bool, extra: bool) {
+        let (Ok(end), Ok(span)) = (u32::try_from(end), u16::try_from(key.len().wrapping_sub(1)))
         else {
             return;
         };
-        if self.slots.is_empty() {
-            self.slots.resize(SLOTS, (0, 0));
+        if let Some(slot) = slots.get_mut(at) {
+            slot.end = if extra { end | TAG } else { end };
+            slot.span = span;
         }
-        if let Some(slot) = self.slots.get_mut(at) {
-            self.words.extend_from_slice(key);
-            *slot = (base, len);
+        if compact {
+            let pos = index(digest(key.iter().copied())) & SLOTS.wrapping_sub(1);
+            if let Some(entry) = slots.get_mut(pos) {
+                entry.hint = u16::try_from(at.saturating_add(1)).unwrap_or_default();
+            }
         }
     }
 }
 
 enum FitKey {
     Near(u64, u64),
-    Far { start: usize, end: usize, hash: u32 },
+    Far {
+        start: usize,
+        end: usize,
+        hash: u32,
+        span: u16,
+    },
+    Extra {
+        start: usize,
+        end: usize,
+        hash: u32,
+        logical_overflow: bool,
+    },
 }
 
 enum FitProbe {
@@ -264,36 +1018,180 @@ pub(super) trait Host<'a> {
 
 const USES_LOCAL_LIMIT: usize = 1 << 16;
 const VISITED_SLOTS: usize = 128;
+const REHASH_BIT: u64 = 1 << 31;
+const _: () = assert!(USES_LOCAL_LIMIT <= 1 << 31);
 
-#[inline(never)]
-pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
-    if !heap.terms.get(term).uses_bound() {
-        return false;
+struct Visited {
+    inline: [u64; VISITED_SLOTS],
+    spill: Vec<u64>,
+    len: usize,
+}
+
+impl Visited {
+    const fn new() -> Self {
+        Self {
+            inline: [0; VISITED_SLOTS],
+            spill: Vec::new(),
+            len: 0,
+        }
     }
-    let mut visited = [u64::MAX; VISITED_SLOTS];
-    let mut todo = Vec::new();
-    todo.push((term, 0_u32));
-    for _ in 0..USES_LOCAL_LIMIT {
-        let Some((id, depth)) = todo.pop() else {
-            return false;
-        };
-        let info = heap.terms.get(id);
-        if info.shared() {
-            let key = pair(id.0, depth);
-            let at = index(hash1(key)) & VISITED_SLOTS.wrapping_sub(1);
-            if let Some(slot) = visited.get_mut(at) {
-                if *slot == key {
-                    continue;
-                }
-                *slot = key;
+
+    fn slots(&mut self) -> &mut [u64] {
+        if self.spill.is_empty() {
+            &mut self.inline
+        } else {
+            &mut self.spill
+        }
+    }
+
+    fn slot(slots: &mut [u64], key: u64) -> Option<&mut u64> {
+        let mut at = index(hash1(key));
+        let mask = slots.len().checked_sub(1)?;
+        for _ in 0..slots.len() {
+            at &= mask;
+            let found = *slots.get(at)?;
+            if found == 0 || found == key || found & REHASH_BIT != 0 {
+                return slots.get_mut(at);
+            }
+            at = at.wrapping_add(1);
+        }
+        None
+    }
+
+    fn grow(&mut self, reserve: &mut impl FnMut(&mut Vec<u64>, usize) -> Option<()>) -> Option<()> {
+        let old = self.slots().len();
+        let next = old.checked_mul(2)?;
+        if next > USES_LOCAL_LIMIT.saturating_mul(2) {
+            return None;
+        }
+        let additional = next.checked_sub(self.spill.len())?;
+        reserve(&mut self.spill, additional)?;
+        if self.spill.is_empty() {
+            self.spill.extend_from_slice(&self.inline);
+        }
+        for key in &mut self.spill {
+            if *key != 0 {
+                *key |= REHASH_BIT;
             }
         }
+        self.spill.resize(next, 0);
+        for i in 0..old {
+            let slot = self.spill.get_mut(i)?;
+            if *slot & REHASH_BIT == 0 {
+                continue;
+            }
+            let mut pending = core::mem::take(slot);
+            while pending & REHASH_BIT != 0 {
+                let key = pending & !REHASH_BIT;
+                pending = core::mem::replace(Self::slot(&mut self.spill, key)?, key);
+            }
+            if pending != 0 {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    fn insert(
+        &mut self,
+        key: u64,
+        reserve: &mut impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+    ) -> Option<bool> {
+        if key == 0 || key & REHASH_BIT != 0 {
+            return None;
+        }
+        let len = self.len;
+        let slots = self.slots();
+        let full = len >= slots.len().wrapping_shr(1);
+        let slot = Self::slot(slots, key)?;
+        if *slot == key {
+            return Some(false);
+        }
+        if full {
+            self.grow(reserve)?;
+            *Self::slot(&mut self.spill, key)? = key;
+        } else {
+            *slot = key;
+        }
+        self.len = len.saturating_add(1);
+        Some(true)
+    }
+}
+
+#[cfg(test)]
+pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
+    uses_local_with(heap, term, |words, n| words.try_reserve_exact(n).ok())
+}
+
+#[cfg(test)]
+#[inline(never)]
+pub(super) fn uses_local_with(
+    heap: &Heap<'_>,
+    term: TermId,
+    reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+) -> bool {
+    uses_local_cached(heap, term, None, reserve).0
+}
+
+#[inline(never)]
+fn uses_local_cached(
+    heap: &Heap<'_>,
+    term: TermId,
+    far: Option<&Far>,
+    mut reserve: impl FnMut(&mut Vec<u64>, usize) -> Option<()>,
+) -> (bool, bool) {
+    if !heap.terms.get(term).uses_bound() {
+        return (false, true);
+    }
+    let mut visited = Visited::new();
+    let mut inline = [(term, 0_u32); 128];
+    let mut len = 1_usize;
+    let mut todo = Vec::new();
+    for _ in 0..USES_LOCAL_LIMIT {
+        let (id, depth) = if let Some(item) = todo.pop() {
+            item
+        } else {
+            let Some(at) = len.checked_sub(1) else {
+                return (false, true);
+            };
+            let Some(&item) = inline.get(at) else {
+                return (true, false);
+            };
+            len = at;
+            item
+        };
+        let info = heap.terms.get(id);
+        if depth == 0
+            && id != term
+            && info.shared()
+            && let Some(used) = far.and_then(|cache| cache.local_get(id))
+        {
+            if used {
+                return (true, true);
+            }
+            continue;
+        }
+        if info.shared() {
+            match visited.insert(pair(id.0.wrapping_add(1), depth), &mut reserve) {
+                Some(false) => continue,
+                Some(true) => {}
+                None => return (true, false),
+            }
+        }
+        let mut failed = false;
         let mut push = |child, depth: u32| {
             let info = heap.terms.get(child);
             if info.mask & 1_u32.wrapping_shl(depth.min(31)) != 0
                 && (depth < 31 || depth < heap.terms.range(child, info))
             {
-                todo.push((child, depth));
+                if let Some(slot) = inline.get_mut(len) {
+                    *slot = (child, depth);
+                    len = len.saturating_add(1);
+                } else if todo.try_reserve(1).is_ok() {
+                    todo.push((child, depth));
+                } else {
+                    failed = true;
+                }
             }
         };
         let inner = depth.saturating_add(1);
@@ -313,13 +1211,16 @@ pub(super) fn uses_local(heap: &Heap<'_>, term: TermId) -> bool {
                 push(f, depth);
             }
             Node::Proj { value, .. } => push(value, depth),
-            _ => return true,
+            _ => return (true, true),
+        }
+        if failed {
+            return (true, false);
         }
     }
-    true
+    (true, false)
 }
 
-pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, goal: bool) -> bool {
+pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, _goal: bool) -> bool {
     let info = host.parts().0.terms.get(term);
     if !info.uses_bound() || info.mask & 2 == 0 || info.size() < 31 || !term.is_base() {
         return info.uses_bound();
@@ -330,23 +1231,48 @@ pub(super) fn bound<'a>(host: &mut impl Host<'a>, term: TermId, body: bool, goal
     if !heap.terms.shared(term, heap.terms.get(term)) {
         return true;
     }
-    let Some(last) = far.unused.get_mut(usize::from(goal)) else {
-        return true;
-    };
-    if *last == Some(term) {
-        return false;
+    if let Some(used) = far.local_get(term) {
+        return used;
     }
-    if uses_local(heap, term) {
-        return true;
+    let (used, complete) = uses_local_cached(heap, term, Some(far), |words, n| {
+        words.try_reserve_exact(n).ok()
+    });
+    if complete {
+        far.local_insert(term, used);
+        used
+    } else {
+        true
     }
-    *last = Some(term);
-    false
+}
+
+#[inline]
+pub(super) fn pair_reach(
+    heap: &Heap<'_>,
+    (term, scope, own): (TermId, &Scope, Val),
+    (goal, frame, other): (TermId, &Scope, Val),
+) -> Res<u32> {
+    Ok(reach_from(heap, term, scope, own)?.max(reach_from(heap, goal, frame, other)?))
+}
+
+#[inline]
+pub(super) fn reach_from(heap: &Heap<'_>, term: TermId, scope: &Scope, newest: Val) -> Res<u32> {
+    if newest != Val::NONE && near(heap, term) {
+        Ok(heap.level(newest))
+    } else {
+        heap.reach(term, scope)
+    }
+}
+
+#[inline]
+fn near(heap: &Heap<'_>, term: TermId) -> bool {
+    term.is_base() && !heap.terms.get(term).uses_far()
 }
 
 fn enter_binder<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
     scope: &Scope,
+    newest: &mut Val,
     ty: TermId,
     body: TermId,
 ) -> Res<(LevelId, Scope)> {
@@ -355,11 +1281,12 @@ fn enter_binder<'a>(
     let (level, domain) = host.op(Op::CheckSort(ty, scope, used))?;
     let (heap, _) = host.parts();
     let local = if used {
-        let depth = heap.reach(term, scope)?.max(heap.level(domain));
+        let depth = reach_from(heap, term, scope, *newest)?.max(heap.level(domain));
         heap.local(depth, domain)?
     } else {
         Val::NONE
     };
+    *newest = local;
     Ok((LevelId(level.0), heap.deepen(scope, local)?))
 }
 
@@ -385,6 +1312,76 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
     Ok(Inner::Miss)
 }
 
+#[cold]
+#[inline(never)]
+fn try_grow_push<T>(vec: &mut Vec<T>, item: T) -> bool {
+    if vec.try_reserve(1).is_err() || vec.len() == vec.capacity() {
+        return false;
+    }
+    vec.push(item);
+    true
+}
+
+#[inline]
+fn try_push<T>(vec: &mut Vec<T>, item: T) -> bool {
+    if vec.len() < vec.capacity() {
+        vec.push(item);
+        true
+    } else {
+        try_grow_push(vec, item)
+    }
+}
+
+#[inline]
+fn try_push_res<T>(vec: &mut Vec<T>, item: T) -> Res<()> {
+    if try_push(vec, item) {
+        Ok(())
+    } else {
+        Err(Fail::Nodes.into())
+    }
+}
+
+#[cfg(test)]
+fn try_push_with<T>(
+    vec: &mut Vec<T>,
+    item: T,
+    reserve: impl FnOnce(&mut Vec<T>, usize) -> bool,
+) -> bool {
+    if vec.len() < vec.capacity() || (reserve(vec, 1) && vec.len() < vec.capacity()) {
+        vec.push(item);
+        true
+    } else {
+        false
+    }
+}
+
+fn build_pi_ready_with(
+    levels: &mut LevelArena,
+    domains: &[LevelId],
+    mut level: LevelId,
+    missed: &mut Vec<(usize, Key)>,
+    reserve: impl FnOnce(&mut Vec<(LevelId, Key)>, usize) -> bool,
+) -> Res<(LevelId, Vec<(LevelId, Key)>)> {
+    let mut ready = Vec::new();
+    let can_record = missed.is_empty()
+        || (reserve(&mut ready, missed.len()) && ready.capacity() >= missed.len());
+    if !can_record {
+        missed.clear();
+    }
+    for (idx, &domain) in domains.iter().enumerate().rev() {
+        level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
+        if can_record
+            && missed.last().is_some_and(|&(at, _)| at == idx)
+            && let Some((_, key)) = missed.pop()
+            && ready.len() < ready.capacity()
+        {
+            ready.push((level, key));
+        }
+    }
+    Ok((level, ready))
+}
+
+#[inline(never)]
 pub(super) fn check_body<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope) -> Res<Val> {
     memoized(host, true, |host, missed| {
         check_body_inner(host, term, scope, missed)
@@ -421,7 +1418,9 @@ fn probe_body<'a>(
             hit(Event::CheckKnown);
             return Ok(true);
         }
-        FitProbe::Miss(entry) => missed.push(entry),
+        FitProbe::Miss(entry) => {
+            let _ = try_push(missed, entry);
+        }
         FitProbe::Skip => {}
     }
     let mut key = Key::EMPTY;
@@ -436,6 +1435,7 @@ fn check_body_inner<'a>(
 ) -> Res<Val> {
     let (mut term, mut scope) = (term, *scope);
     let mut binders = 0_usize;
+    let mut newest = Val::NONE;
     let mut hit_tail = false;
     while let Node::Lam(ty, body) = host.node(term) {
         if binders > 0 && probe_body(host, term, &scope, missed)? {
@@ -443,7 +1443,7 @@ fn check_body_inner<'a>(
             break;
         }
         let _ = host.op(Op::Tick)?;
-        (_, scope) = enter_binder(host, term, &scope, ty, body)?;
+        (_, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
         term = body;
         binders = binders.saturating_add(1);
     }
@@ -455,6 +1455,7 @@ fn check_body_inner<'a>(
     Ok(if binders == 1 { fixed } else { Val::NONE })
 }
 
+#[inline(never)]
 pub(super) fn check_pi<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -463,6 +1464,7 @@ pub(super) fn check_pi<'a>(
     let (mut term, mut scope) = (term, *scope);
     let mut domains = Vec::new();
     let mut missed = Vec::new();
+    let mut newest = Val::NONE;
     let mut tail_level = None;
     while let Node::Pi(ty, body) = host.node(term) {
         if !domains.is_empty() {
@@ -473,31 +1475,26 @@ pub(super) fn check_pi<'a>(
                     tail_level = Some(LevelId(found.0));
                     break;
                 }
-                Inner::Miss => missed.push((domains.len(), key)),
+                Inner::Miss => {
+                    let _ = try_push(&mut missed, (domains.len(), key));
+                }
                 Inner::Skip => {}
             }
         }
         let _ = host.op(Op::Tick)?;
         let level;
-        (level, scope) = enter_binder(host, term, &scope, ty, body)?;
-        domains.push(level);
+        (level, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
+        try_push_res(&mut domains, level)?;
         term = body;
     }
-    let mut level = match tail_level {
+    let level = match tail_level {
         Some(level) => level,
         None => LevelId(host.op(Op::CheckSort(term, &scope, false))?.0.0),
     };
-    let mut ready = Vec::with_capacity(missed.len());
-    for (idx, &domain) in domains.iter().enumerate().rev() {
-        let (_, levels) = host.parts();
-        level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
-        if missed.last().is_some_and(|&(at, _)| at == idx)
-            && let Some((_, key)) = missed.pop()
-        {
-            ready.push((level, key));
-        }
-    }
-    Ok((level, ready))
+    let (_, levels) = host.parts();
+    build_pi_ready_with(levels, &domains, level, &mut missed, |ready, need| {
+        ready.try_reserve_exact(need).is_ok()
+    })
 }
 
 pub(super) fn store_pi<'a>(host: &mut impl Host<'a>, ready: Vec<(LevelId, Key)>) -> Res<()> {
@@ -513,6 +1510,7 @@ pub(super) fn store_pi<'a>(host: &mut impl Host<'a>, ready: Vec<(LevelId, Key)>)
     Ok(())
 }
 
+#[inline(never)]
 pub(super) fn check_let<'a>(
     host: &mut impl Host<'a>,
     term: TermId,
@@ -532,9 +1530,11 @@ pub(super) fn check_let<'a>(
                         reused = Some((found_ty, found_val));
                         break;
                     }
-                    missed.push(key);
+                    let _ = try_push(&mut missed, key);
                 }
-                Inner::Miss => missed.push(key),
+                Inner::Miss => {
+                    let _ = try_push(&mut missed, key);
+                }
                 Inner::Skip => {}
             }
         }
@@ -652,24 +1652,46 @@ fn memoized<'a, H: Host<'a>, T>(
     bodies: bool,
     run: impl FnOnce(&mut H, &mut Vec<FitKey>) -> Res<T>,
 ) -> Res<T> {
-    let (regular, deep) = host.memo(bodies).map_or((0, 0), |(_, _, far)| {
-        (far.regular.buf.len(), far.deep.buf.len())
-    });
+    let (regular, deep, regular_live, deep_live) =
+        host.memo(bodies).map_or((0, 0, 0, 0), |(_, _, far)| {
+            (
+                far.regular.buf.len(),
+                far.deep.buf.len(),
+                far.regular.live,
+                far.deep.live,
+            )
+        });
     let mut missed = Vec::new();
     let result = run(host, &mut missed);
-    if let Some((_, memo, far)) = host.memo(bodies) {
+    if let Some((heap, memo, far)) = host.memo(bodies) {
         if result.is_ok() {
             for entry in missed {
                 match entry {
-                    FitKey::Far { start, end, hash } => {
-                        far.arena(end.saturating_sub(start))
-                            .insert(start, end, hash);
+                    FitKey::Far {
+                        start,
+                        end,
+                        hash,
+                        span,
+                    } => {
+                        let len = usize::from(span).saturating_add(1);
+                        far.arena(len > MAX_KEY).insert(heap, start, end, hash, len);
+                    }
+                    FitKey::Extra {
+                        start,
+                        end,
+                        hash,
+                        logical_overflow,
+                    } => {
+                        far.deep
+                            .insert_extra(heap, start, end, hash, logical_overflow);
                     }
                     FitKey::Near(key, val) if memo.size() < FITS_INNER_LIMIT => memo.set(key, val),
                     FitKey::Near(..) => {}
                 }
             }
         }
+        far.regular.live = far.regular.live.min(regular_live);
+        far.deep.live = far.deep.live.min(deep_live);
         far.regular.buf.truncate(regular);
         far.deep.buf.truncate(deep);
     }
@@ -678,13 +1700,13 @@ fn memoized<'a, H: Host<'a>, T>(
 
 pub(super) fn check_against<'a>(
     host: &mut impl Host<'a>,
-    term: TermId,
+    (term, closed): (TermId, Val),
     scope: &Scope,
     expected: Val,
 ) -> Res<()> {
     let start = host.parts().0.vars_len();
     let result = memoized(host, false, |host, missed| {
-        check_against_inner(host, term, scope, expected, missed)
+        check_against_inner(host, (term, closed), scope, expected, missed)
     });
     host.parts().0.truncate_vars(start);
     result
@@ -692,7 +1714,7 @@ pub(super) fn check_against<'a>(
 
 fn check_against_inner<'a>(
     host: &mut impl Host<'a>,
-    term: TermId,
+    (term, mut closed): (TermId, Val),
     scope: &Scope,
     expected: Val,
     missed: &mut Vec<FitKey>,
@@ -707,6 +1729,7 @@ fn check_against_inner<'a>(
                 return Err(Fail::Invalid.into());
             };
             let _ = host.op(Op::Tick)?;
+            closed = Val::NONE;
             let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
             let domain = host.op(Op::Domain(expected))?.0;
             if host.op(Op::Conv(own, domain))?.0 == Val::NONE {
@@ -723,6 +1746,8 @@ fn check_against_inner<'a>(
         };
         let mut goal = goal;
         let mut frame = host.parts().0.opened(expected)?;
+        let (mut own_top, mut goal_top) = (closed, expected);
+        closed = Val::NONE;
         while let Node::Lam(ty, body) = host.node(term)
             && let Node::Pi(domain, codomain) = host.node(goal)
         {
@@ -732,7 +1757,9 @@ fn check_against_inner<'a>(
                         hit(Event::ExpectFits);
                         return Ok(());
                     }
-                    FitProbe::Miss(entry) => missed.push(entry),
+                    FitProbe::Miss(entry) => {
+                        let _ = try_push(missed, entry);
+                    }
                     FitProbe::Skip => {}
                 }
             }
@@ -742,14 +1769,12 @@ fn check_against_inner<'a>(
             let _ = host.op(Op::Expect(own, domain, &frame))?;
             let (heap, _) = host.parts();
             let local = if used {
-                let level = heap
-                    .reach(term, &scope)?
-                    .max(heap.reach(goal, &frame)?)
-                    .max(heap.level(own));
-                heap.local(level, own)?
+                let level = pair_reach(heap, (term, &scope, own_top), (goal, &frame, goal_top))?;
+                heap.local(level.max(heap.level(own)), own)?
             } else {
                 Val::NONE
             };
+            (own_top, goal_top) = (local, local);
             scope = heap.deepen_pair(&scope, &mut frame, local)?;
             term = body;
             goal = codomain;
@@ -764,4 +1789,103 @@ fn check_against_inner<'a>(
     }
     let _ = host.op(Op::CheckVal(term, &scope, expected, false))?;
     Ok(())
+}
+
+#[cfg(test)]
+#[path = "inner_memo_test.rs"]
+mod inner_memo_test;
+
+#[cfg(test)]
+mod alloc_refusal_tests {
+    use alloc::vec::Vec;
+
+    use super::{build_pi_ready_with, try_push_with};
+    use crate::level::{LevelArena, LevelId};
+    use crate::nbe::fail::{Code, Fail};
+    use crate::nbe::recall::Key;
+    use crate::nbe::value::Val;
+
+    #[test]
+    fn try_push_with_refuses_without_mutating_vec() {
+        let mut items: Vec<u32> = Vec::new();
+        assert!(!try_push_with(&mut items, 7, |_, _| false));
+        assert_eq!(items.len(), 0);
+        assert_eq!(items.capacity(), 0);
+        assert!(try_push_with(&mut items, 7, |buf, n| buf
+            .try_reserve_exact(n)
+            .is_ok()));
+        assert_eq!(items.as_slice(), &[7]);
+        assert!(!try_push_with(&mut items, 8, |_, _| false));
+        assert_eq!(items.as_slice(), &[7]);
+        assert!(!try_push_with(&mut items, 9, |_, _| true));
+        assert_eq!(items.as_slice(), &[7]);
+    }
+
+    #[test]
+    fn check_pi_ready_refusal_preserves_level_and_clears_optional_memo() -> Result<(), Code> {
+        let mut levels = LevelArena::new();
+        let zero = levels.zero();
+        let one = levels.succ(zero).ok_or(Fail::Nodes)?;
+        let two = levels.succ(one).ok_or(Fail::Nodes)?;
+        let domains = [one, two, zero];
+        let k0 = Key {
+            cell: Val(11),
+            ..Key::EMPTY
+        };
+        let k2 = Key {
+            cell: Val(22),
+            ..Key::EMPTY
+        };
+        let mut missed_refused = alloc::vec![(0_usize, k0), (2_usize, k2)];
+        let (lvl_refused, ready_refused) =
+            build_pi_ready_with(&mut levels, &domains, one, &mut missed_refused, |_, _| {
+                false
+            })?;
+        assert!(ready_refused.is_empty());
+        assert!(missed_refused.is_empty());
+
+        let mut missed_short = alloc::vec![(0_usize, k0), (2_usize, k2)];
+        let (lvl_short, ready_short) =
+            build_pi_ready_with(&mut levels, &domains, one, &mut missed_short, |buf, _| {
+                buf.try_reserve_exact(1).is_ok()
+            })?;
+        assert_eq!(lvl_short, lvl_refused);
+        assert!(ready_short.is_empty());
+
+        let mut missed_ok = alloc::vec![(0_usize, k0), (2_usize, k2)];
+        let (lvl_ok, ready_ok) =
+            build_pi_ready_with(&mut levels, &domains, one, &mut missed_ok, |buf, n| {
+                buf.try_reserve_exact(n).is_ok()
+            })?;
+        assert_eq!(lvl_ok, lvl_refused);
+        assert_eq!(ready_ok.len(), 2);
+        assert_eq!(ready_ok.first().map(|(_, k)| k.cell), Some(Val(22)));
+        assert_eq!(ready_ok.get(1).map(|(_, k)| k.cell), Some(Val(11)));
+        assert!(missed_ok.is_empty());
+        let inner = levels.mk_imax(two, one).ok_or(Fail::Nodes)?;
+        let expected = LevelId(levels.mk_imax(one, inner).ok_or(Fail::Nodes)?.0);
+        assert_eq!(lvl_ok, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn optional_missed_refusal_keeps_indices_strictly_increasing() {
+        let mut missed: Vec<(usize, Key)> = Vec::new();
+        for idx in 0..8_usize {
+            let allow = idx % 2 == 0;
+            let key = Key {
+                cell: Val(u32::try_from(idx).unwrap_or(0)),
+                ..Key::EMPTY
+            };
+            let _ = try_push_with(&mut missed, (idx, key), |buf, n| {
+                allow && buf.try_reserve_exact(n).is_ok()
+            });
+        }
+        for pair in missed.windows(2) {
+            if let [a, b] = pair {
+                assert!(a.0 < b.0);
+            }
+        }
+        assert!(missed.iter().all(|&(idx, _)| idx < 8));
+    }
 }

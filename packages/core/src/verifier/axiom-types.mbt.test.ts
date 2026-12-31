@@ -196,7 +196,8 @@ it.live(
                 { concurrency: 2 }
               );
               const receipt = yield* Effect.fromResult(audited);
-              const report = yield* Effect.fromResult(shown);
+              assert(Result.isSuccess(shown), JSON.stringify(shown));
+              const report = shown.success;
               const label = JSON.stringify({ program, receipt });
               const own = Arr.findFirst(
                 receipt.claims,

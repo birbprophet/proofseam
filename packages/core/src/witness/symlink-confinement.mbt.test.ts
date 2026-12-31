@@ -8,8 +8,9 @@ import * as Exit from "effect/Exit";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { readNoFollowBytes } from "../strict-utf8.ts";
 import { scanDir } from "./core.ts";
-import { runAnalyze } from "./dx.ts";
+import { readSourceNoFollow, runAnalyze } from "./dx.ts";
 
 const write = (file: string, text: string) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -32,6 +33,7 @@ it.live(
   () =>
     withTemp((dir) =>
       Effect.gen(function* () {
+        let scanned = 0;
         const verdict = yield* exhaustive({
           axes: {
             walker: ["analyze", "scanDir"] as const,
@@ -81,6 +83,7 @@ it.live(
                     text
                   ));
               if (walker === "scanDir") {
+                scanned += 1;
                 const outcome = yield* Effect.exit(
                   Effect.try(() => scanDir(cwd))
                 );
@@ -119,6 +122,69 @@ it.live(
                   assert.strictEqual(outcome.value.exitCode, 2);
                 else assert.strictEqual(outcome.value.exitCode, 0);
               }
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(scanned, 5, "scanDir must check every Lean target");
+      })
+    ),
+  60_000
+);
+
+it.live(
+  "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks",
+  () =>
+    withTemp((dir) =>
+      Effect.gen(function* () {
+        const verdict = yield* exhaustive({
+          axes: {
+            reader: ["dx", "strictUtf8"] as const,
+            kind: ["regular", "symlink", "symlinkParent", "directory"] as const,
+          },
+          prop: ({ reader, kind }) =>
+            Effect.gen(function* () {
+              if (kind === "symlinkParent" && reader === "strictUtf8") return;
+              const box = fs.mkdtempSync(path.join(dir, "nf-"));
+              const content = "export const ok = 1;\n";
+              const regular = path.join(box, "ok.ts");
+              write(regular, content);
+              let target = regular;
+              if (kind === "symlink") {
+                target = path.join(box, "link.ts");
+                fs.symlinkSync(regular, target);
+              } else if (kind === "symlinkParent") {
+                const realParent = path.join(box, "real-dir");
+                const linkedParent = path.join(box, "link-dir");
+                write(path.join(realParent, "ok.ts"), content);
+                fs.symlinkSync(realParent, linkedParent);
+                target = path.join(linkedParent, "ok.ts");
+              } else if (kind === "directory") {
+                target = path.join(box, "subdir.ts");
+                fs.mkdirSync(target, { recursive: true });
+              }
+              const outcome = yield* Effect.exit(
+                Effect.try(() =>
+                  reader === "dx"
+                    ? readSourceNoFollow(target)
+                    : new TextDecoder("utf-8", { fatal: true }).decode(
+                        readNoFollowBytes(target)
+                      )
+                )
+              );
+              if (kind === "regular") {
+                assert.isTrue(Exit.isSuccess(outcome));
+                if (Exit.isSuccess(outcome))
+                  assert.strictEqual(outcome.value, content);
+                return;
+              }
+              assert.isTrue(Exit.isFailure(outcome));
+              if (kind === "directory" && Exit.isFailure(outcome))
+                assert.include(String(outcome.cause), "Not a regular file:");
+              if (kind === "symlinkParent" && Exit.isFailure(outcome))
+                assert.include(
+                  String(outcome.cause),
+                  "Path traverses a symlink:"
+                );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

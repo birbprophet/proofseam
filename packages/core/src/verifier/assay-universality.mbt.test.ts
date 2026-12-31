@@ -3,32 +3,32 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Str from "effect/String";
 
 import { withTempProject, writeLeanFile } from "./assay-harness.fake.ts";
+import { probeTheorems } from "./driver-probe.fake.ts";
 import * as LeanServices from "./lean-services.fake.ts";
 
 const DRIVER_CACHE = V.makeLeanDriverCache();
 
-it.live(
-  "classifies elaborated theorem universality soundly under real Lean",
-  () =>
-    withTempProject("assay-univ-mbt-")((dir) =>
-      Effect.gen(function* () {
-        const samples: Array<number> = [];
-        const verdict = yield* checkTape({
-          seed: 0xa55a_1001,
-          runs: 8,
-          gen: (t) => t.int(1, 25),
-          prop: (k) =>
-            Effect.sync(() => {
-              samples.push(k);
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        const ks = Arr.dedupe(samples).slice(0, 4);
-        const blocks = Arr.map(
-          ks,
-          (k, idx) => `
+const classifications = (direct: boolean) =>
+  withTempProject("assay-univ-mbt-")((dir) =>
+    Effect.gen(function* () {
+      const samples: Array<number> = [];
+      const verdict = yield* checkTape({
+        seed: 0xa55a_1001,
+        runs: 8,
+        gen: (t) => t.int(1, 25),
+        prop: (k) =>
+          Effect.sync(() => {
+            samples.push(k);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const ks = Arr.dedupe(samples).slice(0, 4);
+      const blocks = Arr.map(
+        ks,
+        (k, idx) => `
 def emit_${idx} (x : Nat) : Nat := x + ${k}
 
 theorem genuine_emit_${idx} (x : Nat) : emit_${idx} x = x + ${k} := rfl
@@ -138,8 +138,8 @@ theorem bad_budget_survives_neg_${idx} (x : Nat) :
   dsimp [emitBudget_${idx}] at h
   omega
 `
-        );
-        const src = `inductive Tag where
+      );
+      const src = `inductive Tag where
   | ok
   | bad
   deriving BEq, DecidableEq
@@ -163,6 +163,16 @@ theorem repeat_id (n a : Nat) : Nat.repeat id n a = a := by
   | zero => rfl
   | succ n ih => exact ih a
 ${Arr.join(blocks, "\n")}`;
+      const byName = new Map<string, string | undefined>();
+      if (direct) {
+        const output = yield* probeTheorems("universality")(src);
+        for (const line of Str.split("\n")(output)) {
+          const [, name, status] = /^n:UNIV:([^:]+):(.+)$/u.exec(line) ?? [];
+          if (name === undefined || status === undefined) continue;
+          assert.isFalse(byName.has(name), name);
+          byName.set(name, status);
+        }
+      } else {
         writeLeanFile(dir)("UnivCheck.lean", src);
         const audit = yield* V.runStrictLeanAudit({
           config: {
@@ -177,136 +187,81 @@ ${Arr.join(blocks, "\n")}`;
             sourcePath: "UnivCheck.lean",
           },
         }).pipe(Effect.provide(LeanServices.layer));
-        const byName = new Map(
-          Arr.map(audit.elaboratedTheorems ?? [], (t) => [t.name, t] as const)
+        for (const t of audit.elaboratedTheorems ?? [])
+          byName.set(t.name, t.universality);
+      }
+      assert.strictEqual(byName.get("genuine_inst_univ"), "universal");
+      assert.strictEqual(byName.get("bad_proof_const"), "groundRfl");
+      for (let idx = 0; idx < ks.length; idx += 1) {
+        assert.strictEqual(byName.get(`genuine_emit_${idx}`), "universal");
+        assert.strictEqual(byName.get(`genuine_pure_${idx}`), "universal");
+        assert.strictEqual(byName.get(`genuine_neg_${idx}`), "universal");
+        assert.strictEqual(
+          byName.get(`genuine_neg_hyp_conj_${idx}`),
+          "universal"
+        );
+        assert.strictEqual(byName.get(`bad_ground_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_unused_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_refl_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_taut_imp_${idx}`), "groundRfl");
+        assert.strictEqual(
+          byName.get(`bad_shared_hyp_neutral_${idx}`),
+          "groundRfl"
+        );
+        assert.strictEqual(byName.get(`bad_disj_neutral_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_dead_beta_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_whnf_const_${idx}`), "groundRfl");
+        assert.strictEqual(
+          byName.get(`bad_discard_const_eq_${idx}`),
+          "groundRfl"
         );
         assert.strictEqual(
-          byName.get("genuine_inst_univ")?.universality,
+          byName.get(`bad_discard_const_ineq_${idx}`),
+          "groundRfl"
+        );
+        assert.strictEqual(byName.get(`bad_discard_prod_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_id_wrap_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_id_wrap_conj_${idx}`), "groundRfl");
+        assert.strictEqual(
+          byName.get(`bad_const_wrap_conj_${idx}`),
+          "groundRfl"
+        );
+        assert.strictEqual(byName.get(`bad_neg_hyp_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_neg_hyp_ne_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_neg_hyp_sym_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_neg_hyp_or_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_budget_refl_${idx}`), "groundRfl");
+        assert.strictEqual(byName.get(`bad_budget_hyp_${idx}`), "groundRfl");
+        assert.strictEqual(
+          byName.get(`bad_budget_neg_hyp_${idx}`),
+          "groundRfl"
+        );
+        assert.strictEqual(
+          byName.get(`genuine_survives_eq_${idx}`),
           "universal"
         );
         assert.strictEqual(
-          byName.get("bad_proof_const")?.universality,
+          byName.get(`bad_budget_survives_eq_${idx}`),
           "groundRfl"
         );
-        for (let idx = 0; idx < ks.length; idx += 1) {
-          assert.strictEqual(
-            byName.get(`genuine_emit_${idx}`)?.universality,
-            "universal"
-          );
-          assert.strictEqual(
-            byName.get(`genuine_pure_${idx}`)?.universality,
-            "universal"
-          );
-          assert.strictEqual(
-            byName.get(`genuine_neg_${idx}`)?.universality,
-            "universal"
-          );
-          assert.strictEqual(
-            byName.get(`genuine_neg_hyp_conj_${idx}`)?.universality,
-            "universal"
-          );
-          assert.strictEqual(
-            byName.get(`bad_ground_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_unused_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_refl_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_taut_imp_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_shared_hyp_neutral_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_disj_neutral_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_dead_beta_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_whnf_const_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_discard_const_eq_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_discard_const_ineq_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_discard_prod_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_id_wrap_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_id_wrap_conj_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_const_wrap_conj_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_neg_hyp_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_neg_hyp_ne_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_neg_hyp_sym_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_neg_hyp_or_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_budget_refl_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_budget_hyp_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`bad_budget_neg_hyp_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`genuine_survives_eq_${idx}`)?.universality,
-            "universal"
-          );
-          assert.strictEqual(
-            byName.get(`bad_budget_survives_eq_${idx}`)?.universality,
-            "groundRfl"
-          );
-          assert.strictEqual(
-            byName.get(`genuine_survives_neg_${idx}`)?.universality,
-            "universal"
-          );
-          assert.strictEqual(
-            byName.get(`bad_budget_survives_neg_${idx}`)?.universality,
-            "groundRfl"
-          );
-        }
-      })
-    ),
+        assert.strictEqual(
+          byName.get(`genuine_survives_neg_${idx}`),
+          "universal"
+        );
+        assert.strictEqual(
+          byName.get(`bad_budget_survives_neg_${idx}`),
+          "groundRfl"
+        );
+      }
+    })
+  );
+it.live(
+  "classifies elaborated theorem universality soundly under real Lean",
+  () => classifications(false),
+  120_000
+);
+it.live(
+  "classifies the generated theorem families directly with the universality predicate",
+  () => classifications(true),
   120_000
 );

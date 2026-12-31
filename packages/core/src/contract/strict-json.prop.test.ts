@@ -489,6 +489,8 @@ const receiptPair =
 const BOUNDARIES = {
   abiSchemaDigest: C.evaluateAbiSchemaDigestJson,
   adversarialRevertCost: C.evaluateAdversarialRevertCostSeamJson,
+  cacheScopeKey: C.evaluateCacheScopeKeySeamJson,
+  configParity: C.evaluateConfigParitySeamJson,
   conservationOutflow: C.evaluateConservationOutflowJson,
   contractLock: C.evaluateContractLockJson,
   contractLockManifest: (raw) =>
@@ -497,12 +499,14 @@ const BOUNDARIES = {
   crossTargetDigestScan: C.evaluateCrossTargetDigestScanJson,
   crossTargetOracle: C.evaluateCrossTargetOracleJson,
   crossTargetTickDrilldown: C.evaluateCrossTargetTickDrilldownJson,
+  envBinding: C.evaluateEnvBindingSeamJson,
   faultStrengthDiff: C.evaluateFaultStrengthDiffJson,
   faultStrengthBase: (raw) =>
     C.evaluateFaultStrengthDiffSpecsJson({
       baseSpecsJson: raw,
       headSpecsJson: "{}",
     }),
+  hostPremiseWitness: C.evaluateHostPremiseWitnessSeamJson,
   lockPackageScript: (raw) =>
     failureOf(C.lockPackageScript({ name: "probe", packageJson: raw })),
   nonInterference: C.evaluateNonInterferenceSeamJson,
@@ -514,10 +518,12 @@ const BOUNDARIES = {
   seekEquivalence: C.evaluateSeekEquivalenceJson,
   solanaTxEnvelope: C.evaluateSolanaTxEnvelopeJson,
   statementImmutability: V.evaluateStatementImmutabilityJson,
+  targetedMutation: C.evaluateTargetedMutationJson,
   baseReceipt: receiptPair("baseReceiptJson"),
   headReceipt: receiptPair("headReceiptJson"),
   baseStatements: receiptPair("baseStatementsJson"),
   headStatements: receiptPair("headStatementsJson"),
+  testReceiptIntegrity: C.evaluateTestReceiptIntegritySeamJson,
   totality: C.evaluateTotalitySeamJson,
 } satisfies Readonly<Record<string, (raw: string) => unknown>>;
 

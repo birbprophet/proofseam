@@ -17,6 +17,12 @@
         "rust": {
           "contents": "read"
         },
+        "rust-check": {
+          "contents": "read"
+        },
+        "rust-cli": {
+          "contents": "read"
+        },
         "select": {
           "contents": "read"
         },
@@ -39,6 +45,8 @@
         "packages",
         "ready",
         "rust",
+        "rust-check",
+        "rust-cli",
         "select",
         "shards",
         "static"
@@ -57,7 +65,17 @@
         {
           "job": "rust",
           "stepName": "Check Rust",
-          "runIncludes": "vp run rust:test"
+          "runIncludes": "cargo test --manifest-path rust/Cargo.toml -p proofseam-kcheck-core"
+        },
+        {
+          "job": "rust-check",
+          "stepName": "Check Rust lint",
+          "runIncludes": "vp run rust:check"
+        },
+        {
+          "job": "rust-cli",
+          "stepName": "Check Rust CLI",
+          "runIncludes": "cargo test --manifest-path rust/Cargo.toml --workspace --exclude proofseam-kcheck-core"
         },
         {
           "job": "select",
@@ -173,7 +191,7 @@
     {
       "id": "job:packages",
       "category": "workflow",
-      "oracleDigest": "sha256:8fbaf67c760ca40dd5e6277be8ec0b67f08abedccea7d25a884c8f5575aead51",
+      "oracleDigest": "sha256:26456b02c9b8eb9cb81e0211496905af1cb657b9816c8ab94984cae3dcf4a996",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job packages keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -189,10 +207,26 @@
     {
       "id": "job:rust",
       "category": "workflow",
-      "oracleDigest": "sha256:098307157f9d4cda191f747caf0fc7de821a1ede291627440a3f5c370d28f3d9",
+      "oracleDigest": "sha256:b3052bd660debca0a0b9857d8cea008144edb34aa7bcc9bb67577c25e8e772a9",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job rust keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:rust-check",
+      "category": "workflow",
+      "oracleDigest": "sha256:3afdb0c48c1d124c7a5396f5392c0cc9d3ddc482f0794fb7e793d5cfa7f36595",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job rust-check keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
+    },
+    {
+      "id": "job:rust-cli",
+      "category": "workflow",
+      "oracleDigest": "sha256:83c33a6d15a67ed656b9de8fa4b97762b43d6459bd424b4f430c2d85d7846833",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Job rust-cli keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
     },
     {
       "id": "job:select",
@@ -309,7 +343,7 @@
     {
       "id": "step:packages/Check packages",
       "category": "workflow",
-      "oracleDigest": "sha256:0795a33f558efb3425ffa7ec206ecb7d54da3249d0a99a29f0548a0abe45321a",
+      "oracleDigest": "sha256:48510477476dd625f9c0f76a53ed1137822dd40577ed5911b6569a0d3a254b19",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check packages\" of job packages keeps its exact command, condition, and environment."
@@ -317,15 +351,31 @@
     {
       "id": "step:ready/Confirm all required checks passed",
       "category": "workflow",
-      "oracleDigest": "sha256:c172468bb77b89e43489157dad9e50da7a2017133cae658f4493aeff137eb85f",
+      "oracleDigest": "sha256:eac91374d2c8be84b9897922778237e198825f8c71b982a18ef4244afb5c597a",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Confirm all required checks passed\" of job ready keeps its exact command, condition, and environment."
     },
     {
+      "id": "step:rust-check/Check Rust lint",
+      "category": "workflow",
+      "oracleDigest": "sha256:6d3d9509165f381030938d01717529213cbed68977acfc8df953fcd2996c75d6",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Rust lint\" of job rust-check keeps its exact command, condition, and environment."
+    },
+    {
+      "id": "step:rust-cli/Check Rust CLI",
+      "category": "workflow",
+      "oracleDigest": "sha256:4939a88b419abd3039a4c1b42d58d28655b876a15353c82d6c096579507e8002",
+      "sourcePath": ".github/workflows/ready.yml",
+      "minAssertions": 1,
+      "description": "Step \"Check Rust CLI\" of job rust-cli keeps its exact command, condition, and environment."
+    },
+    {
       "id": "step:rust/Check Rust",
       "category": "workflow",
-      "oracleDigest": "sha256:6f310841a43e67e377e3909cda079c602db9c181f254e44052fa24f3652b5afb",
+      "oracleDigest": "sha256:6e37dca2824232a6102806d56f3a0920ac60fd977c77b64a8f21821133458668",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check Rust\" of job rust keeps its exact command, condition, and environment."
@@ -349,7 +399,7 @@
     {
       "id": "step:shards/Check core MBT",
       "category": "workflow",
-      "oracleDigest": "sha256:90e2378c922cd9c6c8f827eb4aecfd46d471e22b0c89ea0541f0eceaa730bed5",
+      "oracleDigest": "sha256:20293cb0628f3b1507c68065dce3cfbe926ef516c4775f4ab4ea6b0cd54c391c",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check core MBT\" of job shards keeps its exact command, condition, and environment."
@@ -411,5 +461,19 @@
       "description": "Task rust:test keeps its exact definition."
     }
   ],
-  "manifestDigest": "sha256:fe8bff026d0e332c6880dc40a9aa206628338f924f251a4bd51a16f3185e5e62"
+  "governanceFiles": [
+    {
+      "path": "AGENTS.md",
+      "sha256": "d0667bdd885ed33585c1ec742ee4883500f6193a0eb04438c907965969b53cb2"
+    },
+    {
+      "path": "SECURITY.md",
+      "sha256": "c68e69f81c7c98c8523c265a4285256cdc176957f4bdb0a8e55c64eaaab3f8e6"
+    },
+    {
+      "path": "skills/proofseam/SKILL.md",
+      "sha256": "7f732f4d2205b378532879d43b34108c0a7487fc00e136ca0eea2d32c4594ef7"
+    }
+  ],
+  "manifestDigest": "sha256:4900e6c8ec328b7b974d204d264e10a53a00a7705f4a60c126f142c17461030e"
 }

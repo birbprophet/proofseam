@@ -10,7 +10,7 @@ use super::copies::Copies;
 use super::fail::{Code, Fail};
 use super::layer::Layer;
 use super::source::{Source, hash_nat};
-use super::table::{Interner, Memo, hash2, index, pair, split};
+use super::table::{Interner, Kept, Memo, hash2, index, pair};
 use crate::level::{LevelArena, LevelId, NameId};
 use crate::nat::Nat;
 
@@ -433,14 +433,14 @@ impl Meta<'static> {
 
 impl<'a> Meta<'a> {
     #[must_use]
-    pub fn over(below: &'a Meta<'static>, caches: bool) -> Self {
+    pub const fn over(below: &'a Meta<'static>, caches: bool) -> Self {
         Self {
             lists: Layer::over(&below.lists),
             source: Some(below),
             prefixes: BTreeMap::new(),
             prefix_payload: 0,
             list_params: Vec::new(),
-            level_cache: LevelCache::over(&below.level_cache),
+            level_cache: LevelCache::over(&below.level_cache, caches),
             sets: Layer::over(&below.sets),
             unions: Memo::new(1 << 16, caches),
             payload: 0,
@@ -547,15 +547,15 @@ impl<'a> Meta<'a> {
             return Ok(b);
         }
         let key = pair(a, b);
-        if let Some(known) = self.unions.get(key) {
-            return Ok(split(known).1);
+        if let Some(known) = self.unions.find(key) {
+            return Ok(known);
         }
         let mut set = self.sets.get(a).ok_or(Fail::Invalid)?.to_vec();
         set.extend(self.sets.get(b).ok_or(Fail::Invalid)?);
         set.sort_unstable();
         set.dedup();
         let id = self.param_set(set)?;
-        self.unions.set(key, pair(0, id));
+        self.unions.keep(key, id);
         Ok(id)
     }
 
@@ -727,7 +727,7 @@ impl<'a> Meta<'a> {
                 Measured {
                     term: Term {
                         node,
-                        shape: info.term.shape & !FLAGS,
+                        shape: grown(info.term.shape & !FLAGS, 0),
                         ..info.term
                     },
                     ..info
@@ -784,6 +784,13 @@ pub struct Spare {
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
     known_fresh_nats: Interner,
+}
+
+#[cfg(test)]
+impl Spare {
+    pub(super) const fn copies(&self) -> &Copies {
+        &self.copies
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -850,9 +857,6 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
-        if !term.is_base() || info.closed() || info.uses_far() {
-            return term;
-        }
         self.copies.first_known(self.base, term, info)
     }
 
@@ -861,8 +865,8 @@ impl<'a> Terms<'a> {
         info.shared() || self.copies.copied(term)
     }
 
-    pub fn note_copies(&mut self, range: Range<usize>) {
-        self.copies.note(self.base, range);
+    pub fn note_copies(&mut self, range: Range<usize>, kept: Kept) {
+        self.copies.note(self.base, range, kept);
     }
 
     pub fn clear_scratch(&mut self) {
@@ -922,6 +926,17 @@ impl<'a> Terms<'a> {
     #[inline]
     pub(super) fn node(&self, id: TermId) -> Node {
         self.get(id).node
+    }
+
+    #[inline]
+    pub(super) const fn base(&self) -> &'a [Term] {
+        self.base
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn outside(&self, id: TermId) -> Term {
+        *self.get(id)
     }
 
     #[inline]

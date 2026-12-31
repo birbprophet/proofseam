@@ -1,8 +1,18 @@
 import * as A from "effect/Array";
 import { dual } from "effect/Function";
-import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
+import {
+  type AstWalkControl,
+  type AstWalkerAdapter,
+  classifyAstNodeKind,
+  classifyWithPreset,
+  jsChildEntries,
+  type JsNode,
+  TS_JS_WALKER_PRESET,
+  type UnhandledAstNode,
+  walkAst,
+} from "./ast-walker.ts";
 import {
   type AstNode,
   type Binding,
@@ -113,19 +123,41 @@ const CONTEXT_CALLS = new Set([
   "exploreModel",
   "asyncProperty",
 ]);
-const TYPE_KEYS = new Set([
+const OBLIGATION_TYPE_EDGES = new Set([
   "typeAnnotation",
   "returnType",
   "typeParameters",
   "typeArguments",
   "implements",
-  "loc",
-  "start",
-  "end",
-  "extra",
-  "raw",
-  "range",
 ]);
+const isTypeEdge = (edge: string): boolean => {
+  const bracket = Str.indexOf("[")(edge);
+  const key =
+    bracket._tag === "Some" ? Str.slice(0, bracket.value)(edge) : edge;
+  return OBLIGATION_TYPE_EDGES.has(key);
+};
+const OBLIGATION_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  preset: TS_JS_WALKER_PRESET,
+});
+export const OBLIGATION_RUNTIME_ADAPTER: AstWalkerAdapter<JsNode> = {
+  ...TS_JS_WALKER_PRESET.adapter,
+  childrenOf: (node) =>
+    A.filter(jsChildEntries(node), (entry) => !isTypeEdge(entry.edge)),
+};
+export const isClassifiedObligationNode = (node: AstNode): boolean =>
+  classifyAstNodeKind({
+    kind: typeOf(node),
+    table: OBLIGATION_CLASSIFICATION,
+  })._tag === "Classified";
+export const findUnhandledObligationNodes = (
+  program: AstNode
+): ReadonlyArray<UnhandledAstNode<JsNode>> =>
+  walkAst({
+    adapter: TS_JS_WALKER_PRESET.adapter,
+    classification: OBLIGATION_CLASSIFICATION,
+    root: program,
+  }).unhandled;
 
 export const isNode = (v: unknown): v is AstNode =>
   typeof v === "object" && v !== null && !A.isArray(v);
@@ -168,17 +200,10 @@ const CHILDREN = new WeakMap<AstNode, ReadonlyArray<AstNode>>();
 export const childrenOf = (n: AstNode): ReadonlyArray<AstNode> => {
   const known = CHILDREN.get(n);
   if (known !== undefined) return known;
-  const children: Array<AstNode> = [];
-  for (const key in n) {
-    if (TYPE_KEYS.has(key) || !Rec.has(n, key)) continue;
-    const v = n[key];
-    if (A.isArray(v)) {
-      for (let i = 0; i < v.length; i += 1) {
-        const child = v[i];
-        if (isNode(child)) children.push(child);
-      }
-    } else if (isNode(v)) children.push(v);
-  }
+  const children = A.map(
+    OBLIGATION_RUNTIME_ADAPTER.childrenOf(n),
+    (entry) => entry.node
+  );
   CHILDREN.set(n, children);
   return children;
 };
@@ -419,6 +444,38 @@ const DIRECT_TRIGGERS = new Set([
   "fast-check",
 ]);
 const TAPE_KEYS = new Set(["gen", "prop"]);
+const SPECIFIER_TRAVERSE_KINDS = [
+  "ExportDefaultSpecifier",
+  "ExportNamespaceSpecifier",
+  "ExportSpecifier",
+  "ImportDefaultSpecifier",
+  "ImportNamespaceSpecifier",
+  "ImportSpecifier",
+  "TSExternalModuleReference",
+  "TSImportEqualsDeclaration",
+  "TSQualifiedName",
+  "TemplateElement",
+] as const;
+
+const TRIGGER_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [
+    ...SPECIFIER_TRAVERSE_KINDS,
+    "AssignmentExpression",
+    "Identifier",
+    "Literal",
+    "MemberExpression",
+    "Property",
+  ],
+  preset: TS_JS_WALKER_PRESET,
+});
+
+const MUTATION_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [...SPECIFIER_TRAVERSE_KINDS],
+  preset: TS_JS_WALKER_PRESET,
+});
+
 export const hasObligationTrigger = (program: AstNode): boolean => {
   const s = {
     direct: false,
@@ -427,8 +484,10 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
     fcComputed: false,
     genSlot: false,
     propSlot: false,
+    unhandled: false,
   };
   const done = () =>
+    s.unhandled ||
     s.direct ||
     (s.fc && (s.fcMember || s.fcComputed)) ||
     (s.genSlot && s.propSlot);
@@ -437,90 +496,91 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
     else if (name === "fc") s.fc = true;
     if (FC_MEMBERS.has(name)) s.fcMember = true;
   };
-  const visit = (node: unknown, skipIdent: boolean): void => {
-    if (done()) return;
-    if (A.isArray(node)) {
-      for (let i = 0; i < node.length; i += 1) visit(node[i], false);
-      return;
-    }
-    if (!isNode(node)) return;
-    const t = node["type"];
-    if (t === "Identifier") {
-      const name = node["name"];
-      if (typeof name === "string") {
-        noteName(name);
-        if (!skipIdent) {
-          if (name === "gen") s.genSlot = true;
-          else if (name === "prop") s.propSlot = true;
-        }
-      }
-      return;
-    }
-    if (t === "Literal") {
-      const val = node["value"];
-      if (typeof val === "string") {
-        noteName(val);
-        if (val === "gen") s.genSlot = true;
-        else if (val === "prop") s.propSlot = true;
-      }
-      return;
-    }
-    if (t === "TemplateElement") {
-      const val = node["value"];
-      if (isNode(val) && typeof val["cooked"] === "string") {
-        const cooked = val["cooked"];
-        noteName(cooked);
-        if (cooked === "gen") s.genSlot = true;
-        else if (cooked === "prop") s.propSlot = true;
-      }
-      return;
-    }
-    if (t === "Property") {
-      const key = staticKey(node);
-      if (key !== null) {
-        noteName(key);
-        if (key === "gen") s.genSlot = true;
-        else if (key === "prop") s.propSlot = true;
-      }
-      if (node["computed"] === true) {
-        s.fcComputed = true;
-        visit(node["key"], false);
-      }
-      visit(node["value"], false);
-      return;
-    }
-    if (t === "MemberExpression") {
-      visit(node["object"], false);
-      if (node["computed"] === true) {
-        s.fcComputed = true;
-        visit(node["property"], false);
-      } else visit(node["property"], true);
-      return;
-    }
-    if (t === "AssignmentExpression") {
-      const left = unwrap(node["left"]);
-      if (
-        isNode(left) &&
-        left["type"] === "MemberExpression" &&
-        left["computed"] !== true
-      ) {
-        const key = staticKey(left);
-        if (key !== null && TAPE_KEYS.has(key)) {
-          if (key === "gen") s.genSlot = true;
-          else s.propSlot = true;
-        }
-        visit(left["object"], false);
-        visit(node["right"], false);
-        return;
-      }
-    }
-    for (const key in node) {
-      if (TYPE_KEYS.has(key) || !Rec.has(node, key)) continue;
-      visit(node[key], false);
-      if (done()) return;
-    }
+  const walk = (root: unknown, skipIdent: boolean): void => {
+    if (done() || !isNode(root)) return;
+    const result = walkAst({
+      adapter: OBLIGATION_RUNTIME_ADAPTER,
+      classification: TRIGGER_CLASSIFICATION,
+      handlers: {
+        AssignmentExpression: (node): AstWalkControl => {
+          if (done()) return "stop";
+          const left = unwrap(node["left"]);
+          if (
+            isNode(left) &&
+            left["type"] === "MemberExpression" &&
+            left["computed"] !== true
+          ) {
+            const key = staticKey(left);
+            if (key !== null && TAPE_KEYS.has(key)) {
+              if (key === "gen") s.genSlot = true;
+              else s.propSlot = true;
+            }
+            walk(left["object"], false);
+            walk(node["right"], false);
+            return "stop";
+          }
+          return "continue";
+        },
+        Identifier: (node, ctx): AstWalkControl => {
+          const name = node["name"];
+          if (typeof name === "string") {
+            noteName(name);
+            if (!(skipIdent && ctx.depth === 0)) {
+              if (name === "gen") s.genSlot = true;
+              else if (name === "prop") s.propSlot = true;
+            }
+          }
+          return "stop";
+        },
+        Literal: (node): AstWalkControl => {
+          const val = node["value"];
+          if (typeof val === "string") {
+            noteName(val);
+            if (val === "gen") s.genSlot = true;
+            else if (val === "prop") s.propSlot = true;
+          }
+          return "stop";
+        },
+        MemberExpression: (node): AstWalkControl => {
+          if (done()) return "stop";
+          walk(node["object"], false);
+          if (node["computed"] === true) {
+            s.fcComputed = true;
+            walk(node["property"], false);
+          } else walk(node["property"], true);
+          return "stop";
+        },
+        Property: (node): AstWalkControl => {
+          if (done()) return "stop";
+          const key = staticKey(node);
+          if (key !== null) {
+            noteName(key);
+            if (key === "gen") s.genSlot = true;
+            else if (key === "prop") s.propSlot = true;
+          }
+          if (node["computed"] === true) {
+            s.fcComputed = true;
+            walk(node["key"], false);
+          }
+          walk(node["value"], false);
+          return "stop";
+        },
+        TemplateElement: (node): AstWalkControl => {
+          const val = node["value"];
+          if (isNode(val) && typeof val["cooked"] === "string") {
+            const cooked = val["cooked"];
+            noteName(cooked);
+            if (cooked === "gen") s.genSlot = true;
+            else if (cooked === "prop") s.propSlot = true;
+          }
+          return "stop";
+        },
+      },
+      root,
+    });
+    if (!result.ok) s.unhandled = true;
   };
-  visit(program, false);
+  walk(program, false);
   return done();
 };
 
@@ -640,74 +700,87 @@ const collectMutations = (program: AstNode): MutationIndex => {
       else list.push(site);
     }
   };
-  const visit = (
-    n: AstNode,
-    fnNode: AstNode | null,
-    loops: ReadonlyArray<AstNode>
-  ): void => {
-    const site: Site = { pos: startOf(n), fnNode, loops };
-    const target = (pattern: unknown) => {
-      put(writes, patternNames(pattern), site);
-      for (const m of patternMembers(pattern))
-        members.push({ ...site, key: staticKey(m) });
-    };
-    const type = typeOf(n);
-    if (isFunction(n))
-      for (const p of nodesOf(n, "params")) supply(p, n, startOf(p));
-    if (type === "ImportDeclaration")
-      for (const x of nodesOf(n, "specifiers"))
-        if (isNode(x)) supply(x["local"], undefined, site.pos);
-    if (type === "VariableDeclarator") supply(n["id"], n["init"], site.pos);
-    if (type === "AssignmentExpression") {
-      const op = textOf(n, "operator");
-      const copies = op === "=" || op === "||=" || op === "&&=" || op === "??=";
-      supply(n["left"], copies ? n["right"] : undefined, site.pos);
-      if (!isPrimitiveLiteral(n["right"]))
-        for (const m of patternMembers(n["left"])) hookKeys.add(staticKey(m));
-    }
-    if (type === "Property" || type === "PropertyDefinition") {
-      const key = staticKey(n);
-      held.add(key);
-      if (!isPrimitiveLiteral(n["value"])) hookKeys.add(key);
-    }
-    if (type === "MethodDefinition") hookKeys.add(staticKey(n));
-    if (type === "ClassDeclaration") supply(n["id"], undefined, site.pos);
-    if (n["kind"] === "get" || n["kind"] === "set") accessors.add(staticKey(n));
-    if (type === "Identifier" && PROTO_IDS.has(textOf(n, "name")))
-      protoAccess = true;
-    if (type === "MemberExpression" && PROTO_MEMBERS.has(staticKey(n) ?? ""))
-      protoAccess = true;
-    if (type === "AssignmentExpression") target(n["left"]);
-    else if (
-      type === "UpdateExpression" ||
-      (type === "UnaryExpression" && n["operator"] === "delete")
-    )
-      target(n["argument"]);
-    else if (type === "ForInStatement" || type === "ForOfStatement") {
-      if (typeOf(n["left"]) !== "VariableDeclaration") target(n["left"]);
-    } else if (type === "VariableDeclaration" && n["kind"] === "var") {
-      for (const d of nodesOf(n, "declarations"))
-        if (isNode(d) && isNode(d["init"]))
-          put(writes, patternNames(d["id"]), site);
-    } else if (type === "CallExpression" || type === "NewExpression") {
-      put(bare, A.flatMap(nodesOf(n, "arguments"), bareNames), site);
-      const callee = unwrap(n["callee"]);
-      if (isNode(callee) && typeOf(callee) === "MemberExpression") {
-        put(bare, bareNames(callee["object"]), site);
-        const objName = rootName(callee["object"]);
-        const keyName = staticKey(callee);
-        if (RESHAPERS.has(`${objName}.${keyName ?? ""}`)) hookKeys.add(null);
+  const enclosingFn = new Map<AstNode, AstNode | null>();
+  const enclosingLoops = new Map<AstNode, ReadonlyArray<AstNode>>();
+  const walked = walkAst({
+    adapter: OBLIGATION_RUNTIME_ADAPTER,
+    classification: MUTATION_CLASSIFICATION,
+    onVisit: (n, _role, ctx) => {
+      const parent = ctx.parent;
+      const fnNode =
+        parent === undefined ? null : (enclosingFn.get(parent) ?? null);
+      const loops =
+        parent === undefined ? [] : (enclosingLoops.get(parent) ?? []);
+      const site: Site = { pos: startOf(n), fnNode, loops };
+      const target = (pattern: unknown) => {
+        put(writes, patternNames(pattern), site);
+        for (const m of patternMembers(pattern))
+          members.push({ ...site, key: staticKey(m) });
+      };
+      const type = typeOf(n);
+      if (isFunction(n))
+        for (const p of nodesOf(n, "params")) supply(p, n, startOf(p));
+      if (type === "ImportDeclaration")
+        for (const x of nodesOf(n, "specifiers"))
+          if (isNode(x)) supply(x["local"], undefined, site.pos);
+      if (type === "VariableDeclarator") supply(n["id"], n["init"], site.pos);
+      if (type === "AssignmentExpression") {
+        const op = textOf(n, "operator");
+        const copies =
+          op === "=" || op === "||=" || op === "&&=" || op === "??=";
+        supply(n["left"], copies ? n["right"] : undefined, site.pos);
+        if (!isPrimitiveLiteral(n["right"]))
+          for (const m of patternMembers(n["left"])) hookKeys.add(staticKey(m));
       }
-    }
-    if (isFunction(n)) {
-      fnLoops.set(n, loops);
-      fnParents.set(n, fnNode);
-    }
-    const nextFn = isFunction(n) ? n : fnNode;
-    const nextLoops = LOOPS.has(type) ? [...loops, n] : loops;
-    for (const c of childrenOf(n)) visit(c, nextFn, nextLoops);
-  };
-  visit(program, null, []);
+      if (type === "Property" || type === "PropertyDefinition") {
+        const key = staticKey(n);
+        held.add(key);
+        if (!isPrimitiveLiteral(n["value"])) hookKeys.add(key);
+      }
+      if (type === "MethodDefinition") hookKeys.add(staticKey(n));
+      if (type === "ClassDeclaration") supply(n["id"], undefined, site.pos);
+      if (n["kind"] === "get" || n["kind"] === "set")
+        accessors.add(staticKey(n));
+      if (type === "Identifier" && PROTO_IDS.has(textOf(n, "name")))
+        protoAccess = true;
+      if (type === "MemberExpression" && PROTO_MEMBERS.has(staticKey(n) ?? ""))
+        protoAccess = true;
+      if (type === "AssignmentExpression") target(n["left"]);
+      else if (
+        type === "UpdateExpression" ||
+        (type === "UnaryExpression" && n["operator"] === "delete")
+      )
+        target(n["argument"]);
+      else if (type === "ForInStatement" || type === "ForOfStatement") {
+        if (typeOf(n["left"]) !== "VariableDeclaration") target(n["left"]);
+      } else if (type === "VariableDeclaration" && n["kind"] === "var") {
+        for (const d of nodesOf(n, "declarations"))
+          if (isNode(d) && isNode(d["init"]))
+            put(writes, patternNames(d["id"]), site);
+      } else if (type === "CallExpression" || type === "NewExpression") {
+        put(bare, A.flatMap(nodesOf(n, "arguments"), bareNames), site);
+        const callee = unwrap(n["callee"]);
+        if (isNode(callee) && typeOf(callee) === "MemberExpression") {
+          put(bare, bareNames(callee["object"]), site);
+          const objName = rootName(callee["object"]);
+          const keyName = staticKey(callee);
+          if (RESHAPERS.has(`${objName}.${keyName ?? ""}`)) hookKeys.add(null);
+        }
+      }
+      if (isFunction(n)) {
+        fnLoops.set(n, loops);
+        fnParents.set(n, fnNode);
+      }
+      enclosingFn.set(n, isFunction(n) ? n : fnNode);
+      enclosingLoops.set(n, LOOPS.has(type) ? [...loops, n] : loops);
+    },
+    root: program,
+  });
+  if (!walked.ok) {
+    protoAccess = true;
+    accessors.add(null);
+    hookKeys.add(null);
+  }
   return {
     writes,
     bare,

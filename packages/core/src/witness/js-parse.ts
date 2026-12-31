@@ -1,10 +1,15 @@
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
 import { dual } from "effect/Function";
-import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import { OutsideProfileDiagnostic } from "../contract/index.ts";
+import {
+  classifyWithPreset,
+  type JsNode,
+  TS_JS_WALKER_PRESET,
+  walkAst,
+} from "./ast-walker.ts";
 
 interface JsParseError {
   readonly message: string;
@@ -40,6 +45,7 @@ interface JsProgram {
   readonly body: ReadonlyArray<unknown>;
 }
 export interface JsParseResult {
+  readonly internalFailure?: true;
   readonly errors: ReadonlyArray<JsParseError>;
   readonly module: JsModuleRecord;
   readonly program: JsProgram;
@@ -72,27 +78,31 @@ const literalString = (v: unknown): string | null => {
   if (!isRec(v) || v["type"] !== "Literal") return null;
   return typeof v["value"] === "string" ? v["value"] : null;
 };
-const isMetaKey = (k: string): boolean =>
-  k === "loc" || k === "start" || k === "end" || k === "extra" || k === "raw";
-const walkAst = (
-  node: unknown,
-  visit: (v: Record<string, unknown>) => void
-): void => {
-  if (A.isArray(node)) {
-    for (let i = 0; i < node.length; i += 1) walkAst(node[i], visit);
-    return;
-  }
-  if (!isRec(node)) return;
-  visit(node);
-  for (const k in node) {
-    if (!isMetaKey(k) && Rec.has(node, k)) walkAst(node[k], visit);
-  }
-};
+const MODULE_WALKER_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: ["ImportExpression", "CallExpression"],
+  preset: TS_JS_WALKER_PRESET,
+});
 
-const buildModule = (
-  body: ReadonlyArray<unknown>,
-  source: string
-): JsModuleRecord => {
+const PROFILE_WALKER_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [
+    "CallExpression",
+    "ImportExpression",
+    "MemberExpression",
+    "NewExpression",
+    "UnaryExpression",
+    "WithStatement",
+  ],
+  preset: TS_JS_WALKER_PRESET,
+});
+
+export const extractJsModule = (input: {
+  readonly program: JsNode;
+  readonly source: string;
+}): JsModuleRecord => {
+  const { program, source } = input;
+  const body = arrayProp(program, "body");
   const staticImports: Array<JsStaticImport> = [];
   const staticExports: Array<JsStaticExport> = [];
   const dynamicImports: Array<JsDynamicImport> = [];
@@ -133,17 +143,22 @@ const buildModule = (
     }
   }
   if (hasImport && Str.includes("(")(source)) {
-    walkAst(body, (node) => {
-      const type = strProp(node, "type");
-      if (type === "ImportExpression") {
-        dynamicImports.push({ start: startProp(node) });
-      } else if (
-        type === "CallExpression" &&
-        strProp(node["callee"], "type") === "Import"
-      ) {
-        dynamicImports.push({ start: startProp(node) });
-      }
+    const walked = walkAst({
+      adapter: TS_JS_WALKER_PRESET.adapter,
+      classification: MODULE_WALKER_CLASSIFICATION,
+      handlers: {
+        CallExpression: (node) => {
+          if (strProp(node["callee"], "type") === "Import")
+            dynamicImports.push({ start: startProp(node) });
+        },
+        ImportExpression: (node) => {
+          dynamicImports.push({ start: startProp(node) });
+        },
+      },
+      root: program,
     });
+    for (const u of walked.unhandled)
+      dynamicImports.push({ start: u.start ?? 0 });
   }
   return { dynamicImports, staticImports, staticExports };
 };
@@ -210,7 +225,10 @@ const makeParseResult = (
     errors: frozenErrors,
     program,
     get module(): JsModuleRecord {
-      return (cachedModule ??= buildModule(program.body, source));
+      return (cachedModule ??= extractJsModule({
+        program: { ...program },
+        source,
+      }));
     },
   });
 };
@@ -234,7 +252,15 @@ const parseJsInternal = (
       source
     );
   } catch (e) {
+    const syntax =
+      e instanceof SyntaxError &&
+      "code" in e &&
+      (e.code === "BABEL_PARSER_SYNTAX_ERROR" ||
+        e.code === "BABEL_PARSER_SOURCETYPE_MODULE_REQUIRED") &&
+      "reasonCode" in e &&
+      typeof e.reasonCode === "string";
     result = Object.freeze({
+      ...(syntax ? {} : { internalFailure: true as const }),
       errors: Object.freeze([toParseError(e)]),
       module: EMPTY_MODULE,
       program: EMPTY_PROGRAM,
@@ -316,6 +342,7 @@ const parseJsxOrFallback = (
     filename,
     true
   );
+  if (asJsx.internalFailure) return asJsx;
   return asJsx.errors.length === 0 ? asJsx : parsed;
 };
 
@@ -333,6 +360,7 @@ export const resolveJsxFallback = (input: {
   });
   if (origin === undefined) return parseSourceSync({ filename, source });
   if (
+    parsed.internalFailure ||
     parsed.errors.length === 0 ||
     origin.jsxFallback ||
     !/\.js$/iu.test(filename)
@@ -393,6 +421,87 @@ const builtinName = (node: unknown): string | null => {
   }
 };
 
+const reportProfileDiagnostic = (
+  diagnostics: Array<OutsideProfileDiagnostic>,
+  filePath: string,
+  pos: unknown,
+  construct: string,
+  profileRow: string
+): void => {
+  const line = isRec(pos) && typeof pos["line"] === "number" ? pos["line"] : 1;
+  const column =
+    isRec(pos) && typeof pos["column"] === "number" ? pos["column"] + 1 : 1;
+  diagnostics.push(
+    OutsideProfileDiagnostic.make({
+      file: filePath,
+      line,
+      column,
+      construct,
+      profileRow,
+    })
+  );
+};
+
+export const classifyTsProgram = (input: {
+  readonly program: JsNode;
+  readonly filePath: string;
+}): ReadonlyArray<OutsideProfileDiagnostic> => {
+  const { filePath, program } = input;
+  const diagnostics: Array<OutsideProfileDiagnostic> = [];
+  const report = (pos: unknown, construct: string, profileRow: string) =>
+    reportProfileDiagnostic(diagnostics, filePath, pos, construct, profileRow);
+  const startPosOf = (node: JsNode): unknown => {
+    const loc = node["loc"];
+    return isRec(loc) ? loc["start"] : undefined;
+  };
+  const checkBuiltin = (node: JsNode, target: unknown): void => {
+    const name = builtinName(target);
+    if (name === null) return;
+    const row = builtinRows.get(name);
+    if (row !== undefined) report(startPosOf(node), name, row);
+  };
+  const walked = walkAst({
+    adapter: TS_JS_WALKER_PRESET.adapter,
+    classification: PROFILE_WALKER_CLASSIFICATION,
+    handlers: {
+      CallExpression: (node) => {
+        if (strProp(node["callee"], "type") === "Import")
+          report(startPosOf(node), "import()", "typescript.modules");
+        checkBuiltin(node, node["callee"]);
+      },
+      ImportExpression: (node) => {
+        report(startPosOf(node), "import()", "typescript.modules");
+      },
+      MemberExpression: (node) => {
+        checkBuiltin(node, node["object"]);
+      },
+      NewExpression: (node) => {
+        checkBuiltin(node, node["callee"]);
+      },
+      UnaryExpression: (node) => {
+        if (node["operator"] === "delete")
+          report(startPosOf(node), "delete", "typescript.objects");
+      },
+      WithStatement: (node) => {
+        report(startPosOf(node), "with", "typescript.scope");
+      },
+    },
+    root: program,
+  });
+  for (const u of walked.unhandled) {
+    diagnostics.push(
+      OutsideProfileDiagnostic.make({
+        file: filePath,
+        line: u.line ?? 1,
+        column: (u.column ?? 0) + 1,
+        construct: `unhandled AST node (${u.kind})`,
+        profileRow: "typescript.syntax",
+      })
+    );
+  }
+  return diagnostics;
+};
+
 export const classifyTsProfile: {
   (
     filePath: string
@@ -405,21 +514,14 @@ export const classifyTsProfile: {
     filePath: string
   ): ReadonlyArray<OutsideProfileDiagnostic> => {
     const diagnostics: Array<OutsideProfileDiagnostic> = [];
-    const report = (pos: unknown, construct: string, profileRow: string) => {
-      const line =
-        isRec(pos) && typeof pos["line"] === "number" ? pos["line"] : 1;
-      const column =
-        isRec(pos) && typeof pos["column"] === "number" ? pos["column"] + 1 : 1;
-      diagnostics.push(
-        OutsideProfileDiagnostic.make({
-          file: filePath,
-          line,
-          column,
-          construct,
-          profileRow,
-        })
+    const report = (pos: unknown, construct: string, profileRow: string) =>
+      reportProfileDiagnostic(
+        diagnostics,
+        filePath,
+        pos,
+        construct,
+        profileRow
       );
-    };
     let parsed;
     try {
       parsed = parse(source, optionsFor(filePath));
@@ -434,32 +536,9 @@ export const classifyTsProfile: {
     for (const error of parsed.errors)
       if (error.reasonCode !== "StrictWith")
         report(error.loc, "syntax error", "typescript.syntax");
-    walkAst(parsed.program.body, (node) => {
-      const loc = node["loc"];
-      const pos = isRec(loc) ? loc["start"] : undefined;
-      const type = node["type"];
-      if (type === "WithStatement") report(pos, "with", "typescript.scope");
-      if (type === "UnaryExpression" && node["operator"] === "delete")
-        report(pos, "delete", "typescript.objects");
-      if (
-        type === "ImportExpression" ||
-        (type === "CallExpression" &&
-          strProp(node["callee"], "type") === "Import")
-      )
-        report(pos, "import()", "typescript.modules");
-      if (
-        type === "CallExpression" ||
-        type === "NewExpression" ||
-        type === "MemberExpression"
-      ) {
-        const name = builtinName(
-          type === "MemberExpression" ? node["object"] : node["callee"]
-        );
-        if (name === null) return;
-        const row = builtinRows.get(name);
-        if (row !== undefined) report(pos, name, row);
-      }
-    });
+    diagnostics.push(
+      ...classifyTsProgram({ program: { ...parsed.program }, filePath })
+    );
     return diagnostics;
   }
 );

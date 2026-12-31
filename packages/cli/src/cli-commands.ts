@@ -20,8 +20,14 @@ import * as Sh from "./cli-shared.ts";
 import {
   type ContractLockSource,
   evaluateAdversarialRevertCostOnDisk,
+  evaluateHostPremiseWitnessOnDisk,
+  evaluateEnvBindingOnDisk,
+  evaluateCacheScopeKeyOnDisk,
+  evaluateConfigParityOnDisk,
   evaluateRefinementPreconditionOnDisk,
   evaluateSeamManifestOnDisk,
+  evaluateTargetedMutationOnDisk,
+  evaluateTestReceiptIntegrityOnDisk,
   executeContractLockGate,
   executeImmutabilityGate,
   type ImmutabilitySource,
@@ -52,6 +58,7 @@ export interface CliResult {
   readonly exitCode: number;
   readonly check?: Sh.CheckReport | undefined;
   readonly analyze?: AnalyzeReport | undefined;
+  readonly coverage?: W.CoverageReport | undefined;
   readonly gate?: Sh.GateReport | undefined;
   readonly cache?: CacheReport | undefined;
 }
@@ -317,11 +324,22 @@ export const executeVerify = (
     readonly project: O.Option<string>;
     readonly cwd: O.Option<string>;
     readonly specHash: O.Option<string>;
+    readonly auditTimeoutMs?: O.Option<string>;
     readonly json: boolean;
   }
 ) =>
   E.gen(function* () {
     const g = O.getOrUndefined;
+    const auditTimeoutRes = Sh.parseAuditTimeoutMs(
+      cfg.auditTimeoutMs === undefined ? undefined : g(cfg.auditTimeoutMs)
+    );
+    if (R.isFailure(auditTimeoutRes))
+      return yield* cf("usage", auditTimeoutRes.failure);
+    const auditTimeoutMs = auditTimeoutRes.success;
+    const withLimit = <X, Err, Env>(eff: E.Effect<X, Err, Env>) =>
+      auditTimeoutMs === undefined
+        ? eff
+        : E.provideService(eff, Sh.VerifyStepLimit, auditTimeoutMs);
     const mod = g(cfg.moduleName);
     if (mod === undefined)
       return yield* cf(
@@ -376,17 +394,25 @@ export const executeVerify = (
     if (mode._tag === "Show") {
       const { theorems } = mode;
       const ex = yield* E.exit(
-        V.inspectStatements({
-          config: { ...config, zeroCache: true },
-          request: {
-            moduleName: mod,
-            sourcePath,
-            ...(theorems.length === 0
-              ? { includeImports: true }
-              : { theorems }),
-            ...(pin === undefined ? {} : { specHash: pin }),
-          },
-        })
+        withLimit(
+          V.inspectStatements({
+            config: {
+              ...config,
+              zeroCache: true,
+              ...(auditTimeoutMs === undefined
+                ? {}
+                : { timeoutMs: auditTimeoutMs }),
+            },
+            request: {
+              moduleName: mod,
+              sourcePath,
+              ...(theorems.length === 0
+                ? { includeImports: true }
+                : { theorems }),
+              ...(pin === undefined ? {} : { specHash: pin }),
+            },
+          })
+        )
       );
       if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
       return {
@@ -404,15 +430,17 @@ export const executeVerify = (
       return vf(`${mod} invalid spec hash pin: ${pin ?? ""}`);
     if (mode._tag === "AntiTheater") {
       const minted = yield* E.result(
-        E.flatMap(
-          readBinding({ cwd, file: mode.bindingPath, moduleName: mod }),
-          (binding) =>
-            mintEvidence({
-              cwd,
-              projectDir: config.projectDir,
-              specHash: specPin.success,
-              binding,
-            })
+        withLimit(
+          E.flatMap(
+            readBinding({ cwd, file: mode.bindingPath, moduleName: mod }),
+            (binding) =>
+              mintEvidence({
+                cwd,
+                projectDir: config.projectDir,
+                specHash: specPin.success,
+                binding,
+              })
+          )
         )
       );
       if (R.isFailure(minted)) return vf(minted.failure.message);
@@ -435,13 +463,15 @@ export const executeVerify = (
     if (mode._tag === "Assay") {
       const { assayTargets, checkEmitters, samples } = mode;
       const ex = yield* E.exit(
-        Sh.verifyModuleWithAssay({
-          config,
-          request: { moduleName: mod, specHash: specPin.success, sourcePath },
-          assayTargets,
-          checkEmitters,
-          samples,
-        })
+        withLimit(
+          Sh.verifyModuleWithAssay({
+            config,
+            request: { moduleName: mod, specHash: specPin.success, sourcePath },
+            assayTargets,
+            checkEmitters,
+            samples,
+          })
+        )
       );
       if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
       const { ok, audit, targets, assay } = ex.value;
@@ -482,10 +512,12 @@ export const executeVerify = (
       } satisfies CliResult;
     }
     const ex = yield* E.exit(
-      Sh.auditModuleStrict({
-        config,
-        request: { moduleName: mod, specHash: specPin.success, sourcePath },
-      })
+      withLimit(
+        Sh.auditModuleStrict({
+          config,
+          request: { moduleName: mod, specHash: specPin.success, sourcePath },
+        })
+      )
     );
     if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
     const rec = ex.value.receipt;
@@ -499,14 +531,20 @@ export const executeVerify = (
       if (baseStatementsPath !== undefined) {
         const stmtEx = yield* E.exit(
           V.inspectStatements({
-            config: { ...config, zeroCache: true },
+            config: {
+              ...config,
+              zeroCache: true,
+              ...(auditTimeoutMs === undefined
+                ? {}
+                : { timeoutMs: auditTimeoutMs }),
+            },
             request: {
               moduleName: mod,
               sourcePath,
               specHash: rec.specHash,
               includeImports: true,
             },
-          })
+          }).pipe(withLimit)
         );
         if (Exit.isFailure(stmtEx)) return vf(Sh.errorMessage(stmtEx.cause));
         headStatements = stmtEx.value;
@@ -585,6 +623,12 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "zero-magic-constant": new Set(),
   "refinement-precondition": new Set(["cwd"]),
   "adversarial-revert-cost": new Set(["cwd"]),
+  "host-premise-witness": new Set(["cwd"]),
+  "env-binding": new Set(["cwd"]),
+  "test-receipt-integrity": new Set(["cwd"]),
+  "cache-scope-key": new Set(["cwd"]),
+  "config-parity": new Set(["cwd"]),
+  "targeted-mutation": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -637,6 +681,36 @@ type GateMode =
     }
   | {
       readonly gate: "adversarial-revert-cost";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "host-premise-witness";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "env-binding";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "test-receipt-integrity";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "cache-scope-key";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "config-parity";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
+  | {
+      readonly gate: "targeted-mutation";
       readonly input: string | undefined;
       readonly cwd: string | undefined;
     }
@@ -762,6 +836,54 @@ const parseGateMode = (
         cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
       };
     }
+    if (name === "host-premise-witness") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
+    if (name === "env-binding") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
+    if (name === "test-receipt-integrity") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
+    if (name === "cache-scope-key") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
+    if (name === "config-parity") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
+    if (name === "targeted-mutation") {
+      const cwdRaw = g(cfg.cwd);
+      return {
+        gate: name,
+        input,
+        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
+      };
+    }
     return name === "stateful-drift"
       ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
       : { gate: name, input };
@@ -831,13 +953,73 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
             });
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
-    const json = Sh.decJson(raw.success);
-    if (R.isFailure(json))
-      return yield* gf({
-        code: "schema",
-        message: `Invalid JSON: ${json.failure.message}`,
-      });
+    if (mode.gate === "host-premise-witness") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateHostPremiseWitnessSeamJson(raw.success)
+          : evaluateHostPremiseWitnessOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "env-binding") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateEnvBindingSeamJson(raw.success)
+          : evaluateEnvBindingOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "test-receipt-integrity") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)
+          : evaluateTestReceiptIntegrityOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "cache-scope-key") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateCacheScopeKeySeamJson(raw.success)
+          : evaluateCacheScopeKeyOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "config-parity") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateConfigParitySeamJson(raw.success)
+          : evaluateConfigParityOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "targeted-mutation") {
+      const verdict =
+        mode.cwd === undefined
+          ? C.evaluateTargetedMutationJson(raw.success)
+          : evaluateTargetedMutationOnDisk({
+              cwd: mode.cwd,
+              raw: raw.success,
+            });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
     if (mode.gate === "stateful-drift") {
+      const json = C.parseStrictJson(raw.success);
+      if (R.isFailure(json))
+        return yield* gf({
+          code: "schema",
+          message: `Invalid JSON: ${json.failure.message}`,
+        });
       const v = yield* statefulDrift(json.success);
       const kv = mode.knownViolations;
       if (kv === undefined)
@@ -855,6 +1037,12 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
           : { ...gateRep(name, app.ok, v), knownViolations: app.annotations }
       );
     }
+    const json = Sh.decJson(raw.success);
+    if (R.isFailure(json))
+      return yield* gf({
+        code: "schema",
+        message: `Invalid JSON: ${json.failure.message}`,
+      });
     const ev = evalGate(mode.gate, json.success);
     return R.isFailure(ev)
       ? yield* gf({ code: "schema", message: ev.failure })

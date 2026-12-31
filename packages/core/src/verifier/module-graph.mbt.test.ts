@@ -1,6 +1,6 @@
 import * as path from "node:path";
 
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import type * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { it } from "../split-suite.fake.ts";
 import {
   accepted,
   audit,

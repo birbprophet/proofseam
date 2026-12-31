@@ -11,7 +11,8 @@ use binder_cache::Outcome;
 
 use super::constant::{Kind, Proof, Traits};
 use super::fail::{Code, Fail, Res};
-use super::state::{Core, Mode, Side};
+use super::state::{Core, FrameDepth, Mode, Side};
+use super::table::index;
 use super::tally::{Event, hit};
 use super::value::{
     Cell, EtaEnv, Heap, Scope, Val, failed_key, pair_key as key, run_eta, run_partial_eta,
@@ -41,10 +42,254 @@ const SUM_UNFOLDS: u32 = 4;
 
 const NAMELESS: NameId = NameId(u32::MAX);
 
+#[derive(Clone, Copy)]
 enum Step {
     Binders(Val, Val),
     Decided(bool),
     Stuck(Val, Val),
+}
+
+const ETA_REVERSE: u32 = 1;
+const ETA_DEPTH_CHARGED: u32 = 2;
+const ETA_PAST_SHIFT: u32 = 2;
+const ETA_PAST_MAX: u32 = u32::MAX >> ETA_PAST_SHIFT;
+
+#[derive(Clone, Copy)]
+struct EtaRetry {
+    left: Val,
+    right: Val,
+    state: u32,
+}
+
+impl EtaRetry {
+    const fn new(left: Val, right: Val, past: u32, reverse: bool) -> Self {
+        Self {
+            left,
+            right,
+            state: (past << ETA_PAST_SHIFT) | if reverse { ETA_REVERSE } else { 0 },
+        }
+    }
+
+    const fn past(self) -> u32 {
+        self.state >> ETA_PAST_SHIFT
+    }
+
+    const fn reverse(self) -> bool {
+        self.state & ETA_REVERSE != 0
+    }
+
+    const fn depth_charged(self) -> bool {
+        self.state & ETA_DEPTH_CHARGED != 0
+    }
+
+    const fn with_past(self, past: u32) -> Self {
+        Self {
+            state: (past << ETA_PAST_SHIFT) | (self.state & ETA_REVERSE),
+            ..self
+        }
+    }
+
+    const fn with_depth_charged(self, charged: bool) -> Self {
+        Self {
+            state: (self.state & !ETA_DEPTH_CHARGED) | if charged { ETA_DEPTH_CHARGED } else { 0 },
+            ..self
+        }
+    }
+
+    const fn reversed(self) -> Self {
+        Self {
+            state: self.state & !ETA_REVERSE & !ETA_DEPTH_CHARGED,
+            ..self
+        }
+    }
+}
+
+struct EtaFrame {
+    retry: EtaRetry,
+    depth: (u32, u32),
+    base: u32,
+}
+
+type ConvMemo = (Val, Val, u64);
+type Next = (Outcome, Option<EtaRetry>);
+
+#[derive(Clone, Copy)]
+struct ConvProjFrame {
+    a: Val,
+    b: Val,
+    start: u64,
+}
+
+struct ProjUnwind {
+    stuck_a: Val,
+    stuck_b: Val,
+    ty_a: Option<(Val, Val)>,
+    ty_b: Option<(Val, Val)>,
+    last_prop: (Val, bool),
+    last_unit: (Val, bool),
+}
+
+fn trim_seen_with(
+    seen: &mut Vec<ConvMemo>,
+    frames: &mut [EtaFrame],
+    budget: usize,
+    reserve: impl FnOnce(&mut Vec<ConvMemo>, usize) -> bool,
+) {
+    let keep = seen.len().min(budget);
+    *seen = if keep > 0
+        && let Some(kept) = seen.get(..keep)
+    {
+        let mut fresh = Vec::new();
+        if reserve(&mut fresh, keep) && fresh.capacity() >= keep && fresh.capacity() <= budget {
+            fresh.extend_from_slice(kept);
+            fresh
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
+    let len = seen.len();
+    let len_u32 = u32::try_from(len).unwrap_or(u32::MAX);
+    for frame in frames.iter_mut().rev() {
+        if index(frame.base) <= len {
+            break;
+        }
+        frame.base = len_u32;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn trim_seen(seen: &mut Vec<ConvMemo>, frames: &mut [EtaFrame], budget: usize) {
+    trim_seen_with(seen, frames, budget, |buf, keep| {
+        buf.try_reserve_exact(keep).is_ok()
+    });
+}
+
+#[cfg(test)]
+mod seen_probe {
+    extern crate std;
+
+    use core::cell::Cell;
+    use core::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct SeenProbe {
+        active: bool,
+        pub(super) events: usize,
+        pub(super) peak_cap: usize,
+        target_outer: Option<usize>,
+        pub(super) saw_target: bool,
+        expected_max_nodes: Option<usize>,
+        pub(super) budget_mismatch: bool,
+    }
+
+    static OBSERVING: AtomicUsize = AtomicUsize::new(0);
+
+    std::thread_local! {
+        static PROBE: Cell<SeenProbe> = const {
+            Cell::new(SeenProbe {
+                active: false,
+                events: 0,
+                peak_cap: 0,
+                target_outer: None,
+                saw_target: false,
+                expected_max_nodes: None,
+                budget_mismatch: false,
+            })
+        };
+    }
+
+    struct Guard(SeenProbe);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            PROBE.with(|cell| cell.set(self.0));
+            OBSERVING.fetch_sub(1, Relaxed);
+        }
+    }
+
+    pub(super) fn with<T>(
+        expected_max_nodes: Option<usize>,
+        target_outer: Option<usize>,
+        f: impl FnOnce() -> T,
+    ) -> (T, SeenProbe) {
+        let previous = PROBE.with(|cell| {
+            cell.replace(SeenProbe {
+                active: true,
+                events: 0,
+                peak_cap: 0,
+                target_outer,
+                saw_target: false,
+                expected_max_nodes,
+                budget_mismatch: false,
+            })
+        });
+        OBSERVING.fetch_add(1, Relaxed);
+        let guard = Guard(previous);
+        let out = f();
+        let stats = PROBE.with(Cell::get);
+        drop(guard);
+        (out, stats)
+    }
+
+    pub(super) fn is_active() -> bool {
+        OBSERVING.load(Relaxed) != 0
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn violation(
+        len: usize,
+        cap: usize,
+        budget: usize,
+        max_nodes: u32,
+        outer_eval_frames: usize,
+    ) {
+        assert!(
+            len <= cap && cap <= budget,
+            "seen len={len} cap={cap} budget={budget} max_nodes={max_nodes} outer_eval_frames={outer_eval_frames}",
+        );
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record(outer_eval_frames: usize, len: usize, cap: usize, budget: usize) {
+        PROBE.with(|cell| {
+            let mut probe = cell.get();
+            if !probe.active {
+                return;
+            }
+            probe.events = probe.events.saturating_add(1);
+            probe.peak_cap = probe.peak_cap.max(cap);
+            if probe.target_outer == Some(outer_eval_frames) {
+                probe.saw_target = true;
+            }
+            if len > cap
+                || cap > budget
+                || probe
+                    .expected_max_nodes
+                    .is_some_and(|max| budget != max.saturating_sub(outer_eval_frames))
+            {
+                probe.budget_mismatch = true;
+            }
+            cell.set(probe);
+        });
+    }
+}
+
+impl ProjUnwind {
+    const fn new() -> Self {
+        Self {
+            stuck_a: Val::NONE,
+            stuck_b: Val::NONE,
+            ty_a: None,
+            ty_b: None,
+            last_prop: (Val::NONE, false),
+            last_unit: (Val::NONE, false),
+        }
+    }
 }
 
 impl Core<'_> {
@@ -80,41 +325,260 @@ impl Core<'_> {
         Ok(Some(Step::Decided(equal)))
     }
 
-    fn resolve(&mut self, mut step: Step) -> Res<bool> {
-        const MAX_MEMO: usize = 4096;
-        let depth = (self.depth, self.elided_depth);
-        let mut seen = Vec::new();
-        let result = (|| loop {
-            let outcome = match step {
-                Step::Decided(result) => return Ok(result),
-                Step::Binders(a, b) => self.binders(a, b)?,
-                Step::Stuck(a, b) => self.late(a, b)?,
+    fn push_eta_frame(
+        &mut self,
+        frames: &mut Vec<EtaFrame>,
+        retry: EtaRetry,
+        depth: (u32, u32),
+        base: usize,
+    ) -> Res<()> {
+        let base = u32::try_from(base).map_err(|_| Fail::Nodes)?;
+        if retry.past() > 0 {
+            let metered = self.meter_frames();
+            let remaining = if metered {
+                if self.depth >= self.limits.max_depth {
+                    return Err(Code::DEPTH);
+                }
+                index(self.limits.max_depth).saturating_sub(index(self.depth))
+            } else {
+                let logical = self.depth.saturating_add(self.elided_depth);
+                if logical >= self.limits.max_depth {
+                    return self.push_frame(
+                        frames,
+                        EtaFrame {
+                            retry: retry.with_depth_charged(false),
+                            depth,
+                            base,
+                        },
+                        FrameDepth::Root,
+                    );
+                }
+                let depth_rem = index(self.limits.max_depth).saturating_sub(index(logical));
+                let node_rem = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
+                depth_rem.saturating_add(node_rem)
             };
-            let (a, b) = match outcome {
-                Outcome::Decided(result) => return Ok(result),
-                Outcome::Tail(a, b) => (a, b),
-            };
-            if let Some(known) = self.known_pair(a, b) {
-                return Ok(known);
+            let grow = frames.len().max(1).min(remaining);
+            if grow == 0
+                || (frames.len() == frames.capacity() && frames.try_reserve_exact(grow).is_err())
+            {
+                return Err(Fail::Nodes.into());
             }
-            if self.speculating {
+            if metered {
+                self.depth = self.depth.wrapping_add(1);
+            } else {
+                self.elided_depth = self.elided_depth.checked_add(1).ok_or(Fail::Nodes)?;
+            }
+            frames.push(EtaFrame {
+                retry: retry.with_depth_charged(true),
+                depth,
+                base,
+            });
+            return Ok(());
+        }
+        self.push_frame(
+            frames,
+            EtaFrame {
+                retry: retry.with_depth_charged(false),
+                depth,
+                base,
+            },
+            FrameDepth::Root,
+        )
+    }
+
+    fn pop_eta_frame(&mut self, frames: &mut Vec<EtaFrame>) -> Option<EtaFrame> {
+        if frames.last()?.retry.depth_charged() {
+            frames.pop()
+        } else {
+            self.pop_frame(frames, FrameDepth::Root)
+        }
+    }
+
+    fn resolve(&mut self, step: Step) -> Res<bool> {
+        let depth = (self.depth, self.elided_depth);
+        match step {
+            Step::Decided(result) => Ok(result),
+            Step::Binders(a, b) => match self.binders(a, b) {
+                Ok(Outcome::Decided(result)) => Ok(result),
+                Err(error) => Err(error),
+                Ok(Outcome::Tail(a, b)) => self.resolve_tail(a, b, None, depth),
+            },
+            Step::Stuck(a, b) => match self.late(a, b) {
+                Ok((Outcome::Decided(result), _)) => Ok(result),
+                Err(error) => Err(error),
+                Ok((Outcome::Tail(a, b), retry)) => self.resolve_tail(a, b, retry, depth),
+            },
+        }
+    }
+
+    #[inline(never)]
+    fn resolve_tail(
+        &mut self,
+        a: Val,
+        b: Val,
+        retry: Option<EtaRetry>,
+        depth: (u32, u32),
+    ) -> Res<bool> {
+        const MAX_MEMO: usize = 4096;
+        let mut seen = Vec::new();
+        let mut frames = Vec::new();
+        let mut outcome: Res<Next> = Ok((Outcome::Tail(a, b), retry));
+        loop {
+            let result = match outcome {
+                Ok((Outcome::Decided(result), _)) => Ok(result),
+                Err(error) => Err(error),
+                Ok((Outcome::Tail(a, b), retry)) => {
+                    let field = retry.is_some();
+                    if let Some(retry) = retry {
+                        if retry.past() == 0
+                            && let Some(known) = self.known_pair(a, b)
+                        {
+                            outcome = if known {
+                                Ok((Outcome::Decided(true), None))
+                            } else {
+                                self.retry_eta(retry)
+                            };
+                            continue;
+                        }
+                        if let Err(error) = self.push_eta_frame(
+                            &mut frames,
+                            retry,
+                            (self.depth, self.elided_depth),
+                            seen.len(),
+                        ) {
+                            outcome = Err(error);
+                            continue;
+                        }
+                        let budget =
+                            index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
+                        if seen.capacity() > budget {
+                            trim_seen(&mut seen, &mut frames, budget);
+                        }
+                        #[cfg(test)]
+                        {
+                            if seen.len() > seen.capacity() || seen.capacity() > budget {
+                                seen_probe::violation(
+                                    seen.len(),
+                                    seen.capacity(),
+                                    budget,
+                                    self.limits.max_nodes,
+                                    self.outer_eval_frames,
+                                );
+                            }
+                            if seen_probe::is_active() {
+                                seen_probe::record(
+                                    self.outer_eval_frames,
+                                    seen.len(),
+                                    seen.capacity(),
+                                    budget,
+                                );
+                            }
+                        }
+                    }
+                    let base = frames
+                        .last()
+                        .map_or(0, |frame| index(frame.base).saturating_add(1));
+                    let memo =
+                        field || self.speculating || seen.len().saturating_sub(base) < MAX_MEMO;
+                    outcome = self
+                        .tail_step(a, b, field, memo, &mut seen, &mut frames)
+                        .and_then(|next| self.advance(next));
+                    continue;
+                }
+            };
+            let Some(frame) = self.pop_eta_frame(&mut frames) else {
+                (self.depth, self.elided_depth) = depth;
+                self.finish_chain(&mut seen, 0, MAX_MEMO, result);
+                return result;
+            };
+            (self.depth, self.elided_depth) = frame.depth;
+            self.finish_chain(&mut seen, index(frame.base), MAX_MEMO + 1, result);
+            outcome = match result {
+                Ok(true) if frame.retry.past() > 0 => self.eta_field(frame.retry),
+                Ok(false) => self.retry_eta(frame.retry),
+                other => other.map(|equal| (Outcome::Decided(equal), None)),
+            };
+        }
+    }
+
+    fn finish_chain(
+        &mut self,
+        seen: &mut Vec<ConvMemo>,
+        base: usize,
+        limit: usize,
+        result: Res<bool>,
+    ) {
+        let base = base.min(seen.len());
+        if result.is_ok() {
+            seen.truncate(base.saturating_add(limit));
+        }
+        for (a, b, start) in seen.drain(base..).rev() {
+            self.finish_pair(a, b, start, result);
+        }
+    }
+
+    fn advance(&mut self, step: Step) -> Res<Next> {
+        match step {
+            Step::Decided(result) => Ok((Outcome::Decided(result), None)),
+            Step::Binders(a, b) => self.binders(a, b).map(|next| (next, None)),
+            Step::Stuck(a, b) => self.late(a, b),
+        }
+    }
+
+    fn tail_step(
+        &mut self,
+        a: Val,
+        b: Val,
+        field: bool,
+        memo: bool,
+        seen: &mut Vec<ConvMemo>,
+        frames: &mut [EtaFrame],
+    ) -> Res<Step> {
+        if let Some(known) = self.known_pair(a, b) {
+            return Ok(Step::Decided(known));
+        }
+        if !(field
+            && frames
+                .last()
+                .is_some_and(|frame| frame.retry.depth_charged()))
+        {
+            if self.speculating || (field && self.meter_frames()) {
                 self.enter()?;
             } else {
                 self.elided_depth = self.elided_depth.saturating_add(1);
             }
-            if self.caches.enabled(4) && (self.speculating || seen.len() < MAX_MEMO) {
+        }
+        let budget = index(self.limits.max_nodes).saturating_sub(self.outer_eval_frames);
+        if seen.capacity() > budget {
+            trim_seen(seen, frames, budget);
+        }
+        if self.caches.enabled(4) && memo && seen.len() < budget {
+            if seen.len() == seen.capacity() {
+                let grow = seen.len().max(1).min(budget.saturating_sub(seen.len()));
+                if grow > 0 && seen.try_reserve_exact(grow).is_ok() && seen.capacity() > budget {
+                    trim_seen(seen, frames, budget);
+                }
+            }
+            if seen.len() < seen.capacity() && seen.capacity() <= budget {
                 seen.push((a, b, self.steps));
             }
-            step = self.step(a, b)?;
-        })();
-        (self.depth, self.elided_depth) = depth;
-        if result.is_ok() {
-            seen.truncate(MAX_MEMO);
         }
-        for (a, b, start) in seen.into_iter().rev() {
-            self.finish_pair(a, b, start, result);
+        #[cfg(test)]
+        {
+            if seen.len() > seen.capacity() || seen.capacity() > budget {
+                seen_probe::violation(
+                    seen.len(),
+                    seen.capacity(),
+                    budget,
+                    self.limits.max_nodes,
+                    self.outer_eval_frames,
+                );
+            }
+            if seen_probe::is_active() {
+                seen_probe::record(self.outer_eval_frames, seen.len(), seen.capacity(), budget);
+            }
         }
-        result
+        self.step(a, b)
     }
 
     fn binders(&mut self, a: Val, b: Val) -> Res<Outcome> {
@@ -124,15 +588,20 @@ impl Core<'_> {
             Cell::Lam { term: right, .. } | Cell::Pi { term: right, .. },
         ) = (self.heap.cell(a), self.heap.cell(b))
         else {
-            let (dom, exp) = (self.domain(a)?, self.domain(b)?);
-            if !self.conv(dom, exp)? {
-                return Ok(Outcome::Decided(false));
-            }
-            let local = self.open_with(&[a, b], dom)?;
-            let (first, second) = (self.codomain(a, local)?, self.codomain(b, local)?);
-            return Ok(Outcome::Tail(first, second));
+            return self.binders_slow(a, b);
         };
         binder_cache::run(self, a, b, left, right)
+    }
+
+    #[inline(never)]
+    fn binders_slow(&mut self, a: Val, b: Val) -> Res<Outcome> {
+        let (dom, exp) = (self.domain(a)?, self.domain(b)?);
+        if !self.conv(dom, exp)? {
+            return Ok(Outcome::Decided(false));
+        }
+        let local = self.open_with(&[a, b], dom)?;
+        let (first, second) = (self.codomain(a, local)?, self.codomain(b, local)?);
+        Ok(Outcome::Tail(first, second))
     }
 
     fn irrelevant(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
@@ -243,26 +712,38 @@ impl Core<'_> {
         Ok(result)
     }
 
-    fn late(&mut self, left: Val, right: Val) -> Res<Outcome> {
+    #[inline(never)]
+    fn late(&mut self, left: Val, right: Val) -> Res<Next> {
         if self.congruent(left, right)? {
             hit(Event::ConvCongruent);
-            return Ok(Outcome::Decided(true));
+            return Ok((Outcome::Decided(true), None));
         }
         hit(Event::ConvLate);
         let next = self.whnf(left, Mode::Core)?;
         let other = self.whnf(right, Mode::Core)?;
         if next != left || other != right {
-            return Ok(Outcome::Tail(next, other));
+            return Ok((Outcome::Tail(next, other), None));
         }
-        Ok(Outcome::Decided(
-            self.eta(left, right)?
-                || self.eta(right, left)?
-                || self.struct_eta(left, right)?
-                || self.struct_eta(right, left)?
-                || self.partial_eta(left, right)?
-                || self.partial_eta(right, left)?
-                || self.unit_eta(left, right)?,
-        ))
+        if self.eta(left, right)? || self.eta(right, left)? {
+            return Ok((Outcome::Decided(true), None));
+        }
+        let next = EtaRetry::new(left, right, 0, true);
+        if let Some(outcome) = self.struct_eta(left, right, next)? {
+            return Ok(outcome);
+        }
+        self.retry_eta(next)
+    }
+
+    fn retry_eta(&mut self, next: EtaRetry) -> Res<Next> {
+        if next.reverse()
+            && let Some(outcome) = self.struct_eta(next.right, next.left, next.reversed())?
+        {
+            return Ok(outcome);
+        }
+        let equal = self.partial_eta(next.left, next.right)?
+            || self.partial_eta(next.right, next.left)?
+            || self.unit_eta(next.left, next.right)?;
+        Ok((Outcome::Decided(equal), None))
     }
 
     fn unfold(&mut self, at: Val, look: &Look) -> Res<(Val, Look)> {
@@ -560,13 +1041,153 @@ impl Core<'_> {
                     value: inner,
                 },
             ) if name == other && idx == at => {
-                Ok(self.conv(value, inner)? && self.spines(a, b, NAMELESS)?)
+                if self.meter_frames() {
+                    Ok(self.conv(value, inner)? && self.spines(a, b, NAMELESS)?)
+                } else {
+                    self.congruent_proj(a, b, value, inner)
+                }
             }
             (Cell::Local { .. }, Cell::Local { .. }) => {
                 Ok(left == right && self.spines(a, b, NAMELESS)?)
             }
             _ => Ok(false),
         }
+    }
+
+    fn proj_type_step(&mut self, state: &mut Option<(Val, Val)>, at: Val) -> Res<Val> {
+        let found = if let Some((prev, prev_ty)) = *state
+            && let Cell::Proj { name, idx, value } = self.heap.cell(at)
+            && value == prev
+        {
+            self.projected_type(name, idx, value, prev_ty)?
+        } else {
+            self.infer(at)?
+        };
+        *state = Some((at, found));
+        Ok(found)
+    }
+
+    fn retry_proj_frame(&mut self, state: &mut ProjUnwind, a: Val, b: Val) -> Res<bool> {
+        let bare_a = match self.heap.cell(a) {
+            Cell::Proj { value, .. } => Some(value),
+            _ => None,
+        };
+        let bare_b = match self.heap.cell(b) {
+            Cell::Proj { value, .. } => Some(value),
+            _ => None,
+        };
+        let next_a = if let Some(inner) = bare_a
+            && inner == state.stuck_a
+        {
+            a
+        } else {
+            self.whnf(a, Mode::Core)?
+        };
+        let next_b = if let Some(inner) = bare_b
+            && inner == state.stuck_b
+        {
+            b
+        } else {
+            self.whnf(b, Mode::Core)?
+        };
+        if next_a != a || next_b != b {
+            state.stuck_a = Val::NONE;
+            state.stuck_b = Val::NONE;
+            state.ty_a = None;
+            state.ty_b = None;
+            return self.conv(next_a, next_b);
+        }
+        if bare_a.is_some() {
+            state.stuck_a = a;
+        }
+        if bare_b.is_some() {
+            state.stuck_b = b;
+        }
+        let ta = self.proj_type_step(&mut state.ty_a, a)?;
+        let is_prop = if state.last_prop.0 == ta {
+            state.last_prop.1
+        } else {
+            let p = self.is_prop(ta)?;
+            state.last_prop = (ta, p);
+            p
+        };
+        if is_prop {
+            let tb = self.proj_type_step(&mut state.ty_b, b)?;
+            return self.conv(ta, tb);
+        }
+        let is_unit = if state.last_unit.0 == ta {
+            state.last_unit.1
+        } else {
+            let u = self.unit_like(ta)?;
+            state.last_unit = (ta, u);
+            u
+        };
+        if is_unit {
+            let tb = self.proj_type_step(&mut state.ty_b, b)?;
+            return self.conv(ta, tb);
+        }
+        Ok(false)
+    }
+
+    fn congruent_proj(&mut self, a: Val, b: Val, mut cur_a: Val, mut cur_b: Val) -> Res<bool> {
+        let mut frames = Vec::new();
+        let result = (|| {
+            self.push_child_frame(&mut frames, ConvProjFrame { a, b, start: 0 }, false)?;
+            let mut ok = loop {
+                if let Some(known) = self.known_pair(cur_a, cur_b) {
+                    break known;
+                }
+                let (left, right) = (self.heap.head(cur_a), self.heap.head(cur_b));
+                let (
+                    Cell::Proj {
+                        name,
+                        idx,
+                        value: next_a,
+                    },
+                    Cell::Proj {
+                        name: other,
+                        idx: at,
+                        value: next_b,
+                    },
+                ) = (self.heap.cell(left), self.heap.cell(right))
+                else {
+                    break self.conv(cur_a, cur_b)?;
+                };
+                if name != other || idx != at {
+                    break self.conv(cur_a, cur_b)?;
+                }
+                let start = self.steps;
+                self.push_child_frame(
+                    &mut frames,
+                    ConvProjFrame {
+                        a: cur_a,
+                        b: cur_b,
+                        start,
+                    },
+                    false,
+                )?;
+                self.tick()?;
+                hit(Event::ConvCompare);
+                cur_a = next_a;
+                cur_b = next_b;
+            };
+            let mut state = ProjUnwind::new();
+            while let Some(frame) = frames.last().copied() {
+                if ok {
+                    ok = self.spines(frame.a, frame.b, NAMELESS)?;
+                }
+                if frames.len() > 1 {
+                    if !ok {
+                        ok = self.retry_proj_frame(&mut state, frame.a, frame.b)?;
+                    }
+                    self.finish_pair(frame.a, frame.b, frame.start, Ok(ok));
+                }
+                let _ = self.pop_child_frame(&mut frames, false);
+            }
+            Ok(ok)
+        })();
+        self.drop_child_frames(&mut frames, false);
+        result
     }
 
     fn offset(&mut self, a: Val, left: &Look, b: Val, right: &Look) -> Res<Option<bool>> {
@@ -593,34 +1214,63 @@ impl Core<'_> {
         run_eta(self, a, b)
     }
 
-    fn struct_eta(&mut self, a: Val, b: Val) -> Res<bool> {
+    fn eta_field(&mut self, retry: EtaRetry) -> Res<Next> {
+        let (a, b) = if retry.reverse() {
+            (retry.left, retry.right)
+        } else {
+            (retry.right, retry.left)
+        };
+        let ctor = self.as_ctor(a).ok_or(Fail::Invalid)?;
+        let total = ctor.params.saturating_add(ctor.fields);
+        let past = retry.past().checked_sub(1).ok_or(Fail::Invalid)?;
+        let idx = ctor
+            .fields
+            .checked_sub(1)
+            .and_then(|last| last.checked_sub(index(past)))
+            .ok_or(Fail::Invalid)?;
+        let idx = u32::try_from(idx).map_err(|_| Fail::Invalid)?;
+        let arg = self
+            .heap
+            .app_field(a, total, index(past))
+            .ok_or(Fail::Invalid)?;
+        let field = self.projection(ctor.induct, idx, b)?;
+        Ok((Outcome::Tail(arg, field), Some(retry.with_past(past))))
+    }
+
+    fn struct_eta(&mut self, a: Val, b: Val, retry: EtaRetry) -> Res<Option<Next>> {
         let Some(ctor) = self.as_ctor(a) else {
-            return Ok(false);
+            return Ok(None);
         };
         if !self
             .inductive(ctor.induct)
             .is_some_and(|i| i.traits.has(Traits::ETA))
         {
-            return Ok(false);
+            return Ok(None);
         }
-        let base = self.args.len();
-        self.spread(a)?;
-        let args: Vec<Val> = self.args.drain(base..).collect();
-        if args.len() != ctor.params.saturating_add(ctor.fields) {
-            return Ok(false);
+        let total = self.arity(a);
+        self.walk(total)?;
+        if total != ctor.params.saturating_add(ctor.fields) {
+            return Ok(None);
         }
         let ty = self.infer(a)?;
         let other = self.infer(b)?;
         if !self.conv(ty, other)? {
-            return Ok(false);
+            return Ok(None);
         }
-        for (idx, &arg) in (0_u32..).zip(args.iter().rev().skip(ctor.params)) {
-            let field = self.projection(ctor.induct, idx, b)?;
-            if !self.conv(arg, field)? {
-                return Ok(false);
-            }
+        if ctor.fields == 0 {
+            return Ok(Some((Outcome::Decided(true), None)));
         }
-        Ok(true)
+        let past = ctor.fields.saturating_sub(1);
+        let past_u32 = u32::try_from(past)
+            .ok()
+            .filter(|&p| p <= ETA_PAST_MAX)
+            .ok_or(Fail::Invalid)?;
+        let arg = self.heap.app_field(a, total, past).ok_or(Fail::Invalid)?;
+        let field = self.projection(ctor.induct, 0, b)?;
+        Ok(Some((
+            Outcome::Tail(arg, field),
+            Some(retry.with_past(past_u32)),
+        )))
     }
 
     fn partial_eta(&mut self, a: Val, b: Val) -> Res<bool> {
@@ -804,5 +1454,7 @@ mod conv_lazy_delta_test;
 mod conv_nat_offset_test;
 #[cfg(test)]
 mod conv_piof_test;
+#[cfg(test)]
+mod struct_eta_test;
 #[cfg(test)]
 mod unit_eta_test;

@@ -14,6 +14,7 @@ export const ALL_SHARDS: ReadonlyArray<string> = Object.freeze([
 ]);
 
 const FAIL = new Set<string>([
+  "packages/core/src/specs-anchors-runner.fake.ts",
   "bun.lock",
   "toolchain.manifest.json",
   ".node-version",
@@ -34,9 +35,13 @@ const FAIL_BASENAME =
 
 const BAD_GLOB = /[*?[\]{}!#]/u;
 
-export const FORMAL_SHARD_TARGET_SECONDS = 300;
-export const CORE_SHARD_COUNT = 6;
-export const CORE_SHARD_TARGET_SECONDS = 120;
+export const FORMAL_SHARD_TARGET_SECONDS = 320;
+export const SCOPED_FORMAL_SHARD_TARGET_SECONDS = 100;
+export const MAX_FORMAL_SHARDS = 25;
+export const MAX_CONCURRENT_JOBS = 40;
+const FIXED_NON_SHARD_JOBS = 7;
+export const CORE_SHARD_COUNT = 5;
+export const CORE_SHARD_TARGET_SECONDS = 80;
 export const DOGFOOD_SHARD_COUNT = 2;
 
 const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
@@ -50,6 +55,8 @@ const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/cli/src/policy-diff-integration.mbt.test.ts",
   "packages/cli/src/policy-mint-integration.mbt.test.ts",
 ]);
+
+const KCHECK_REPLAY = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
 
 const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/driver-catch-guard.mbt.test.ts",
@@ -70,14 +77,14 @@ const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const DOGFOOD_WEIGHTS: ReadonlyMap<string, number> = new Map([
-  ["proofseam.kcheck.session", 45],
-  ["proofseam.kcheck.whnfconformance", 43],
-  ["proofseam.kcheck.arena", 42],
+  ["proofseam.kcheck.session", 60],
+  ["proofseam.kcheck.whnfconformance", 33],
+  ["proofseam.kcheck.arena", 31],
   ["proofseam.tsconformance", 34],
-  ["proofseam.kcheck.conformance", 33],
-  ["proofseam.kcheck.jsoncodec", 31],
+  ["proofseam.kcheck.conformance", 24],
+  ["proofseam.kcheck.jsoncodec", 22],
   ["proofseam.strengthening", 13],
-  ["proofseam.transcript", 10],
+  ["proofseam.transcript", 19],
   ["proofseam.witnesssound", 8],
   ["proofseam.scope", 8],
   ["proofseam.bindingcomp", 7],
@@ -101,329 +108,404 @@ const SPLIT_SUFFIX = /-\d+(?=(?:-mutants)?\.mbt\.test\.ts$)/u;
 const SUITE_START_SECONDS = 1;
 const DEFAULT_RUN_SECONDS = 0.7;
 const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
-  ["apps/web/src/deploy-preflight.mbt.test.ts", 0.46],
-  ["packages/cli/src/adversarial-revert-cost-gate.mbt.test.ts", 1.15],
-  ["packages/cli/src/analyze-scope.mbt.test.ts", 0.91],
-  ["packages/cli/src/base-statements.mbt.test.ts", 31.75],
-  ["packages/cli/src/cache-hmac.mbt.test.ts", 1.09],
-  ["packages/cli/src/check-config.mbt.test.ts", 1.17],
-  ["packages/cli/src/check-math-paths.mbt.test.ts", 1.62],
-  ["packages/cli/src/cli-modes.mbt.test.ts", 1.56],
-  ["packages/cli/src/contract-export.mbt.test.ts", 1.21],
-  ["packages/cli/src/contract-gates.mbt.test.ts", 2.86],
-  ["packages/cli/src/empty-check.mbt.test.ts", 4],
-  ["packages/cli/src/empty-run-2.mbt.test.ts", 12.42],
-  ["packages/cli/src/empty-run.mbt.test.ts", 6.94],
-  ["packages/cli/src/formal-runner.mbt.test.ts", 2.62],
-  ["packages/cli/src/lock-command.mbt.test.ts", 0.94],
-  ["packages/cli/src/planted-fault-gate.mbt.test.ts", 1.39],
-  ["packages/cli/src/policy-check-integration.mbt.test.ts", 26],
-  ["packages/cli/src/policy-diff-integration.mbt.test.ts", 41.62],
-  ["packages/cli/src/policy-mint-integration.mbt.test.ts", 9.75],
-  ["packages/cli/src/refinement-precondition-gate.mbt.test.ts", 1.91],
-  ["packages/cli/src/seam-manifest-gate.mbt.test.ts", 1.98],
-  ["packages/cli/src/verify-assay-check-integration.mbt.test.ts", 14],
-  ["packages/cli/src/verify-assay-integration.mbt.test.ts", 23.25],
-  ["packages/cli/src/verify-assay.mbt.test.ts", 1.17],
-  ["packages/cli/src/verify-deps.mbt.test.ts", 0.84],
-  ["packages/cli/src/verify-refusal-2.mbt.test.ts", 10.06],
-  ["packages/cli/src/verify-refusal-3.mbt.test.ts", 25.25],
-  ["packages/cli/src/verify-refusal.mbt.test.ts", 23.75],
-  ["packages/cli/src/watch-cache-hmac.mbt.test.ts", 1.75],
-  ["packages/cli/src/zero-magic-constant-cli.mbt.test.ts", 1.15],
-  ["packages/core/src/contract/abi-schema-digest.mbt.test.ts", 0.36],
-  ["packages/core/src/contract/adversarial-revert-cost-seam.mbt.test.ts", 0.32],
-  ["packages/core/src/contract/adversarial-seam-harness.mbt.test.ts", 1.16],
-  ["packages/core/src/contract/anti-theater.mbt.test.ts", 0.47],
-  ["packages/core/src/contract/condition-expression.mbt.test.ts", 0.2],
-  ["packages/core/src/contract/conservation-outflow-seam.mbt.test.ts", 0.34],
-  ["packages/core/src/contract/contract-lock.mbt.test.ts", 0.23],
-  ["packages/core/src/contract/contract.mbt.test.ts", 1.11],
-  ["packages/core/src/contract/coverage-drop.mbt.test.ts", 0.43],
+  ["apps/web/src/deploy-preflight.mbt.test.ts", 0.36],
+  ["packages/cli/src/adversarial-revert-cost-gate.mbt.test.ts", 1.21],
+  ["packages/cli/src/analyze-rust.mbt.test.ts", 1.53],
+  ["packages/cli/src/analyze-scope.mbt.test.ts", 0.85],
+  ["packages/cli/src/audit-timeout-cli.mbt.test.ts", 3.28],
+  ["packages/cli/src/base-statements-2.mbt.test.ts", 12.63],
+  ["packages/cli/src/base-statements.mbt.test.ts", 29.24],
+  ["packages/cli/src/cache-hmac.mbt.test.ts", 1.38],
+  ["packages/cli/src/cache-scope-key-gate.mbt.test.ts", 1.7],
+  ["packages/cli/src/check-config.mbt.test.ts", 1.16],
+  ["packages/cli/src/check-declared-checks.mbt.test.ts", 3.66],
+  ["packages/cli/src/check-math-paths.mbt.test.ts", 1.82],
+  ["packages/cli/src/cli-modes.mbt.test.ts", 1.48],
+  ["packages/cli/src/config-parity-gate.mbt.test.ts", 1.37],
+  ["packages/cli/src/contract-export.mbt.test.ts", 1.08],
+  ["packages/cli/src/contract-gates.mbt.test.ts", 2.72],
+  ["packages/cli/src/coverage.mbt.test.ts", 1.22],
+  ["packages/cli/src/empty-check.mbt.test.ts", 4.78],
+  ["packages/cli/src/empty-run-2.mbt.test.ts", 9.28],
+  ["packages/cli/src/empty-run.mbt.test.ts", 8.71],
+  ["packages/cli/src/env-binding-gate.mbt.test.ts", 1.62],
+  ["packages/cli/src/formal-runner.mbt.test.ts", 3.79],
+  ["packages/cli/src/host-premise-witness-gate.mbt.test.ts", 1.87],
+  ["packages/cli/src/lock-command.mbt.test.ts", 1.34],
+  ["packages/cli/src/planted-fault-gate.mbt.test.ts", 2.05],
+  ["packages/cli/src/policy-check-integration-2.mbt.test.ts", 16.33],
+  ["packages/cli/src/policy-check-integration.mbt.test.ts", 16.38],
+  ["packages/cli/src/policy-diff-integration.mbt.test.ts", 32.86],
+  ["packages/cli/src/policy-mint-integration.mbt.test.ts", 10.02],
+  ["packages/cli/src/refinement-precondition-gate.mbt.test.ts", 1.89],
+  ["packages/cli/src/seam-manifest-gate.mbt.test.ts", 2.18],
+  ["packages/cli/src/stateful-drift-kinds.mbt.test.ts", 1.31],
+  ["packages/cli/src/targeted-mutation-gate.mbt.test.ts", 1.33],
+  ["packages/cli/src/test-receipt-integrity-gate.mbt.test.ts", 1.4],
+  ["packages/cli/src/verify-assay-check-integration.mbt.test.ts", 10.84],
+  ["packages/cli/src/verify-assay-integration.mbt.test.ts", 16.93],
+  ["packages/cli/src/verify-assay.mbt.test.ts", 2.08],
+  ["packages/cli/src/verify-deps.mbt.test.ts", 1.1],
+  ["packages/cli/src/verify-refusal-2.mbt.test.ts", 9.58],
+  ["packages/cli/src/verify-refusal-3.mbt.test.ts", 14.66],
+  ["packages/cli/src/verify-refusal-4.mbt.test.ts", 7.44],
+  ["packages/cli/src/verify-refusal.mbt.test.ts", 18.91],
+  ["packages/cli/src/watch-cache-hmac.mbt.test.ts", 2.19],
+  ["packages/cli/src/zero-magic-constant-cli.mbt.test.ts", 1.34],
+  ["packages/core/src/contract/abi-schema-digest.mbt.test.ts", 0.37],
+  ["packages/core/src/contract/adversarial-revert-cost-seam.mbt.test.ts", 0.24],
+  ["packages/core/src/contract/adversarial-seam-harness-2.mbt.test.ts", 0.35],
+  ["packages/core/src/contract/adversarial-seam-harness.mbt.test.ts", 0.42],
+  ["packages/core/src/contract/anti-theater.mbt.test.ts", 0.46],
+  ["packages/core/src/contract/cache-scope-key-seam.mbt.test.ts", 0.2],
+  ["packages/core/src/contract/condition-expression.mbt.test.ts", 0.11],
+  ["packages/core/src/contract/config-parity-seam.mbt.test.ts", 0.31],
+  ["packages/core/src/contract/conservation-outflow-seam.mbt.test.ts", 0.28],
+  ["packages/core/src/contract/contract-lock.mbt.test.ts", 0.31],
+  ["packages/core/src/contract/contract.mbt.test.ts", 0.95],
+  ["packages/core/src/contract/coverage-drop.mbt.test.ts", 0.48],
   ["packages/core/src/contract/cross-target-oracle.mbt.test.ts", 0.23],
-  ["packages/core/src/contract/fault-strength-diff.mbt.test.ts", 0.82],
-  ["packages/core/src/contract/non-interference-seam.mbt.test.ts", 0.25],
-  ["packages/core/src/contract/policy.mbt.test.ts", 0.83],
-  ["packages/core/src/contract/quorum.mbt.test.ts", 0.43],
-  ["packages/core/src/contract/real-entrypoint-audit.mbt.test.ts", 0.59],
-  ["packages/core/src/contract/receipt-hmac.mbt.test.ts", 0.23],
-  ["packages/core/src/contract/receipt-premises.mbt.test.ts", 0.3],
-  ["packages/core/src/contract/receipt-reuse.mbt.test.ts", 0.42],
+  ["packages/core/src/contract/env-binding-seam.mbt.test.ts", 0.27],
+  ["packages/core/src/contract/fault-strength-diff.mbt.test.ts", 0.71],
+  ["packages/core/src/contract/host-premise-witness-seam.mbt.test.ts", 0.32],
+  ["packages/core/src/contract/non-interference-seam.mbt.test.ts", 0.28],
+  ["packages/core/src/contract/policy.mbt.test.ts", 0.98],
+  ["packages/core/src/contract/proofseam-config-declared.mbt.test.ts", 0.4],
+  ["packages/core/src/contract/quorum.mbt.test.ts", 0.44],
+  ["packages/core/src/contract/real-entrypoint-audit.mbt.test.ts", 0.36],
+  ["packages/core/src/contract/receipt-hmac.mbt.test.ts", 0.32],
+  ["packages/core/src/contract/receipt-premises.mbt.test.ts", 0.23],
+  ["packages/core/src/contract/receipt-reuse.mbt.test.ts", 0.38],
+  [
+    "packages/core/src/contract/reconciliation-convergence-seam-2.mbt.test.ts",
+    0.66,
+  ],
   [
     "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts",
-    1.96,
+    0.55,
   ],
-  ["packages/core/src/contract/refinement-precondition-seam.mbt.test.ts", 0.24],
-  ["packages/core/src/contract/revert-persistence-seam.mbt.test.ts", 0.22],
-  ["packages/core/src/contract/seam-manifest-ratchet.mbt.test.ts", 0.22],
-  ["packages/core/src/contract/seek-equivalence.mbt.test.ts", 0.33],
-  ["packages/core/src/contract/shell-scan.mbt.test.ts", 0.79],
-  ["packages/core/src/contract/solana-tx-envelope.mbt.test.ts", 0.31],
-  ["packages/core/src/contract/source-glob.mbt.test.ts", 0.24],
-  ["packages/core/src/contract/step-order.mbt.test.ts", 0.58],
-  ["packages/core/src/contract/strict-json.prop.test.ts", 0.2],
-  ["packages/core/src/contract/totality-seam.mbt.test.ts", 0.27],
-  ["packages/core/src/contract/transcript.mbt.test.ts", 0.34],
-  ["packages/core/src/contract/two-phase-oracle.mbt.test.ts", 0.41],
-  ["packages/core/src/contract/workflow-pins.mbt.test.ts", 0.23],
-  ["packages/core/src/contract/workflow-yaml-diff.mbt.test.ts", 0.27],
-  ["packages/core/src/harness/split-suite.mbt.test.ts", 0.2],
-  ["packages/core/src/realize/audit-allowlist-2.mbt.test.ts", 0.88],
-  ["packages/core/src/realize/audit-allowlist.mbt.test.ts", 1.25],
-  ["packages/core/src/realize/diff-fuzz.mbt.test.ts", 0.46],
-  ["packages/core/src/realize/proc-staging-2.mbt.test.ts", 4.25],
-  ["packages/core/src/realize/proc-staging.mbt.test.ts", 2.58],
-  ["packages/core/src/realize/raw-ident.mbt.test.ts", 0.46],
-  ["packages/core/src/realize/rust-guard.mbt.test.ts", 0.75],
-  ["packages/core/src/realize/rust-realize-sequences.mbt.test.ts", 3.5],
-  ["packages/core/src/realize/rust-realize-vectors.mbt.test.ts", 3.62],
-  ["packages/core/src/realize/rust-syntax-lazy.mbt.test.ts", 0.98],
-  ["packages/core/src/realize/sdf-equiv.mbt.test.ts", 3.88],
-  ["packages/core/src/realize/sequence-vectors.mbt.test.ts", 0.47],
-  ["packages/core/src/realize/toolchain-pins.mbt.test.ts", 0.34],
-  ["packages/core/src/realize/vector-policy.mbt.test.ts", 0.41],
-  ["packages/core/src/realize/vectors.mbt.test.ts", 0.58],
-  ["packages/core/src/realize/wasm-abi.mbt.test.ts", 0.33],
-  ["packages/core/src/verifier/anti-theater-evidence.mbt.test.ts", 0.38],
-  ["packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts", 18.08],
-  ["packages/core/src/verifier/anti-theater-mint.mbt.test.ts", 12.75],
-  ["packages/core/src/verifier/assay-discovery.mbt.test.ts", 4.21],
-  ["packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts", 3.08],
-  ["packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts", 3],
-  ["packages/core/src/verifier/assay-emitter-integration-4.mbt.test.ts", 7.88],
-  ["packages/core/src/verifier/assay-emitter-integration.mbt.test.ts", 11.81],
-  ["packages/core/src/verifier/assay-external-flags.mbt.test.ts", 0.91],
-  ["packages/core/src/verifier/assay-libs.mbt.test.ts", 3.46],
-  ["packages/core/src/verifier/assay-provision.mbt.test.ts", 0.94],
-  ["packages/core/src/verifier/assay-universality-2.mbt.test.ts", 15],
-  ["packages/core/src/verifier/assay-universality.mbt.test.ts", 17.11],
-  ["packages/core/src/verifier/audit-rows.mbt.test.ts", 0.28],
-  ["packages/core/src/verifier/axiom-closure-2.mbt.test.ts", 19.06],
-  ["packages/core/src/verifier/axiom-closure.mbt.test.ts", 17.7],
-  ["packages/core/src/verifier/axiom-rows.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/axiom-types-2.mbt.test.ts", 9.42],
-  ["packages/core/src/verifier/axiom-types.mbt.test.ts", 16.56],
-  ["packages/core/src/verifier/choice-spec-2.mbt.test.ts", 20.12],
-  ["packages/core/src/verifier/choice-spec.mbt.test.ts", 12.1],
-  ["packages/core/src/verifier/choice-target.mbt.test.ts", 10.1],
-  ["packages/core/src/verifier/closure-budget-show-2.mbt.test.ts", 17.62],
-  ["packages/core/src/verifier/closure-budget-show.mbt.test.ts", 24.38],
-  ["packages/core/src/verifier/closure-budget.mbt.test.ts", 36.25],
-  ["packages/core/src/verifier/decidable-audit-2.mbt.test.ts", 9.69],
-  ["packages/core/src/verifier/decidable-audit.mbt.test.ts", 20.56],
-  ["packages/core/src/verifier/driver-cache.mbt.test.ts", 3.42],
-  ["packages/core/src/verifier/executable-identity.mbt.test.ts", 1.08],
-  ["packages/core/src/verifier/executable-toctou.mbt.test.ts", 0.93],
-  ["packages/core/src/verifier/forbidden-closure-2.mbt.test.ts", 7.3],
-  ["packages/core/src/verifier/forbidden-closure.mbt.test.ts", 6.25],
-  ["packages/core/src/verifier/forbidden-seam.mbt.test.ts", 32.33],
-  ["packages/core/src/verifier/generated-entry-2.mbt.test.ts", 7.04],
-  ["packages/core/src/verifier/generated-entry-3.mbt.test.ts", 7.92],
-  ["packages/core/src/verifier/generated-entry-4.mbt.test.ts", 9.33],
-  ["packages/core/src/verifier/generated-entry-5.mbt.test.ts", 6.18],
-  ["packages/core/src/verifier/generated-entry-6.mbt.test.ts", 9.04],
-  ["packages/core/src/verifier/generated-entry-7.mbt.test.ts", 5.96],
-  ["packages/core/src/verifier/generated-entry-8.mbt.test.ts", 6],
-  ["packages/core/src/verifier/generated-entry-9.mbt.test.ts", 15.08],
-  ["packages/core/src/verifier/generated-entry.mbt.test.ts", 15.75],
-  ["packages/core/src/verifier/immutability-report.mbt.test.ts", 0.3],
-  ["packages/core/src/verifier/immutability-scope.mbt.test.ts", 0.56],
-  ["packages/core/src/verifier/independent-kernel-receipt-2.mbt.test.ts", 5.25],
-  ["packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts", 2.12],
-  ["packages/core/src/verifier/independent-kernel-signing.mbt.test.ts", 5.62],
-  ["packages/core/src/verifier/independent-kernel.mbt.test.ts", 0.46],
-  ["packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts", 3.02],
-  ["packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts", 8.25],
-  ["packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts", 6.25],
-  ["packages/core/src/verifier/kcheck-rules-3-mutants.mbt.test.ts", 5.5],
-  ["packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts", 6.58],
-  ["packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts", 8.31],
-  ["packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts", 5.92],
-  ["packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts", 9.31],
-  ["packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts", 4.16],
-  ["packages/core/src/verifier/kcheck-whnf-mutants.mbt.test.ts", 3.09],
-  ["packages/core/src/verifier/lean-options-2.mbt.test.ts", 7.69],
-  ["packages/core/src/verifier/lean-options-3.mbt.test.ts", 6.92],
-  ["packages/core/src/verifier/lean-options-4.mbt.test.ts", 10.88],
-  ["packages/core/src/verifier/lean-options.mbt.test.ts", 8.12],
-  ["packages/core/src/verifier/lean-services.mbt.test.ts", 1.28],
-  ["packages/core/src/verifier/lean-ts-conformance.mbt.test.ts", 0.23],
-  ["packages/core/src/verifier/meta-compare-2.mbt.test.ts", 24.56],
-  ["packages/core/src/verifier/meta-compare.mbt.test.ts", 27.44],
-  ["packages/core/src/verifier/meta-deps-2.mbt.test.ts", 12.38],
-  ["packages/core/src/verifier/meta-deps-3.mbt.test.ts", 40.12],
-  ["packages/core/src/verifier/meta-deps-4.mbt.test.ts", 23],
-  ["packages/core/src/verifier/meta-deps-5.mbt.test.ts", 27.25],
-  ["packages/core/src/verifier/meta-deps.mbt.test.ts", 50.75],
-  ["packages/core/src/verifier/meta-inert.mbt.test.ts", 2.08],
-  ["packages/core/src/verifier/meta-policy.mbt.test.ts", 0.34],
-  ["packages/core/src/verifier/meta-provenance.mbt.test.ts", 21],
-  ["packages/core/src/verifier/meta-source-2.mbt.test.ts", 18.75],
-  ["packages/core/src/verifier/meta-source.mbt.test.ts", 33.58],
-  ["packages/core/src/verifier/module-graph.mbt.test.ts", 15.31],
-  ["packages/core/src/verifier/module-workers.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/name-grammar.mbt.test.ts", 0.39],
-  ["packages/core/src/verifier/olean-boundary.mbt.test.ts", 13.8],
+  ["packages/core/src/contract/refinement-precondition-seam.mbt.test.ts", 0.3],
+  ["packages/core/src/contract/revert-persistence-seam.mbt.test.ts", 0.34],
+  ["packages/core/src/contract/seam-manifest-ratchet.mbt.test.ts", 0.21],
+  ["packages/core/src/contract/seek-equivalence.mbt.test.ts", 0.31],
+  ["packages/core/src/contract/shell-scan-2.mbt.test.ts", 0.42],
+  ["packages/core/src/contract/shell-scan.mbt.test.ts", 0.29],
+  ["packages/core/src/contract/solana-tx-envelope.mbt.test.ts", 0.25],
+  ["packages/core/src/contract/source-glob.mbt.test.ts", 0.27],
+  ["packages/core/src/contract/step-order.mbt.test.ts", 0.6],
+  ["packages/core/src/contract/strict-json.prop.test.ts", 0.28],
+  ["packages/core/src/contract/targeted-mutation.mbt.test.ts", 0.43],
+  ["packages/core/src/contract/test-receipt-integrity-seam.mbt.test.ts", 0.26],
+  ["packages/core/src/contract/totality-seam.mbt.test.ts", 0.46],
+  ["packages/core/src/contract/transcript.mbt.test.ts", 0.43],
+  ["packages/core/src/contract/two-phase-oracle.mbt.test.ts", 0.35],
+  ["packages/core/src/contract/workflow-pins.mbt.test.ts", 0.3],
+  ["packages/core/src/contract/workflow-yaml-diff.mbt.test.ts", 0.19],
+  ["packages/core/src/harness/split-suite.mbt.test.ts", 0.17],
+  ["packages/core/src/realize/audit-allowlist-2.mbt.test.ts", 0.94],
+  ["packages/core/src/realize/audit-allowlist.mbt.test.ts", 0.97],
+  ["packages/core/src/realize/audit-runner.mbt.test.ts", 0.69],
+  ["packages/core/src/realize/diff-fuzz.mbt.test.ts", 0.68],
+  ["packages/core/src/realize/proc-staging-2.mbt.test.ts", 6],
+  ["packages/core/src/realize/proc-staging.mbt.test.ts", 2.99],
+  ["packages/core/src/realize/raw-ident.mbt.test.ts", 0.49],
+  ["packages/core/src/realize/rust-guard.mbt.test.ts", 0.51],
+  ["packages/core/src/realize/rust-realize-sequences.mbt.test.ts", 3.55],
+  ["packages/core/src/realize/rust-realize-vectors.mbt.test.ts", 5.36],
+  ["packages/core/src/realize/rust-syntax-lazy.mbt.test.ts", 0.92],
+  ["packages/core/src/realize/sdf-equiv.mbt.test.ts", 3.29],
+  ["packages/core/src/realize/sequence-vectors.mbt.test.ts", 0.39],
+  ["packages/core/src/realize/toolchain-pins.mbt.test.ts", 0.41],
+  ["packages/core/src/realize/trace-revisit.mbt.test.ts", 0.52],
+  ["packages/core/src/realize/vector-policy.mbt.test.ts", 0.3],
+  ["packages/core/src/realize/vectors.mbt.test.ts", 0.74],
+  ["packages/core/src/realize/wasm-abi.mbt.test.ts", 0.3],
+  ["packages/core/src/verifier/anti-theater-evidence.mbt.test.ts", 0.26],
+  ["packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts", 9.88],
+  ["packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts", 19.89],
+  ["packages/core/src/verifier/anti-theater-mint.mbt.test.ts", 13.35],
+  ["packages/core/src/verifier/assay-discovery.mbt.test.ts", 3.82],
+  ["packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts", 3.15],
+  ["packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts", 3.67],
+  ["packages/core/src/verifier/assay-emitter-integration-4.mbt.test.ts", 8.98],
+  ["packages/core/src/verifier/assay-emitter-integration.mbt.test.ts", 16.18],
+  ["packages/core/src/verifier/assay-external-flags.mbt.test.ts", 0.69],
+  ["packages/core/src/verifier/assay-libs.mbt.test.ts", 2.05],
+  ["packages/core/src/verifier/assay-provision.mbt.test.ts", 1.34],
+  ["packages/core/src/verifier/assay-universality-2.mbt.test.ts", 4.75],
+  ["packages/core/src/verifier/assay-universality.mbt.test.ts", 5.18],
+  ["packages/core/src/verifier/audit-rows.mbt.test.ts", 0.46],
+  ["packages/core/src/verifier/axiom-closure-2.mbt.test.ts", 7.76],
+  ["packages/core/src/verifier/axiom-closure-3.mbt.test.ts", 4.24],
+  ["packages/core/src/verifier/axiom-closure-4.mbt.test.ts", 5.52],
+  ["packages/core/src/verifier/axiom-closure.mbt.test.ts", 9.75],
+  ["packages/core/src/verifier/axiom-rows.mbt.test.ts", 0.36],
+  ["packages/core/src/verifier/axiom-types-2.mbt.test.ts", 14.333],
+  ["packages/core/src/verifier/axiom-types.mbt.test.ts", 14.99],
+  ["packages/core/src/verifier/choice-spec-2.mbt.test.ts", 9.3],
+  ["packages/core/src/verifier/choice-spec-3.mbt.test.ts", 10.23],
+  ["packages/core/src/verifier/choice-spec-4.mbt.test.ts", 11.84],
+  ["packages/core/src/verifier/choice-spec-5.mbt.test.ts", 10.44],
+  ["packages/core/src/verifier/choice-spec.mbt.test.ts", 15.47],
+  ["packages/core/src/verifier/choice-target-2.mbt.test.ts", 8.44],
+  ["packages/core/src/verifier/choice-target.mbt.test.ts", 3.4],
+  ["packages/core/src/verifier/closure-budget-show-2.mbt.test.ts", 18.18],
+  ["packages/core/src/verifier/closure-budget-show.mbt.test.ts", 16.22],
+  ["packages/core/src/verifier/closure-budget.mbt.test.ts", 23.45],
+  ["packages/core/src/verifier/decidable-audit-2.mbt.test.ts", 17.06],
+  ["packages/core/src/verifier/decidable-audit-3.mbt.test.ts", 2.42],
+  ["packages/core/src/verifier/decidable-audit-4.mbt.test.ts", 12.61],
+  ["packages/core/src/verifier/decidable-audit.mbt.test.ts", 21.59],
+  ["packages/core/src/verifier/driver-cache.mbt.test.ts", 3.34],
+  ["packages/core/src/verifier/executable-identity.mbt.test.ts", 2.39],
+  ["packages/core/src/verifier/executable-toctou.mbt.test.ts", 0.88],
+  ["packages/core/src/verifier/forbidden-closure-2.mbt.test.ts", 6.51],
+  ["packages/core/src/verifier/forbidden-closure.mbt.test.ts", 5.47],
+  ["packages/core/src/verifier/forbidden-seam.mbt.test.ts", 27.667],
+  ["packages/core/src/verifier/generated-entry-2.mbt.test.ts", 10.05],
+  ["packages/core/src/verifier/generated-entry-3.mbt.test.ts", 7.73],
+  ["packages/core/src/verifier/generated-entry-4.mbt.test.ts", 7.06],
+  ["packages/core/src/verifier/generated-entry-5.mbt.test.ts", 6.8],
+  ["packages/core/src/verifier/generated-entry-6.mbt.test.ts", 5.167],
+  ["packages/core/src/verifier/generated-entry-7.mbt.test.ts", 7.17],
+  ["packages/core/src/verifier/generated-entry-8.mbt.test.ts", 6.58],
+  ["packages/core/src/verifier/generated-entry-9.mbt.test.ts", 7.22],
+  ["packages/core/src/verifier/generated-entry.mbt.test.ts", 6.57],
+  ["packages/core/src/verifier/immutability-report.mbt.test.ts", 0.31],
+  ["packages/core/src/verifier/immutability-scope.mbt.test.ts", 0.67],
+  ["packages/core/src/verifier/independent-kernel-receipt-2.mbt.test.ts", 6.67],
+  ["packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts", 3.7],
+  ["packages/core/src/verifier/independent-kernel-signing.mbt.test.ts", 6.34],
+  ["packages/core/src/verifier/independent-kernel.mbt.test.ts", 0.49],
+  ["packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts", 5.79],
+  ["packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts", 5.35],
+  [
+    "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+    19.333,
+  ],
+  [
+    "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+    22.32,
+  ],
+  [
+    "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+    25.19,
+  ],
+  [
+    "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+    25.66,
+  ],
+  ["packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts", 48],
+  ["packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts", 20.8],
+  ["packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts", 6.66],
+  ["packages/core/src/verifier/kcheck-rules-3-mutants.mbt.test.ts", 7.18],
+  ["packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts", 10.57],
+  ["packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts", 7.64],
+  ["packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts", 8.4],
+  ["packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts", 8.93],
+  ["packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts", 9],
+  ["packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts", 4.99],
+  ["packages/core/src/verifier/kcheck-whnf-mutants.mbt.test.ts", 3.68],
+  ["packages/core/src/verifier/lean-options-2.mbt.test.ts", 9.65],
+  ["packages/core/src/verifier/lean-options-3.mbt.test.ts", 14.667],
+  ["packages/core/src/verifier/lean-options-4.mbt.test.ts", 10.78],
+  ["packages/core/src/verifier/lean-options.mbt.test.ts", 10.17],
+  ["packages/core/src/verifier/lean-services.mbt.test.ts", 1.21],
+  ["packages/core/src/verifier/lean-ts-conformance.mbt.test.ts", 0.33],
+  ["packages/core/src/verifier/meta-compare-2.mbt.test.ts", 9.67],
+  ["packages/core/src/verifier/meta-compare-3.mbt.test.ts", 14.9],
+  ["packages/core/src/verifier/meta-compare-4.mbt.test.ts", 15.15],
+  ["packages/core/src/verifier/meta-compare-5.mbt.test.ts", 3.49],
+  ["packages/core/src/verifier/meta-compare-6.mbt.test.ts", 5.72],
+  ["packages/core/src/verifier/meta-compare.mbt.test.ts", 31.35],
+  ["packages/core/src/verifier/meta-deps-2.mbt.test.ts", 4.85],
+  ["packages/core/src/verifier/meta-deps-3.mbt.test.ts", 20.1],
+  ["packages/core/src/verifier/meta-deps-4.mbt.test.ts", 24.31],
+  ["packages/core/src/verifier/meta-deps-5.mbt.test.ts", 24.5],
+  ["packages/core/src/verifier/meta-deps.mbt.test.ts", 33.63],
+  ["packages/core/src/verifier/meta-inert.mbt.test.ts", 4.42],
+  ["packages/core/src/verifier/meta-policy.mbt.test.ts", 0.33],
+  ["packages/core/src/verifier/meta-provenance-2.mbt.test.ts", 7.69],
+  ["packages/core/src/verifier/meta-provenance.mbt.test.ts", 19.31],
+  ["packages/core/src/verifier/meta-source-2.mbt.test.ts", 17.79],
+  ["packages/core/src/verifier/meta-source.mbt.test.ts", 14.16],
+  ["packages/core/src/verifier/module-graph-2.mbt.test.ts", 12.63],
+  ["packages/core/src/verifier/module-graph.mbt.test.ts", 22.09],
+  ["packages/core/src/verifier/module-workers.mbt.test.ts", 0.33],
+  ["packages/core/src/verifier/name-grammar.mbt.test.ts", 0.47],
+  ["packages/core/src/verifier/olean-boundary-2.mbt.test.ts", 20.55],
+  ["packages/core/src/verifier/olean-boundary.mbt.test.ts", 21.13],
   ["packages/core/src/verifier/olean-deps.mbt.test.ts", 0.3],
-  ["packages/core/src/verifier/olean-extension-2.mbt.test.ts", 3.91],
-  ["packages/core/src/verifier/olean-extension-3.mbt.test.ts", 4.16],
-  ["packages/core/src/verifier/olean-extension-4.mbt.test.ts", 4.31],
-  ["packages/core/src/verifier/olean-extension.mbt.test.ts", 4.42],
-  ["packages/core/src/verifier/olean-hostile.mbt.test.ts", 16.06],
-  ["packages/core/src/verifier/olean-parts-2.mbt.test.ts", 17.75],
-  ["packages/core/src/verifier/olean-parts.mbt.test.ts", 20.08],
-  ["packages/core/src/verifier/olean-reuse-2.mbt.test.ts", 4.75],
-  ["packages/core/src/verifier/olean-reuse.mbt.test.ts", 18.69],
-  ["packages/core/src/verifier/olean-root-pins.mbt.test.ts", 9.88],
-  ["packages/core/src/verifier/olean-roots.mbt.test.ts", 15.5],
-  ["packages/core/src/verifier/option-scanner.mbt.test.ts", 0.28],
-  ["packages/core/src/verifier/premise-enumeration-2.mbt.test.ts", 15.75],
-  ["packages/core/src/verifier/premise-enumeration.mbt.test.ts", 18.33],
-  ["packages/core/src/verifier/refusal-message.mbt.test.ts", 0.25],
-  ["packages/core/src/verifier/simp-entry.mbt.test.ts", 6.19],
-  ["packages/core/src/verifier/staged-exec.mbt.test.ts", 0.57],
-  ["packages/core/src/verifier/statement-closure.mbt.test.ts", 16.2],
-  ["packages/core/src/verifier/statement-immutability.mbt.test.ts", 0.26],
-  ["packages/core/src/verifier/type-def-budget.mbt.test.ts", 14.38],
-  ["packages/core/src/verifier/vacuity-abort.mbt.test.ts", 15.58],
-  ["packages/core/src/verifier/vacuity-exhaustion-2.mbt.test.ts", 14.67],
-  ["packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts", 15.5],
-  ["packages/core/src/verifier/vacuity-premise-2.mbt.test.ts", 14.33],
-  ["packages/core/src/verifier/vacuity-premise-3.mbt.test.ts", 11.9],
-  ["packages/core/src/verifier/vacuity-premise-4.mbt.test.ts", 11.8],
-  ["packages/core/src/verifier/vacuity-premise-5.mbt.test.ts", 16.5],
-  ["packages/core/src/verifier/vacuity-premise-6.mbt.test.ts", 15],
-  ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 17.12],
-  ["packages/core/src/witness/ast-walker.mbt.test.ts", 0.39],
-  ["packages/core/src/witness/nondeterminism-2.mbt.test.ts", 0.76],
-  ["packages/core/src/witness/nondeterminism-3.mbt.test.ts", 0.5],
+  ["packages/core/src/verifier/olean-extension-2.mbt.test.ts", 4.3],
+  ["packages/core/src/verifier/olean-extension-3.mbt.test.ts", 4.39],
+  ["packages/core/src/verifier/olean-extension-4.mbt.test.ts", 5.52],
+  ["packages/core/src/verifier/olean-extension.mbt.test.ts", 4.04],
+  ["packages/core/src/verifier/olean-hostile.mbt.test.ts", 16.1],
+  ["packages/core/src/verifier/olean-parts-2.mbt.test.ts", 14.96],
+  ["packages/core/src/verifier/olean-parts.mbt.test.ts", 20.667],
+  ["packages/core/src/verifier/olean-reuse-2.mbt.test.ts", 11.82],
+  ["packages/core/src/verifier/olean-reuse-3.mbt.test.ts", 16.55],
+  ["packages/core/src/verifier/olean-reuse.mbt.test.ts", 28],
+  ["packages/core/src/verifier/olean-root-pins.mbt.test.ts", 10.31],
+  ["packages/core/src/verifier/olean-roots.mbt.test.ts", 9.77],
+  ["packages/core/src/verifier/option-scanner.mbt.test.ts", 0.38],
+  ["packages/core/src/verifier/premise-enumeration-2.mbt.test.ts", 5.56],
+  ["packages/core/src/verifier/premise-enumeration.mbt.test.ts", 4.04],
+  ["packages/core/src/verifier/refusal-message.mbt.test.ts", 0.27],
+  ["packages/core/src/verifier/simp-entry.mbt.test.ts", 5.58],
+  ["packages/core/src/verifier/staged-exec.mbt.test.ts", 0.42],
+  ["packages/core/src/verifier/statement-closure-2.mbt.test.ts", 11.98],
+  ["packages/core/src/verifier/statement-closure-3.mbt.test.ts", 7.79],
+  ["packages/core/src/verifier/statement-closure.mbt.test.ts", 18.46],
+  ["packages/core/src/verifier/statement-immutability.mbt.test.ts", 0.25],
+  ["packages/core/src/verifier/type-def-budget.mbt.test.ts", 14.94],
+  ["packages/core/src/verifier/vacuity-abort.mbt.test.ts", 13.15],
+  ["packages/core/src/verifier/vacuity-exhaustion-2.mbt.test.ts", 10.8],
+  ["packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts", 16.78],
+  ["packages/core/src/verifier/vacuity-premise-2.mbt.test.ts", 6.82],
+  ["packages/core/src/verifier/vacuity-premise-3.mbt.test.ts", 5.92],
+  ["packages/core/src/verifier/vacuity-premise-4.mbt.test.ts", 8.8],
+  ["packages/core/src/verifier/vacuity-premise-5.mbt.test.ts", 4.85],
+  ["packages/core/src/verifier/vacuity-premise-6.mbt.test.ts", 7.4],
+  ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 8.833],
+  ["packages/core/src/witness/ast-walker.mbt.test.ts", 0.35],
+  ["packages/core/src/witness/coverage.mbt.test.ts", 0.6],
+  ["packages/core/src/witness/nondeterminism-2.mbt.test.ts", 0.57],
+  ["packages/core/src/witness/nondeterminism-3.mbt.test.ts", 0.53],
   ["packages/core/src/witness/nondeterminism-4.mbt.test.ts", 0.37],
-  ["packages/core/src/witness/nondeterminism.mbt.test.ts", 0.97],
-  ["packages/core/src/witness/obligation-tautology-2.mbt.test.ts", 0.92],
-  ["packages/core/src/witness/obligation-tautology-3.mbt.test.ts", 0.62],
-  ["packages/core/src/witness/obligation-tautology-4.mbt.test.ts", 0.52],
-  ["packages/core/src/witness/obligation-tautology-5.mbt.test.ts", 0.49],
-  ["packages/core/src/witness/obligation-tautology-6.mbt.test.ts", 1.29],
+  ["packages/core/src/witness/nondeterminism.mbt.test.ts", 0.64],
+  ["packages/core/src/witness/obligation-tautology-10.mbt.test.ts", 1.375],
+  ["packages/core/src/witness/obligation-tautology-2.mbt.test.ts", 1.537],
+  ["packages/core/src/witness/obligation-tautology-3.mbt.test.ts", 0.89],
+  ["packages/core/src/witness/obligation-tautology-4.mbt.test.ts", 1.341],
+  ["packages/core/src/witness/obligation-tautology-5.mbt.test.ts", 0.99],
+  ["packages/core/src/witness/obligation-tautology-6.mbt.test.ts", 0.96],
   ["packages/core/src/witness/obligation-tautology-7.mbt.test.ts", 0.64],
-  ["packages/core/src/witness/obligation-tautology-8.mbt.test.ts", 1.12],
-  ["packages/core/src/witness/obligation-tautology-9.mbt.test.ts", 0.99],
-  ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 2.48],
-  ["packages/core/src/witness/symlink-confinement.mbt.test.ts", 0.55],
-  ["packages/core/src/witness/witness-staging.mbt.test.ts", 1.98],
-  ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 0.71],
-  ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 5.38],
-  ["packages/ops/src/contract-lock-self-2.mbt.test.ts", 1.55],
-  ["packages/ops/src/contract-lock-self.mbt.test.ts", 1.06],
-  ["packages/ops/src/dogfood-lake.mbt.test.ts", 0.26],
-  ["packages/ops/src/dogfood-mint-2.mbt.test.ts", 2],
-  ["packages/ops/src/dogfood-mint.mbt.test.ts", 0.3],
-  ["packages/ops/src/dogfood-receipt.mbt.test.ts", 0.21],
-  ["packages/ops/src/dogfood-seal.mbt.test.ts", 2.1],
-  ["packages/ops/src/dogfood-statements-2.mbt.test.ts", 2.25],
-  ["packages/ops/src/dogfood-statements.mbt.test.ts", 0.29],
-  ["packages/ops/src/driver-catch-guard-2.mbt.test.ts", 0.55],
-  ["packages/ops/src/driver-catch-guard-3.mbt.test.ts", 0.61],
-  ["packages/ops/src/driver-catch-guard-4.mbt.test.ts", 1.03],
-  ["packages/ops/src/driver-catch-guard.mbt.test.ts", 1.28],
-  ["packages/ops/src/driver-keywords.mbt.test.ts", 0.88],
-  ["packages/ops/src/eager-import-guard.mbt.test.ts", 0.55],
-  ["packages/ops/src/kcheck-realize-2.mbt.test.ts", 2.35],
-  ["packages/ops/src/kcheck-realize-3.mbt.test.ts", 2.56],
-  ["packages/ops/src/kcheck-realize-4.mbt.test.ts", 2.04],
-  ["packages/ops/src/kcheck-realize-5.mbt.test.ts", 2.77],
-  ["packages/ops/src/kcheck-realize-6.mbt.test.ts", 2.29],
-  ["packages/ops/src/kcheck-realize-7.mbt.test.ts", 3.46],
-  ["packages/ops/src/kcheck-realize-8.mbt.test.ts", 3.38],
-  ["packages/ops/src/kcheck-realize.mbt.test.ts", 4.75],
-  ["packages/ops/src/merge-base.mbt.test.ts", 1.22],
-  ["packages/ops/src/rust-realize-kcheck.mbt.test.ts", 1.88],
-  ["packages/ops/src/select-shards-git.mbt.test.ts", 7.04],
-  ["packages/ops/src/select-shards-imports.mbt.test.ts", 1.31],
-  ["packages/ops/src/select-shards.mbt.test.ts", 1.42],
-  ["packages/ops/src/specs-anchors-git.mbt.test.ts", 1.26],
-  ["packages/ops/src/specs-anchors.mbt.test.ts", 1.69],
-  ["packages/ops/src/step-limit.mbt.test.ts", 3.93],
+  ["packages/core/src/witness/obligation-tautology-8.mbt.test.ts", 1.18],
+  ["packages/core/src/witness/obligation-tautology-9.mbt.test.ts", 1.29],
+  ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 0.62],
+  ["packages/core/src/witness/rust-std-analyze.mbt.test.ts", 0.41],
+  ["packages/core/src/witness/stateful-drift.mbt.test.ts", 0.62],
+  ["packages/core/src/witness/symlink-confinement.mbt.test.ts", 0.52],
+  ["packages/core/src/witness/witness-staging.mbt.test.ts", 1.2],
+  ["packages/core/src/witness/zero-magic-constant-2.mbt.test.ts", 0.86],
+  ["packages/core/src/witness/zero-magic-constant-3.mbt.test.ts", 1.05],
+  ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 1.171],
+  ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 5.31],
+  ["packages/ops/src/contract-lock-self-2.mbt.test.ts", 1.67],
+  ["packages/ops/src/contract-lock-self.mbt.test.ts", 1.73],
+  ["packages/ops/src/dogfood-lake.mbt.test.ts", 0.25],
+  ["packages/ops/src/dogfood-mint-2.mbt.test.ts", 1.2],
+  ["packages/ops/src/dogfood-mint.mbt.test.ts", 0.34],
+  ["packages/ops/src/dogfood-receipt.mbt.test.ts", 0.43],
+  ["packages/ops/src/dogfood-seal.mbt.test.ts", 1.8],
+  ["packages/ops/src/dogfood-statements-2.mbt.test.ts", 2.02],
+  ["packages/ops/src/dogfood-statements.mbt.test.ts", 0.23],
+  ["packages/ops/src/driver-catch-guard-2.mbt.test.ts", 0.32],
+  ["packages/ops/src/driver-catch-guard-3.mbt.test.ts", 0.63],
+  ["packages/ops/src/driver-catch-guard-4.mbt.test.ts", 0.97],
+  ["packages/ops/src/driver-catch-guard.mbt.test.ts", 0.94],
+  ["packages/ops/src/driver-keywords.mbt.test.ts", 1.12],
+  ["packages/ops/src/eager-import-guard.mbt.test.ts", 0.831],
+  ["packages/ops/src/kcheck-realize-2.mbt.test.ts", 2.42],
+  ["packages/ops/src/kcheck-realize-3.mbt.test.ts", 3.24],
+  ["packages/ops/src/kcheck-realize-4.mbt.test.ts", 2.57],
+  ["packages/ops/src/kcheck-realize-5.mbt.test.ts", 3.13],
+  ["packages/ops/src/kcheck-realize-6.mbt.test.ts", 2.68],
+  ["packages/ops/src/kcheck-realize-7.mbt.test.ts", 2.61],
+  ["packages/ops/src/kcheck-realize-8.mbt.test.ts", 2.73],
+  ["packages/ops/src/kcheck-realize.mbt.test.ts", 2.33],
+  ["packages/ops/src/merge-base.mbt.test.ts", 2.64],
+  ["packages/ops/src/rust-realize-kcheck.mbt.test.ts", 2.2],
+  ["packages/ops/src/select-shards-git.mbt.test.ts", 7.36],
+  ["packages/ops/src/select-shards-imports.mbt.test.ts", 2.114],
+  ["packages/ops/src/select-shards.mbt.test.ts", 2.22],
+  ["packages/ops/src/specs-anchors-2.mbt.test.ts", 1.99],
+  ["packages/ops/src/specs-anchors-git.mbt.test.ts", 1.12],
+  ["packages/ops/src/specs-anchors.mbt.test.ts", 1],
+  ["packages/ops/src/step-limit.mbt.test.ts", 3.89],
+  ["packages/ops/src/tcb-manifest-guard.mbt.test.ts", 0.54],
 ]);
 const CORE_RUN_SECONDS: ReadonlyMap<string, number> = new Map([
-  ["packages/cli/src/base-statements.mbt.test.ts", 37.2],
-  ["packages/cli/src/empty-check.mbt.test.ts", 2.8],
-  ["packages/cli/src/empty-run.mbt.test.ts", 7.3],
-  ["packages/cli/src/policy-check-integration.mbt.test.ts", 16],
-  ["packages/cli/src/policy-diff-integration.mbt.test.ts", 23.3],
-  ["packages/cli/src/policy-mint-integration.mbt.test.ts", 10.4],
-  ["packages/cli/src/verify-assay-check-integration.mbt.test.ts", 11.8],
-  ["packages/cli/src/verify-assay-integration.mbt.test.ts", 16.2],
-  ["packages/cli/src/verify-refusal.mbt.test.ts", 49.5],
-  ["packages/core/src/verifier/anti-theater-evidence.mbt.test.ts", 0.3],
-  ["packages/core/src/verifier/anti-theater-mint.mbt.test.ts", 9.6],
-  ["packages/core/src/verifier/assay-discovery.mbt.test.ts", 1.7],
-  ["packages/core/src/verifier/assay-emitter-integration.mbt.test.ts", 43.7],
-  ["packages/core/src/verifier/assay-external-flags.mbt.test.ts", 0.7],
-  ["packages/core/src/verifier/assay-libs.mbt.test.ts", 15],
-  ["packages/core/src/verifier/assay-provision.mbt.test.ts", 4.2],
-  ["packages/core/src/verifier/assay-universality.mbt.test.ts", 3],
+  ["packages/cli/src/base-statements.mbt.test.ts", 60.6],
+  ["packages/cli/src/empty-check.mbt.test.ts", 4.3],
+  ["packages/cli/src/empty-run.mbt.test.ts", 6],
+  ["packages/cli/src/policy-check-integration.mbt.test.ts", 12.2],
+  ["packages/cli/src/policy-diff-integration.mbt.test.ts", 16.4],
+  ["packages/cli/src/policy-mint-integration.mbt.test.ts", 11.1],
+  ["packages/cli/src/verify-assay-check-integration.mbt.test.ts", 22.8],
+  ["packages/cli/src/verify-assay-integration.mbt.test.ts", 21.1],
+  ["packages/cli/src/verify-refusal.mbt.test.ts", 53.9],
+  ["packages/core/src/verifier/anti-theater-evidence.mbt.test.ts", 0.4],
+  ["packages/core/src/verifier/anti-theater-mint.mbt.test.ts", 29.9],
+  ["packages/core/src/verifier/assay-discovery.mbt.test.ts", 2.1],
+  ["packages/core/src/verifier/assay-emitter-integration.mbt.test.ts", 61.6],
+  ["packages/core/src/verifier/assay-external-flags.mbt.test.ts", 1.1],
+  ["packages/core/src/verifier/assay-libs.mbt.test.ts", 21.1],
+  ["packages/core/src/verifier/assay-provision.mbt.test.ts", 5.2],
+  ["packages/core/src/verifier/assay-universality.mbt.test.ts", 14.4],
   ["packages/core/src/verifier/audit-rows.mbt.test.ts", 0.7],
-  ["packages/core/src/verifier/axiom-closure.mbt.test.ts", 16.2],
-  ["packages/core/src/verifier/axiom-rows.mbt.test.ts", 0.8],
-  ["packages/core/src/verifier/axiom-types.mbt.test.ts", 39.9],
-  ["packages/core/src/verifier/choice-spec.mbt.test.ts", 17.6],
-  ["packages/core/src/verifier/choice-target.mbt.test.ts", 17],
-  ["packages/core/src/verifier/closure-budget-show.mbt.test.ts", 33],
-  ["packages/core/src/verifier/closure-budget.mbt.test.ts", 28.6],
-  ["packages/core/src/verifier/decidable-audit.mbt.test.ts", 38.8],
-  ["packages/core/src/verifier/driver-cache.mbt.test.ts", 10.2],
+  ["packages/core/src/verifier/axiom-closure.mbt.test.ts", 22.7],
+  ["packages/core/src/verifier/axiom-rows.mbt.test.ts", 1.5],
+  ["packages/core/src/verifier/axiom-types.mbt.test.ts", 39.3],
+  ["packages/core/src/verifier/choice-spec.mbt.test.ts", 22.2],
+  ["packages/core/src/verifier/choice-target.mbt.test.ts", 6.1],
+  ["packages/core/src/verifier/closure-budget-show.mbt.test.ts", 53.8],
+  ["packages/core/src/verifier/closure-budget.mbt.test.ts", 61.8],
+  ["packages/core/src/verifier/decidable-audit.mbt.test.ts", 40.1],
+  ["packages/core/src/verifier/driver-cache.mbt.test.ts", 15.1],
   ["packages/core/src/verifier/executable-identity.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/executable-toctou.mbt.test.ts", 1.3],
-  ["packages/core/src/verifier/forbidden-closure.mbt.test.ts", 4.2],
-  ["packages/core/src/verifier/forbidden-seam.mbt.test.ts", 32.3],
-  ["packages/core/src/verifier/generated-entry.mbt.test.ts", 10.1],
-  ["packages/core/src/verifier/immutability-report.mbt.test.ts", 0.4],
-  ["packages/core/src/verifier/immutability-scope.mbt.test.ts", 9.3],
-  ["packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts", 5.5],
-  ["packages/core/src/verifier/independent-kernel-signing.mbt.test.ts", 3.1],
-  ["packages/core/src/verifier/independent-kernel.mbt.test.ts", 0.6],
-  ["packages/core/src/verifier/lean-options.mbt.test.ts", 9.1],
-  ["packages/core/src/verifier/lean-services.mbt.test.ts", 5.1],
+  ["packages/core/src/verifier/executable-toctou.mbt.test.ts", 1.9],
+  ["packages/core/src/verifier/forbidden-closure.mbt.test.ts", 5.3],
+  ["packages/core/src/verifier/forbidden-seam.mbt.test.ts", 40.6],
+  ["packages/core/src/verifier/generated-entry.mbt.test.ts", 10.7],
+  ["packages/core/src/verifier/immutability-report.mbt.test.ts", 0.7],
+  ["packages/core/src/verifier/immutability-scope.mbt.test.ts", 7.4],
+  ["packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts", 4.6],
+  ["packages/core/src/verifier/independent-kernel-signing.mbt.test.ts", 5.3],
+  ["packages/core/src/verifier/independent-kernel.mbt.test.ts", 1.2],
+  ["packages/core/src/verifier/lean-options.mbt.test.ts", 10.8],
+  ["packages/core/src/verifier/lean-services.mbt.test.ts", 5.9],
   ["packages/core/src/verifier/lean-ts-conformance.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/meta-compare.mbt.test.ts", 46.6],
-  ["packages/core/src/verifier/meta-deps.mbt.test.ts", 51.8],
-  ["packages/core/src/verifier/meta-inert.mbt.test.ts", 3.7],
-  ["packages/core/src/verifier/meta-policy.mbt.test.ts", 0.3],
-  ["packages/core/src/verifier/meta-provenance.mbt.test.ts", 32.8],
-  ["packages/core/src/verifier/meta-source.mbt.test.ts", 31.5],
-  ["packages/core/src/verifier/module-graph.mbt.test.ts", 41.3],
-  ["packages/core/src/verifier/module-workers.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/name-grammar.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/olean-boundary.mbt.test.ts", 7],
-  ["packages/core/src/verifier/olean-deps.mbt.test.ts", 1.7],
-  ["packages/core/src/verifier/olean-extension.mbt.test.ts", 5.5],
-  ["packages/core/src/verifier/olean-hostile.mbt.test.ts", 13.7],
-  ["packages/core/src/verifier/olean-parts.mbt.test.ts", 18.7],
-  ["packages/core/src/verifier/olean-reuse.mbt.test.ts", 29.7],
-  ["packages/core/src/verifier/olean-root-pins.mbt.test.ts", 25.8],
-  ["packages/core/src/verifier/olean-roots.mbt.test.ts", 8.3],
-  ["packages/core/src/verifier/option-scanner.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/premise-enumeration.mbt.test.ts", 7],
-  ["packages/core/src/verifier/refusal-message.mbt.test.ts", 0.2],
-  ["packages/core/src/verifier/simp-entry.mbt.test.ts", 8.3],
-  ["packages/core/src/verifier/staged-exec.mbt.test.ts", 1.8],
-  ["packages/core/src/verifier/statement-closure.mbt.test.ts", 17],
-  ["packages/core/src/verifier/statement-immutability.mbt.test.ts", 0.6],
-  ["packages/core/src/verifier/type-def-budget.mbt.test.ts", 8.2],
-  ["packages/core/src/verifier/vacuity-abort.mbt.test.ts", 5.3],
-  ["packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts", 6],
-  ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 3.1],
-  ["packages/core/src/witness/ast-walker.mbt.test.ts", 0.9],
-  ["packages/core/src/witness/nondeterminism.mbt.test.ts", 7.1],
-  ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 27],
-  ["packages/core/src/witness/symlink-confinement.mbt.test.ts", 0.2],
-  ["packages/core/src/witness/witness-staging.mbt.test.ts", 1.8],
-  ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 14.2],
-  ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 3.4],
-  ["packages/ops/src/driver-catch-guard.mbt.test.ts", 6.8],
-  ["packages/ops/src/driver-keywords.mbt.test.ts", 1],
-  ["packages/ops/src/kcheck-realize.mbt.test.ts", 11.4],
-  ["packages/ops/src/step-limit.mbt.test.ts", 11.7],
+  ["packages/core/src/verifier/meta-compare.mbt.test.ts", 69.4],
+  ["packages/core/src/verifier/meta-deps.mbt.test.ts", 61.9],
+  ["packages/core/src/verifier/meta-inert.mbt.test.ts", 3.6],
+  ["packages/core/src/verifier/meta-policy.mbt.test.ts", 0.6],
+  ["packages/core/src/verifier/meta-provenance.mbt.test.ts", 42.2],
+  ["packages/core/src/verifier/meta-source.mbt.test.ts", 46.5],
+  ["packages/core/src/verifier/module-graph.mbt.test.ts", 17.3],
+  ["packages/core/src/verifier/module-workers.mbt.test.ts", 0.1],
+  ["packages/core/src/verifier/name-grammar.mbt.test.ts", 0.3],
+  ["packages/core/src/verifier/olean-boundary.mbt.test.ts", 32.4],
+  ["packages/core/src/verifier/olean-deps.mbt.test.ts", 2.4],
+  ["packages/core/src/verifier/olean-extension.mbt.test.ts", 8.4],
+  ["packages/core/src/verifier/olean-hostile.mbt.test.ts", 27.9],
+  ["packages/core/src/verifier/olean-parts.mbt.test.ts", 21.1],
+  ["packages/core/src/verifier/olean-reuse.mbt.test.ts", 38.9],
+  ["packages/core/src/verifier/olean-root-pins.mbt.test.ts", 23.5],
+  ["packages/core/src/verifier/olean-roots.mbt.test.ts", 7.3],
+  ["packages/core/src/verifier/option-scanner.mbt.test.ts", 0.1],
+  ["packages/core/src/verifier/premise-enumeration.mbt.test.ts", 11.5],
+  ["packages/core/src/verifier/refusal-message.mbt.test.ts", 0.1],
+  ["packages/core/src/verifier/simp-entry.mbt.test.ts", 16.9],
+  ["packages/core/src/verifier/staged-exec.mbt.test.ts", 2.1],
+  ["packages/core/src/verifier/statement-closure.mbt.test.ts", 19.7],
+  ["packages/core/src/verifier/statement-immutability.mbt.test.ts", 0.8],
+  ["packages/core/src/verifier/type-def-budget.mbt.test.ts", 19],
+  ["packages/core/src/verifier/vacuity-abort.mbt.test.ts", 5.5],
+  ["packages/core/src/verifier/vacuity-exhaustion.mbt.test.ts", 6.2],
+  ["packages/core/src/verifier/vacuity-premise.mbt.test.ts", 9.7],
+  ["packages/core/src/witness/ast-walker.mbt.test.ts", 1.5],
+  ["packages/core/src/witness/nondeterminism.mbt.test.ts", 10.7],
+  ["packages/core/src/witness/obligation-tautology.mbt.test.ts", 44.5],
+  ["packages/core/src/witness/symlink-confinement.mbt.test.ts", 0.1],
+  ["packages/core/src/witness/witness-staging.mbt.test.ts", 3.9],
+  ["packages/core/src/witness/zero-magic-constant.mbt.test.ts", 15.1],
+  ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 6],
+  ["packages/ops/src/driver-catch-guard.mbt.test.ts", 12.5],
+  ["packages/ops/src/driver-keywords.mbt.test.ts", 1.3],
+  ["packages/ops/src/kcheck-realize.mbt.test.ts", 17.5],
+  ["packages/ops/src/step-limit.mbt.test.ts", 26.8],
 ]);
 
 type JsonValue =
@@ -620,6 +702,9 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
         "minStates",
         "minStatesReason",
         "designOnly",
+        "timeoutSeconds",
+        "conform",
+        "mutations",
         "twinTestRef",
         "synced",
       ],
@@ -638,7 +723,6 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
       if (entry["covers"] !== undefined) putTriggers(entry["covers"], triggers);
       const timeoutSeconds = entry["timeoutSeconds"];
       if (
-        group === "mbt" &&
         timeoutSeconds !== undefined &&
         (typeof timeoutSeconds !== "number" ||
           !Number.isInteger(timeoutSeconds) ||
@@ -646,6 +730,36 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
           timeoutSeconds > 120)
       )
         throw new Error("invalid timeoutSeconds");
+      const conform = entry["conform"];
+      if (conform !== undefined) {
+        if (!isRecord(conform)) throw new Error("invalid conform");
+        checkKeys(conform, [
+          "model",
+          "trace",
+          "maxHidden",
+          "requireAllFields",
+          "requireAllActions",
+          "requireActions",
+        ]);
+        putTrigger(conform["trace"], triggers);
+      }
+      const mutations = entry["mutations"];
+      if (mutations !== undefined) {
+        if (!isRecord(mutations)) throw new Error("invalid mutations");
+        checkKeys(mutations, ["model", "switches"]);
+        const switches = mutations["switches"];
+        if (!Array.isArray(switches) || switches.length === 0)
+          throw new Error("invalid switches");
+        for (const fault of switches) {
+          if (!isRecord(fault)) throw new Error("invalid switch");
+          checkKeys(fault, ["const", "violates"]);
+          if (
+            typeof fault["const"] !== "string" ||
+            typeof fault["violates"] !== "string"
+          )
+            throw new Error("invalid mutation target");
+        }
+      }
       const twin = entry["twinTestRef"];
       if (twin !== undefined) {
         if (!isRecord(twin)) throw new Error("twinTestRef must be an object");
@@ -676,6 +790,16 @@ export const parseSpecsTriggers = (raw: unknown): Set<string> => {
     }
   }
   return triggers;
+};
+
+export const twinInputsOf = (raw: unknown): ReadonlySet<string> => {
+  if (!isRecord(raw) || !isRecord(raw["specs"])) return new Set();
+  const specs = Object.fromEntries(
+    Object.entries(raw["specs"]).filter(
+      ([, entry]) => isRecord(entry) && entry["twinTestRef"] !== undefined
+    )
+  );
+  return parseSpecsTriggers({ specs });
 };
 
 const readSpecs = (filePath: string): unknown =>
@@ -1132,6 +1256,9 @@ export const closeTriggers = ({
     ...suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)]),
   ]);
 
+export const splitOriginal = (path: string): string =>
+  path.replace(SPLIT_SUFFIX, "");
+
 export const formalSuiteSeconds = ({
   path,
   breaks,
@@ -1139,7 +1266,7 @@ export const formalSuiteSeconds = ({
   SUITE_START_SECONDS +
   (breaks + 1) *
     (RUN_SECONDS.get(path) ??
-      RUN_SECONDS.get(path.replace(SPLIT_SUFFIX, "")) ??
+      RUN_SECONDS.get(splitOriginal(path)) ??
       DEFAULT_RUN_SECONDS);
 
 export interface FormalShard {
@@ -1151,9 +1278,13 @@ export interface FormalShard {
 const packSlots = ({
   suites,
   numbered,
+  targetSeconds = FORMAL_SHARD_TARGET_SECONDS,
+  maxShards,
 }: {
   readonly suites: ReadonlyArray<FormalSuite>;
   readonly numbered: ReadonlyArray<FormalSuite>;
+  readonly targetSeconds?: number | undefined;
+  readonly maxShards?: number | undefined;
 }): ReadonlyArray<FormalShard> => {
   const bySlot = (a: FormalSuite, b: FormalSuite): number => {
     if (a.breaks !== b.breaks) return b.breaks - a.breaks;
@@ -1171,28 +1302,42 @@ const packSlots = ({
     throw new Error("every packed suite needs exactly one slot");
   if (costs.length === 0) return [{ slots: [1], total: 1, seconds: 0 }];
   const work = costs.reduce((sum, { seconds }) => sum + seconds, 0);
-  const bins = Array.from(
-    {
-      length: Math.min(
-        costs.length,
-        Math.ceil(work / FORMAL_SHARD_TARGET_SECONDS)
-      ),
-    },
-    () => ({ slots: new Array<number>(), seconds: 0 })
-  );
+  const desired = Math.max(1, Math.ceil(work / targetSeconds));
+  const bounded = maxShards !== undefined && maxShards > 1 ? maxShards : 1;
+  const limit = maxShards === undefined ? desired : bounded;
+  const capped = desired < limit ? desired : limit;
+  const count = costs.length < capped ? costs.length : capped;
+  const nextStart = (workers: ReadonlyArray<number>): number =>
+    workers.reduce((earliest, time) => (time < earliest ? time : earliest));
+  const bins = Array.from({ length: count }, () => ({
+    slots: new Array<number>(),
+    workers: new Array<number>(0, 0, 0),
+    seconds: 0,
+  }));
   for (const { slot, seconds } of costs.sort((a, b) => b.seconds - a.seconds)) {
     const lightest = bins.reduce((best, bin) =>
-      bin.seconds < best.seconds ? bin : best
+      nextStart(bin.workers) < nextStart(best.workers) ||
+      (nextStart(bin.workers) === nextStart(best.workers) &&
+        bin.seconds < best.seconds)
+        ? bin
+        : best
     );
+    const start = nextStart(lightest.workers);
+    lightest.workers[lightest.workers.indexOf(start)] = start + seconds;
     lightest.slots.push(slot);
     lightest.seconds += seconds;
   }
-  return bins.map((bin) => ({ ...bin, total: numbered.length }));
+  return bins.map(({ slots, seconds }) => ({
+    slots,
+    seconds,
+    total: numbered.length,
+  }));
 };
 
 export const packFormalShards = (
   suites: ReadonlyArray<FormalSuite>
-): ReadonlyArray<FormalShard> => packSlots({ suites, numbered: suites });
+): ReadonlyArray<FormalShard> =>
+  packSlots({ suites, numbered: suites, maxShards: MAX_FORMAL_SHARDS });
 
 const canonicalJsonValue = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
@@ -1401,6 +1546,19 @@ export const allLeanModules = (tree: SourceTree): ReadonlyArray<string> =>
     })
     .sort();
 
+const leanImports = (tree: SourceTree, file: string): ReadonlyArray<string> =>
+  tree
+    .read(file)
+    .split("\n")
+    .flatMap((line) => {
+      if (!/\bimport\b/u.test(line)) return [];
+      const names = /^\s*(?:public\s+)?import\s+([\w. \t]+)$/u
+        .exec(line)?.[1]
+        ?.trim();
+      if (!names) throw new Error(`unresolved Lean import in ${file}`);
+      return names.split(/\s+/u);
+    });
+
 export const leanReverseClosure = ({
   tree,
   changedLean,
@@ -1416,9 +1574,7 @@ export const leanReverseClosure = ({
   for (const file of allFiles) {
     const mod = leanPathToModule(file);
     if (mod === undefined) continue;
-    const source = tree.read(file);
-    for (const match of source.matchAll(/^import (proofseam\.\S+)$/gmu)) {
-      const dep = match[1] ?? "";
+    for (const dep of leanImports(tree, file)) {
       const set = reverse.get(dep) ?? new Set<string>();
       set.add(mod);
       reverse.set(dep, set);
@@ -1502,6 +1658,480 @@ export const packDogfoodShards = ({
   }));
 };
 
+export interface RuntimeRule {
+  readonly label: string;
+  readonly match: (file: string) => boolean;
+  readonly suites: ReadonlySet<string>;
+}
+
+export interface RuntimeDependents {
+  readonly direct: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly rules: ReadonlyArray<RuntimeRule>;
+}
+
+const TCB_MANIFEST_PATH =
+  "packages/ops/src/tcb-manifest-guard/tcb.manifest.json";
+const CONTRACT_LOCK_PATH = ".github/contract-lock.json";
+const BUG_REPLAY_MANIFEST_PATH = "packages/ops/src/bug-replay.manifest.json";
+const SPECS_PATH = "specs.json";
+
+const cargoRoots = (tree: SourceTree, roots: ReadonlyArray<string>) => {
+  const dirs = new Set(roots);
+  if (
+    tree.files.has("rust/Cargo.toml") &&
+    /\b(?:path|build)\b|\\/u.test(tree.read("rust/Cargo.toml"))
+  )
+    throw new Error("opaque Cargo workspace");
+  for (const root of dirs) {
+    const dir = posix.dirname(root);
+    const file = dir + "/Cargo.toml";
+    if (
+      tree.files.has(dir + "/build.rs") ||
+      tree.symlinks.has(dir + "/build.rs")
+    )
+      throw new Error(`Cargo build script in ${dir}`);
+    if (tree.symlinks.has(file))
+      throw new Error(`symlinked Cargo manifest ${file}`);
+    if (!tree.files.has(file)) continue;
+    for (const line of tree.read(file).split("\n")) {
+      if (/\bbuild\b|\\/u.test(line))
+        throw new Error(`opaque Cargo build: ${file}`);
+      if (!/\bpath\b/u.test(line)) continue;
+      const dep = /^[\w-]+\s*=\s*\{\s*path\s*=\s*"([\w./-]+)"\s*\}$/u.exec(
+        line
+      )?.[1];
+      if (!dep || !tree.files.has(posix.join(dir, dep, "Cargo.toml")))
+        throw new Error(`opaque Cargo path: ${file}`);
+      dirs.add(posix.join(dir, dep, "src"));
+    }
+  }
+  return [...dirs];
+};
+
+const rustTokens = (text: string, file: string): string => {
+  const tokens =
+    /\/\/[^\n]*|\/\*|\b[bc]?r(#*)"|"|'(?:\\(?:x[\da-fA-F]{2}|u\{[\da-fA-F_]+\}|.)|[^'\\])'|[{}]|\bmod\b/gu;
+  const quoted = /(?:[^"\\]|\\[\s\S])*"/uy;
+  const blocks = /\/\*|\*\//gu;
+  const parts: Array<string> = [];
+  let start = 0;
+  let depth = 0;
+  for (let token = tokens.exec(text); token; token = tokens.exec(text)) {
+    parts.push(text.slice(start, token.index));
+    const word = token[0];
+    let value = " ";
+    if (word === "/*") {
+      blocks.lastIndex = tokens.lastIndex;
+      let nesting = 1;
+      while (nesting > 0) {
+        const next = blocks.exec(text);
+        if (!next) throw new Error(`unterminated Rust comment in ${file}`);
+        nesting += next[0] === "/*" ? 1 : -1;
+      }
+      tokens.lastIndex = blocks.lastIndex;
+    } else if (word === '"' || token[1] !== undefined) {
+      const offset = tokens.lastIndex;
+      const hashes = token[1];
+      if (hashes === undefined) {
+        quoted.lastIndex = offset;
+        if (!quoted.test(text))
+          throw new Error(`unterminated Rust string in ${file}`);
+        tokens.lastIndex = quoted.lastIndex;
+      } else {
+        const end = text.indexOf('"' + hashes, offset);
+        if (end < 0) throw new Error(`unterminated Rust raw string in ${file}`);
+        tokens.lastIndex = end + 1 + hashes.length;
+      }
+      const literal = text.slice(
+        offset,
+        tokens.lastIndex - 1 - (hashes?.length ?? 0)
+      );
+      value = /^[\w./-]+$/u.test(literal) ? `"${literal}"` : '""';
+    } else if (word === "{" || word === "}") {
+      depth += word === "{" ? 1 : -1;
+      value = word;
+    } else if (word === "mod") {
+      value = depth === 0 ? word : "nested_mod";
+    }
+    parts.push(value);
+    start = tokens.lastIndex;
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+};
+
+export const rustTargetClosure = ({
+  tree,
+  targetFile,
+  crateSrcRoots = [],
+}: {
+  readonly tree: SourceTree;
+  readonly targetFile: string;
+  readonly crateSrcRoots?: ReadonlyArray<string>;
+}): ReadonlySet<string> => {
+  const found = new Set<string>();
+  const queue: Array<string> = [];
+  const bases = new Map<string, string | undefined>();
+  const enqueue = (file: string, base?: string): void => {
+    if (bases.has(file)) {
+      if (bases.get(file) !== base)
+        throw new Error(`conflicting Rust module bases in ${file}`);
+      return;
+    }
+    bases.set(file, base);
+    queue.push(file);
+  };
+  const roots = cargoRoots(tree, crateSrcRoots);
+  for (const file of tree.files)
+    if (
+      file.endsWith(".rs") &&
+      roots.some((root) => file.startsWith(root + "/"))
+    )
+      queue.push(file);
+  for (const root of roots)
+    for (const name of ["lib.rs", "main.rs"]) {
+      const file = posix.join(root, name);
+      if (tree.files.has(file)) enqueue(file, root);
+    }
+  enqueue(targetFile, posix.dirname(targetFile));
+  const scanned = new Set<string>();
+  while (queue.length > 0) {
+    const file = queue.pop();
+    if (file === undefined || scanned.has(file)) continue;
+    scanned.add(file);
+    const source = rustTokens(tree.read(file), file);
+    const dir = posix.dirname(file);
+    const resolveInput = (name: string): string => {
+      const path = posix.join(dir, name);
+      if (!tree.files.has(path))
+        throw new Error(`missing Rust input ${name} in ${file}`);
+      return path;
+    };
+    found.add(file);
+    const includePattern =
+      /\binclude(_str|_bytes)?\s*!\s*\(\s*"([\w./-]+)"\s*,?\s*\)/gu;
+    const modPattern =
+      /(?:#\s*\[\s*path\s*=\s*"([\w./-]+)"\s*\]\s*)?(?:pub(?:\s*\([^)]*\))?\s+)?\bmod\s+(?:r#)?(\w+)\s*;/gu;
+    const rest = source
+      .replace(includePattern, " ")
+      .replace(modPattern, " ")
+      .replace(/"[^"]*"/gu, " ")
+      .replace(/\b(?:nested_)?mod\s+(?:r#)?\w+\s*\{/gu, "{")
+      .replace(/\blet\s+path\s*=/gu, " ")
+      .replace(/\bpath\b(?=\s*(?:[),.:{]|==|in\b))/gu, " ");
+    if (/\binclude(?:_str|_bytes)?\b/u.test(rest))
+      throw new Error(`unresolved include macro in ${file}`);
+    if (/\b(?:mod|nested_mod|path)\b|\bfs\s*::\s*read\w*\b/u.test(rest))
+      throw new Error(`opaque Rust input in ${file}`);
+    for (const match of source.matchAll(includePattern)) {
+      const path = resolveInput(match[2] ?? "");
+      found.add(path);
+      if (match[1] === undefined) enqueue(path);
+    }
+    for (const match of source.matchAll(modPattern)) {
+      if (match[1] !== undefined) {
+        enqueue(resolveInput(match[1]));
+        continue;
+      }
+      const base = bases.get(file);
+      if (base === undefined)
+        throw new Error(`ambiguous Rust module base in ${file}`);
+      const stem = posix.join(base, match[2] ?? "");
+      const hits = [stem + ".rs", stem + "/mod.rs"].filter((path) =>
+        tree.files.has(path)
+      );
+      if (hits.length !== 1 || hits[0] === undefined)
+        throw new Error(`unresolved Rust module ${stem}`);
+      enqueue(hits[0], stem);
+    }
+  }
+  return found;
+};
+
+export const leanImportClosure = ({
+  tree,
+  rootFile,
+}: {
+  readonly tree: SourceTree;
+  readonly rootFile: string;
+}): ReadonlySet<string> => {
+  const found = new Set<string>();
+  if (!tree.files.has(rootFile))
+    throw new Error(`missing Lean root ${rootFile}`);
+  found.add(rootFile);
+  for (const file of found) {
+    for (const dep of leanImports(tree, file)) {
+      const depFile = `lean/${dep.replaceAll(".", "/")}.lean`;
+      if (!tree.files.has(depFile))
+        throw new Error(`missing Lean import ${dep} in ${file}`);
+      found.add(depFile);
+    }
+  }
+  return found;
+};
+
+const readJsonObjectPaths = (
+  tree: SourceTree,
+  file: string,
+  field: string,
+  key = "path"
+): ReadonlyArray<string> => {
+  if (!tree.files.has(file)) return [];
+  const parsed = parseStrictJson(tree.read(file));
+  if (!isRecord(parsed)) throw new Error(`${file} must be a JSON object`);
+  const list = parsed[field];
+  if (list === undefined) return [];
+  if (!Array.isArray(list))
+    throw new Error(`${file}.${field} must be an array`);
+  return list.map((item) => {
+    if (
+      !isRecord(item) ||
+      typeof item[key] !== "string" ||
+      isUnsafePath(item[key])
+    )
+      throw new Error(`invalid ${file}.${field} entry`);
+    return item[key];
+  });
+};
+
+const kcheckTargets = {
+  arena_boundary: ["arena"],
+  conformance: ["conformance", "rules"],
+  session_boundary: ["session"],
+  whnf_boundary: ["whnf"],
+  cli: ["stream"],
+};
+export const deriveRuntimeDependents = ({
+  tree,
+  suites,
+}: {
+  readonly tree: SourceTree;
+  readonly suites: ReadonlyArray<FormalSuite>;
+}): RuntimeDependents => {
+  const suitePaths = new Set(suites.map((suite) => suite.path));
+  const present = (candidates: ReadonlyArray<string>): Set<string> =>
+    new Set(candidates.filter((candidate) => suitePaths.has(candidate)));
+  const direct = new Map<string, Set<string>>();
+  const addDirect = (file: string, consumers: ReadonlySet<string>): void => {
+    if (consumers.size === 0) return;
+    const set = direct.get(file) ?? new Set<string>();
+    for (const suite of consumers) set.add(suite);
+    direct.set(file, set);
+  };
+  const rules: Array<RuntimeRule> = [];
+  const addRule = (
+    label: string,
+    match: (file: string) => boolean,
+    candidates: ReadonlyArray<string>
+  ): void => {
+    const consumers = present(candidates);
+    if (consumers.size > 0) rules.push({ label, match, suites: consumers });
+  };
+
+  const native = (
+    targetFile: string,
+    crateSrcRoots: ReadonlyArray<string>,
+    consumers: Set<string>
+  ) => {
+    if (consumers.size === 0) return;
+    for (const file of rustTargetClosure({ tree, targetFile, crateSrcRoots }))
+      addDirect(file, consumers);
+  };
+  const mutants = [...suitePaths].filter((path) =>
+    /^packages\/core\/src\/verifier\/kcheck-.*-mutants\.mbt\.test\.ts$/u.test(
+      path
+    )
+  );
+  const sdf = "packages/core/src/realize/sdf-equiv.mbt.test.ts";
+  const arithmetic =
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts";
+  native(
+    "rust/proofseam-core/src/lib.rs",
+    ["rust/proofseam-core/src"],
+    present([arithmetic])
+  );
+
+  for (const [target, families] of Object.entries(kcheckTargets)) {
+    const consumers = new Set(
+      mutants.filter((path) =>
+        [...families, "harness"].some((name) =>
+          splitOriginal(path).endsWith(`/kcheck-${name}-mutants.mbt.test.ts`)
+        )
+      )
+    );
+    native(
+      `rust/proofseam-kcheck/tests/${target}.rs`,
+      ["rust/proofseam-kcheck-core/src", "rust/proofseam-kcheck/src"],
+      consumers
+    );
+  }
+  native(
+    "rust/proofseam-core/examples/sdf_eval.rs",
+    ["rust/proofseam-core/src"],
+    present([sdf])
+  );
+  addRule(
+    "rust-kcheck-core-src",
+    (file) =>
+      file.startsWith("rust/proofseam-kcheck-core/src/") &&
+      file.endsWith(".rs"),
+    mutants
+  );
+  addRule(
+    "rust-kcheck-bin-src",
+    (file) =>
+      file.startsWith("rust/proofseam-kcheck/src/") && file.endsWith(".rs"),
+    mutants
+  );
+  addRule(
+    "rust-core-src",
+    (file) =>
+      file.startsWith("rust/proofseam-core/src/") && file.endsWith(".rs"),
+    [sdf, arithmetic]
+  );
+
+  addRule(
+    "native-cli-build",
+    (file) =>
+      /^packages\/(?:cli|core)\/src\//u.test(file) &&
+      CODE_FILE.test(file) &&
+      !file.endsWith(".test.ts") &&
+      !file.endsWith(".fake.ts"),
+    ["packages/cli/src/runtime-loading.mbt.test.ts"]
+  );
+  addRule("cargo-config", (file) => file.startsWith("rust/.cargo/"), [
+    ...mutants,
+    arithmetic,
+    sdf,
+  ]);
+
+  const sdfSuites = present([
+    "packages/core/src/realize/sdf-equiv.mbt.test.ts",
+  ]);
+  if (sdfSuites.size > 0)
+    for (const file of leanImportClosure({
+      tree,
+      rootFile: "lean/proofseam/sdf.lean",
+    }))
+      addDirect(file, sdfSuites);
+
+  const tcbSuites = present([
+    "packages/ops/src/tcb-manifest-guard.mbt.test.ts",
+  ]);
+  if (tcbSuites.size > 0) {
+    addDirect("packages/core/src/verifier/lean-driver.ts", tcbSuites);
+    for (const file of readJsonObjectPaths(tree, TCB_MANIFEST_PATH, "files"))
+      addDirect(file, tcbSuites);
+    addRule(
+      "tcb-trust-roots",
+      (file) =>
+        (file.startsWith("lean/") &&
+          file.endsWith(".lean") &&
+          !file.startsWith("lean/.lake/") &&
+          !file.startsWith("lean/pbt/")) ||
+        (file.startsWith("rust/proofseam-kcheck-core/src/") &&
+          file.endsWith(".rs")) ||
+        (file.startsWith("packages/core/src/verifier/") &&
+          file.endsWith(".ts") &&
+          !file.endsWith(".test.ts") &&
+          !file.endsWith(".fake.ts")),
+      ["packages/ops/src/tcb-manifest-guard.mbt.test.ts"]
+    );
+  }
+
+  addRule(
+    "eager-import-guard",
+    (file) =>
+      file.startsWith("packages/core/src/") &&
+      CODE_FILE.test(file) &&
+      !file.endsWith(".test.ts") &&
+      !file.endsWith(".fake.ts"),
+    ["packages/ops/src/eager-import-guard.mbt.test.ts"]
+  );
+
+  const lockSelfSuites = present([
+    "packages/ops/src/contract-lock-self.mbt.test.ts",
+    "packages/ops/src/contract-lock-self-2.mbt.test.ts",
+    "packages/ops/src/protocols.mbt.test.ts",
+  ]);
+  if (lockSelfSuites.size > 0) {
+    for (const file of readJsonObjectPaths(
+      tree,
+      CONTRACT_LOCK_PATH,
+      "governanceFiles"
+    ))
+      addDirect(file, lockSelfSuites);
+    addDirect(CONTRACT_LOCK_PATH, lockSelfSuites);
+  }
+
+  const bugReplaySuites = present(["packages/ops/src/bug-replay.mbt.test.ts"]);
+  if (bugReplaySuites.size > 0) {
+    addDirect(BUG_REPLAY_MANIFEST_PATH, bugReplaySuites);
+    for (const file of readJsonObjectPaths(
+      tree,
+      BUG_REPLAY_MANIFEST_PATH,
+      "mutations",
+      "file"
+    ))
+      addDirect(file, bugReplaySuites);
+  }
+
+  addDirect(
+    SPECS_PATH,
+    present([
+      "packages/core/src/contract/coverage-drop.mbt.test.ts",
+      "packages/core/src/contract/fault-strength-diff.mbt.test.ts",
+      "packages/ops/src/select-shards.mbt.test.ts",
+      "packages/ops/src/select-shards-imports.mbt.test.ts",
+    ])
+  );
+
+  const selectShardsSuites = present([
+    "packages/ops/src/select-shards.mbt.test.ts",
+  ]);
+  if (selectShardsSuites.size > 0)
+    for (const suitePath of suitePaths)
+      addDirect(suitePath, selectShardsSuites);
+
+  addRule(
+    "select-shards-walk",
+    (file) =>
+      (PKG_CODE.test(file) &&
+        CODE_FILE.test(file) &&
+        !file.startsWith("packages/ops/src/fixtures/")) ||
+      (file.startsWith("lean/proofseam/") && file.endsWith(".lean")) ||
+      file.startsWith(".github/workflows/"),
+    ["packages/ops/src/select-shards.mbt.test.ts"]
+  );
+  addRule(
+    "select-shards-imports-walk",
+    (file) =>
+      CODE_FILE.test(file) &&
+      (!file.includes("/") || /^(?:\.github|apps|packages)\//u.test(file)) &&
+      !file.includes("/node_modules/") &&
+      !file.includes("/dist/"),
+    ["packages/ops/src/select-shards-imports.mbt.test.ts"]
+  );
+
+  return { direct, rules };
+};
+
+export const runtimeSuitesForFile = ({
+  file,
+  runtime,
+}: {
+  readonly file: string;
+  readonly runtime: RuntimeDependents;
+}): ReadonlySet<string> => {
+  const matched = new Set<string>();
+  const directHit = runtime.direct.get(file);
+  if (directHit !== undefined)
+    for (const suite of directHit) matched.add(suite);
+  for (const rule of runtime.rules)
+    if (rule.match(file)) for (const suite of rule.suites) matched.add(suite);
+  return matched;
+};
+
 const under = (f: string, prefix: string): boolean =>
   f === prefix || f.startsWith(`${prefix}/`);
 const below = (f: string, prefix: string): boolean =>
@@ -1511,8 +2141,11 @@ export interface ScopeContext {
   readonly dependents?: ReadonlyMap<string, ReadonlySet<string>>;
   readonly coreCandidates?: ReadonlyArray<string>;
   readonly leanModules?: ReadonlyArray<string>;
+  readonly twinInputs?: ReadonlySet<string>;
   readonly specsAffected?: ReadonlyArray<string>;
   readonly tree?: SourceTree;
+  readonly suites?: ReadonlyArray<FormalSuite>;
+  readonly runtimeDependents?: RuntimeDependents;
 }
 
 const isDogfoodFullTrigger = (f: string): boolean =>
@@ -1526,6 +2159,16 @@ const isDogfoodFullTrigger = (f: string): boolean =>
     below(f, "packages/core/src/witness")) &&
     !PROOF_SOURCE.test(f));
 
+const leanAuditInputs = new Set([
+  "packages/core/src/realize/strict-lean-audit.mbt.test.ts",
+  "packages/core/src/realize/rust-crate-lean.ts",
+  "packages/core/src/realize/rust-crate-exec.ts",
+  "packages/core/src/verifier/verdict-axioms.ts",
+  "packages/core/src/verifier/statement-inspect.ts",
+  "lean/lean-toolchain",
+  "packages/core/src/realize/arith-parity.mbt.test.ts",
+]);
+
 const routeFiles = (
   files: ReadonlyArray<unknown>,
   triggers: ReadonlySet<string>,
@@ -1533,6 +2176,7 @@ const routeFiles = (
 ): SelectPlan => {
   const selected = new Set<string>();
   let fullFormal = false;
+  let reason = "";
   let fullCore = false;
   let fullDogfood = false;
   let usedSpecsDiff = false;
@@ -1543,7 +2187,8 @@ const routeFiles = (
   const add = (...ids: ReadonlyArray<string>): void => {
     for (const id of ids) selected.add(id);
   };
-  const fallback = (): SelectPlan => ({
+  const fallback = (cause: string): SelectPlan => ({
+    reason: cause,
     ids: [...ALL_SHARDS],
     fullFormal: true,
   });
@@ -1556,6 +2201,23 @@ const routeFiles = (
     fullCore,
     fullDogfood,
     usedSpecsDiff,
+    usedDerivedTargets: false,
+  };
+  const runtime =
+    context?.runtimeDependents ??
+    (context !== undefined &&
+    context.tree !== undefined &&
+    context.suites !== undefined
+      ? deriveRuntimeDependents({ tree: context.tree, suites: context.suites })
+      : undefined);
+  const runtimeTargets = new Set<string>();
+  let reverseOnly = false;
+  const addRuntimeTargets = (f: string): void => {
+    if (runtime === undefined) return;
+    const hit = runtimeSuitesForFile({ file: f, runtime });
+    if (hit.size === 0) return;
+    flags.usedDerivedTargets = true;
+    for (const suite of hit) runtimeTargets.add(suite);
   };
   const routeSingle = (f: string, fromClosure: boolean): boolean => {
     const lower = f.toLowerCase();
@@ -1566,8 +2228,10 @@ const routeFiles = (
         lower.endsWith(".spec.json")
       ) {
         add("formal");
-        if (lower.endsWith(".spock") || lower.endsWith(".spec.json"))
+        if (lower.endsWith(".spock") || lower.endsWith(".spec.json")) {
           flags.fullFormal = true;
+          reason = `formal input ${f}`;
+        } else formalTargets.add(f);
       }
     }
     if (
@@ -1577,8 +2241,18 @@ const routeFiles = (
       add("lean");
       return true;
     }
+    if (
+      f === "packages/ops/src/arena-kcheck.ts" ||
+      f === "packages/ops/src/kcheck-bench.ts" ||
+      f === "packages/ops/src/bug-replay.ts" ||
+      f === "packages/ops/src/bug-replay.manifest.json"
+    ) {
+      add("packages");
+      return true;
+    }
     if (under(f, "examples/quickstart")) {
-      add("core-mbt");
+      add("packages", "core-mbt");
+      flags.fullDogfood = true;
       flags.fullCore = true;
       return true;
     }
@@ -1589,6 +2263,7 @@ const routeFiles = (
       (!f.includes("/") && f.endsWith(".md"))
     )
       return true;
+    if (f === "rust/proofseam-core/examples/arith_eval.rs") add("lean");
     if (f === "rust/proofseam-kcheck/vectors/conformance.ndjson") add("lean");
     if (f === "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson") add("lean");
     for (const [artifact, mod] of DOGFOOD_MINT_ARTIFACTS)
@@ -1607,6 +2282,59 @@ const routeFiles = (
         coreRoots.add(f);
       else flags.fullCore = true;
       if (isDogfoodFullTrigger(f)) flags.fullDogfood = true;
+      return true;
+    }
+    if (
+      f === "packages/ops/src/tcb-manifest-guard.ts" ||
+      f === "packages/ops/src/tcb-manifest-guard/tcb.manifest.json" ||
+      (below(f, "packages/ops/src/tcb-manifest-guard") && CODE_FILE.test(f)) ||
+      f === "packages/ops/src/eager-import-guard.ts" ||
+      (below(f, "packages/ops/src/eager-import-guard") && CODE_FILE.test(f)) ||
+      f === "packages/ops/src/kcheck-alloc-guard.ts"
+    ) {
+      add("packages");
+      if (canScopeCore && CODE_FILE.test(f)) {
+        const candidateSet = new Set(context.coreCandidates);
+        const reached = reverseClosureOf([f], dependents);
+        if ([...reached].some((dep) => candidateSet.has(dep))) {
+          add("core-mbt");
+          coreRoots.add(f);
+        }
+      }
+      return true;
+    }
+    if (
+      f === "packages/ops/src/driver-catch-guard.ts" ||
+      (below(f, "packages/ops/src/driver-catch-guard") && CODE_FILE.test(f))
+    ) {
+      add("core-mbt");
+      if (
+        canScopeCore &&
+        context.coreCandidates.includes(
+          "packages/ops/src/driver-catch-guard.mbt.test.ts"
+        )
+      ) {
+        coreRoots.add(f);
+        if (f === "packages/ops/src/driver-catch-guard.ts")
+          coreRoots.add("packages/ops/src/driver-catch-guard.mbt.test.ts");
+      } else flags.fullCore = true;
+      return true;
+    }
+    if (
+      f === "packages/ops/src/kcheck-self-check.ts" ||
+      (below(f, "packages/ops/src/kcheck-optimize-gate") && CODE_FILE.test(f))
+    ) {
+      if (!fromClosure) add("lean");
+      add("packages", "core-mbt");
+      if (
+        canScopeCore &&
+        context.coreCandidates.includes(
+          "packages/ops/src/kcheck-realize.mbt.test.ts"
+        )
+      ) {
+        coreRoots.add(f);
+        coreRoots.add("packages/ops/src/kcheck-realize.mbt.test.ts");
+      } else flags.fullCore = true;
       return true;
     }
     if (below(f, "packages/core/src/realize")) {
@@ -1631,9 +2359,17 @@ const routeFiles = (
     if (under(f, "formal")) {
       add("formal");
       flags.fullFormal = true;
+      reason = `formal input ${f}`;
     } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
+      if (under(f, "rust/proofseam-kcheck-core") || under(f, "rust/.cargo")) {
+        add("formal", "core-mbt");
+        formalTargets.add(KCHECK_REPLAY);
+        if (canScopeCore && context.coreCandidates.includes(KCHECK_REPLAY))
+          coreRoots.add(KCHECK_REPLAY);
+        else flags.fullCore = true;
+      }
       if (below(f, "rust/proofseam-kcheck/vectors")) add("core-mbt");
       else if (!under(f, "rust/proofseam-kcheck/tests")) {
         if (
@@ -1653,11 +2389,23 @@ const routeFiles = (
     } else if (under(f, "rust") || f === "deny.toml") {
       if (below(f, "rust/proofseam-kcheck/vectors")) flags.fullCore = true;
       else if (!under(f, "rust/proofseam-kcheck/tests")) {
-        if (
-          under(f, "rust/proofseam-kcheck") ||
-          under(f, "rust/proofseam-kcheck-core")
-        ) {
+        if (under(f, "rust/proofseam-kcheck")) {
           flags.fullCore = true;
+          const kcheckMods = (context?.leanModules ?? []).filter((m) =>
+            m.startsWith("proofseam.kcheck.")
+          );
+          if (kcheckMods.length > 0)
+            for (const m of kcheckMods) dogfoodRoots.add(m);
+          else flags.fullDogfood = true;
+        } else if (under(f, "rust/proofseam-kcheck-core")) {
+          if (
+            canScopeCore &&
+            context.coreCandidates.includes(
+              "packages/ops/src/kcheck-realize.mbt.test.ts"
+            )
+          )
+            coreRoots.add("packages/ops/src/kcheck-realize.mbt.test.ts");
+          else flags.fullCore = true;
           const kcheckMods = (context?.leanModules ?? []).filter((m) =>
             m.startsWith("proofseam.kcheck.")
           );
@@ -1676,25 +2424,50 @@ const routeFiles = (
       typeof f !== "string" ||
       isUnsafePath(f) ||
       BAD_GLOB.test(f) ||
-      FAIL.has(f) ||
       FAIL_BASENAME.test(f) ||
       under(f, ".github/workflows") ||
       under(f, ".semguard")
     )
-      return fallback();
+      return fallback(`unsafe or global path ${JSON.stringify(f)}`);
+    const twins = context?.twinInputs;
+    if (twins && twins.size > 0) {
+      if (dependents === undefined && CODE_FILE.test(f))
+        return fallback("twin dependencies unavailable");
+      const affected = f === "specs.json" ? (context.specsAffected ?? []) : [f];
+      const reached =
+        dependents === undefined
+          ? affected
+          : reverseClosureOf(affected, dependents);
+      for (const file of reached)
+        if (twins.has(file)) return fallback(`affected Spock twin via ${file}`);
+    }
+    if (
+      leanAuditInputs.has(f) ||
+      (dependents !== undefined &&
+        !selected.has("lean") &&
+        [...reverseClosureOf([f], dependents)].some((dep) =>
+          leanAuditInputs.has(dep)
+        ))
+    )
+      add("lean");
+    if (FAIL.has(f)) return fallback(`FAIL path ${f}`);
     if (f === "specs.json") {
       if (
         context?.specsAffected === undefined ||
         context.specsAffected.length === 0
       )
-        return fallback();
+        return fallback("specs.json diff unavailable or empty");
       add("formal");
       flags.usedSpecsDiff = true;
       for (const suite of context.specsAffected) formalTargets.add(suite);
+      addRuntimeTargets(f);
       continue;
     }
     if (under(f, "packages/core/src/contract")) {
-      if (dependents === undefined || !CODE_FILE.test(f)) return fallback();
+      if (dependents === undefined || !CODE_FILE.test(f))
+        return fallback(
+          `contract dependencies unavailable or non-code path ${f}`
+        );
       add("packages");
       const reached = reverseClosureOf([f], dependents);
       for (const dep of reached) {
@@ -1705,7 +2478,11 @@ const routeFiles = (
           dep === "packages/core/src/mem.ts"
         )
           continue;
-        if (triggers.has(dep)) add("formal");
+        if (triggers.has(dep)) {
+          if (!triggers.has(f)) reverseOnly = true;
+          add("formal");
+          formalTargets.add(dep);
+        }
         if (under(dep, "packages/core/src/contract")) continue;
         routeSingle(dep, true);
       }
@@ -1713,9 +2490,11 @@ const routeFiles = (
         add("formal");
         formalTargets.add(f);
       }
+      addRuntimeTargets(f);
       continue;
     }
-    if (!routeSingle(f, false)) return fallback();
+    if (!routeSingle(f, false)) return fallback(`unrouted path ${f}`);
+    addRuntimeTargets(f);
   }
 
   let coreFiles: ReadonlyArray<string> | undefined;
@@ -1744,11 +2523,48 @@ const routeFiles = (
     if (!flags.fullDogfood) dogfoodModules = [...collected].sort();
   }
 
+  const replay = formalTargets.has(KCHECK_REPLAY);
+  if (flags.usedDerivedTargets) {
+    if (selected.has("formal") && !flags.fullFormal) {
+      const original = flags.usedSpecsDiff
+        ? formalTargets
+        : new Set(replay ? [...files, KCHECK_REPLAY] : files);
+      const reached = context?.suites?.filter((suite) =>
+        [...original].some(
+          (file) =>
+            typeof file === "string" &&
+            (suite.closure ?? suite.inputs).has(file)
+        )
+      );
+      if (
+        (reverseOnly && !flags.usedSpecsDiff) ||
+        reached === undefined ||
+        reached.length === 0 ||
+        reached.some((suite) =>
+          [...original].some(
+            (input) =>
+              typeof input === "string" &&
+              suite.closure?.has(input) === true &&
+              !suite.inputs.has(input)
+          )
+        )
+      ) {
+        flags.fullFormal = true;
+        reason = "runtime targets cannot replace a full fallback";
+      }
+    }
+    add("formal");
+    if (!flags.usedSpecsDiff && !replay) formalTargets.clear();
+    for (const suite of runtimeTargets) formalTargets.add(suite);
+  }
   const ids = ALL_SHARDS.filter((id) => selected.has(id));
-  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;
+  const includeFormalTargets =
+    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&
+    !flags.fullFormal;
   return {
     ids,
     fullFormal: flags.fullFormal,
+    reason,
     ...(coreFiles === undefined ? {} : { coreFiles }),
     ...(dogfoodModules === undefined ? {} : { dogfoodModules }),
     ...(includeFormalTargets && formalTargets.size > 0
@@ -1767,12 +2583,19 @@ export const selectShards = (input: {
 };
 
 export interface SelectPlan {
+  readonly reason?: string;
   readonly ids: ReadonlyArray<string>;
   readonly fullFormal: boolean;
   readonly coreFiles?: ReadonlyArray<string>;
   readonly dogfoodModules?: ReadonlyArray<string>;
   readonly formalTargets?: ReadonlyArray<string>;
 }
+
+const fullRun = (cause: unknown): SelectPlan => ({
+  ids: [...ALL_SHARDS],
+  fullFormal: true,
+  reason: String(cause),
+});
 
 export const selectPlan = (input: {
   readonly files: ReadonlyArray<unknown>;
@@ -1781,8 +2604,12 @@ export const selectPlan = (input: {
 }): SelectPlan => {
   const { files, triggers, context } = input;
   if (!Array.isArray(files) || files.length === 0)
-    return { ids: [...ALL_SHARDS], fullFormal: true };
-  return routeFiles(files, triggers, context);
+    return { ids: [...ALL_SHARDS], fullFormal: true, reason: "empty diff" };
+  try {
+    return routeFiles(files, triggers, context);
+  } catch (cause) {
+    return fullRun(cause);
+  }
 };
 
 export interface SelectMatrixEntry {
@@ -1811,10 +2638,12 @@ export interface SelectOutput {
   readonly packages: boolean;
   readonly rust: boolean;
   readonly payload: string;
+  readonly summary: string;
 }
 
 export const buildSelectOutput = ({
   ids,
+  reason,
   fullFormal,
   coreFiles,
   dogfoodModules,
@@ -1832,44 +2661,12 @@ export const buildSelectOutput = ({
   const selected = new Set(ids);
   if (fullFormal && !selected.has("formal"))
     throw new Error("full formal run must include formal shard");
-  const matrix: Array<SelectMatrixEntry> = [];
+  const formalMatrix: Array<SelectMatrixEntry> = [];
+  const otherMatrix: Array<SelectMatrixEntry> = [];
   const lean = selected.has("lean");
   const core_mbt = selected.has("core-mbt");
   const idle = { formal: false, lean: false, core_mbt: false, dogfood: false };
-  if (selected.has("formal")) {
-    const targetFiles =
-      formalTargets !== undefined && formalTargets.length > 0
-        ? formalTargets
-        : changed;
-    const declared = suites.filter(({ inputs, path: suitePath }) =>
-      targetFiles.some((file) => file === suitePath || inputs.has(file))
-    );
-    const reached = suites.filter(
-      ({ inputs, closure = inputs, path: suitePath }) =>
-        targetFiles.some((file) => file === suitePath || closure.has(file))
-    );
-    const scoped =
-      !fullFormal &&
-      (formalTargets !== undefined || reached.length === declared.length);
-    const affected = fullFormal ? suites : reached;
-    const numbered = scoped ? affected : suites;
-    const shards = packSlots({ suites: affected, numbered });
-    const targetArg =
-      formalTargets !== undefined && formalTargets.length > 0
-        ? formalTargets.join(" ")
-        : undefined;
-    for (const [position, shard] of shards.entries())
-      matrix.push({
-        ...idle,
-        id: `formal-${position + 1}`,
-        formal: true,
-        formal_scoped: scoped,
-        formal_slots: shard.slots.join(" "),
-        formal_total: shard.total,
-        ...(targetArg === undefined ? {} : { formal_targets: targetArg }),
-      });
-  }
-  if (lean) matrix.push({ ...idle, id: "lean", lean });
+  if (lean) otherMatrix.push({ ...idle, id: "lean", lean });
   if (core_mbt) {
     if (coreFiles !== undefined) {
       const shards = packCoreShards({
@@ -1877,7 +2674,7 @@ export const buildSelectOutput = ({
         targetSeconds: CORE_SHARD_TARGET_SECONDS,
       });
       for (const [position, shard] of shards.entries())
-        matrix.push({
+        otherMatrix.push({
           ...idle,
           id: `core-${position + 1}`,
           core_mbt: true,
@@ -1889,7 +2686,7 @@ export const buildSelectOutput = ({
         maxShards: CORE_SHARD_COUNT,
       });
       for (const [position, shard] of shards.entries())
-        matrix.push({
+        otherMatrix.push({
           ...idle,
           id: `core-${position + 1}`,
           core_mbt: true,
@@ -1897,7 +2694,7 @@ export const buildSelectOutput = ({
         });
     } else {
       for (let index = 1; index <= CORE_SHARD_COUNT; index += 1)
-        matrix.push({
+        otherMatrix.push({
           ...idle,
           id: `core-${index}`,
           core_mbt: true,
@@ -1912,7 +2709,7 @@ export const buildSelectOutput = ({
           includeExtras: true,
         });
         for (const [position, shard] of shards.entries())
-          matrix.push({
+          otherMatrix.push({
             ...idle,
             id: `dogfood-${position + 1}`,
             dogfood: true,
@@ -1920,7 +2717,7 @@ export const buildSelectOutput = ({
             dogfood_extras: shard.extras,
           });
       } else {
-        matrix.push({
+        otherMatrix.push({
           ...idle,
           id: "dogfood-1",
           dogfood: true,
@@ -1934,7 +2731,7 @@ export const buildSelectOutput = ({
         includeExtras: false,
       });
       for (const [position, shard] of shards.entries())
-        matrix.push({
+        otherMatrix.push({
           ...idle,
           id: `dogfood-${position + 1}`,
           dogfood: true,
@@ -1943,16 +2740,106 @@ export const buildSelectOutput = ({
         });
     }
   }
+  let summary = "formal skipped";
+  if (selected.has("formal")) {
+    const hasTargets = formalTargets !== undefined && formalTargets.length > 0;
+    const matchesSuite = (
+      suite: FormalSuite,
+      file: string,
+      useClosure: boolean
+    ): boolean =>
+      file === suite.path ||
+      (useClosure ? (suite.closure ?? suite.inputs) : suite.inputs).has(file);
+    const extraChanged = hasTargets
+      ? changed.filter(
+          (file) =>
+            file !== "specs.json" &&
+            !formalTargets.includes(file) &&
+            suites.some((suite) => matchesSuite(suite, file, true))
+        )
+      : [];
+    const targetFiles = hasTargets
+      ? [...new Set([...formalTargets, ...extraChanged])].sort()
+      : changed;
+    const declared = suites.filter((suite) =>
+      targetFiles.some((file) => matchesSuite(suite, file, false))
+    );
+    const reached = suites.filter((suite) =>
+      targetFiles.some((file) => matchesSuite(suite, file, true))
+    );
+    const allTargetsSafe =
+      !hasTargets ||
+      targetFiles.every(
+        (target) =>
+          target !== "specs.json" &&
+          /^[a-zA-Z0-9._/-]+$/u.test(target) &&
+          !target.startsWith("-") &&
+          !target.startsWith("/") &&
+          !target.includes("..")
+      );
+    const fallbackReason = (): string | undefined => {
+      if (fullFormal) return reason ?? "full plan";
+      if (!allTargetsSafe) return "unsafe target";
+      if (reached.length === 0) return "no reached suites";
+      if (formalTargets?.length === 0) return "empty targets";
+      if (new Set(suites.map((suite) => suite.path)).size !== suites.length)
+        return "ambiguous suite paths";
+      const missing = formalTargets?.find(
+        (file) => !reached.some((suite) => matchesSuite(suite, file, true))
+      );
+      if (missing !== undefined) return `unmatched target ${missing}`;
+      if (
+        suites.some(
+          ({ inputs, closure, path }) =>
+            closure === undefined ||
+            !closure.has(path) ||
+            [...inputs].some((input) => !closure.has(input))
+        )
+      )
+        return "incomplete import closure";
+      if (reached.length !== declared.length) return "undeclared dependency";
+      return undefined;
+    };
+    const fallback = fallbackReason();
+    const scoped = fallback === undefined;
+    const affected = reached;
+    const numbered = scoped ? affected : suites;
+    summary = `formal ${fallback === undefined ? "declared" : `full (${fallback})`}: declared=${declared.length} reached=${reached.length} selected=${numbered.length}/${suites.length}`;
+    const headroom =
+      MAX_CONCURRENT_JOBS - FIXED_NON_SHARD_JOBS - otherMatrix.length;
+    const ceiling = headroom < MAX_FORMAL_SHARDS ? headroom : MAX_FORMAL_SHARDS;
+    const maxShards = ceiling > 1 ? ceiling : 1;
+    const shards = packSlots({
+      suites: numbered,
+      numbered,
+      targetSeconds: scoped
+        ? SCOPED_FORMAL_SHARD_TARGET_SECONDS
+        : FORMAL_SHARD_TARGET_SECONDS,
+      maxShards,
+    });
+    const targetArg = scoped && hasTargets ? targetFiles.join(" ") : undefined;
+    for (const [position, shard] of shards.entries())
+      formalMatrix.push({
+        ...idle,
+        id: `formal-${position + 1}`,
+        formal: true,
+        formal_scoped: scoped,
+        formal_slots: shard.slots.join(" "),
+        formal_total: shard.total,
+        ...(targetArg === undefined ? {} : { formal_targets: targetArg }),
+      });
+  }
+  const matrix = [...formalMatrix, ...otherMatrix];
   const has_shards = matrix.length > 0;
   const packages = selected.has("packages");
   const rust = selected.has("rust");
   const payload = `matrix=${JSON.stringify(matrix)}\nhas_shards=${has_shards ? "true" : "false"}\npackages=${packages ? "true" : "false"}\nrust=${rust ? "true" : "false"}\n`;
-  return { matrix, has_shards, packages, rust, payload };
+  return { matrix, has_shards, packages, rust, payload, summary };
 };
 
 const PROMISOR_KEY = "remote.origin.promisor";
 
-const loadHeadTree = (): SourceTree => {
+const loadHeadTree = (fetchBlobs = true): SourceTree => {
   const git = (args: ReadonlyArray<string>, input = ""): Buffer =>
     execFileSync("git", [...args], {
       input,
@@ -1969,42 +2856,49 @@ const loadHeadTree = (): SourceTree => {
     const link = /^120000 blob [0-9a-f]+\t([\s\S]+)$/u.exec(entry)?.[1];
     if (link !== undefined) symlinks.add(link);
   }
-  const paths = [...blobs.keys()].filter(
-    (path) =>
-      path === "tsconfig.json" ||
-      path === "specs.json" ||
-      CODE_FILE.test(path) ||
-      (path.startsWith("lean/proofseam/") && path.endsWith(".lean"))
-  );
-  const request = paths.map((path) => `${blobs.get(path) ?? ""}\n`).join("");
-  const partial = git(["config", "--default", "", "--get", PROMISOR_KEY]);
-  if (partial.toString("utf8").trim() === "true")
-    git(
-      [
-        "-c",
-        "fetch.negotiationAlgorithm=noop",
-        "fetch",
-        "origin",
-        "--no-tags",
-        "--no-write-fetch-head",
-        "--recurse-submodules=no",
-        "--filter=blob:none",
-        "--stdin",
-      ],
-      request
-    );
-  const batch = git(["cat-file", "--batch"], request);
   const sources = new Map<string, string>();
-  let at = 0;
-  for (const path of paths) {
-    const end = batch.indexOf(0x0a, at);
-    const header = batch.toString("utf8", at, end);
-    const size = /^[0-9a-f]+ blob (\d+)$/u.exec(header)?.[1];
-    if (end < 0 || size === undefined)
-      throw new Error(`unreadable blob: ${path}`);
-    at = end + 1 + Number(size);
-    sources.set(path, batch.toString("utf8", end + 1, at));
-    at += 1;
+  if (fetchBlobs) {
+    const paths = [...blobs.keys()].filter(
+      (path) =>
+        path === "tsconfig.json" ||
+        path === "specs.json" ||
+        path.endsWith("/Cargo.toml") ||
+        path === TCB_MANIFEST_PATH ||
+        path === CONTRACT_LOCK_PATH ||
+        path === BUG_REPLAY_MANIFEST_PATH ||
+        CODE_FILE.test(path) ||
+        (path.startsWith("lean/") && path.endsWith(".lean")) ||
+        (path.startsWith("rust/") && path.endsWith(".rs"))
+    );
+    const request = paths.map((path) => `${blobs.get(path) ?? ""}\n`).join("");
+    const partial = git(["config", "--default", "", "--get", PROMISOR_KEY]);
+    if (partial.toString("utf8").trim() === "true")
+      git(
+        [
+          "-c",
+          "fetch.negotiationAlgorithm=noop",
+          "fetch",
+          "origin",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--recurse-submodules=no",
+          "--filter=blob:none",
+          "--stdin",
+        ],
+        request
+      );
+    const batch = git(["cat-file", "--batch"], request);
+    let at = 0;
+    for (const path of paths) {
+      const end = batch.indexOf(0x0a, at);
+      const header = batch.toString("utf8", at, end);
+      const size = /^[0-9a-f]+ blob (\d+)$/u.exec(header)?.[1];
+      if (end < 0 || size === undefined)
+        throw new Error(`unreadable blob: ${path}`);
+      at = end + 1 + Number(size);
+      sources.set(path, batch.toString("utf8", end + 1, at));
+      at += 1;
+    }
   }
   return {
     files: new Set(blobs.keys()),
@@ -2022,8 +2916,10 @@ export const runCli = (
 ): void => {
   const event = env["EVENT_NAME"] ?? "";
   const base = env["BASE"] ?? "";
+  const mainPush = event === "push" && env["GITHUB_REF"] === "refs/heads/main";
   const canDiff =
-    event === "pull_request" &&
+    (event === "pull_request" || event === "push") &&
+    !mainPush &&
     /^[0-9a-f]{40,64}$/iu.test(base) &&
     !/^0+$/u.test(base);
   const git = (args: ReadonlyArray<string>, trim = true): string => {
@@ -2038,23 +2934,40 @@ export const runCli = (
   let changed: ReadonlyArray<string> = [];
   let coreCandidates: ReadonlyArray<string> | undefined;
   let leanModules: ReadonlyArray<string> | undefined;
-  let plan: SelectPlan = { ids: [...ALL_SHARDS], fullFormal: true };
+  const defaultReason = (): string => {
+    if (canDiff) return "sidecar or missing merge base";
+    if (mainPush) return "main push";
+    if (event === "pull_request" || event === "push") return "invalid base";
+    return event;
+  };
+  let plan: SelectPlan = {
+    ids: [...ALL_SHARDS],
+    fullFormal: true,
+    reason: defaultReason(),
+  };
   try {
-    const tree = loadHeadTree();
+    const tree = loadHeadTree(canDiff);
     coreCandidates = coreMbtFiles(tree);
     leanModules = allLeanModules(tree);
     if (canDiff) {
-      const mb = git(["merge-base", base, "HEAD"]);
+      if (event === "push") git(["merge-base", "--is-ancestor", base, "HEAD"]);
+      const mb =
+        event === "push"
+          ? base.toLowerCase()
+          : git(["merge-base", base, "HEAD"]);
       const sidecars = [...tree.files].some((f) =>
         f.toLowerCase().endsWith(".spec.json")
       );
       if (mb.length > 0 && !sidecars) {
-        changed = git(
-          ["diff", "--name-only", "--no-renames", "-z", mb, "HEAD"],
+        const diff = git(
+          ["diff", "--name-status", "--no-renames", "-z", mb, "HEAD"],
           false
         )
           .split("\0")
           .filter((f) => f.length > 0);
+        if (diff.some((field, index) => index % 2 === 0 && field === "D"))
+          throw new Error("deletion or rename");
+        changed = diff.filter((_, index) => index % 2 === 1);
         const closed = closeFormalSuites({ suites, tree });
         let dependents: ReadonlyMap<string, ReadonlySet<string>> | undefined;
         try {
@@ -2084,6 +2997,10 @@ export const runCli = (
             process.stderr.write(`specs diff fallback: ${String(cause)}\n`);
           }
         }
+        const runtimeDependents = deriveRuntimeDependents({
+          tree,
+          suites: closed,
+        });
         plan = selectPlan({
           files: changed,
           triggers: closeTriggers({
@@ -2091,7 +3008,10 @@ export const runCli = (
             suites: closed,
           }),
           context: {
+            twinInputs: twinInputsOf(readSpecs("specs.json")),
             tree,
+            suites: closed,
+            runtimeDependents,
             coreCandidates,
             leanModules,
             ...(dependents === undefined ? {} : { dependents }),
@@ -2103,15 +3023,16 @@ export const runCli = (
     }
   } catch (cause) {
     process.stderr.write(`selecting every shard: ${String(cause)}\n`);
-    plan = { ids: [...ALL_SHARDS], fullFormal: true };
+    plan = fullRun(cause);
   }
-  const { payload } = buildSelectOutput({
+  const { payload, summary } = buildSelectOutput({
     ...plan,
     suites,
     changed,
     ...(coreCandidates === undefined ? {} : { coreCandidates }),
     ...(leanModules === undefined ? {} : { leanModules }),
   });
+  process.stderr.write(`${JSON.stringify(summary)}\n`);
   const out = env["GITHUB_OUTPUT"];
   if (out !== undefined && out !== "") appendFileSync(out, payload, "utf8");
   else process.stdout.write(payload);

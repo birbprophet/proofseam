@@ -15,12 +15,7 @@
     },
     "packages/cli": {
       "project": ["src/**/*.ts!", "!src/**/*.fake.ts!"],
-      "ignoreDependencies": [
-        "@babel/parser",
-        "smol-toml",
-        "tree-sitter-rust",
-        "web-tree-sitter"
-      ]
+      "ignoreDependencies": ["smol-toml", "tree-sitter-rust", "web-tree-sitter"]
     },
     "apps/web": {
       "ignoreBinaries": ["convert", "google-chrome"],
@@ -31,7 +26,11 @@
       "entry": [
         "src/driver-catch-guard.ts",
         "src/eager-import-guard.ts",
+        "src/kcheck-alloc-guard.ts",
         "src/specs-anchor-guard.ts",
+        "src/specs-anchors-collect.ts",
+        "src/specs-anchors-resolve.ts",
+        "src/tcb-manifest-guard.ts",
         "src/workflow-hygiene-guard.ts"
       ],
       "project": ["src/**/*.ts"],

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
-import { runCli } from "@proofseam/cli";
+import { readGovernanceFileStatus, runCli } from "@proofseam/cli";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -31,8 +31,8 @@ export interface Relock {
   readonly head: string;
 }
 const APPROVED_RELOCK: Relock = {
-  base: "sha256:69aec033d7eae116daae73329679f75f26a99ea6101cbc10fa40ad2ff1cd2156",
-  head: "sha256:fe8bff026d0e332c6880dc40a9aa206628338f924f251a4bd51a16f3185e5e62",
+  base: "sha256:fe44b222e2b6b7ccacf2208be179e325a1baa2c8d2d78db524595198ae4646ba",
+  head: "sha256:4900e6c8ec328b7b974d204d264e10a53a00a7705f4a60c126f142c17461030e",
 };
 
 const isApprovedRelock = (input: {
@@ -180,9 +180,46 @@ export const parseLockArgs = (
   return valid
     ? Result.succeed(edit)
     : Result.fail(
-        "usage: vp run contract:lock [--write [ID...] [--replace ID...]]"
+        "usage: vp run contract:lock [--write [ID...] [--replace ID...]] (use governance:PATH for a locked governance file)"
       );
 };
+
+const refreshGovernance = (
+  root: string,
+  manifest: C.ContractLockManifest,
+  replace: ReadonlyArray<string>
+) =>
+  Result.gen(function* () {
+    const requested = Arr.filter(replace, Str.startsWith("governance:"));
+    const pending = new Set(requested);
+    if (pending.size !== requested.length)
+      return yield* Result.fail("duplicate governance replacement");
+    const governanceFiles: Array<C.GovernanceFileLock> = [];
+    for (const entry of manifest.governanceFiles ?? []) {
+      const id = `governance:${entry.path}`;
+      if (entry.path === LOCK_PATH)
+        return yield* Result.fail(`cannot lock ${LOCK_PATH} as governance`);
+      const current = readGovernanceFileStatus({ cwd: root, file: entry.path });
+      if (current.status !== "present")
+        return yield* Result.fail(
+          `Cannot lock ${entry.path}: ${current.status}`
+        );
+      if (pending.delete(id))
+        governanceFiles.push({ ...entry, sha256: current.sha256 });
+      else if (current.sha256 !== entry.sha256)
+        return yield* Result.fail(
+          `Stale governance digest for ${entry.path}. Restore it or run \`vp run contract:lock --write --replace ${id}\``
+        );
+      else governanceFiles.push(entry);
+    }
+    if (pending.size > 0)
+      return yield* Result.fail(
+        `unknown governance file: ${Arr.join([...pending], ", ")}`
+      );
+    if (requested.length === 0) return manifest;
+    const next = { ...manifest, governanceFiles };
+    return { ...next, manifestDigest: C.computeContractLockDigest(next) };
+  });
 
 export const writeLock = ({
   root,
@@ -193,6 +230,7 @@ export const writeLock = ({
     const next = yield* lockResult(
       relock({ ...(yield* load(root)), add, replace })
     );
-    const nextJson = yield* encodeManifest(next);
+    const updated = yield* lockResult(refreshGovernance(root, next, replace));
+    const nextJson = yield* encodeManifest(updated);
     yield* writeFileAtomic(join(root, LOCK_PATH), `${nextJson}\n`);
   });

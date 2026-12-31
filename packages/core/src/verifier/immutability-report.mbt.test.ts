@@ -442,21 +442,73 @@ it.effect(
   "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous",
   () =>
     Effect.gen(function* () {
+      const sides = ["base", "head"] as const;
+      const flags = [false, true] as const;
+      const isStated = (fault: (typeof FAULTS)[number]) =>
+        fault === "report-twice" ||
+        fault === "other-spec" ||
+        fault === "one-sided";
+      const caseKey = (c: {
+        readonly fault: (typeof FAULTS)[number];
+        readonly side: (typeof sides)[number];
+        readonly contradictory: boolean;
+        readonly upgraded: boolean;
+        readonly addition: (typeof ADDITIONS)[number];
+      }) =>
+        `${c.fault}:${c.side}:${String(c.contradictory)}:${String(c.upgraded)}:${c.addition}`;
+      const cases = Arr.flatMap(FAULTS, (fault) => {
+        const additions = isStated(fault) ? (["none"] as const) : ADDITIONS;
+        return Arr.flatMap(sides, (side) =>
+          Arr.flatMap(flags, (contradictory) =>
+            Arr.flatMap(flags, (upgraded) =>
+              Arr.map(additions, (addition) => ({
+                fault,
+                side,
+                contradictory,
+                upgraded,
+                addition,
+              }))
+            )
+          )
+        );
+      });
+      const expectedAll = Arr.flatMap(
+        [
+          "none",
+          "receipt-twice",
+          "claim-twice",
+          "report-twice",
+          "other-spec",
+          "one-sided",
+        ],
+        (fault) =>
+          Arr.flatMap(["base", "head"], (side) =>
+            Arr.flatMap([false, true], (contradictory) =>
+              Arr.flatMap([false, true], (upgraded) =>
+                Arr.map(
+                  Arr.contains(["none", "receipt-twice", "claim-twice"], fault)
+                    ? ["none", "sound", "axiom", "unproven", "module"]
+                    : ["none"],
+                  (addition) =>
+                    `${fault}:${side}:${String(contradictory)}:${String(upgraded)}:${addition}`
+                )
+              )
+            )
+          )
+      );
+      const expectedNone = Arr.filter(expectedAll, Str.endsWith(":none"));
+      assert.strictEqual(expectedNone.length, 48);
+      assert.strictEqual(expectedAll.length, 144);
+      assert.isNotEmpty(expectedNone);
+      const completed = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
-          fault: FAULTS,
-          side: ["base", "head"] as const,
-          contradictory: [false, true] as const,
-          upgraded: [false, true] as const,
-          addition: ADDITIONS,
+          sample: cases,
         },
-        prop: ({ fault, side, contradictory, upgraded, addition }) =>
+        prop: ({ sample }) =>
           Effect.sync(() => {
-            const stated =
-              fault === "report-twice" ||
-              fault === "other-spec" ||
-              fault === "one-sided";
-            if (stated && addition !== "none") return;
+            const { fault, side, contradictory, upgraded, addition } = sample;
+            const stated = isStated(fault);
             const made = (moduleName: string, change: Change) =>
               sideOf({ moduleName, change, mode: "hashes", head: true });
             const [main, next] = [
@@ -556,9 +608,16 @@ it.effect(
               readable && addition !== "axiom" && addition !== "unproven",
               detail
             );
+            completed.add(caseKey(sample));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(verdict.runs, expectedAll.length);
+      assert.sameMembers([...completed], expectedAll);
+      assert.deepStrictEqual(
+        Arr.filter(expectedNone, (key) => !completed.has(key)),
+        []
+      );
     }),
   TIMEOUT
 );

@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
-import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -15,6 +14,8 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { checkTapeRuns, type Tape } from "../tape-replay.fake.ts";
+import * as C from "./fault-strength-diff.ts";
+import { sha256Digest } from "./text.ts";
 
 type DiffInput = C.FaultStrengthDiffInput;
 type Specs = C.FaultStrengthSpecsManifest;
@@ -37,19 +38,28 @@ const SUITES = [
 const codesOf = (v: C.FaultStrengthDiffVerdict): ReadonlyArray<Code> =>
   Arr.sort(Arr.dedupe(Arr.map(v.findings, (f) => f.code)), Order.String);
 
+const decodeVerdict = S.decodeResult(C.FaultStrengthDiffVerdict);
+const serialized = new WeakMap<Specs, string>();
+const serializeSpecs = (specs: Specs) => {
+  const hit = serialized.get(specs);
+  if (hit !== undefined) return hit;
+  const raw = JSON.stringify(specs);
+  serialized.set(specs, raw);
+  return raw;
+};
 const evaluateBoth = (input: DiffInput): C.FaultStrengthDiffVerdict => {
   const verdict = C.evaluateFaultStrengthDiff(input);
-  const raw = S.encodeSync(S.fromJsonString(C.FaultStrengthDiffInput))(input);
+  const baseSpecsJson = serializeSpecs(input.baseSpecs);
+  const headSpecsJson = serializeSpecs(input.headSpecs);
+  const raw = `{"schemaVersion":${JSON.stringify(input.schemaVersion)},"baseSpecs":${baseSpecsJson},"headSpecs":${headSpecsJson}${input.waivers === undefined ? "" : `,"waivers":${JSON.stringify(input.waivers)}`}}`;
   assert.deepStrictEqual(C.evaluateFaultStrengthDiffJson(raw), verdict);
   const specsVerdict = C.evaluateFaultStrengthDiffSpecsJson({
-    baseSpecsJson: JSON.stringify(input.baseSpecs),
-    headSpecsJson: JSON.stringify(input.headSpecs),
+    baseSpecsJson,
+    headSpecsJson,
     ...(input.waivers === undefined ? {} : { waivers: input.waivers }),
   });
   assert.deepStrictEqual(specsVerdict, verdict);
-  assert.isTrue(
-    Result.isSuccess(S.decodeResult(C.FaultStrengthDiffVerdict)(verdict))
-  );
+  assert.isTrue(Result.isSuccess(decodeVerdict(verdict)));
   return verdict;
 };
 
@@ -124,13 +134,15 @@ const faultTemplates = (file: string, idx: number): ReadonlyArray<Fault> => [
   },
 ];
 
+const templates = Arr.map(FILES, (file, si) =>
+  Arr.makeBy(51, (offset) => faultTemplates(file, si + offset * 10))
+);
 const genWorld = (t: Tape): GeneratedWorld => {
   const count = t.int(2, 3);
   return {
     suites: Arr.makeBy(count, (si) => {
       const suitePath = Arr.getUnsafe(SUITES, si);
-      const file = Arr.getUnsafe(FILES, si);
-      const all = faultTemplates(file, si + t.int(0, 50) * 10);
+      const all = Arr.getUnsafe(Arr.getUnsafe(templates, si), t.int(0, 50));
       const kept = Arr.take(all, t.int(3, all.length));
       return { path: suitePath, breaks: kept };
     }),
@@ -1155,183 +1167,38 @@ const MALFORMED_JSON: ReadonlyArray<(valid: string) => string> = [
 
 describe("fault-strength-diff MBT", () => {
   it.effect(
-    "preserves order invariance, digest determinism, and accepts strengthening",
+    "refuses malformed JSON, duplicate keys, excess properties, and prototype pollution",
     () =>
-      Effect.gen(function* () {
-        const verdict = yield* checkTape({
-          seed: 0x0285_1001,
-          runs: 120,
-          gen: (t) => genWorld(t),
-          prop: (w) =>
-            Effect.sync(() => {
-              const base = toManifest(w);
-              const reordered = toManifest(reverseOrder(w));
-              const same = evaluateBoth(makeInput(base, base));
-              assert.isTrue(same.accepted, JSON.stringify(same.findings));
-              const named = toManifest({
-                suites: Arr.map(w.suites, (s) => ({
-                  ...s,
-                  breaks: Arr.map(s.breaks, (b, i) => ({
-                    ...b,
-                    killedBy: `gate refuses case ${i}`,
-                  })),
-                })),
-              });
-              assert.deepStrictEqual(
-                evaluateBoth(makeInput(base, named)),
-                same
-              );
-              assert.deepStrictEqual(
-                evaluateBoth(makeInput(named, base)),
-                same
-              );
-              assert.strictEqual(same.waivedFaultCount, 0);
-
-              const perm = evaluateBoth(makeInput(base, reordered));
-              assert.isTrue(perm.accepted, JSON.stringify(perm.findings));
-              assert.strictEqual(perm.verdictDigest, same.verdictDigest);
-              assert.deepStrictEqual(perm.checkedSuites, same.checkedSuites);
-
-              const revBase = evaluateBoth(makeInput(reordered, base));
-              assert.strictEqual(revBase.verdictDigest, same.verdictDigest);
-
-              const s0 = Arr.getUnsafe(w.suites, 0);
-              const f0 = Arr.getUnsafe(s0.breaks, 0);
-              const addedHead = toManifest({
-                suites: Arr.map(w.suites, (s, i) =>
-                  i === 0
-                    ? {
-                        ...s,
-                        breaks: [
-                          ...s.breaks,
-                          {
-                            file: f0.file,
-                            find: "extraGuard >= 1",
-                            replace: "extraGuard > 1",
-                          },
-                        ],
-                      }
-                    : s
-                ),
-              });
-              const added = evaluateBoth(makeInput(base, addedHead));
-              assert.isTrue(added.accepted, JSON.stringify(added.findings));
-              assert.strictEqual(added.headFaultCount, same.baseFaultCount + 1);
-
-              const weakBase = toManifest(
-                replaceFirstInSuite(w, 0, 0, {
-                  file: f0.file,
-                  find: "if (check_a && check_b) return err();",
-                  replace: "if (false) return err();",
-                })
-              );
-              const strongHead = toManifest(
-                replaceFirstInSuite(w, 0, 0, {
-                  file: f0.file,
-                  find: "if (check_a && check_b) return err();",
-                  replace: "if (check_a) return err();",
-                })
-              );
-              const strengthened = evaluateBoth(
-                makeInput(weakBase, strongHead)
-              );
+      checkTapeRuns({
+        seed: 0x0285_1004,
+        runs: MALFORMED_JSON.length * 2,
+        concurrency: 1,
+        gen: (t, run) => ({
+          w: genWorld(t),
+          corrupt: Arr.getUnsafe(MALFORMED_JSON, run % MALFORMED_JSON.length),
+        }),
+        prop: ({ w, corrupt }) =>
+          Effect.sync(() => {
+            const m = toManifest(w);
+            const raw = JSON.stringify(makeInput(m, m));
+            const v = C.evaluateFaultStrengthDiffJson(corrupt(raw));
+            assert.isFalse(v.accepted);
+            assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
+            for (const key of ["__proto__", "constructor", "prototype"]) {
+              const nested = Str.replace(
+                '"mbt":{',
+                `"mbt":{"${key}":{"breaks":[]},`
+              )(raw);
+              const pv = C.evaluateFaultStrengthDiffJson(nested);
+              assert.isFalse(pv.accepted);
+              assert.deepStrictEqual(codesOf(pv), ["invalid-input"]);
               assert.isTrue(
-                strengthened.accepted,
-                JSON.stringify(strengthened.findings)
+                Str.includes("Disallowed prototype key")(
+                  pv.findings[0]?.message ?? ""
+                )
               );
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      }),
-    30_000
-  );
-
-  it.effect(
-    "pairs equally similar candidates in canonical JSON order",
-    () =>
-      Effect.gen(function* () {
-        const file = FILES[0];
-        const find = "x < y";
-        const single = (breaks: ReadonlyArray<Fault>): Specs => ({
-          mbt: { [SUITES[0]]: { breaks } },
-        });
-        const refusal = evaluateBoth(
-          makeInput(single([{ file, find, replace: "x <= y" }]), {
-            mbt: {
-              [SUITES[0]]: {
-                breaks: [
-                  { file, find, replace: "\nx <= y" },
-                  { file, find, replace: "0+", expectCompileError: true },
-                ],
-              },
-            },
-          })
-        );
-        assert.isFalse(refusal.accepted);
-        assert.deepStrictEqual(codesOf(refusal), ["fault-weakened"]);
-        assert.strictEqual(refusal.findings[0]?.headReplace, "0+");
-
-        const seen = new Set<string>();
-        const verdict = yield* checkTape({
-          seed: 0x0285_1006,
-          runs: 400,
-          gen: (t) => {
-            const fault = (): Fault => {
-              const lead = t.pick(["", "\n", "\t", '"', "\\", "!", "é"]) ?? "";
-              const body =
-                t.pick(["x <= y", "x", "x y", "0+", "false", "y < x"]) ?? "x";
-              const tail = t.pick(["", " ", "!", '"', "\\", "\n"]) ?? "";
-              return {
-                file,
-                find,
-                replace: `${lead}${body}${tail}`,
-                ...(t.int(0, 2) === 0 ? { expectCompileError: true } : {}),
-              };
-            };
-            return {
-              base: fault(),
-              heads: Arr.dedupeWith(
-                Arr.makeBy(t.int(2, 5), fault),
-                (a, b) => a.replace === b.replace
-              ),
-            };
-          },
-          prop: ({ base, heads }) =>
-            Effect.sync(() => {
-              const rivals = Arr.filter(
-                heads,
-                (h) => h.replace !== base.replace
-              );
-              const keyOf = (f: Fault) =>
-                JSON.stringify([
-                  f.file,
-                  f.find,
-                  f.replace,
-                  f.expectCompileError ?? false,
-                ]);
-              const ordered = Arr.sort(
-                rivals,
-                Order.mapInput(Order.String, keyOf)
-              );
-              const first = ordered[0];
-              if (first === undefined) return;
-              const against = (breaks: ReadonlyArray<Fault>) =>
-                evaluateBoth(makeInput(single([base]), single(breaks)));
-              const wanted = against([first]);
-              const found = against(rivals);
-              assert.deepStrictEqual(found.findings, wanted.findings);
-              assert.strictEqual(found.accepted, wanted.accepted);
-              assert.deepStrictEqual(
-                against(Arr.reverse(rivals)).verdictDigest,
-                found.verdictDigest
-              );
-              for (const rival of Arr.drop(ordered, 1))
-                if (against([rival]).accepted !== wanted.accepted)
-                  seen.add(String(wanted.accepted));
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.strictEqual(seen.size, 2);
+            }
+          }),
       }),
     30_000
   );
@@ -1464,7 +1331,7 @@ describe("fault-strength-diff MBT", () => {
                 makeInput(base, weakHead, [
                   {
                     ...validWaiver,
-                    faultPinDigest: C.sha256Digest("forged-pin"),
+                    faultPinDigest: sha256Digest("forged-pin"),
                   },
                 ])
               );
@@ -1769,102 +1636,256 @@ describe("fault-strength-diff MBT", () => {
                 "fault-removed",
                 "suite-removed",
               ]);
-
-              const narrowProf = C.classifyPlantedFaultStrength({
-                find: "a && b",
-                replace: "a",
-              });
-              const tautProf = C.classifyPlantedFaultStrength({
-                find: "a && b",
-                replace: "a || !a",
-              });
-              assert.strictEqual(tautProf.kind, "coarse-constant");
-              assert.strictEqual(tautProf.preservedConjuncts, 0);
-              assert.isBelow(tautProf.tier, narrowProf.tier);
-              assert.isBelow(tautProf.score, narrowProf.score);
-
-              const eqReflexProf = C.classifyPlantedFaultStrength({
-                find: "lhsVal === rhsVal",
-                replace: "(lhsVal) === (lhsVal)",
-              });
-              const neqReflexProf = C.classifyPlantedFaultStrength({
-                find: "lhsVal === rhsVal",
-                replace: "lhsVal !== lhsVal",
-              });
-              assert.strictEqual(eqReflexProf.kind, "coarse-constant");
-              assert.strictEqual(neqReflexProf.kind, "coarse-constant");
-
-              for (const nestedExpr of [
-                "a || (b || !a)",
-                "a && (b && !a)",
-                "(a || c) || (b || !a)",
-                "a && (b && (c && !a))",
-                "a || !(b && a)",
-              ]) {
-                const prof = C.classifyPlantedFaultStrength({
-                  find: "a && b",
-                  replace: nestedExpr,
-                });
-                assert.strictEqual(prof.kind, "coarse-constant", nestedExpr);
-                assert.strictEqual(prof.preservedConjuncts, 0, nestedExpr);
-                assert.isBelow(prof.tier, narrowProf.tier, nestedExpr);
-                assert.isBelow(prof.score, narrowProf.score, nestedExpr);
-              }
-              for (const nonTautExpr of [
-                "a || (b && !a)",
-                "a && (b || !a)",
-                "a || (cond ? b || !a : c)",
-              ]) {
-                const prof = C.classifyPlantedFaultStrength({
-                  find: "a && b",
-                  replace: nonTautExpr,
-                });
-                assert.notStrictEqual(
-                  prof.kind,
-                  "coarse-constant",
-                  nonTautExpr
-                );
-              }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+        const narrowProf = C.classifyPlantedFaultStrength({
+          find: "a && b",
+          replace: "a",
+        });
+        const tautProf = C.classifyPlantedFaultStrength({
+          find: "a && b",
+          replace: "a || !a",
+        });
+        assert.strictEqual(tautProf.kind, "coarse-constant");
+        assert.strictEqual(tautProf.preservedConjuncts, 0);
+        assert.isBelow(tautProf.tier, narrowProf.tier);
+        assert.isBelow(tautProf.score, narrowProf.score);
+
+        const eqReflexProf = C.classifyPlantedFaultStrength({
+          find: "lhsVal === rhsVal",
+          replace: "(lhsVal) === (lhsVal)",
+        });
+        const neqReflexProf = C.classifyPlantedFaultStrength({
+          find: "lhsVal === rhsVal",
+          replace: "lhsVal !== lhsVal",
+        });
+        assert.strictEqual(eqReflexProf.kind, "coarse-constant");
+        assert.strictEqual(neqReflexProf.kind, "coarse-constant");
+
+        for (const nestedExpr of [
+          "a || (b || !a)",
+          "a && (b && !a)",
+          "(a || c) || (b || !a)",
+          "a && (b && (c && !a))",
+          "a || !(b && a)",
+        ]) {
+          const prof = C.classifyPlantedFaultStrength({
+            find: "a && b",
+            replace: nestedExpr,
+          });
+          assert.strictEqual(prof.kind, "coarse-constant", nestedExpr);
+          assert.strictEqual(prof.preservedConjuncts, 0, nestedExpr);
+          assert.isBelow(prof.tier, narrowProf.tier, nestedExpr);
+          assert.isBelow(prof.score, narrowProf.score, nestedExpr);
+        }
+        for (const nonTautExpr of [
+          "a || (b && !a)",
+          "a && (b || !a)",
+          "a || (cond ? b || !a : c)",
+        ]) {
+          const prof = C.classifyPlantedFaultStrength({
+            find: "a && b",
+            replace: nonTautExpr,
+          });
+          assert.notStrictEqual(prof.kind, "coarse-constant", nonTautExpr);
+        }
       }),
     30_000
   );
 
   it.effect(
-    "refuses malformed JSON, duplicate keys, excess properties, and prototype pollution",
+    "pairs equally similar candidates in canonical JSON order",
     () =>
-      checkTapeRuns({
-        seed: 0x0285_1004,
-        runs: MALFORMED_JSON.length * 2,
-        concurrency: 1,
-        gen: (t, run) => ({
-          w: genWorld(t),
-          corrupt: Arr.getUnsafe(MALFORMED_JSON, run % MALFORMED_JSON.length),
-        }),
-        prop: ({ w, corrupt }) =>
-          Effect.sync(() => {
-            const m = toManifest(w);
-            const raw = JSON.stringify(makeInput(m, m));
-            const v = C.evaluateFaultStrengthDiffJson(corrupt(raw));
-            assert.isFalse(v.accepted);
-            assert.deepStrictEqual(codesOf(v), ["invalid-input"]);
-            for (const key of ["__proto__", "constructor", "prototype"]) {
-              const nested = Str.replace(
-                '"mbt":{',
-                `"mbt":{"${key}":{"breaks":[]},`
-              )(raw);
-              const pv = C.evaluateFaultStrengthDiffJson(nested);
-              assert.isFalse(pv.accepted);
-              assert.deepStrictEqual(codesOf(pv), ["invalid-input"]);
-              assert.isTrue(
-                Str.includes("Disallowed prototype key")(
-                  pv.findings[0]?.message ?? ""
-                )
+      Effect.gen(function* () {
+        const file = FILES[0];
+        const find = "x < y";
+        const single = (breaks: ReadonlyArray<Fault>): Specs => ({
+          mbt: { [SUITES[0]]: { breaks } },
+        });
+        const refusal = evaluateBoth(
+          makeInput(single([{ file, find, replace: "x <= y" }]), {
+            mbt: {
+              [SUITES[0]]: {
+                breaks: [
+                  { file, find, replace: "\nx <= y" },
+                  { file, find, replace: "0+", expectCompileError: true },
+                ],
+              },
+            },
+          })
+        );
+        assert.isFalse(refusal.accepted);
+        assert.deepStrictEqual(codesOf(refusal), ["fault-weakened"]);
+        assert.strictEqual(refusal.findings[0]?.headReplace, "0+");
+
+        const seen = new Set<string>();
+        const verdict = yield* checkTape({
+          seed: 0x0285_1006,
+          runs: 400,
+          gen: (t) => {
+            const used = new Set<string>();
+            const fault = (): Fault => {
+              const lead = t.pick(["", "\n", "\t", '"', "\\", "!", "é"]) ?? "";
+              const tail = t.pick(["", " ", "!", '"', "\\", "\n"]) ?? "";
+              const available = Arr.filter(
+                ["x <= y", "x", "x y", "0+", "false", "y < x"],
+                (body) => !used.has(`${lead}${body}${tail}`)
               );
-            }
-          }),
+              const body = Arr.getUnsafe(
+                available,
+                t.int(0, available.length - 1)
+              );
+              const replace = `${lead}${body}${tail}`;
+              used.add(replace);
+              return {
+                file,
+                find,
+                replace,
+                ...(t.int(0, 2) === 0 ? { expectCompileError: true } : {}),
+              };
+            };
+            return {
+              base: fault(),
+              heads: Arr.makeBy(t.int(2, 5), fault),
+            };
+          },
+          prop: ({ base, heads }) =>
+            Effect.sync(() => {
+              const rivals = Arr.filter(
+                heads,
+                (h) => h.replace !== base.replace
+              );
+              assert.isAtLeast(
+                new Set(Arr.map(rivals, (r) => r.replace)).size,
+                2
+              );
+              const keyOf = (f: Fault) =>
+                JSON.stringify([
+                  f.file,
+                  f.find,
+                  f.replace,
+                  f.expectCompileError ?? false,
+                ]);
+              const ordered = Arr.sort(
+                rivals,
+                Order.mapInput(Order.String, keyOf)
+              );
+              const first = ordered[0];
+              assert.isDefined(
+                first,
+                "Expected a rival distinct from the base fault"
+              );
+              const against = (breaks: ReadonlyArray<Fault>) =>
+                evaluateBoth(makeInput(single([base]), single(breaks)));
+              const wanted = against([first]);
+              const found = against(rivals);
+              assert.deepStrictEqual(found.findings, wanted.findings);
+              assert.strictEqual(found.accepted, wanted.accepted);
+              assert.deepStrictEqual(
+                against(Arr.reverse(rivals)).verdictDigest,
+                found.verdictDigest
+              );
+              for (const rival of Arr.drop(ordered, 1))
+                if (against([rival]).accepted !== wanted.accepted)
+                  seen.add(String(wanted.accepted));
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(seen.size, 2);
+      }),
+    30_000
+  );
+
+  it.effect(
+    "preserves order invariance, digest determinism, and accepts strengthening",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* checkTape({
+          seed: 0x0285_1001,
+          runs: 120,
+          gen: (t) => genWorld(t),
+          prop: (w) =>
+            Effect.sync(() => {
+              const base = toManifest(w);
+              const reordered = toManifest(reverseOrder(w));
+              const same = evaluateBoth(makeInput(base, base));
+              assert.isTrue(same.accepted, JSON.stringify(same.findings));
+              const named = toManifest({
+                suites: Arr.map(w.suites, (s) => ({
+                  ...s,
+                  breaks: Arr.map(s.breaks, (b, i) => ({
+                    ...b,
+                    killedBy: `gate refuses case ${i}`,
+                  })),
+                })),
+              });
+              assert.deepStrictEqual(
+                evaluateBoth(makeInput(base, named)),
+                same
+              );
+              assert.deepStrictEqual(
+                evaluateBoth(makeInput(named, base)),
+                same
+              );
+              assert.strictEqual(same.waivedFaultCount, 0);
+
+              const perm = evaluateBoth(makeInput(base, reordered));
+              assert.isTrue(perm.accepted, JSON.stringify(perm.findings));
+              assert.strictEqual(perm.verdictDigest, same.verdictDigest);
+              assert.deepStrictEqual(perm.checkedSuites, same.checkedSuites);
+
+              const revBase = evaluateBoth(makeInput(reordered, base));
+              assert.strictEqual(revBase.verdictDigest, same.verdictDigest);
+
+              const s0 = Arr.getUnsafe(w.suites, 0);
+              const f0 = Arr.getUnsafe(s0.breaks, 0);
+              const addedHead = toManifest({
+                suites: Arr.map(w.suites, (s, i) =>
+                  i === 0
+                    ? {
+                        ...s,
+                        breaks: [
+                          ...s.breaks,
+                          {
+                            file: f0.file,
+                            find: "extraGuard >= 1",
+                            replace: "extraGuard > 1",
+                          },
+                        ],
+                      }
+                    : s
+                ),
+              });
+              const added = evaluateBoth(makeInput(base, addedHead));
+              assert.isTrue(added.accepted, JSON.stringify(added.findings));
+              assert.strictEqual(added.headFaultCount, same.baseFaultCount + 1);
+
+              const weakBase = toManifest(
+                replaceFirstInSuite(w, 0, 0, {
+                  file: f0.file,
+                  find: "if (check_a && check_b) return err();",
+                  replace: "if (false) return err();",
+                })
+              );
+              const strongHead = toManifest(
+                replaceFirstInSuite(w, 0, 0, {
+                  file: f0.file,
+                  find: "if (check_a && check_b) return err();",
+                  replace: "if (check_a) return err();",
+                })
+              );
+              const strengthened = evaluateBoth(
+                makeInput(weakBase, strongHead)
+              );
+              assert.isTrue(
+                strengthened.accepted,
+                JSON.stringify(strengthened.findings)
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       }),
     30_000
   );

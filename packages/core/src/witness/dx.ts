@@ -15,6 +15,13 @@ import * as C from "../contract/index.ts";
 import { readUtf8Strict, unlinkedPath } from "../strict-utf8.ts";
 import { leanAdmitTacticLines } from "./admit-scan.ts";
 import {
+  classifyWithPreset,
+  type JsNode,
+  TS_JS_WALKER_PRESET,
+  type UnhandledAstNode,
+  walkAst,
+} from "./ast-walker.ts";
+import {
   type JsParseResult,
   parseSourceSync,
   resolveJsxFallback,
@@ -27,11 +34,15 @@ import {
   analyzeObligations,
   type ObligationFindingKind,
 } from "./obligation-tautology.ts";
+import {
+  AnalyzeLang,
+  collectRustStdDiagnostics,
+  shouldSkipRelForLang,
+  skipDirsForLang,
+  sourceReForLang,
+} from "./rust-std-analyze.ts";
 import { analyzeZeroMagicConstantSource } from "./zero-magic-constant.ts";
 
-const SKIP = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/;
-const SKIP_DIRS = new Set([".git", ".lake", "node_modules", "dist"]);
-const SRC_RE = /\.(?:lean|[cm]?[jt]sx?)$/;
 const JS_RE = /\.[cm]?[jt]sx?$/;
 
 const WS_Y = /[ \t\r\n]+/y;
@@ -40,6 +51,52 @@ const BLK_OPEN_Y = /\/-[-!]?/y;
 const BLK_STEP_G = /\/-|-\//g;
 const RAW_OPEN_Y = /r(#*)"/y;
 const INTERP_OPEN_Y = /(?:[\p{L}_][\p{L}\p{N}_']*|«[^»\n]*»)!"/uy;
+const INTERPOLATORS = new Set([
+  "s",
+  "m",
+  "f",
+  "v",
+  "println",
+  "reportIssue",
+  "reportDbgIssue",
+  "reportEMatchIssue",
+]);
+const traced = new Set(["trace", "trace_goal", "Macro.trace"]);
+const messages = new Map([
+  ["throwErrorAt", 1],
+  ["throwNamedError", 1],
+  ["throwNamedErrorAt", 2],
+  ["logNamedError", 1],
+  ["logNamedErrorAt", 2],
+  ["logNamedWarning", 1],
+  ["logNamedWarningAt", 2],
+]);
+const messageArgument = (
+  tokens: ReadonlyArray<LeanToken>,
+  depth: number,
+  atLineStart: boolean
+) => {
+  if (atLineStart) return false;
+  let args = 0;
+  for (let i = tokens.length - 1; i >= 0; i -= 1) {
+    const t = tokens[i];
+    if (!t || t.depth < depth) break;
+    if (t.depth > depth) continue;
+    const need = messages.get(t.text);
+    if (need !== undefined) return args === need;
+    if (
+      t.lineStart ||
+      t.kind === "str" ||
+      t.text === ";" ||
+      t.text === "=" ||
+      t.text === "," ||
+      args >= 2
+    )
+      break;
+    args += 1;
+  }
+  return false;
+};
 const INTERP_TXT_Y = /[^"\\{]+/y;
 const STR_Y = /"((?:\\[\s\S]|[^"\\])*)"/y;
 const CHAR_Y = /'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.)|[^\\'\n])'/uy;
@@ -55,6 +112,7 @@ export interface LeanToken {
   readonly depth: number;
   readonly line: number;
   readonly col: number;
+  readonly offset: number;
 }
 
 export interface LeanScanResult {
@@ -180,7 +238,8 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
     text: string,
     kind: LeanToken["kind"],
     startLine: number,
-    startCol: number
+    startCol: number,
+    startOffset: number
   ) => {
     tokens.push({
       text,
@@ -189,6 +248,7 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
       depth,
       line: startLine,
       col: startCol,
+      offset: startOffset,
     });
     lineStart = false;
     if (kind === "str") return;
@@ -232,7 +292,7 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
         unclosedLine = startLine;
         break;
       }
-      push(Str.slice(bodyStart, end - 1)(src), "str", startLine, startCol);
+      push(Str.slice(bodyStart, end - 1)(src), "str", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
@@ -244,7 +304,7 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
         unclosedLine = startLine;
         break;
       }
-      push(raw.text, "str", startLine, startCol);
+      push(raw.text, "str", startLine, startCol, i);
       advancePos(i, raw.end);
       i = raw.end;
       continue;
@@ -257,14 +317,14 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
         break;
       }
       const end = STR_Y.lastIndex;
-      push(sm[1] ?? "", "str", startLine, startCol);
+      push(sm[1] ?? "", "str", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
     }
     if (c === "'" && at(CHAR_Y, src, i)) {
       const end = CHAR_Y.lastIndex;
-      push(Str.slice(i, end)(src), "other", startLine, startCol);
+      push(Str.slice(i, end)(src), "other", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
@@ -272,7 +332,7 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
     const nm = at(NUM_Y, src, i);
     if (nm) {
       const end = NUM_Y.lastIndex;
-      push(nm[0], "other", startLine, startCol);
+      push(nm[0], "other", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
@@ -280,15 +340,212 @@ export const scanLeanTokens = (src: string): LeanScanResult => {
     const idm = at(ID_Y, src, i);
     if (idm) {
       const end = ID_Y.lastIndex;
-      push(idm[0], "id", startLine, startCol);
+      push(idm[0], "id", startLine, startCol, i);
       advancePos(i, end);
       i = end;
       continue;
     }
-    push(c, "other", startLine, startCol);
+    push(c, "other", startLine, startCol, i);
     advancePos(i, i + 1);
     i += 1;
   }
+  return { tokens, closed, unclosedLine };
+};
+
+const scanLeanInterp = (src: string): LeanScanResult => {
+  const frames: Array<{
+    depth: number;
+    line: number;
+    col: number;
+    offset: number;
+    lineStart: boolean;
+    start: number;
+    index: number;
+    expand: boolean;
+  }> = [];
+  let literal = false;
+  const tokens: Array<LeanToken> = [];
+  const n = src.length;
+  let [i, line, col, depth, lineStart, closed] = [0, 1, 0, 0, true, true];
+  let unclosedLine: number | undefined;
+  const advancePos = (from: number, to: number) => {
+    let sawNl = false;
+    for (let k = from; k < to; k += 1) {
+      if (src[k] === "\n") {
+        line += 1;
+        col = 0;
+        sawNl = true;
+      } else col += 1;
+    }
+    return sawNl;
+  };
+  const push = (
+    text: string,
+    kind: LeanToken["kind"],
+    startLine: number,
+    startCol: number,
+    tokOffset: number
+  ) => {
+    tokens.push({
+      text,
+      kind,
+      lineStart,
+      depth,
+      line: startLine,
+      col: startCol,
+      offset: tokOffset,
+    });
+    lineStart = false;
+    if (kind === "str") return;
+    if (text === "(" || text === "[" || text === "{") depth += 1;
+    else if (text === ")" || text === "]" || text === "}")
+      depth = Math.max(0, depth - 1);
+  };
+  while (i < n) {
+    const frame = frames.at(-1);
+    if (frame && literal) {
+      const from = i;
+      while (i < n && src[i] !== '"' && src[i] !== "{") {
+        if (at(INTERP_TXT_Y, src, i)) i = INTERP_TXT_Y.lastIndex;
+        else i += 2;
+      }
+      advancePos(from, i);
+      if (i >= n) break;
+      literal = false;
+      if (src[i] === '"') {
+        frames.pop();
+        if (frame.expand) push("", "str", line, col, i);
+        else {
+          tokens.length = frame.index;
+          lineStart = frame.lineStart;
+          push(
+            Str.slice(frame.start, i)(src),
+            "str",
+            frame.line,
+            frame.col,
+            frame.offset
+          );
+        }
+        advancePos(i, i + 1);
+        i += 1;
+        continue;
+      }
+    } else if (frame && src[i] === "}" && depth === frame.depth + 1)
+      literal = true;
+    if (at(WS_Y, src, i)) {
+      const next = WS_Y.lastIndex;
+      if (advancePos(i, next)) lineStart = true;
+      i = next;
+      continue;
+    }
+    if (at(LINE_CMT_Y, src, i)) {
+      const next = LINE_CMT_Y.lastIndex;
+      advancePos(i, next);
+      i = next;
+      continue;
+    }
+    const bm = at(BLK_OPEN_Y, src, i);
+    if (bm) {
+      const end = scanBlockComment(src, i, bm[0].length);
+      if (end < 0) {
+        closed = false;
+        unclosedLine = line;
+        break;
+      }
+      if (advancePos(i, end)) lineStart = true;
+      i = end;
+      continue;
+    }
+    const [startLine, startCol] = [line, col];
+    const c = src[i] ?? "";
+    const prev = tokens.at(-1);
+    const prefix = tokens.at(-2);
+    const bang =
+      prev?.text === "!" &&
+      prefix?.kind === "id" &&
+      !Str.includes(".")(prefix.text) &&
+      prefix.line === prev.line &&
+      prefix.col + prefix.text.length === prev.col &&
+      prev.line === startLine &&
+      prev.col + 1 === startCol
+        ? prefix
+        : undefined;
+    const expand =
+      (bang !== undefined && INTERPOLATORS.has(bang.text)) ||
+      (prev?.kind === "id" && prev.text === "throwError") ||
+      prev?.text === "dbg_trace" ||
+      (prev?.text === "]" && traced.has(tokens.at(-4)?.text ?? "")) ||
+      messageArgument(tokens, depth, lineStart);
+    if (c === '"' && (bang !== undefined || expand)) {
+      frames.push({
+        depth,
+        line: bang ? bang.line : line,
+        col: bang ? bang.col : col,
+        offset: bang ? bang.offset : i,
+        lineStart: bang ? bang.lineStart : lineStart,
+        start: i + 1,
+        index: tokens.length - (bang ? 2 : 0),
+        expand,
+      });
+      literal = true;
+      advancePos(i, i + 1);
+      i += 1;
+      continue;
+    }
+    const raw = c === "r" ? scanRawString(src, i) : undefined;
+    if (raw) {
+      if (raw.end < 0) {
+        closed = false;
+        unclosedLine = startLine;
+        break;
+      }
+      push(raw.text, "str", startLine, startCol, i);
+      advancePos(i, raw.end);
+      i = raw.end;
+      continue;
+    }
+    if (c === '"') {
+      const sm = at(STR_Y, src, i);
+      if (!sm) {
+        closed = false;
+        unclosedLine = startLine;
+        break;
+      }
+      const end = STR_Y.lastIndex;
+      push(sm[1] ?? "", "str", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    if (c === "'" && at(CHAR_Y, src, i)) {
+      const end = CHAR_Y.lastIndex;
+      push(Str.slice(i, end)(src), "other", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    const nm = at(NUM_Y, src, i);
+    if (nm) {
+      const end = NUM_Y.lastIndex;
+      push(nm[0], "other", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    const idm = at(ID_Y, src, i);
+    if (idm) {
+      const end = ID_Y.lastIndex;
+      push(idm[0], "id", startLine, startCol, i);
+      advancePos(i, end);
+      i = end;
+      continue;
+    }
+    push(c, "other", startLine, startCol, i);
+    advancePos(i, i + 1);
+    i += 1;
+  }
+  const outer = frames[0];
+  if (outer) return { tokens, closed: false, unclosedLine: outer.line };
   return { tokens, closed, unclosedLine };
 };
 
@@ -309,7 +566,8 @@ const memberChain = (v: unknown): ReadonlyArray<string> | null => {
 };
 const lineOffsets = (src: string): ReadonlyArray<number> => {
   const out = [0];
-  for (let i = 0; i < src.length; i += 1) if (src[i] === "\n") out.push(i + 1);
+  for (const match of Str.matchAll(src, /\r\n|[\n\r\u2028\u2029]/gu))
+    out.push((match.index ?? 0) + match[0].length);
   return out;
 };
 const lineForOffset = (starts: ReadonlyArray<number>, offset: number) => {
@@ -321,80 +579,128 @@ const lineForOffset = (starts: ReadonlyArray<number>, offset: number) => {
   }
   return Math.max(1, hi + 1);
 };
-const UNSAFE_TEXT_RE = /\b(?:eval|Function)\b/u;
 const DATE_RE = /\bDate\b/u;
 const MATH_RE = /\bMath\b/u;
 const RANDOM_RE = /\brandom\b/u;
 const PERF_RE = /\b(?:performance|perf_hooks)\b/u;
-const NOW_RE = /\bnow\b/u;
+const NOW_RE = /\b(?:now|timeOrigin)\b/u;
 const PROCESS_RE = /\bprocess\b/u;
 const HRTIME_RE = /\bhrtime\b/u;
 const CRYPTO_RE = /\bcrypto\b/u;
-const CRYPTO_RNG_RE = /\b(?:randomUUID|getRandomValues)\b/u;
+const CRYPTO_RNG_RE =
+  /\b(?:randomUUID|getRandomValues|randomInt|randomFillSync|randomFill|generateKeySync)\b/u;
+const GLOBAL_ND_RE = /\b(?:globalThis|window|self|global)\b/u;
+const REFLECT_RE = /\bReflect\b/u;
 const DIRECT_OBL_RE =
   /\b(?:Verify|exploreModel|checkTape|checkTapeProof|FastCheck|fast-check)\b/u;
 const FC_RE = /\bfc\b/u;
 const FC_MEMBER_RE = /\b(?:property|asyncProperty|assert|check|pre)\b/u;
 const GEN_RE = /\bgen\b/u;
 const PROP_RE = /\bprop\b/u;
+const EFFECT_RUN_RE =
+  /\b(?:runSync|runPromise|runFork|runSyncExit|runPromiseExit|runCallback)(?:With)?\b/u;
 const mayHaveNdText = (s: string): boolean =>
   DATE_RE.test(s) ||
-  (MATH_RE.test(s) && RANDOM_RE.test(s)) ||
-  (PERF_RE.test(s) && NOW_RE.test(s)) ||
-  (PROCESS_RE.test(s) && HRTIME_RE.test(s)) ||
-  (CRYPTO_RE.test(s) && CRYPTO_RNG_RE.test(s));
+  REFLECT_RE.test(s) ||
+  (MATH_RE.test(s) && (RANDOM_RE.test(s) || Str.includes("[")(s))) ||
+  (PERF_RE.test(s) && (NOW_RE.test(s) || Str.includes("[")(s))) ||
+  (PROCESS_RE.test(s) && (HRTIME_RE.test(s) || Str.includes("[")(s))) ||
+  (CRYPTO_RE.test(s) && (CRYPTO_RNG_RE.test(s) || Str.includes("[")(s))) ||
+  (Str.includes("[")(s) && GLOBAL_ND_RE.test(s)) ||
+  EFFECT_RUN_RE.test(s);
 const mayHaveOblText = (s: string): boolean =>
   DIRECT_OBL_RE.test(s) ||
   (FC_RE.test(s) && (FC_MEMBER_RE.test(s) || Str.includes("[")(s))) ||
   (GEN_RE.test(s) && PROP_RE.test(s));
-const SCAN_SKIP_KEYS = new Set([
-  "loc",
-  "start",
-  "end",
-  "extra",
-  "raw",
-  "range",
-]);
-const scanJsProgram = (
+const DX_SCAN_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [
+    "CallExpression",
+    "ExportDefaultSpecifier",
+    "ExportNamespaceSpecifier",
+    "ExportSpecifier",
+    "Identifier",
+    "ImportDefaultSpecifier",
+    "ImportNamespaceSpecifier",
+    "ImportSpecifier",
+    "Literal",
+    "MemberExpression",
+    "NewExpression",
+    "Property",
+    "TSExternalModuleReference",
+    "TSImportEqualsDeclaration",
+    "TSQualifiedName",
+    "TemplateElement",
+  ],
+  preset: TS_JS_WALKER_PRESET,
+});
+
+export interface JsProgramScanResult {
+  readonly hasNd: boolean;
+  readonly unsafeOffsets: ReadonlyArray<number>;
+  readonly unhandled: ReadonlyArray<UnhandledAstNode<JsNode>>;
+}
+
+export const scanJsProgram = (root: unknown): JsProgramScanResult =>
+  scanProgram(root, []);
+
+const scanProgram = (
   root: unknown,
-  onUnsafe: (offset: number) => void
-): boolean => {
+  unsafeOffsets: Array<number>
+): JsProgramScanResult => {
   const seen = new Set<string>();
-  const walk = (node: unknown): void => {
-    if (A.isArray(node)) {
-      for (let i = 0; i < node.length; i += 1) walk(node[i]);
-      return;
-    }
-    if (!isRec(node)) return;
-    const type = node["type"];
-    if (type === "Identifier" && typeof node["name"] === "string")
-      seen.add(node["name"]);
-    else if (type === "Literal" && typeof node["value"] === "string")
-      seen.add(node["value"]);
-    else if (type === "TemplateElement") {
-      const val = node["value"];
-      if (isRec(val) && typeof val["cooked"] === "string")
-        seen.add(val["cooked"]);
-    } else if (type === "CallExpression") {
-      const raw = memberChain(node["callee"]);
-      const chain = raw ? stripGlobal(raw) : null;
-      if (chain) {
-        const name = A.join(chain, ".");
-        if (name === "eval" || name === "Function")
-          onUnsafe(typeof node["start"] === "number" ? node["start"] : 0);
-      }
-    } else if (type === "NewExpression") {
-      const raw = memberChain(node["callee"]);
-      const chain = raw ? stripGlobal(raw) : null;
-      if (chain && A.join(chain, ".") === "Function")
-        onUnsafe(typeof node["start"] === "number" ? node["start"] : 0);
-    }
-    for (const key in node) {
-      if (!SCAN_SKIP_KEYS.has(key) && Rec.has(node, key)) walk(node[key]);
-    }
+  let hasComputed = false;
+
+  if (!isRec(root) || A.isArray(root))
+    return { hasNd: false, unsafeOffsets, unhandled: [] };
+  const result = walkAst({
+    adapter: TS_JS_WALKER_PRESET.adapter,
+    classification: DX_SCAN_CLASSIFICATION,
+    handlers: {
+      CallExpression: (node) => {
+        const raw = memberChain(node["callee"]);
+        const chain = raw ? stripGlobal(raw) : null;
+        if (chain) {
+          const name = A.join(chain, ".");
+          if (name === "eval" || name === "Function")
+            unsafeOffsets.push(
+              typeof node["start"] === "number" ? node["start"] : 0
+            );
+        }
+      },
+      Identifier: (node) => {
+        if (typeof node["name"] === "string") seen.add(node["name"]);
+      },
+      Literal: (node) => {
+        if (typeof node["value"] === "string") seen.add(node["value"]);
+      },
+      MemberExpression: (node) => {
+        if (node["computed"] === true) hasComputed = true;
+      },
+      NewExpression: (node) => {
+        const raw = memberChain(node["callee"]);
+        const chain = raw ? stripGlobal(raw) : null;
+        if (chain && A.join(chain, ".") === "Function")
+          unsafeOffsets.push(
+            typeof node["start"] === "number" ? node["start"] : 0
+          );
+      },
+      Property: (node) => {
+        if (node["computed"] === true) hasComputed = true;
+      },
+      TemplateElement: (node) => {
+        const val = node["value"];
+        if (isRec(val) && typeof val["cooked"] === "string")
+          seen.add(val["cooked"]);
+      },
+    },
+    root,
+  });
+  return {
+    hasNd: hasNondeterminismPotential(seen, hasComputed),
+    unsafeOffsets,
+    unhandled: result.unhandled,
   };
-  walk(root);
-  return hasNondeterminismPotential(seen);
 };
 const stripGlobal = (chain: ReadonlyArray<string>) =>
   chain[0] === "globalThis" || chain[0] === "window" || chain[0] === "self"
@@ -433,10 +739,12 @@ const GATE_REFUSALS: ReadonlySet<C.ZeroMagicConstantViolationCode> = new Set([
 interface DiagnosticInput {
   readonly source: string;
   readonly filename: string;
+  readonly lang?: AnalyzeLang | undefined;
   readonly mathPaths?: ReadonlyArray<string> | undefined;
   readonly governedConfigModules?: ReadonlyArray<string> | undefined;
   readonly liveStateCalls?: ReadonlyArray<string> | undefined;
   readonly parsed?: JsParseResult | undefined;
+  readonly obligationWorkLimit?: number | undefined;
 }
 
 export const collectFormulaDiagnostics = (
@@ -487,16 +795,61 @@ export const collectFormulaDiagnostics = (
   return out;
 };
 
+const RESERVED = new Set([
+  "sorryAx",
+  "ofReduceBool",
+  "ofReduceNat",
+  "trustCompiler",
+  "native_decide",
+  "bv_decide",
+]);
+const reservedName = (text: string) => {
+  if (!Str.includes("«")(text) && !Str.includes(".")(text))
+    return RESERVED.has(text);
+  const [, parts] = splitLeanSegs(text);
+  return A.some(parts, (part) => RESERVED.has(part));
+};
+
 export const collectDiagnostics = (
   i: DiagnosticInput
 ): ReadonlyArray<C.DiagnosticFinding> => {
   const out: Array<C.DiagnosticFinding> = [];
   const seen = new Set<string>();
-  const record = (line: number, code: C.ProofseamDiagnosticCode) => {
+  const refuse = (line = 1, message = "Unresolved proof obligation") => {
+    const key = `refusal:${String(line)}:${message}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      code: "PROOFSEAM_UNRESOLVED_OBLIGATION",
+      severity: "error",
+      file: i.filename,
+      line,
+      refusal: true,
+      message,
+    });
+  };
+  const record = (
+    line: number,
+    code: C.ProofseamDiagnosticCode,
+    message?: string
+  ) => {
     const key = `${String(line)}:${code}`;
     if (seen.has(key)) return;
     seen.add(key);
-    out.push(makeFinding(i.filename, line, code));
+    try {
+      if (message !== undefined)
+        out.push({ ...makeFinding(i.filename, line, code), message });
+      else out.push(makeFinding(i.filename, line, code));
+    } catch {
+      refuse();
+      out.push({
+        code,
+        file: i.filename,
+        line,
+        severity: "error",
+        message: "Diagnostic description unavailable",
+      });
+    }
   };
   const appendMagic = (parsed?: JsParseResult) => {
     out.push(
@@ -504,17 +857,39 @@ export const collectDiagnostics = (
     );
   };
   if (Str.endsWith(".lean")(i.filename)) {
-    const scan = scanLeanTokens(i.source);
-    const tacticAdmits = leanAdmitTacticLines(scan.tokens);
-    for (const tok of scan.tokens) {
-      if (tok.kind !== "id") continue;
+    const base = scanLeanTokens(i.source);
+    const interp = scanLeanInterp(i.source);
+    const tacticAdmits = leanAdmitTacticLines(base.tokens);
+    const checkToken = (tok: LeanToken) => {
+      if (tok.kind !== "id") return;
+      const pos = tok.offset;
       if (tok.text === "sorry" || tok.text === "debug.skipKernelTC")
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
-      else if (tok.text === "admit" && tacticAdmits.has(tok.line))
+      else if (
+        i.source[pos - 1] !== "`" &&
+        reservedName(
+          tok.text +
+            (/[!?]/u.test(i.source[pos + tok.text.length] ?? "") ? "?" : "")
+        )
+      )
+        record(
+          tok.line,
+          "PROOFSEAM_FORBIDDEN_SYNTAX",
+          "This name is reserved in checked Lean files. Rename local uses of this name."
+        );
+    };
+    for (const tok of base.tokens) {
+      checkToken(tok);
+      if (
+        tok.kind === "id" &&
+        tok.text === "admit" &&
+        tacticAdmits.has(tok.line)
+      )
         record(tok.line, "PROOFSEAM_FORBIDDEN_SYNTAX");
     }
-    if (!scan.closed)
-      record(scan.unclosedLine ?? 1, "PROOFSEAM_FORBIDDEN_SYNTAX");
+    if (!base.closed)
+      record(base.unclosedLine ?? 1, "PROOFSEAM_FORBIDDEN_SYNTAX");
+    for (const tok of interp.tokens) checkToken(tok);
     appendMagic();
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
@@ -539,35 +914,100 @@ export const collectDiagnostics = (
     let cachedStarts: ReadonlyArray<number> | undefined;
     const startsOf = () => (cachedStarts ??= lineOffsets(i.source));
     const hasEscape = Str.includes("\\")(i.source);
-    const mayUnsafe = hasEscape || UNSAFE_TEXT_RE.test(i.source);
     const mayNd = hasEscape || mayHaveNdText(i.source);
     const mayObl =
-      parsed.errors.length > 0 || hasEscape || mayHaveOblText(i.source);
-    if (mayUnsafe || mayNd) {
-      const unsafeOffsets: Array<number> = [];
-      const hasNd = scanJsProgram(parsed.program, (start) => {
-        unsafeOffsets.push(start);
-      });
-      if (mayNd && hasNd) recordNd(parsed, startsOf());
-      if (unsafeOffsets.length > 0) {
+      Number.isNaN(i.obligationWorkLimit) ||
+      parsed.errors.length > 0 ||
+      hasEscape ||
+      mayHaveOblText(i.source);
+    const unsafeOffsets: Array<number> = [];
+    const recordUnsafe = () => {
+      for (const start of unsafeOffsets)
+        record(lineForOffset(startsOf(), start), "PROOFSEAM_UNSAFE_CODE");
+    };
+    try {
+      const scan = scanProgram(parsed.program, unsafeOffsets);
+      if (scan.unhandled.length > 0) {
         const starts = startsOf();
-        for (const start of unsafeOffsets)
-          record(lineForOffset(starts, start), "PROOFSEAM_UNSAFE_CODE");
+        for (const u of scan.unhandled) {
+          const line = u.line ?? lineForOffset(starts, u.start ?? 0);
+          const key = `${String(line)}:PROOFSEAM_ANALYZER_REFUSAL:${u.kind}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push({
+            code: "PROOFSEAM_ANALYZER_REFUSAL",
+            severity: "error",
+            file: i.filename,
+            line,
+            message: `[unhandled-ast-node]: Unhandled AST node (${u.kind})`,
+          });
+        }
       }
+      if (mayNd && scan.hasNd) recordNd(parsed, startsOf());
+      recordUnsafe();
+    } catch {
+      recordUnsafe();
+      refuse();
     }
     if (mayObl) {
       const obligations = analyzeObligations({
         parsed,
         source: i.source,
+        ...(i.obligationWorkLimit === undefined
+          ? {}
+          : { workLimit: i.obligationWorkLimit }),
       });
       if (obligations.length > 0) {
         const starts = startsOf();
-        for (const { kind, offset } of obligations) {
-          record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+        for (const obligation of obligations) {
+          try {
+            const { kind, offset, budget, refusal } = obligation;
+            if (budget !== undefined) {
+              const line = lineForOffset(starts, offset);
+              const code = OBLIGATION_CODES[kind];
+              const key = `${String(line)}:${code}:budget:${String(budget.workLimit)}:${String(budget.steps)}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              out.push({
+                code,
+                severity: "error",
+                file: i.filename,
+                line,
+                refusal: true,
+                message: C.formatObligationBudgetMessage(budget),
+              });
+              continue;
+            }
+            if (refusal === true) {
+              const error = parsed.internalFailure
+                ? parsed.errors[0]
+                : undefined;
+              refuse(
+                lineForOffset(starts, error?.pos ?? offset),
+                error?.pos === undefined ? undefined : error.message
+              );
+              continue;
+            }
+            record(lineForOffset(starts, offset), OBLIGATION_CODES[kind]);
+          } catch {
+            refuse();
+          }
         }
       }
     }
     appendMagic(parsed);
+    return A.sort(
+      Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
+    )(out);
+  }
+  if (
+    (i.lang === "rust" || i.lang === "auto") &&
+    Str.endsWith(".rs")(i.filename)
+  ) {
+    out.push(
+      ...collectRustStdDiagnostics({ source: i.source, filename: i.filename })
+    );
+    appendMagic();
     return A.sort(
       Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
     )(out);
@@ -578,7 +1018,7 @@ export const collectDiagnostics = (
   )(out);
 };
 
-const fmt = (fs0: ReadonlyArray<C.DiagnosticFinding>) =>
+const formatFindings = (fs0: ReadonlyArray<C.DiagnosticFinding>) =>
   fs0.length === 0
     ? "No seam diagnostics found."
     : A.join(
@@ -608,6 +1048,7 @@ const AnalyzeErrorCode = S.Literals([
   "invalid-operation",
   "conflicting-operation",
   "invalid-scope",
+  "invalid-lang",
   "io",
 ]);
 type AnalyzeErrorCode = typeof AnalyzeErrorCode.Type;
@@ -616,7 +1057,10 @@ export class AnalyzeError extends S.TaggedError<
   { readonly brand: unique symbol }
 >()("AnalyzeError", { code: AnalyzeErrorCode, message: S.String }) {}
 export type AnalyzeOperation = "preview" | "check" | "init" | "update";
-export type RunAnalyzeInput = C.SourceScope & RunAnalyzeOperation;
+export type RunAnalyzeInput = C.SourceScope &
+  RunAnalyzeOperation & {
+    readonly lang?: AnalyzeLang | undefined;
+  };
 type RunAnalyzeOperation =
   | {
       readonly cwd: string;
@@ -697,11 +1141,26 @@ const SourceScopeInput = S.Struct({
   exclude: S.optionalKey(C.SourceGlobs),
 });
 export const AnalysisReport = S.Struct({
+  mode: S.optionalKey(S.Literal("check")),
+  preview: S.optionalKey(S.Literal(false)),
+  dryRun: S.optionalKey(S.Literal(false)),
+  fix: S.optionalKey(S.Literal(false)),
+  regressions: S.optionalKey(S.Array(S.Never)),
+  baseline: S.optionalKey(
+    S.Struct({
+      path: S.String,
+      action: S.Literal("none"),
+      existed: S.Boolean,
+      read: S.Literal(false),
+      wrote: S.Literal(false),
+    })
+  ),
   tool: S.Literal("proofseam-witness"),
   command: S.Literal("analyze"),
   ok: S.Boolean,
   message: S.String,
   scannedFiles: S.Int,
+  lang: S.optionalKey(AnalyzeLang),
   scope: S.optionalKey(SourceScopeInput),
   findings: S.Array(
     S.Struct({
@@ -709,6 +1168,7 @@ export const AnalysisReport = S.Struct({
       severity: S.Literals(["error", "warning"]),
       file: S.String,
       line: S.optionalKey(S.Int),
+      refusal: S.optionalKey(S.Literal(true)),
       message: S.String,
     })
   ),
@@ -730,11 +1190,45 @@ const analyzeIo = <X>(read: () => X) =>
     try: read,
     catch: (e) => AnalyzeError.make({ code: "io", message: String(e) }),
   });
+const SOURCE_OPEN_FLAGS =
+  fs.constants.O_RDONLY |
+  fs.constants.O_NOFOLLOW |
+  ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
+
+export const readSourceNoFollow = (file: string): string => {
+  const absolute = p.resolve(file);
+  unlinkedPath(p.dirname(absolute));
+  const fd = fs.openSync(absolute, SOURCE_OPEN_FLAGS);
+  try {
+    if (!fs.fstatSync(fd).isFile())
+      throw new Error(`Not a regular file: ${file}`);
+    return readUtf8Strict(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
 export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
-  o: RunAnalyzeInput
+  o: RunAnalyzeInput,
+  strictZero: boolean = false
 ) {
   const operation = yield* resolveAnalyzeOperation(o);
   const scope = yield* decodeSourceScope(o);
+  if (o.lang !== undefined && !S.is(AnalyzeLang)(o.lang))
+    return yield* AnalyzeError.make({
+      code: "invalid-lang",
+      message: `Invalid --lang: ${String(o.lang)} (expected ts, rust, or auto)`,
+    });
+  if (
+    strictZero &&
+    (operation !== "check" || (o.lang !== undefined && o.lang !== "auto"))
+  )
+    return yield* scopeError(
+      "--strict-zero requires check mode and --lang auto"
+    );
+  const lang: AnalyzeLang = o.lang ?? (strictZero ? "auto" : "ts");
+  const srcRe = sourceReForLang(lang);
+  const skipDirs = skipDirsForLang(lang);
   const root = p.resolve(o.cwd);
   const bf = p.resolve(root, "proofseam-baseline.json");
   const rootReal = yield* analyzeIo(() => unlinkedPath(root));
@@ -750,7 +1244,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       const name = ent.name;
       const nextRel = rel === "" ? name : p.join(rel, name);
       if (ent.isDirectory()) {
-        if (SKIP_DIRS.has(name)) continue;
+        if (skipDirs.has(name)) continue;
         const nextReal = p.join(curReal, name);
         ancestors.add(nextReal);
         walk(p.join(dir, name), nextRel, nextReal);
@@ -758,14 +1252,17 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
         continue;
       }
       if (ent.isSymbolicLink()) {
-        if (SKIP_DIRS.has(name)) continue;
+        if (skipDirs.has(name)) continue;
         const full = p.join(dir, name);
         const st = fs.statSync(full, { throwIfNoEntry: false });
         if (st === undefined) {
-          if (SRC_RE.test(name)) fs.statSync(full);
+          if (srcRe.test(name) && !shouldSkipRelForLang({ lang, rel: nextRel }))
+            fs.statSync(full);
           continue;
         }
         const targetReal = fs.realpathSync.native(full);
+        if (st.isFile() && shouldSkipRelForLang({ lang, rel: nextRel }))
+          continue;
         if (!inRoot(targetReal))
           throw new Error(
             `Symlinked ${st.isDirectory() ? "directory" : "file"} escapes root: ${toDisp(nextRel)}`
@@ -777,11 +1274,19 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           ancestors.delete(targetReal);
           continue;
         }
-        if (st.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
+        if (
+          st.isFile() &&
+          srcRe.test(name) &&
+          !shouldSkipRelForLang({ lang, rel: nextRel })
+        )
           files.push(toDisp(nextRel));
         continue;
       }
-      if (ent.isFile() && SRC_RE.test(name) && !SKIP.test(nextRel))
+      if (
+        ent.isFile() &&
+        srcRe.test(name) &&
+        !shouldSkipRelForLang({ lang, rel: nextRel })
+      )
         files.push(toDisp(nextRel));
     }
   };
@@ -790,12 +1295,19 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
   if (refusal !== undefined) return yield* scopeError(refusal);
   const scanned = A.filter(files, (file) => C.isInSourceScope({ scope, file }));
   const fs0 = yield* analyzeIo(() =>
-    A.flatMap(A.sort(Order.String)(scanned), (file) =>
-      collectDiagnostics({
-        source: readUtf8Strict(fs.realpathSync.native(p.resolve(root, file))),
+    A.flatMap(A.sort(Order.String)(scanned), (file) => {
+      const target = fs.realpathSync.native(p.resolve(root, file));
+      if (!inRoot(target))
+        throw new Error(`Symlinked file escapes root: ${file}`);
+      return collectDiagnostics({
+        source: readSourceNoFollow(target),
         filename: file,
-      })
-    )
+        lang,
+      });
+    })
+  );
+  const hasB = yield* analyzeIo(
+    () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
   );
   const done = (message: string, exitCode: number) => {
     const analysis: AnalysisReport = {
@@ -804,6 +1316,23 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       ok: exitCode === 0,
       message,
       scannedFiles: scanned.length,
+      ...(o.lang === undefined && !strictZero ? {} : { lang }),
+      ...(strictZero
+        ? ({
+            mode: "check",
+            preview: false,
+            dryRun: false,
+            fix: false,
+            regressions: [],
+            baseline: {
+              path: "proofseam-baseline.json",
+              action: "none",
+              existed: hasB,
+              read: false,
+              wrote: false,
+            },
+          } as const)
+        : {}),
       ...(C.formatSourceScope(scope) === "" ? {} : { scope }),
       findings: fs0,
     };
@@ -813,10 +1342,13 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
       analysis,
     };
   };
-  const hasB = yield* analyzeIo(
-    () => fs.lstatSync(bf, { throwIfNoEntry: false }) !== undefined
-  );
+  const fmt = (selected: ReadonlyArray<C.DiagnosticFinding>) =>
+    formatFindings(operation === "init" ? fs0 : selected);
+  const refusals = A.filter(fs0, (f) => !C.isBaselinable(f));
+  if (strictZero && hasB)
+    return done("Remove proofseam-baseline.json under --strict-zero", 2);
   if (operation === "init") {
+    if (refusals.length > 0) return done(fmt(refusals), 2);
     if (hasB) return done(`Baseline exists: ${bf}`, 2);
     const m = yield* E.fromResult(
       C.makeBaselineManifest(
@@ -827,24 +1359,52 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
     return done(`Wrote ${bf} (${String(m.entries.length)}).`, 0);
   }
   if (operation === "update" || (operation === "check" && hasB)) {
-    if (!hasB) return done(`Baseline not found: ${bf}`, 2);
+    if (!hasB) {
+      const missing = `Baseline not found: ${bf}`;
+      return done(refusals.length > 0 ? `${missing}\n${fmt(fs0)}` : missing, 2);
+    }
     const baseline = yield* analyzeIo(() => readUtf8Strict(bf));
+    const decodedBase = yield* decB(baseline);
+    const foundFiles = new Set(
+      A.map(fs0, (f) => C.toSourcePath({ path: f.file, separator: p.sep }))
+    );
+    const inLang = (file: string) =>
+      (srcRe.test(file) && !shouldSkipRelForLang({ lang, rel: file })) ||
+      foundFiles.has(file);
+    const scopedEntries = A.filter(decodedBase.entries, (e) =>
+      inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
+    );
+    const preservedEntries = A.filter(
+      decodedBase.entries,
+      (e) => !inLang(C.toSourcePath({ path: e.file, separator: p.sep }))
+    );
+    const scopedBase = yield* E.fromResult(
+      C.makeBaselineManifest(scopedEntries)
+    );
     const r = C.ratchetBaseline({
-      baseline: yield* decB(baseline),
+      baseline: scopedBase,
       findings: fs0,
       scope,
       separator: p.sep,
     });
-    const nx = yield* E.fromResult(r.next);
+    const rNext = yield* E.fromResult(r.next);
+    const nx = yield* E.fromResult(
+      C.makeBaselineManifest([...rNext.entries, ...preservedEntries])
+    );
     if (operation === "update" && r.ok) yield* wr(bf, `${yield* encB(nx)}\n`);
     return done(
       r.ok
         ? `Ratcheted: ${String(r.resolved.length)} resolved, ${String(nx.entries.length)} remaining.`
-        : fmt(r.regressions),
+        : fmt(refusals.length > 0 ? fs0 : r.regressions),
       r.ok ? 0 : 2
     );
   }
-  return done(fmt(fs0), operation === "preview" || fs0.length === 0 ? 0 : 2);
+  return done(
+    fmt(fs0),
+    fs0.length === 0 || (operation === "preview" && refusals.length === 0)
+      ? 0
+      : 2
+  );
 });
 type R = ReadonlyArray<string>;
 const COMP_SFX = new Set(
@@ -875,6 +1435,17 @@ export const isCompilerAuxName = (name: string): boolean => {
 export const invalidSpecRoot = (roots?: R) => {
   const bad = A.findFirst(roots ?? [], (r) => !SPEC_RE.test(r));
   return bad._tag === "Some" ? bad.value : undefined;
+};
+const AXIOM_RE =
+  /^(?:[A-Za-z_][A-Za-z0-9_']*|«[^«»\r\n]+»)(?:\.(?:[A-Za-z_][A-Za-z0-9_']*|«[^«»\r\n]+»))*$/;
+export const invalidAllowAxiom = (names?: R) => {
+  const seen = new Set<string>();
+  for (const name of names ?? []) {
+    if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;
+    if (seen.has(name)) return `Duplicate --allow-axiom: ${name}`;
+    seen.add(name);
+  }
+  return undefined;
 };
 export const matchesSpecRoot = (i: { name: string; roots?: R | undefined }) => {
   if (!i.roots || i.roots.length === 0) return true;

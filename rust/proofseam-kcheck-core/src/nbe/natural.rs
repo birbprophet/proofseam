@@ -162,8 +162,8 @@ impl Core<'_> {
         {
             return Ok(None);
         }
-        if let Some(value) = self.caches.recent(at) {
-            return Ok(Some(value.clone()));
+        if let Some(value) = self.caches.recent_owned(at) {
+            return Ok(Some(value));
         }
         let value = self.nested(|core, _| {
             let Some(a) = core.eval_nat(left)? else {

@@ -1,5 +1,11 @@
 import * as A from "effect/Array";
 
+import {
+  type AstWalkControl,
+  classifyWithPreset,
+  TS_JS_WALKER_PRESET,
+  walkAst,
+} from "./ast-walker.ts";
 import * as X from "./obligation-syntax.ts";
 import {
   type AstNode,
@@ -178,8 +184,9 @@ export const hasTapeArgIn = (input: {
   A.some(input.args, input.isTapeSpec);
 
 export const canTriggerObligation = (program: AstNode): boolean =>
-  X.hasObligationTrigger(program) &&
-  (X.mentions({ program, names: X.TRIGGERS }) || X.statesTape(program));
+  X.findUnhandledObligationNodes(program).length > 0 ||
+  (X.hasObligationTrigger(program) &&
+    (X.mentions({ program, names: X.TRIGGERS }) || X.statesTape(program)));
 
 const CONSOLE_LOG_METHODS = new Set([
   "log",
@@ -347,45 +354,82 @@ const isOwnArgumentsScope = (type: string): boolean =>
   type === "ObjectMethod" ||
   type === "ClassMethod";
 
+const ARGUMENTS_WALKER_CLASSIFICATION = classifyWithPreset({
+  extraProvenInert: ["Import"],
+  handled: [
+    "BreakStatement",
+    "ClassMethod",
+    "ContinueStatement",
+    "ExportSpecifier",
+    "FunctionDeclaration",
+    "FunctionExpression",
+    "Identifier",
+    "ImportDefaultSpecifier",
+    "ImportNamespaceSpecifier",
+    "ImportSpecifier",
+    "LabeledStatement",
+    "MemberExpression",
+    "MethodDefinition",
+    "ObjectMethod",
+    "Property",
+    "PropertyDefinition",
+  ],
+  preset: TS_JS_WALKER_PRESET,
+});
+
 const usesArguments = (root: AstNode): boolean => {
-  const visit = (node: unknown): boolean => {
-    if (A.isArray(node)) {
-      for (const item of node) if (visit(item)) return true;
-      return false;
-    }
-    if (!X.isNode(node)) return false;
-    const type = X.typeOf(node);
-    if (node !== root && isOwnArgumentsScope(type))
-      return node["computed"] === true && visit(node["key"]);
-    if (type === "Identifier" && X.textOf(node, "name") === "arguments")
-      return true;
-    if (type === "MemberExpression" && node["computed"] !== true)
-      return visit(node["object"]);
-    if (
-      (type === "Property" ||
-        type === "PropertyDefinition" ||
-        type === "MethodDefinition") &&
-      node["computed"] !== true &&
-      node["shorthand"] !== true
-    )
-      return visit(node["value"]);
-    if (
-      type === "LabeledStatement" ||
-      type === "BreakStatement" ||
-      type === "ContinueStatement"
-    )
-      return type === "LabeledStatement" && visit(node["body"]);
-    if (
-      type === "ImportSpecifier" ||
-      type === "ImportDefaultSpecifier" ||
-      type === "ImportNamespaceSpecifier" ||
-      type === "ExportSpecifier"
-    )
-      return false;
-    for (const child of X.childrenOf(node)) if (visit(child)) return true;
-    return false;
+  let found = false;
+  const scan = (node: unknown): boolean => {
+    if (found || !X.isNode(node)) return found;
+    const result = walkAst({
+      adapter: X.OBLIGATION_RUNTIME_ADAPTER,
+      classification: ARGUMENTS_WALKER_CLASSIFICATION,
+      onHandled: (cur): AstWalkControl => {
+        if (found) return "stop";
+        const type = X.typeOf(cur);
+        if (cur !== root && isOwnArgumentsScope(type)) {
+          if (cur["computed"] === true && scan(cur["key"])) found = true;
+          return "stop";
+        }
+        if (type === "Identifier") {
+          if (X.textOf(cur, "name") === "arguments") found = true;
+          return "stop";
+        }
+        if (type === "MemberExpression" && cur["computed"] !== true) {
+          if (scan(cur["object"])) found = true;
+          return "stop";
+        }
+        if (
+          (type === "Property" ||
+            type === "PropertyDefinition" ||
+            type === "MethodDefinition") &&
+          cur["computed"] !== true &&
+          cur["shorthand"] !== true
+        ) {
+          if (scan(cur["value"])) found = true;
+          return "stop";
+        }
+        if (type === "LabeledStatement") {
+          if (scan(cur["body"])) found = true;
+          return "stop";
+        }
+        if (
+          type === "BreakStatement" ||
+          type === "ContinueStatement" ||
+          type === "ImportSpecifier" ||
+          type === "ImportDefaultSpecifier" ||
+          type === "ImportNamespaceSpecifier" ||
+          type === "ExportSpecifier"
+        )
+          return "stop";
+        return "continue";
+      },
+      root: node,
+    });
+    if (!result.ok) found = true;
+    return found;
   };
-  return visit(root);
+  return scan(root);
 };
 
 const blockLexicalNames = (
@@ -405,8 +449,11 @@ const blockLexicalNames = (
   return names;
 };
 
-const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
+const collectReferencedNames = (
+  program: AstNode
+): { readonly refs: ReadonlySet<string>; readonly hasUnhandled: boolean } => {
   const refs = new Set<string>();
+  let hasUnhandled = false;
   const extend = (
     shadowed: ReadonlySet<string>,
     names: ReadonlyArray<string>
@@ -420,6 +467,10 @@ const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
     if (!X.isNode(raw)) return;
     const node = X.unwrap(raw);
     if (!X.isNode(node)) return;
+    if (!X.isClassifiedObligationNode(node)) {
+      hasUnhandled = true;
+      return;
+    }
     const type = X.typeOf(node);
     if (type === "Identifier") return;
     if (type === "AssignmentPattern") {
@@ -431,6 +482,10 @@ const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
       visitPattern(node["argument"], shadowed);
       return;
     }
+    if (type === "TSParameterProperty") {
+      visitPattern(node["parameter"], shadowed);
+      return;
+    }
     if (type === "ArrayPattern") {
       for (const el of X.nodesOf(node, "elements")) visitPattern(el, shadowed);
       return;
@@ -438,10 +493,16 @@ const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
     if (type === "ObjectPattern") {
       for (const prop of X.nodesOf(node, "properties")) {
         if (!X.isNode(prop)) continue;
+        if (!X.isClassifiedObligationNode(prop)) {
+          hasUnhandled = true;
+          continue;
+        }
         if (prop["computed"] === true) visit(prop["key"], shadowed);
         visitPattern(prop["value"] ?? prop["argument"], shadowed);
       }
+      return;
     }
+    visit(node, shadowed);
   };
   const visit = (
     raw: unknown,
@@ -454,6 +515,10 @@ const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
     }
     if (!X.isNode(raw)) return;
     const node = raw;
+    if (!X.isClassifiedObligationNode(node)) {
+      hasUnhandled = true;
+      return;
+    }
     const type = X.typeOf(node);
     if (type === "Identifier") {
       const name = X.textOf(node, "name");
@@ -575,13 +640,14 @@ const collectReferencedNames = (program: AstNode): ReadonlySet<string> => {
     for (const child of X.childrenOf(node)) visit(child, shadowed);
   };
   visit(program, new Set());
-  return refs;
+  return { refs, hasUnhandled };
 };
 
 export const collectExportedFunctions = (
   program: AstNode
 ): ReadonlySet<AstNode> => {
-  const refs = collectReferencedNames(program);
+  const { refs, hasUnhandled } = collectReferencedNames(program);
+  if (hasUnhandled) return new Set();
   const out = new Set<AstNode>();
   const addIfUnreferenced = (
     fn: AstNode,

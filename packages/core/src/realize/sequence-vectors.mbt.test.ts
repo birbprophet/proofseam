@@ -30,12 +30,14 @@ type Case = {
   readonly leanType: string;
   readonly of: (n: number) => readonly [json: Schema.Json, rust: string];
 };
+
 const U8: Case = {
   type: { kind: "scalar", scalar: "u8" },
   rustType: "u8",
   leanType: "Aeneas.Std.U8",
   of: (n) => [String(n), `${String(n)}u8`],
 };
+
 const ELEMENTS: ReadonlyArray<Case> = [
   U8,
   {
@@ -57,67 +59,17 @@ const ELEMENTS: ReadonlyArray<Case> = [
     of: (n) => [["0", String(n)], `[0u8, ${String(n)}u8]`],
   },
 ];
+
 const byte = Arbitrary.schema(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }))
 );
+
 const bytes = Arbitrary.array(byte, { maxLength: 6 });
 
-it.prop(
-  "encodes arrays and slices as exact Rust literals and refuses any other length",
-  [bytes],
-  ([values]) => {
-    for (const element of ELEMENTS) {
-      const items = Arr.map(values, element.of);
-      const json = Arr.map(items, ([x]) => x);
-      const body = `[${Arr.join(
-        Arr.map(items, ([, x]) => x),
-        ", "
-      )}]`;
-      const length = values.length;
-      const array: RustType = { kind: "array", element: element.type, length };
-      const slice: RustType = { kind: "slice", element: element.type };
-      assert.strictEqual(
-        renderRustType(array),
-        `[${element.rustType}; ${String(length)}]`
-      );
-      assert.strictEqual(renderRustType(slice), `&[${element.rustType}]`);
-      assert.strictEqual(
-        renderAeneasLeanType(array),
-        `Aeneas.Std.Array ${element.leanType} (Aeneas.Std.Usize.ofNat ${String(length)})`
-      );
-      assert.strictEqual(
-        renderAeneasLeanType(slice),
-        `Aeneas.Std.Slice ${element.leanType}`
-      );
-      for (const [type, rust] of [
-        [array, body],
-        [slice, `&${body}`],
-      ] as const) {
-        const ok = { type, value: json };
-        assert.deepStrictEqual(validateRustValue(ok), Result.succeed(json));
-        assert.deepStrictEqual(renderRustLiteral(ok), Result.succeed(rust));
-        for (const value of [[...json, "256"], { 0: json }, "x", null])
-          assert.isTrue(
-            Result.isFailure(validateRustValue({ type, value })),
-            JSON.stringify([type, value])
-          );
-      }
-      const [extra] = element.of(1);
-      const longer = { type: array, value: [...json, extra] };
-      assert.isTrue(Result.isFailure(validateRustValue(longer)));
-      if (json.length > 0)
-        assert.isTrue(
-          Result.isFailure(
-            validateRustValue({ type: array, value: json.slice(1) })
-          )
-        );
-    }
-  },
-  30_000
-);
-
 const slice: RustType = { kind: "slice", element: U8.type };
+
 const LEAVES = ["scalar", "slice", "array"] as const;
+
 const WRAPPERS = [
   "whole",
   "slice",
@@ -127,6 +79,7 @@ const WRAPPERS = [
   "ok",
   "err",
 ] as const;
+
 const LENGTHS = [
   -1,
   0,
@@ -134,6 +87,7 @@ const LENGTHS = [
   MAX_RUST_SEQUENCE_LENGTH,
   MAX_RUST_SEQUENCE_LENGTH + 1,
 ] as const;
+
 const wrap = (
   wrapper: (typeof WRAPPERS)[number],
   inner: RustType,
@@ -147,6 +101,21 @@ const wrap = (
   if (wrapper === "err") return { kind: "result", ok: U8.type, err: inner };
   return inner;
 };
+
+const BASE = {
+  crateSourceHash: "c",
+  leanBundleHash: "l",
+  extractionDigest: "e",
+  signatures: [],
+  vectors: [],
+  aeneasModuleName: "M",
+  allowedAxioms: [],
+  coveragePolicy: "strict",
+};
+
+const LIBM = { name: "libm", exactVersion: "=0.2.16" };
+
+const FIXED = { name: "fixed", exactVersion: "=1.0.0" };
 
 it.effect(
   "admits slices only as whole parameters and bounds every sequence length",
@@ -197,19 +166,6 @@ it.effect(
     }),
   30_000
 );
-
-const BASE = {
-  crateSourceHash: "c",
-  leanBundleHash: "l",
-  extractionDigest: "e",
-  signatures: [],
-  vectors: [],
-  aeneasModuleName: "M",
-  allowedAxioms: [],
-  coveragePolicy: "strict",
-};
-const LIBM = { name: "libm", exactVersion: "=0.2.16" };
-const FIXED = { name: "fixed", exactVersion: "=1.0.0" };
 
 it.effect(
   "stages a linkable crate and binds every allowlist into the spec hash",
@@ -329,6 +285,78 @@ it.effect(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
+    }),
+  30_000
+);
+
+const checkSequence = (values: ReadonlyArray<number>) => {
+  for (const element of ELEMENTS) {
+    const items = Arr.map(values, element.of);
+    const json = Arr.map(items, ([x]) => x);
+    const body = `[${Arr.join(
+      Arr.map(items, ([, x]) => x),
+      ", "
+    )}]`;
+    const length = values.length;
+    const array: RustType = { kind: "array", element: element.type, length };
+    const slice: RustType = { kind: "slice", element: element.type };
+    assert.strictEqual(
+      renderRustType(array),
+      `[${element.rustType}; ${String(length)}]`
+    );
+    assert.strictEqual(renderRustType(slice), `&[${element.rustType}]`);
+    assert.strictEqual(
+      renderAeneasLeanType(array),
+      `Aeneas.Std.Array ${element.leanType} (Aeneas.Std.Usize.ofNat ${String(length)})`
+    );
+    assert.strictEqual(
+      renderAeneasLeanType(slice),
+      `Aeneas.Std.Slice ${element.leanType}`
+    );
+    for (const [type, rust] of [
+      [array, body],
+      [slice, `&${body}`],
+    ] as const) {
+      const ok = { type, value: json };
+      assert.deepStrictEqual(validateRustValue(ok), Result.succeed(json));
+      assert.deepStrictEqual(renderRustLiteral(ok), Result.succeed(rust));
+      for (const value of [[...json, "256"], { 0: json }, "x", null])
+        assert.isTrue(
+          Result.isFailure(validateRustValue({ type, value })),
+          JSON.stringify([type, value])
+        );
+    }
+    const [extra] = element.of(1);
+    const longer = { type: array, value: [...json, extra] };
+    assert.isTrue(Result.isFailure(validateRustValue(longer)));
+    if (json.length > 0)
+      assert.isTrue(
+        Result.isFailure(
+          validateRustValue({ type: array, value: json.slice(1) })
+        )
+      );
+  }
+};
+
+it.prop(
+  "encodes arrays and slices as exact Rust literals and refuses any other length",
+  [bytes],
+  ([values]) => checkSequence(values),
+  30_000
+);
+
+it.effect(
+  "checks Rust sequence literals and lengths across boundary bytes",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { length: Arr.range(0, 6), byte: [0, 1, 255] },
+        prop: ({ length, byte }) =>
+          Effect.sync(() =>
+            checkSequence(Arr.makeBy(length, () => byte).slice(0, length))
+          ),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   30_000
 );

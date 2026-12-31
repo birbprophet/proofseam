@@ -1,17 +1,16 @@
+mod apply;
 pub(super) mod inner_memo;
 
 use alloc::vec::Vec;
+use core::num::NonZeroU32;
 
-use super::constant::{
-    FIT_SIZE, TelCache, TelCheckCtx, TelHost, TelOp, check_app_tail_entry, check_const_app_entry,
-    expect_val_entry,
-};
+use super::constant::{FIT_SIZE, TelCache, TelHost, expect_val_entry};
 use super::fail::{Fail, Res};
 use super::recall::Key;
 use super::state::{Core, Side};
-use super::table::pair;
+use super::table::{index, pair};
 use super::tally::{Event, hit};
-use super::term::{Node, TermId};
+use super::term::{Node, Term, TermId};
 use super::value::{Cell, Heap, Scope, Shape, Val};
 use super::words::Word;
 use crate::expr::is_byte_hex;
@@ -23,59 +22,147 @@ pub(super) struct Typed {
     pub(super) value: Val,
 }
 
+#[derive(Clone, Copy)]
+struct Held {
+    ty: NonZeroU32,
+    value: Val,
+}
+
+const _: () = assert!(size_of::<Res<Held>>() == 8);
+
+impl Held {
+    #[inline]
+    fn new(ty: Val, value: Val) -> Res<Self> {
+        NonZeroU32::new(ty.0)
+            .map(|ty| Self { ty, value })
+            .ok_or_else(|| Fail::Invalid.into())
+    }
+
+    #[inline]
+    const fn ty(self) -> Val {
+        Val(self.ty.get())
+    }
+
+    #[inline]
+    const fn typed(self) -> Typed {
+        Typed {
+            ty: self.ty(),
+            value: self.value,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CheckProjFrame {
+    name: NameId,
+    idx: u32,
+    key_idx: Option<usize>,
+}
+
 impl Core<'_> {
+    #[inline]
     pub(super) fn check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
-        let info = self.heap.terms.get(term);
+        let outside;
+        let info = if let Some(info) = self.heap.terms.base().get(index(term.0)) {
+            info
+        } else {
+            outside = self.heap.terms.outside(term);
+            &outside
+        };
+        self.check_term(term, info, scope, want).map(Held::typed)
+    }
+
+    #[inline]
+    fn check_term(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
         match info.node {
             Node::BVar(_)
             | Node::FVar { .. }
             | Node::Sort(_)
             | Node::Const { .. }
-            | Node::Nat(_) => {
-                let mut value = self.leaf(term, scope);
-                if value == Val::NONE {
-                    value = self.eval(term, scope)?;
-                }
-                let ty = self.infer(value)?;
-                return Ok(Typed { ty, value });
-            }
-            _ => {}
+            | Node::Nat(_) => self.check_leaf(term, scope),
+            _ if self.heap.terms.shared(term, info) => self.check_shared(term, info, scope, want),
+            _ => self.check_fresh(term, info, scope, want),
         }
-        let shared = self.heap.terms.shared(term, info);
+    }
+
+    #[inline(never)]
+    fn check_leaf(&mut self, term: TermId, scope: &Scope) -> Res<Held> {
+        let mut value = self.leaf(term, scope);
+        if value == Val::NONE {
+            value = self.eval(term, scope)?;
+        }
+        Held::new(self.infer(value)?, value)
+    }
+
+    #[inline(never)]
+    fn check_shared(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
         let mut key = Key::EMPTY;
-        if shared {
-            self.heap.key(term, scope, &mut key)?;
-            let known = self.caches.recalled(&key);
-            if known.ty != Val::NONE {
-                hit(Event::CheckKnown);
-                let (ty, mut value) = (known.ty, known.value);
-                if want && value == Val::NONE {
-                    let (depth, vars, args) = (self.depth, self.heap.vars_len(), self.args.len());
-                    let res = self.eval(term, scope);
-                    (self.depth) = depth;
-                    self.heap.truncate_vars(vars);
-                    self.args.truncate(args);
-                    value = res?;
-                    self.caches.recall(&key, value, Val::NONE);
-                }
-                return Ok(Typed { ty, value });
+        self.heap.key_of(term, info, scope, &mut key)?;
+        let known = self.caches.recalled(&key);
+        if let Some(ty) = NonZeroU32::new(known.ty.0) {
+            hit(Event::CheckKnown);
+            let mut value = known.value;
+            if want && value == Val::NONE {
+                value = self.check_value(term, scope, &key)?;
             }
+            return Ok(Held { ty, value });
         }
-        let found = self.nested(|core, _| core.check_step(term, scope, want))?;
-        if shared {
-            self.caches.recall(&key, found.value, found.ty);
+        let found = self.check_fresh(term, info, scope, want)?;
+        self.caches.recall(&key, found.value, found.ty());
+        Ok(found)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn check_value(&mut self, term: TermId, scope: &Scope, key: &Key) -> Res<Val> {
+        let (depth, vars, args) = (self.depth, self.heap.vars_len(), self.args.len());
+        let res = self.eval(term, scope);
+        self.depth = depth;
+        self.heap.truncate_vars(vars);
+        self.args.truncate(args);
+        let value = res?;
+        self.caches.recall(key, value, Val::NONE);
+        Ok(value)
+    }
+
+    #[inline(never)]
+    fn check_fresh(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
+        if let Node::App(f, x) = info.node {
+            self.check_apply(f, x, scope, want)
+        } else {
+            self.check_other(term, info.node, scope, want)
         }
+    }
+
+    #[inline(never)]
+    fn check_apply(&mut self, f: TermId, x: TermId, scope: &Scope, want: bool) -> Res<Held> {
+        let found = self.nested(|core, _| {
+            core.tick()?;
+            hit(Event::CheckStep);
+            core.check_app(f, x, scope, want)
+        })?;
         if found.value != Val::NONE {
-            self.caches.set(Side::Type, found.value, found.ty);
+            self.caches.set(Side::Type, found.value, found.ty());
         }
         Ok(found)
     }
 
-    fn check_step(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
-        self.tick()?;
-        hit(Event::CheckStep);
-        match self.node(term) {
-            Node::App(..) => self.check_app(term, scope, want),
+    #[inline(never)]
+    fn check_other(&mut self, term: TermId, node: Node, scope: &Scope, want: bool) -> Res<Held> {
+        let found = self.nested(|core, _| {
+            core.tick()?;
+            hit(Event::CheckStep);
+            core.check_step(term, node, scope, want)
+        })?;
+        if found.value != Val::NONE {
+            self.caches.set(Side::Type, found.value, found.ty());
+        }
+        Ok(found)
+    }
+
+    #[inline]
+    fn check_step(&mut self, term: TermId, node: Node, scope: &Scope, want: bool) -> Res<Held> {
+        let Typed { ty, value } = match node {
             Node::Lam(..) => {
                 let fixed = inner_memo::check_body(self, term, scope)?;
                 let value = self.heap.close(Shape::Lam, term, scope)?;
@@ -83,34 +170,125 @@ impl Core<'_> {
                     self.caches.set(Side::Body, value, fixed);
                 }
                 let ty = self.heap.make(Cell::PiOf(value))?;
-                Ok(Typed { ty, value })
+                Typed { ty, value }
             }
             Node::Pi(..) => {
                 let (level, ready) = inner_memo::check_pi(self, term, scope)?;
                 let ty = self.sort(level)?;
                 let value = self.heap.close(Shape::Pi, term, scope)?;
                 inner_memo::store_pi(self, ready)?;
-                Ok(Typed { ty, value })
+                Typed { ty, value }
             }
-            Node::Let(..) => inner_memo::check_let(self, term, scope, want)
-                .map(|(ty, value)| Typed { ty, value }),
-            Node::Proj { name, idx, value } => {
-                let subject = self.check(value, scope, true)?;
-                let value = self.projection(name, idx, subject.value)?;
-                let ty = self.projected_type(name, idx, subject.value, subject.ty)?;
-                Ok(Typed { ty, value })
+            Node::Let(..) => {
+                let (ty, value) = inner_memo::check_let(self, term, scope, want)?;
+                Typed { ty, value }
             }
-            Node::Str(_) => self.check_literal(term, scope, Word::Str),
+            Node::Proj { name, idx, value } => self.check_proj(name, idx, value, scope)?,
+            Node::Str(_) => self.check_literal(term, scope, Word::Str)?,
             Node::Bytes(id) => {
                 if !self.heap.terms.text(id).is_some_and(is_byte_hex) {
                     return Err(Fail::Invalid.into());
                 }
-                self.check_literal(term, scope, Word::Bytes)
+                self.check_literal(term, scope, Word::Bytes)?
             }
-            _ => Err(Fail::Invalid.into()),
-        }
+            _ => return Err(Fail::Invalid.into()),
+        };
+        Held::new(ty, value)
     }
 
+    #[inline(never)]
+    fn check_proj(&mut self, name: NameId, idx: u32, mut cur: TermId, scope: &Scope) -> Res<Typed> {
+        let metered = self.meter_frames();
+        let limit = index(self.limits.max_nodes);
+        let mut frames = Vec::new();
+        let mut keys = Vec::new();
+        let result = (|| {
+            self.push_child_frame(
+                &mut frames,
+                CheckProjFrame {
+                    name,
+                    idx,
+                    key_idx: None,
+                },
+                metered,
+            )?;
+            let mut subject = loop {
+                let info = self.heap.terms.get(cur);
+                let Node::Proj {
+                    name: proj_name,
+                    idx: proj_idx,
+                    value: inner,
+                } = info.node
+                else {
+                    break self.check(cur, scope, true)?;
+                };
+                let shared = self.heap.terms.shared(cur, info);
+                let mut key_idx = None;
+                if shared {
+                    let mut key = Key::EMPTY;
+                    self.heap.key(cur, scope, &mut key)?;
+                    let known = self.caches.recalled(&key);
+                    if known.ty != Val::NONE {
+                        hit(Event::CheckKnown);
+                        let (ty, mut value) = (known.ty, known.value);
+                        if value == Val::NONE {
+                            let (depth, vars, args) =
+                                (self.depth, self.heap.vars_len(), self.args.len());
+                            let res = self.eval(cur, scope);
+                            self.depth = depth;
+                            self.heap.truncate_vars(vars);
+                            self.args.truncate(args);
+                            value = res?;
+                            self.caches.recall(&key, value, Val::NONE);
+                        }
+                        break Typed { ty, value };
+                    }
+                    let remaining = limit.saturating_sub(keys.len());
+                    let grow = keys.len().max(1).min(remaining);
+                    if remaining == 0
+                        || (keys.len() == keys.capacity() && keys.try_reserve_exact(grow).is_err())
+                    {
+                        return Err(Fail::Nodes.into());
+                    }
+                    key_idx = Some(keys.len());
+                    keys.push(key);
+                }
+                self.push_child_frame(
+                    &mut frames,
+                    CheckProjFrame {
+                        name: proj_name,
+                        idx: proj_idx,
+                        key_idx,
+                    },
+                    metered,
+                )?;
+                self.tick()?;
+                hit(Event::CheckStep);
+                cur = inner;
+            };
+            while let Some(frame) = frames.last().copied() {
+                let value = self.projection(frame.name, frame.idx, subject.value)?;
+                let ty = self.projected_type(frame.name, frame.idx, subject.value, subject.ty)?;
+                let _ = self.pop_child_frame(&mut frames, metered);
+                subject = Typed { ty, value };
+                if !frames.is_empty() {
+                    if let Some(key_idx) = frame.key_idx
+                        && let Some(key) = keys.get(key_idx)
+                    {
+                        self.caches.recall(key, subject.value, subject.ty);
+                    }
+                    if subject.value != Val::NONE {
+                        self.caches.set(Side::Type, subject.value, subject.ty);
+                    }
+                }
+            }
+            Ok(subject)
+        })();
+        self.drop_child_frames(&mut frames, metered);
+        result
+    }
+
+    #[inline(never)]
     fn check_literal(&mut self, term: TermId, scope: &Scope, word: Word) -> Res<Typed> {
         let value = self.eval(term, scope)?;
         let name = self.word(word);
@@ -133,55 +311,6 @@ impl Core<'_> {
         let found = self.check(term, scope, want)?;
         let level = self.as_sort(found.ty)?.ok_or(Fail::NotSort(found.ty.0))?;
         Ok((level, found.value))
-    }
-
-    fn check_app(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<Typed> {
-        let base = self.spine.len();
-        let result = (|| {
-            let mut head = term;
-            let node = loop {
-                let node = self.node(head);
-                let Node::App(f, x) = node else {
-                    break node;
-                };
-                self.spine.push(x);
-                self.stride(self.spine.len().wrapping_sub(base))?;
-                head = f;
-            };
-            let args = self.args.len();
-            let (value, ty) = if let Node::Const { name, levels } = node
-                && self.spine.len() > base
-                && self.caches.enabled(0)
-                && let Some(out) = check_const_app_entry(
-                    self,
-                    &TelCheckCtx {
-                        head,
-                        name,
-                        levels,
-                        scope,
-                        want,
-                        base,
-                        args,
-                    },
-                )? {
-                if out.done {
-                    return Ok(Typed {
-                        ty: out.ty,
-                        value: out.value,
-                    });
-                }
-                (out.value, out.ty)
-            } else if let Some(known) = self.ready(node, head, scope) {
-                known
-            } else {
-                let found = self.check(head, scope, want)?;
-                (found.value, found.ty)
-            };
-            check_app_tail_entry(self, value, ty, scope, want, base, args)
-                .map(|(ty, value)| Typed { ty, value })
-        })();
-        self.spine.truncate(base);
-        result
     }
 
     #[inline]
@@ -224,24 +353,24 @@ impl Core<'_> {
             }
             return Ok(found.value);
         }
-        let memo = self
-            .heap
-            .terms
-            .shared(term, info)
-            .then(|| self.heap.close(Shape::Lam, term, scope))
-            .transpose()?
-            .map(|at| pair(at.0, expected.0));
+        let closed = if self.heap.terms.shared(term, info) {
+            self.heap.close(Shape::Lam, term, scope)?
+        } else {
+            Val::NONE
+        };
+        let memo = closed.some().map(|at| pair(at.0, expected.0));
         if memo.is_none_or(|key| self.caches.fits.get(key).is_none()) {
-            self.nested(|core, _| inner_memo::check_against(core, term, scope, expected))?;
+            self.nested(|core, _| {
+                inner_memo::check_against(core, (term, closed), scope, expected)
+            })?;
             if let Some(key) = memo {
                 self.caches.fits.set(key, 1);
             }
         }
-        if want {
-            self.heap.close(Shape::Lam, term, scope)
-        } else {
-            Ok(Val::NONE)
+        if want && closed == Val::NONE {
+            return self.heap.close(Shape::Lam, term, scope);
         }
+        Ok(if want { closed } else { Val::NONE })
     }
 }
 
@@ -285,13 +414,20 @@ impl<'a> TelHost<'a> for Core<'a> {
     fn tel_fixed_set(&mut self, term: TermId, val: Val) {
         self.fixed.set(term, val);
     }
+    #[inline]
+    fn tel_rooted_get(&self, term: TermId, root: u32) -> Val {
+        self.caches
+            .rooted
+            .find(pair(term.0, root))
+            .map_or(Val::NONE, Val)
+    }
     fn tel_type_get(&self, val: Val) -> Val {
         self.caches.get(Side::Type, val)
     }
     fn tel_ready(&self, node: Node, term: TermId, scope: &Scope) -> Option<(Val, Val)> {
         self.ready(node, term, scope)
     }
-    fn tel_peel_steps(&mut self, cur: Val) -> (Val, Val, usize) {
+    fn tel_peel_steps(&mut self, cur: Val) -> Res<(Val, Val, usize)> {
         self.heap
             .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
     }
@@ -299,25 +435,43 @@ impl<'a> TelHost<'a> for Core<'a> {
     fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         self.eval(term, scope)
     }
+    fn tel_list_at(&mut self, list: u32, root: u32) -> Res<u32> {
+        self.list_at(list, root)
+    }
+    fn tel_const_root(&mut self, name: NameId, list: u32) -> Res<u32> {
+        self.const_root(name, list)
+    }
     #[inline]
     fn tel_check(&mut self, term: TermId, scope: &Scope, want: bool) -> Res<(Val, Val)> {
         self.check(term, scope, want)
             .map(|found| (found.value, found.ty))
     }
-    fn tel_op(&mut self, op: TelOp<'_>) -> Res<(Val, Val)> {
-        match op {
-            TelOp::ListAt(ls, r) => self.list_at(ls, r).map(|l| (Val(l), Val::NONE)),
-            TelOp::ConstRoot(n, l) => self.const_root(n, l).map(|r| (Val(r), Val::NONE)),
-            TelOp::CheckGoal(t, s, e, u) => self.check_goal(t, s, e, u).map(|v| (v, Val::NONE)),
-            TelOp::Conv(a, b) => self.conv(a, b).map(|r| (Val(u32::from(r)), Val::NONE)),
-            TelOp::Wrap(h, b) => self.wrap(h, b).map(|v| (v, Val::NONE)),
-            TelOp::ApplyType(t, b) => self.apply_type(t, b).map(|v| (v, Val::NONE)),
-            TelOp::AsPi(t) => self.as_pi(t).map(|v| (v.unwrap_or(Val::NONE), Val::NONE)),
-            TelOp::Domain(t) => self.domain(t).map(|v| (v, Val::NONE)),
-            TelOp::Codomain(t, a) => self.codomain(t, a).map(|v| (v, Val::NONE)),
-            TelOp::Walk(n) => self.walk(n).map(|()| (Val::NONE, Val::NONE)),
-            TelOp::Infer(v) => self.infer(v).map(|t| (t, Val::NONE)),
-        }
+    fn tel_check_goal(&mut self, term: TermId, scope: &Scope, goal: Val, want: bool) -> Res<Val> {
+        self.check_goal(term, scope, goal, want)
+    }
+    fn tel_conv(&mut self, a: Val, b: Val) -> Res<bool> {
+        self.conv(a, b)
+    }
+    fn tel_wrap(&mut self, head: Val, base: usize) -> Res<Val> {
+        self.wrap(head, base)
+    }
+    fn tel_apply_type(&mut self, ty: Val, base: usize) -> Res<Val> {
+        self.apply_type(ty, base)
+    }
+    fn tel_as_pi(&mut self, ty: Val) -> Res<Option<Val>> {
+        self.as_pi(ty)
+    }
+    fn tel_domain(&mut self, ty: Val) -> Res<Val> {
+        self.domain(ty)
+    }
+    fn tel_codomain(&mut self, ty: Val, arg: Val) -> Res<Val> {
+        self.codomain(ty, arg)
+    }
+    fn tel_walk(&mut self, count: usize) -> Res<()> {
+        self.walk(count)
+    }
+    fn tel_infer(&mut self, at: Val) -> Res<Val> {
+        self.infer(at)
     }
 }
 
@@ -325,6 +479,8 @@ impl<'a> TelHost<'a> for Core<'a> {
 mod check_against_dag_test;
 #[cfg(test)]
 mod check_dag_test;
+#[cfg(test)]
+mod proj_depth_test;
 
 impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena) {

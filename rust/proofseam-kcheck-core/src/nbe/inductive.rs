@@ -9,7 +9,7 @@ use super::decl::{Header, check_params};
 use super::decl::{begin, check_header, check_scope};
 use super::fail::{Fail, Reason, Res};
 use super::library::{Draft, Library};
-use super::quote::{BinderView, LocalIndex};
+use super::quote::{BinderView, LocalIndex, TelescopeMemo};
 use super::recall::QuoteMap;
 use super::state::{Core, Mode};
 use super::table::index;
@@ -554,7 +554,8 @@ fn open_family<'a>(core: &mut Core<'_>, block: &'a Block, first: &TypeDecl) -> R
 }
 
 struct Subst<'a> {
-    bound: &'a [TermId],
+    memo: TelescopeMemo,
+    bound: Vec<TermId>,
     root: u32,
     persist: bool,
     closed_cache: Option<&'a mut QuoteMap>,
@@ -566,6 +567,7 @@ fn open_declared_type(core: &mut Core<'_>, name: NameId, levels: u32) -> Res<(Te
     Ok((ty, root))
 }
 
+#[cfg(test)]
 fn instantiate_in_frame(
     core: &mut Core<'_>,
     term: TermId,
@@ -573,31 +575,45 @@ fn instantiate_in_frame(
     root: u32,
     closed_cache: Option<&mut QuoteMap>,
 ) -> Res<TermId> {
-    let info = *core.heap.terms.get(term);
-    let closed = info.closed();
-    if closed && (root == 0 || info.params() == 0) {
-        return core.imported(term);
+    let mut subst = Subst::new(core, root, closed_cache);
+    subst.bound.extend_from_slice(bound);
+    subst.instantiate_in_frame(core, term)
+}
+
+impl<'a> Subst<'a> {
+    const fn new(core: &Core<'_>, root: u32, closed_cache: Option<&'a mut QuoteMap>) -> Self {
+        let persist = core.caches.enabled(7);
+        Self {
+            memo: TelescopeMemo::new(),
+            bound: Vec::new(),
+            root,
+            persist,
+            closed_cache: if persist && root != 0 {
+                closed_cache
+            } else {
+                None
+            },
+        }
     }
-    let persist = core.caches.enabled(7);
-    let closed_cache = if persist && root != 0 {
-        closed_cache
-    } else {
-        None
-    };
-    if closed
-        && let Some(cache) = closed_cache.as_deref()
-        && let Some(known) = cache.find(term, root)
-    {
-        return Ok(known);
+
+    fn instantiate_in_frame(&mut self, core: &mut Core<'_>, term: TermId) -> Res<TermId> {
+        let info = core.heap.terms.get(term);
+        if info.closed() && (self.root == 0 || info.params() == 0) {
+            return core.imported(term);
+        }
+        self.memo.binder(core, self.bound.len(), term);
+        instantiate_at(core, term, self, 0)
     }
-    let mut subst = Subst {
-        bound,
-        root,
-        persist,
-        closed_cache,
-    };
-    core.quote_map.begin();
-    instantiate_at(core, term, &mut subst, 0)
+
+    fn substitute_tail(&mut self, core: &mut Core<'_>, body: TermId) -> Res<TermId> {
+        let info = core.heap.terms.get(body);
+        if (self.bound.is_empty() || core.heap.terms.range(body, info) == 0)
+            && (self.root == 0 || info.params() == 0)
+        {
+            return Ok(body);
+        }
+        self.instantiate_in_frame(core, body)
+    }
 }
 
 fn reuse_or_make(core: &mut Core<'_>, term: TermId, node: Node, unchanged: bool) -> Res<TermId> {
@@ -630,7 +646,7 @@ fn instantiate_at(
     }
     let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
     let place = if closed_here { 0 } else { next };
-    if let Some(known) = core.quote_map.find(term, place) {
+    if let Some(known) = subst.memo.find(core, term, place) {
         return Ok(known);
     }
     core.tick()?;
@@ -641,7 +657,13 @@ fn instantiate_at(
     if closed && let Some(cache) = subst.closed_cache.as_deref_mut() {
         cache.note(term, subst.root, result);
     }
-    core.quote_map.note(term, place, result);
+    subst.memo.note(
+        core,
+        term,
+        place,
+        result,
+        core.heap.terms.get(result).closed(),
+    );
     Ok(result)
 }
 
@@ -770,23 +792,6 @@ enum StepState {
     Done(TermId),
     Tail(TermId, usize),
 }
-
-fn substitute_tail(
-    core: &mut Core<'_>,
-    body: TermId,
-    bound: &[TermId],
-    root: u32,
-    closed_cache: Option<&mut QuoteMap>,
-) -> Res<TermId> {
-    let info = core.heap.terms.get(body);
-    if (bound.is_empty() || core.heap.terms.range(body, info) == 0)
-        && (root == 0 || info.params() == 0)
-    {
-        return Ok(body);
-    }
-    instantiate_in_frame(core, body, bound, root, closed_cache)
-}
-
 #[cfg(test)]
 fn telescope_term(
     core: &mut Core<'_>,
@@ -804,52 +809,39 @@ fn telescope_term_with(
     root: u32,
     prefix: &[TermId],
     arity: u32,
-    mut closed_cache: Option<&mut QuoteMap>,
+    closed_cache: Option<&mut QuoteMap>,
 ) -> Res<(Vec<TermId>, TermId)> {
     let arity = index(arity);
     let mut vars = Vec::new();
-    let mut bound = Vec::new();
+    let mut subst = Subst::new(core, root, closed_cache);
     let mut body = ty;
     let mut used = 0_usize;
     let step: Res<StepState> = (|| {
         while used < prefix.len() {
             let Node::Pi(_, inner) = core.node(body) else {
-                return Ok(StepState::Tail(
-                    substitute_tail(core, body, &bound, root, closed_cache.as_deref_mut())?,
-                    used,
-                ));
+                return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
             let &param = prefix.get(used).ok_or(Fail::Invalid)?;
             if !core.heap.terms.get(param).closed() {
                 return Err(Fail::Loose.into());
             }
-            bound.push(param);
+            subst.bound.push(param);
             body = inner;
             used = used.saturating_add(1);
         }
         while vars.len() < arity {
             let Node::Pi(dom, inner) = core.node(body) else {
-                return Ok(StepState::Tail(
-                    substitute_tail(core, body, &bound, root, closed_cache.as_deref_mut())?,
-                    used,
-                ));
+                return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
-            let domain =
-                instantiate_in_frame(core, dom, &bound, root, closed_cache.as_deref_mut())?;
+            let domain = subst.instantiate_in_frame(core, dom)?;
             let var = binder(core, domain)?;
-            bound.push(var);
+            subst.bound.push(var);
             vars.push(var);
             body = inner;
         }
-        Ok(StepState::Done(substitute_tail(
-            core,
-            body,
-            &bound,
-            root,
-            closed_cache.as_deref_mut(),
-        )?))
+        Ok(StepState::Done(subst.substitute_tail(core, body)?))
     })();
     let tail = match step? {
         StepState::Done(tail) => return Ok((vars, core.reduce(tail)?)),
@@ -964,11 +956,11 @@ fn case_telescope_with(
     root: u32,
     params: &[TermId],
     fields: u32,
-    mut closed_cache: Option<&mut QuoteMap>,
+    closed_cache: Option<&mut QuoteMap>,
 ) -> Res<(Vec<TermId>, TermId)> {
     let arity = index(fields);
     let mut vars = Vec::new();
-    let mut bound = Vec::new();
+    let mut subst = Subst::new(core, root, closed_cache);
     let saved = core.heap.vars_len();
     let step: Res<StepState> = (|| {
         let mut frame = core.heap.root_frame(root)?;
@@ -976,44 +968,31 @@ fn case_telescope_with(
         let mut used = 0_usize;
         while used < params.len() {
             let Node::Pi(dom, inner) = core.node(body) else {
-                return Ok(StepState::Tail(
-                    substitute_tail(core, body, &bound, root, closed_cache.as_deref_mut())?,
-                    used,
-                ));
+                return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
             let &param = params.get(used).ok_or(Fail::Invalid)?;
             let domain = core.eval(dom, frame.scope())?;
             let val = check_param_val(core, domain, param)?;
             core.heap.grow(&mut frame, val)?;
-            bound.push(param);
+            subst.bound.push(param);
             body = inner;
             used = used.saturating_add(1);
         }
         while vars.len() < arity {
             let Node::Pi(dom, inner) = core.node(body) else {
-                return Ok(StepState::Tail(
-                    substitute_tail(core, body, &bound, root, closed_cache.as_deref_mut())?,
-                    used,
-                ));
+                return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
-            let domain =
-                instantiate_in_frame(core, dom, &bound, root, closed_cache.as_deref_mut())?;
+            let domain = subst.instantiate_in_frame(core, dom)?;
             let var = binder(core, domain)?;
             let var_val = fvar_val(core, var)?;
             core.heap.grow(&mut frame, var_val)?;
-            bound.push(var);
+            subst.bound.push(var);
             vars.push(var);
             body = inner;
         }
-        Ok(StepState::Done(substitute_tail(
-            core,
-            body,
-            &bound,
-            root,
-            closed_cache.as_deref_mut(),
-        )?))
+        Ok(StepState::Done(subst.substitute_tail(core, body)?))
     })();
     core.heap.truncate_vars(saved);
     let tail = match step? {
@@ -1071,22 +1050,21 @@ fn call_telescope(
     pending: &[NameId],
     cache: &mut BTreeMap<TermId, bool>,
 ) -> Res<(Vec<TermId>, TermId)> {
-    let mut binders = Vec::new();
-    let mut bound = Vec::new();
+    let mut subst = Subst::new(core, 0, None);
     let mut body = domain;
     while let Node::Pi(dom, inner) = core.node(body) {
         core.tick()?;
-        let dom_term = instantiate_in_frame(core, dom, &bound, 0, None)?;
+        let dom_term = subst.instantiate_in_frame(core, dom)?;
         require(
             !mentions_cached(core, dom_term, pending, cache)?,
             Reason::NonPositiveOccurrenceInDomainOrIndex,
         )?;
         let var = binder(core, dom_term)?;
-        bound.push(var);
-        binders.push(var);
+        subst.bound.push(var);
         body = inner;
     }
-    let tail = substitute_tail(core, body, &bound, 0, None)?;
+    let tail = subst.substitute_tail(core, body)?;
+    let binders = subst.bound;
     let tail = core.reduce(tail)?;
     if !matches!(core.node(tail), Node::Pi(..)) {
         return Ok((binders, tail));
@@ -1266,12 +1244,14 @@ impl BoundPrefix {
     fn build(core: &mut Core<'_>, vars: &[TermId]) -> Res<Self> {
         let mut ids = Vec::with_capacity(vars.len());
         let mut min_levels = Vec::with_capacity(vars.len());
+        let mut ordered = core.caches.enabled(7);
         for &var in vars {
             let Node::FVar { id, .. } = core.node(var) else {
                 return Err(Fail::Invalid.into());
             };
             let level = core.heap.level(Val(id)).max(1);
             min_levels.push(min_levels.last().copied().unwrap_or(level).min(level));
+            ordered &= ids.last().is_none_or(|&prev| prev < id);
             ids.push(id);
         }
         let mut lookup = if vars.len() > PREFIX_INDEX_THRESHOLD {
@@ -1280,6 +1260,7 @@ impl BoundPrefix {
             None
         };
         let mut domains = Vec::with_capacity(vars.len());
+        let mut memo = TelescopeMemo::new();
         for (idx, (&var, &id)) in vars.iter().zip(&ids).enumerate() {
             let ty = core.var_type(var)?;
             let abs = if idx == 0 {
@@ -1287,15 +1268,18 @@ impl BoundPrefix {
             } else {
                 let min_level = *min_levels.get(idx.wrapping_sub(1)).ok_or(Fail::Invalid)?;
                 let locals = ids.get(..idx).ok_or(Fail::Invalid)?;
-                core.abstracted_with(
-                    ty,
-                    BinderView {
-                        locals,
-                        min_level,
-                        lookup: lookup.as_ref(),
-                        outer: None,
-                    },
-                )?
+                let view = BinderView {
+                    locals,
+                    min_level,
+                    lookup: lookup.as_ref(),
+                    outer: None,
+                };
+                if ordered {
+                    memo.binder(core, idx, ty);
+                    core.abstract_in(ty, view, 0, &mut memo)?
+                } else {
+                    core.abstracted_with(ty, view)?
+                }
             };
             domains.push(abs);
             if let Some(table) = &mut lookup {
@@ -2167,3 +2151,5 @@ mod family_discover_test;
 mod inductive_telescope_test;
 #[cfg(test)]
 mod recursor_prefix_test;
+#[cfg(test)]
+mod telescope_memo_test;

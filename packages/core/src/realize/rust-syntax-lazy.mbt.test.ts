@@ -12,9 +12,12 @@ import { resolveZeroMagicConstantPolicy } from "../contract/index.ts";
 import { exhaustive } from "../exhaustive.fake.ts";
 
 const TIMEOUT = 60_000;
+
 const SOURCE =
   "#![no_std]\n#![forbid(unsafe_code)]\npub fn add(a: u32) -> u32 { a }\n";
+
 const MODULES = path.resolve(import.meta.dirname, "../../node_modules");
+
 const asset = (pkg: string, file: string): Promise<Uint8Array> =>
   Promise.resolve(readFileSync(path.join(MODULES, pkg, file)));
 
@@ -48,6 +51,51 @@ const FAILURES = {
   grammar: "tree-sitter-rust",
   runtime: "web-tree-sitter",
 } as const;
+
+const loadCold = (failures: number) =>
+  Effect.promise(async () => {
+    let inits = 0;
+    let started = false;
+    class ColdParser extends runtime.Parser {
+      static override async init(
+        options?: Parameters<typeof runtime.Parser.init>[0]
+      ) {
+        inits += 1;
+        const broken = inits <= failures;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (broken) throw new Error("no runtime");
+        await runtime.Parser.init(options);
+        started = true;
+      }
+      constructor() {
+        if (!started) throw new Error("the runtime has not started");
+        super();
+      }
+    }
+    vi.doMock("web-tree-sitter", () => ({ ...runtime, Parser: ColdParser }));
+    const loaded = await load();
+    vi.doUnmock("web-tree-sitter");
+    return { ...loaded, inits: () => inits };
+  });
+
+const loadBroken = (broken: "runtime" | "grammar") =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => {
+      vi.resetModules();
+      const fail = () => Promise.reject(new Error(`no ${broken}`));
+      vi.doMock("web-tree-sitter", () => ({
+        Parser: class {
+          static init = broken === "runtime" ? fail : () => Promise.resolve();
+        },
+        Language: { load: fail },
+      }));
+    }),
+    () => Effect.promise(() => import("./index.ts")),
+    () =>
+      Effect.sync(() => {
+        vi.doUnmock("web-tree-sitter");
+      })
+  );
 
 it.effect(
   "refuses every parser use until one shared load succeeds and retries after a failure",
@@ -128,25 +176,43 @@ it.effect(
 );
 
 it.effect(
-  "shares one WASM runtime with the witness analyzer in either order",
+  "turns an unavailable parser into a structured refusal at each crate entry point",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: { first: ["realize", "witness"] as const },
-        prop: ({ first }) =>
+        axes: {
+          broken: ["runtime", "grammar"] as const,
+          entry: ["audit", "realize"] as const,
+        },
+        prop: ({ broken, entry }) =>
           Effect.gen(function* () {
-            const { syntax, uses, witness } = yield* Effect.promise(load);
-            const realize = syntax.prepareRustSyntax();
-            const analyze = Effect.promise(() => witness.prepareRustAnalyzer());
-            if (first === "realize") yield* realize;
-            const status = yield* analyze;
-            assert.isTrue(status.ready);
-            if (first === "witness") yield* realize;
-            for (const use of uses) use();
-            assert.isTrue(
-              Str.includes("pub fn add")(
-                syntax.maskRustSource({ src: SOURCE }) ?? ""
-              )
+            const realize = yield* loadBroken(broken);
+            const message = `Rust parser unavailable: no ${broken}`;
+            if (entry === "audit") {
+              const audited = yield* Effect.result(
+                realize.auditRustCrate({
+                  cwd: import.meta.dirname,
+                  crateDir: ".",
+                })
+              );
+              assert.isTrue(Result.isFailure(audited));
+              if (Result.isFailure(audited))
+                assert.deepInclude(audited.failure, {
+                  code: "parser",
+                  message,
+                });
+              return;
+            }
+            const realized = yield* realize.runCrateRustRealization({
+              workspaceRoot: import.meta.dirname,
+              request: {},
+            });
+            assert.strictEqual(realized._tag, "Rejected");
+            if (realized._tag !== "Rejected") return;
+            assert.strictEqual(realized.reason, message);
+            assert.deepStrictEqual(
+              Arr.map(realized.diagnostics, ({ code }) => code),
+              ["CRATE_TOOLCHAIN_UNAVAILABLE"]
             );
           }),
       });
@@ -154,32 +220,6 @@ it.effect(
     }),
   TIMEOUT
 );
-
-const loadCold = (failures: number) =>
-  Effect.promise(async () => {
-    let inits = 0;
-    let started = false;
-    class ColdParser extends runtime.Parser {
-      static override async init(
-        options?: Parameters<typeof runtime.Parser.init>[0]
-      ) {
-        inits += 1;
-        const broken = inits <= failures;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-        if (broken) throw new Error("no runtime");
-        await runtime.Parser.init(options);
-        started = true;
-      }
-      constructor() {
-        if (!started) throw new Error("the runtime has not started");
-        super();
-      }
-    }
-    vi.doMock("web-tree-sitter", () => ({ ...runtime, Parser: ColdParser }));
-    const loaded = await load();
-    vi.doUnmock("web-tree-sitter");
-    return { ...loaded, inits: () => inits };
-  });
 
 it.effect(
   "starts one cold WASM runtime for simultaneous realize and witness callers and retries a failed start",
@@ -227,63 +267,26 @@ it.effect(
   TIMEOUT
 );
 
-const loadBroken = (broken: "runtime" | "grammar") =>
-  Effect.acquireUseRelease(
-    Effect.sync(() => {
-      vi.resetModules();
-      const fail = () => Promise.reject(new Error(`no ${broken}`));
-      vi.doMock("web-tree-sitter", () => ({
-        Parser: class {
-          static init = broken === "runtime" ? fail : () => Promise.resolve();
-        },
-        Language: { load: fail },
-      }));
-    }),
-    () => Effect.promise(() => import("./index.ts")),
-    () =>
-      Effect.sync(() => {
-        vi.doUnmock("web-tree-sitter");
-      })
-  );
-
 it.effect(
-  "turns an unavailable parser into a structured refusal at each crate entry point",
+  "shares one WASM runtime with the witness analyzer in either order",
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: {
-          broken: ["runtime", "grammar"] as const,
-          entry: ["audit", "realize"] as const,
-        },
-        prop: ({ broken, entry }) =>
+        axes: { first: ["realize", "witness"] as const },
+        prop: ({ first }) =>
           Effect.gen(function* () {
-            const realize = yield* loadBroken(broken);
-            const message = `Rust parser unavailable: no ${broken}`;
-            if (entry === "audit") {
-              const audited = yield* Effect.result(
-                realize.auditRustCrate({
-                  cwd: import.meta.dirname,
-                  crateDir: ".",
-                })
-              );
-              assert.isTrue(Result.isFailure(audited));
-              if (Result.isFailure(audited))
-                assert.deepInclude(audited.failure, {
-                  code: "parser",
-                  message,
-                });
-              return;
-            }
-            const realized = yield* realize.runCrateRustRealization({
-              workspaceRoot: import.meta.dirname,
-              request: {},
-            });
-            assert.strictEqual(realized._tag, "Rejected");
-            if (realized._tag !== "Rejected") return;
-            assert.strictEqual(realized.reason, message);
-            assert.deepStrictEqual(
-              Arr.map(realized.diagnostics, ({ code }) => code),
-              ["CRATE_TOOLCHAIN_UNAVAILABLE"]
+            const { syntax, uses, witness } = yield* Effect.promise(load);
+            const realize = syntax.prepareRustSyntax();
+            const analyze = Effect.promise(() => witness.prepareRustAnalyzer());
+            if (first === "realize") yield* realize;
+            const status = yield* analyze;
+            assert.isTrue(status.ready);
+            if (first === "witness") yield* realize;
+            for (const use of uses) use();
+            assert.isTrue(
+              Str.includes("pub fn add")(
+                syntax.maskRustSource({ src: SOURCE }) ?? ""
+              )
             );
           }),
       });

@@ -322,3 +322,143 @@ fn noncanonical_and_escaped_variants_match_strict_parser() -> Result<(), String>
     }
     Ok(())
 }
+
+const DIRECT_RECORDS: [&str; 14] = [
+    r#"{"in":1,"str":{"pre":0,"str":"α"}}"#,
+    r#"{"in":2,"num":{"i":123,"pre":1}}"#,
+    r#"{"il":1,"param":1}"#,
+    r#"{"il":2,"succ":1}"#,
+    r#"{"il":3,"max":[1,2]}"#,
+    r#"{"il":4,"imax":[3,1]}"#,
+    r#"{"ie":0,"sort":4}"#,
+    r#"{"bvar":0,"ie":1}"#,
+    r#"{"const":{"name":2,"us":[1,2,3]},"ie":2}"#,
+    r#"{"app":{"arg":1,"fn":2},"ie":3}"#,
+    r#"{"ie":4,"lam":{"binderInfo":"default","body":3,"name":0,"type":0}}"#,
+    r#"{"forallE":{"binderInfo":"implicit","body":4,"name":2,"type":0},"ie":5}"#,
+    r#"{"ie":6,"letE":{"body":5,"name":1,"nondep":false,"type":0,"value":3}}"#,
+    r#"{"ie":7,"proj":{"idx":0,"struct":6,"typeName":1}}"#,
+];
+
+#[test]
+fn canonical_records_match_json_at_each_read_boundary() -> Result<(), Box<dyn std::error::Error>> {
+    let stream = format!("{META}\n{}\n", DIRECT_RECORDS.join("\n"));
+    let args = ["--parse-only", "--jobs", "1"];
+    let reference = run_cli(
+        &["--parse-only", "--jobs", "1", "-"],
+        pad_to_fallback(&stream).as_bytes(),
+    )?;
+    assert!(reference.status.success());
+    let path = std::env::temp_dir().join(format!("kcheck-split-{}.ndjson", std::process::id()));
+    let mut file = std::fs::File::create_new(&path)?;
+    let mut input = Vec::new();
+    let mut start = META.len().saturating_add(1);
+    for record in DIRECT_RECORDS {
+        for split in 0..=record.len() {
+            input.clear();
+            input.resize(
+                (1_usize << 18).saturating_sub(start.saturating_add(split)),
+                b' ',
+            );
+            input.extend_from_slice(stream.as_bytes());
+            std::io::Seek::rewind(&mut file)?;
+            file.write_all(&input)?;
+            file.set_len(u64::try_from(input.len())?)?;
+            let result = Command::new(env!("CARGO_BIN_EXE_proofseam-kcheck"))
+                .args(args)
+                .arg(&path)
+                .output()?;
+            assert_eq!(
+                outcome(&result),
+                outcome(&reference),
+                "{record} split {split}"
+            );
+        }
+        start = start.saturating_add(record.len()).saturating_add(1);
+    }
+    drop(file);
+    std::fs::remove_file(path)?;
+    Ok(())
+}
+
+#[test]
+fn direct_record_mutations_preserve_json_verdicts() -> Result<(), String> {
+    let args = ["--parse-only", "--jobs", "1", "-"];
+    let mut head = format!("{META}\n");
+    for record in DIRECT_RECORDS {
+        let check = |bytes: &[u8], valid: bool| -> Result<(), String> {
+            let padding = format!("\n{:160}\n", "");
+            let tail = padding.as_bytes();
+            let direct = [head.as_bytes(), bytes, tail].concat();
+            let json = [head.as_bytes(), b" ", bytes, tail].concat();
+            let expected = run_cli(&args, &json)?;
+            assert_eq!(expected.status.success(), valid, "{record} {bytes:?}");
+            assert_eq!(
+                outcome(&run_cli(&args, &direct)?),
+                outcome(&expected),
+                "{record} {bytes:?}"
+            );
+            Ok(())
+        };
+        let (key, value) = ["in", "il", "ie"]
+            .into_iter()
+            .find_map(|key| {
+                let (_, rest) = record.split_once(&format!(r#""{key}":"#))?;
+                let id = rest.split([',', '}']).next()?;
+                Some((key, id))
+            })
+            .ok_or("missing id")?;
+        let field = format!(r#""{key}":{value}"#);
+        for wrong in ["999", "18446744073709551616", "00", "-1"] {
+            check(
+                record
+                    .replace(&field, &format!(r#""{key}":{wrong}"#))
+                    .as_bytes(),
+                false,
+            )?;
+        }
+        if value != "0" {
+            check(
+                record.replace(&field, &format!(r#""{key}":0"#)).as_bytes(),
+                false,
+            )?;
+        }
+        let escaped = field.replace('i', r"\u0069");
+        check(record.replace(&field, &escaped).as_bytes(), true)?;
+        check(
+            record
+                .replace(&field, &format!("{field},{escaped}"))
+                .as_bytes(),
+            false,
+        )?;
+        check(record.replace(':', " :\t").as_bytes(), true)?;
+        check(
+            record
+                .replace('α', r"\u03b1")
+                .replace("default", r"def\u0061ult")
+                .as_bytes(),
+            true,
+        )?;
+        check(format!("{record}x").as_bytes(), false)?;
+        check(
+            record.strip_suffix('}').ok_or("missing brace")?.as_bytes(),
+            false,
+        )?;
+        let mut invalid = record.as_bytes().to_vec();
+        let offset = record
+            .find('α')
+            .or_else(|| record.find(':'))
+            .ok_or("no field")?;
+        *invalid.get_mut(offset).ok_or("missing byte")? = 0xff;
+        check(&invalid, false)?;
+        if record.contains(r#""param":"#) {
+            check(
+                record.replace(r#""param":1"#, r#""param":0"#).as_bytes(),
+                false,
+            )?;
+        }
+        head.push_str(record);
+        head.push('\n');
+    }
+    Ok(())
+}

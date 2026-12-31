@@ -13,6 +13,47 @@ export const canonicalizeVectors = (
 ): ReadonlyArray<ConformanceVector> => Arr.sort(vectors, vectorOrder);
 
 export {
+  buildDiagnosticEnvelope,
+  DEFAULT_AUDIT_TIMEOUT_MS,
+  DEFAULT_DIAGNOSTIC_HEAD_BYTES,
+  DEFAULT_DIAGNOSTIC_TAIL_BYTES,
+  type DiagnosticEnvelope,
+  extractFailingTests,
+  extractUniqueAuditTimeoutFlag,
+  FailingTestFramework,
+  FailingTestItem,
+  FailingTestSummary,
+  MAX_AUDIT_TIMEOUT_MS,
+  MAX_FAILING_TEST_LINE_CHARS,
+  MAX_FAILING_TESTS,
+  MIN_AUDIT_TIMEOUT_MS,
+  parseAuditTimeoutMs,
+  truncateDiagnosticTail,
+  type TruncateDiagnosticOptions,
+  TruncatedDiagnostic,
+  validateAuditTimeoutMs,
+} from "./audit-diagnostics.ts";
+export {
+  AuditControlStatus,
+  type AuditControlSpec,
+  type AuditTimeoutConfig,
+  type ControlAttemptRecord,
+  type ControlBatchReport,
+  type ControlExecutionReceipt,
+  type ControlRunContext,
+  type ControlRunResult,
+  formatControlBatchMarkdown,
+  formatControlBatchText,
+  MAX_TIMEOUT_RETRIES,
+  type ResolvedAuditTimeoutConfig,
+  resolveAuditTimeoutConfig,
+  runIsolatedControl,
+  runIsolatedControls,
+  runWithProgressWatchdog,
+  TimeoutKind,
+  type WatchdogOutcome,
+} from "./audit-runner.ts";
+export {
   auditRustCrate,
   CrateAllowlist,
   crateAllowlistDigest,
@@ -162,6 +203,7 @@ export {
 export {
   bisectTrace,
   compareTraceNumbers,
+  decodeTraceCoveragePolicy,
   DEFAULT_TRACE_COMMAND_TIMEOUT_MS,
   DEFAULT_TRACE_PREFIX_CAP,
   diffTrace,
@@ -178,9 +220,12 @@ export {
   type TraceCommandOptions,
   type TraceCommandRun,
   type TraceCommandSide,
+  TraceCoverageEvidence,
+  TraceCoveragePolicy,
   TraceDiffError,
   type TraceDiffOptions,
   type TraceDiffOutcome,
+  type TraceDiffReceiptWithCoverage,
   type TraceEntrypoint,
   type TracePrecedingAction,
   type TraceSideSteps,
@@ -191,11 +236,21 @@ export {
 } from "./trace-diff.ts";
 export {
   auditTraceSeamCoverage,
+  auditTraceSeamCoverageIsolated,
+  auditTraceSeamCoverageIsolatedWithConfig,
+  decodeTraceDiffReceiptWithCoverage,
+  decodeTraceSeamCoverageManifest,
   formatTraceAuditMarkdown,
   formatTraceAuditText,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
   toleranceAtLeastAsStrict,
+  type TraceSeamAuditIsolatedResult,
+  type TraceSeamAuditRefusal,
+  TraceSeamAuditRefusalReason,
+  type TraceSeamAuditResult,
+  TraceSeamCoverageManifest,
+  TraceSeamCoverageRequirement,
 } from "./trace-audit.ts";
 export {
   classifyRustProfile,
@@ -208,3 +263,31 @@ export {
   inspectWasmInterface,
   type WasmInterface,
 } from "./wasm-abi.ts";
+
+export { readTraceDeclarations } from "./trace-declaration.ts";
+export type { DeclarationError } from "./declared-file.ts";
+export {
+  compareDeclaredTrace,
+  type DeclaredTraceReport,
+  type TraceCapture,
+} from "./trace-declared.ts";
+export {
+  type ConfigPairError,
+  PROOFSEAM_TOML_FILE,
+  validateConfigPairAt,
+  validateConfigPairTexts,
+} from "./config-pair.ts";
+export {
+  type DeclaredProducerRun,
+  type DeclaredTraceComparisonResult,
+  type DeclaredTraceRefusal,
+  type DeclaredTraceStderr,
+  type DeclaredTraceSuiteReport,
+  formatDeclaredTraceMarkdown,
+  formatDeclaredTraceText,
+  MAX_DECLARED_STDERR_BYTES,
+  producerEnv,
+  runDeclaredProducer,
+  runDeclaredTraceComparison,
+  runDeclaredTraceSuite,
+} from "./trace-declared-runner.ts";

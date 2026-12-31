@@ -15,6 +15,14 @@ use super::value::{Cell, Heap, Scope, Val};
 use super::words::Word;
 use crate::level::{LevelArena, LevelId, NameId};
 
+#[derive(Clone, Copy)]
+struct InferProjFrame {
+    at: Val,
+    name: NameId,
+    idx: u32,
+    subject: Val,
+}
+
 impl Core<'_> {
     pub(super) fn infer(&mut self, at: Val) -> Res<Val> {
         if let Cell::Local { ty, .. } = self.heap.cell(at) {
@@ -51,14 +59,67 @@ impl Core<'_> {
             }
             Cell::Str(_) => self.declared_value(Word::Str),
             Cell::Bytes(_) => self.declared_value(Word::Bytes),
-            Cell::Proj { name, idx, value } => {
-                let ty = self.infer(value)?;
-                self.projected_type(name, idx, value, ty)
-            }
+            Cell::Proj { name, idx, value } => self.infer_proj(name, idx, value),
             Cell::Lam { .. } => self.heap.make(Cell::PiOf(at)),
             Cell::Pi { .. } | Cell::PiOf(_) => self.infer_pi(at),
             Cell::Local { .. } | Cell::Thunk { .. } | Cell::Void => Err(Fail::Invalid.into()),
         }
+    }
+
+    fn infer_proj(&mut self, name: NameId, idx: u32, mut cur: Val) -> Res<Val> {
+        let metered = self.meter_frames();
+        let mut frames = Vec::new();
+        let result = (|| {
+            self.push_child_frame(
+                &mut frames,
+                InferProjFrame {
+                    at: Val::NONE,
+                    name,
+                    idx,
+                    subject: cur,
+                },
+                metered,
+            )?;
+            let mut ty = loop {
+                if let Cell::Local { ty, .. } = self.heap.cell(cur) {
+                    break ty;
+                }
+                if let Some(known) = self.caches.get(Side::Type, cur).some() {
+                    break known;
+                }
+                let Cell::Proj {
+                    name: proj_name,
+                    idx: proj_idx,
+                    value: inner,
+                } = self.heap.cell(cur)
+                else {
+                    break self.infer(cur)?;
+                };
+                self.push_child_frame(
+                    &mut frames,
+                    InferProjFrame {
+                        at: cur,
+                        name: proj_name,
+                        idx: proj_idx,
+                        subject: inner,
+                    },
+                    metered,
+                )?;
+                hit(Event::Infer);
+                self.tick()?;
+                cur = inner;
+            };
+            while let Some(frame) = frames.last().copied() {
+                ty = self.projected_type(frame.name, frame.idx, frame.subject, ty)?;
+                let _ = self.pop_child_frame(&mut frames, metered);
+                if frame.at != Val::NONE {
+                    self.caches.set(Side::Type, frame.at, ty);
+                }
+            }
+            Ok(ty)
+        })();
+        self.drop_child_frames(&mut frames, metered);
+        result
     }
 
     pub(super) fn apply_type(&mut self, ty: Val, base: usize) -> Res<Val> {

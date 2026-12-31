@@ -85,37 +85,46 @@ it.live(
       deps: ["misordered"],
       run: (root, cache) =>
         Effect.gen(function* () {
+          const dir = project({
+            root,
+            name: "pinned",
+            files: {
+              Main: "import Dep\ntheorem Main.ok : 1 = 1 := rfl\n",
+            },
+          });
+          const pinned = (sha256?: C.Sha256Digest) =>
+            audit({
+              dir,
+              cache,
+              config: {
+                leanPaths: [path.join(root, "deps", "misordered")],
+                leanDeps: [{ root: "Dep", ...(sha256 ? { sha256 } : {}) }],
+              },
+            });
+          const [forged, single] = yield* Effect.all(
+            [
+              Effect.gen(function* () {
+                const unpinned = yield* pinned();
+                const digest = Result.isFailure(unpinned)
+                  ? /loaded (sha256:[0-9a-f]{64})/u.exec(
+                      unpinned.failure.message
+                    )?.[1]
+                  : undefined;
+                return yield* pinned(C.Sha256Digest.make(digest ?? ""));
+              }),
+              Effect.result(
+                V.auditOlean({
+                  path: path.join(root, "deps", "misordered", "Dep.olean"),
+                })
+              ),
+            ],
+            { concurrency: 2 }
+          );
           const verdict = yield* exhaustive({
             axes: { alone: [false, true] },
             prop: ({ alone }) =>
-              Effect.gen(function* () {
-                const pinned = (sha256?: C.Sha256Digest) =>
-                  audit({
-                    dir: project({
-                      root,
-                      name: "pinned",
-                      files: {
-                        Main: "import Dep\ntheorem Main.ok : 1 = 1 := rfl\n",
-                      },
-                    }),
-                    cache,
-                    config: {
-                      leanPaths: [path.join(root, "deps", "misordered")],
-                      leanDeps: [
-                        { root: "Dep", ...(sha256 ? { sha256 } : {}) },
-                      ],
-                    },
-                  });
+              Effect.sync(() => {
                 if (!alone) {
-                  const unpinned = yield* pinned();
-                  const digest = Result.isFailure(unpinned)
-                    ? /loaded (sha256:[0-9a-f]{64})/u.exec(
-                        unpinned.failure.message
-                      )?.[1]
-                    : undefined;
-                  const forged = yield* pinned(
-                    C.Sha256Digest.make(digest ?? "")
-                  );
                   assert.isTrue(Result.isFailure(forged));
                   if (Result.isFailure(forged)) {
                     assert.match(
@@ -126,12 +135,6 @@ it.live(
                   }
                   return;
                 }
-
-                const single = yield* Effect.result(
-                  V.auditOlean({
-                    path: path.join(root, "deps", "misordered", "Dep.olean"),
-                  })
-                );
                 assert.isTrue(Result.isFailure(single));
                 if (Result.isFailure(single)) {
                   assert.match(

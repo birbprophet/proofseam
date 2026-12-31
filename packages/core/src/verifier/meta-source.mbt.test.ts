@@ -9,6 +9,9 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 import { casesOf, it } from "../split-suite.fake.ts";
+import { driverSection } from "./driver-batch.fake.ts";
+import { runDriverProbe } from "./driver-probe.fake.ts";
+import { withMetaRoots } from "./olean-deps.ts";
 import {
   accepted,
   audit,
@@ -196,6 +199,52 @@ it.live(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         }),
+    }),
+  TIMEOUT
+);
+
+it.live(
+  "allows toolchain imports for meta roots without relaxing project syntax",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: { meta: [true, false] },
+        prop: ({ meta }) =>
+          Effect.gen(function* () {
+            const source = withMetaRoots({
+              metaRoots: new Set(meta ? ["Sample"] : []),
+              source: Arr.join(
+                [
+                  "import Lean.Elab.Frontend",
+                  "open Lean Elab",
+                  driverSection(["def K :=", "def die "]),
+                  driverSection(["def metaRoots", 'elab "import_state% "']),
+                  `def main : IO Unit := do
+  for n in [\`Init, \`Std, \`Lean, \`Lean.Elab, \`Other] do IO.println (metaImportOk n)
+  for token in ["by_elab", "sorry", "theorem"] do IO.println (K.2.2.2.1.contains token)`,
+                ],
+                "\n"
+              ),
+            });
+            const out = yield* runDriverProbe({ source });
+            const allowed = String(meta);
+            assert.deepStrictEqual(
+              Str.split("\n")(Str.trim(out)),
+              [
+                allowed,
+                allowed,
+                allowed,
+                allowed,
+                "false",
+                "true",
+                "true",
+                "false",
+              ],
+              allowed
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     }),
   TIMEOUT
 );
