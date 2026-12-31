@@ -174,11 +174,11 @@ it.live(
             prop: ({ index }) => checkDiff(index),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        }
 
-        assert.isDefined(reached);
-        assert.strictEqual(reached.exitCode, 2);
-        assert.include(reached.output, "Main.two -> Lib.step");
+          assert.isDefined(reached);
+          assert.strictEqual(reached.exitCode, 2);
+          assert.include(reached.output, "Main.two -> Lib.step");
+        }
       })
     ).pipe(Effect.provide(LeanServices.layer)),
   TIMEOUT
