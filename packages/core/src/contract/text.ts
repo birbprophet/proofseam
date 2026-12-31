@@ -459,11 +459,10 @@ const TraceToleranceSpec = ConfigToken.check(
   )
 );
 const TraceSeed = U([S.Finite, SafeText]);
-export const BoundaryGateConfig = St({
+export const ConfiguredGate = St({
   kind: L("boundary"),
   input: StrictRepoPath,
 });
-export const ConfiguredGate = BoundaryGateConfig;
 export type ConfiguredGate = typeof ConfiguredGate.Type;
 const configuredGateKey = (g: ConfiguredGate) => `boundary:${g.input}`;
 export const ContractLockCheckConfig = St({

@@ -20,7 +20,6 @@ export { HarnessCheckReport, MAX_CRATE_FILE_BYTES } from "./text.ts";
 export { MerkleCacheKey, MerkleDagError } from "./text.ts";
 export { PROOFSEAM_CONFIG_FILE, ProofseamConfig } from "./text.ts";
 export {
-  BoundaryGateConfig,
   ConfiguredGate,
   ContractLockCheckConfig,
   TraceAuditCheckConfig,

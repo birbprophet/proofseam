@@ -353,7 +353,6 @@ export {
   ProductionEntrypointRecord,
   ProfileSpec,
   projectStatus,
-  BoundaryGateConfig,
   ConfiguredGate,
   ContractLockCheckConfig,
   PROOFSEAM_CONFIG_FILE,
