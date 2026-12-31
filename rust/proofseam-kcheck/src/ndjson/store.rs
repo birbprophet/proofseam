@@ -24,12 +24,14 @@ pub trait Store {
     fn export_len(&self) -> usize;
     fn room(&self) -> usize;
     fn export_id(&self, at: usize) -> Option<ExportId>;
-    fn export_is_closed(&self, id: ExportId) -> bool;
+    fn export_is_closed(&mut self, id: ExportId) -> bool;
     fn resolve_type(&mut self, id: ExportId) -> Option<ExprId>;
     fn resolve_body(&mut self, id: ExportId) -> Option<ExprId>;
     fn admit(&mut self, declarations: Vec<Declaration>) -> Result<(), KernelError>;
     fn admit_entry(&mut self, entry: &Entry<'_>) -> Option<Result<(), KernelError>>;
+    fn ripe(&self) -> bool;
     fn settle(&mut self) -> Result<(), Fault>;
+    fn reclaim(&mut self) -> Result<(), Fault>;
 }
 
 pub struct Shared {
@@ -49,6 +51,11 @@ impl Shared {
             checker: None,
             pool,
         }
+    }
+
+    #[cfg(test)]
+    pub fn reclaimed(&self) -> usize {
+        self.checker.as_ref().map_or(0, Checker::reclaimed)
     }
 
     #[cfg(test)]
@@ -125,8 +132,8 @@ impl Store for Shared {
         self.tables.export_id(at)
     }
 
-    fn export_is_closed(&self, id: ExportId) -> bool {
-        self.tables.export_is_closed(id)
+    fn export_is_closed(&mut self, id: ExportId) -> bool {
+        self.tables.thaw(id).is_some() && self.tables.export_is_closed(id)
     }
 
     fn resolve_type(&mut self, id: ExportId) -> Option<ExprId> {
@@ -149,6 +156,11 @@ impl Store for Shared {
         Some(checker.enlist_entry(&mut self.tables, entry))
     }
 
+    fn ripe(&self) -> bool {
+        let checker = self.checker.as_ref().zip(self.pool.window);
+        checker.is_some_and(|(checker, window)| checker.ripe(&self.tables, window))
+    }
+
     fn settle(&mut self) -> Result<(), Fault> {
         let Some(checker) = &mut self.checker else {
             return Ok(());
@@ -158,5 +170,13 @@ impl Store for Shared {
             return Err(Fault::Failed);
         }
         checker.confirm(found).map_err(|_| Fault::Broken)
+    }
+
+    fn reclaim(&mut self) -> Result<(), Fault> {
+        let Some(checker) = &mut self.checker else {
+            return Ok(());
+        };
+        let reclaimed = checker.reclaim(&mut self.tables);
+        reclaimed.map_err(|_| Fault::Broken)
     }
 }

@@ -7,10 +7,11 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
+use super::exports::Moves;
 use super::fail::{Code, Fail, Res};
 use super::source::Source;
 use super::table::{index, stacked};
-use super::term::{Node, Term, TermId};
+use super::term::{FORGOTTEN, Node, Term, TermId};
 use super::words::{WORDS, Word};
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
@@ -46,6 +47,14 @@ pub struct Library {
     last_word: Option<NameId>,
     certified: Vec<usize>,
     latest: Certified,
+    settled: (Sizes, Sizes),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Sizes {
+    constants: usize,
+    inductives: usize,
+    calls: usize,
 }
 
 impl Library {
@@ -68,6 +77,38 @@ impl Library {
                 from: 0,
                 until: usize::MAX,
             },
+            settled: <(Sizes, Sizes)>::default(),
+        }
+    }
+
+    pub(super) fn relocate(&mut self, unfolds: bool, moves: &Moves) -> Option<()> {
+        let mut whole = true;
+        self.map_recent(unfolds, &mut |term| {
+            moves.of(term).unwrap_or_else(|| {
+                whole = false;
+                FORGOTTEN
+            })
+        });
+        self.domains.clear();
+        let now = Sizes {
+            constants: self.constants.len(),
+            inductives: self.inductives.len(),
+            calls: self.calls.len(),
+        };
+        self.settled = (self.settled.1, now);
+        whole.then_some(())
+    }
+
+    pub(super) fn map_recent(&mut self, unfolds: bool, f: &mut impl FnMut(TermId) -> TermId) {
+        let from = self.settled.0;
+        for constant in self.constants.iter_mut().skip(from.constants) {
+            constant.map(unfolds, f);
+        }
+        for inductive in self.inductives.iter_mut().skip(from.inductives) {
+            inductive.map(f);
+        }
+        for call in self.calls.iter_mut().skip(from.calls) {
+            *call = f(*call);
         }
     }
 

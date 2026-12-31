@@ -29,6 +29,8 @@ const FEW: usize = 64;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct TermId(pub(super) u32);
 
+pub(super) const FORGOTTEN: TermId = TermId(SCRATCH - 1);
+
 impl TermId {
     #[must_use]
     pub const fn is_base(self) -> bool {
@@ -74,6 +76,25 @@ pub enum Node {
 
 const _: () = assert!(core::mem::size_of::<Node>() <= 16);
 
+impl Node {
+    #[must_use]
+    #[inline]
+    pub(super) fn map(self, mut f: impl FnMut(TermId) -> TermId) -> Self {
+        match self {
+            Self::App(a, b) => Self::App(f(a), f(b)),
+            Self::Lam(a, b) => Self::Lam(f(a), f(b)),
+            Self::Pi(a, b) => Self::Pi(f(a), f(b)),
+            Self::Let(a, b, c) => Self::Let(f(a), f(b), f(c)),
+            Self::Proj { name, idx, value } => Self::Proj {
+                name,
+                idx,
+                value: f(value),
+            },
+            _ => self,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Term {
     pub node: Node,
@@ -90,34 +111,163 @@ pub struct Measured {
     level: u32,
 }
 
+impl Measured {
+    pub(super) const fn referred(self) -> Self {
+        Self {
+            term: Term {
+                shape: self.term.shape | FLAGS,
+                ..self.term
+            },
+            ..self
+        }
+    }
+
+    pub(super) fn over(self, f: impl FnMut(TermId) -> TermId) -> Self {
+        Self {
+            term: Term {
+                node: self.term.node.map(f),
+                ..self.term
+            },
+            ..self
+        }
+    }
+}
+
 const INVALID: Term = Term {
     node: Node::BVar(u32::MAX),
     mask: FAR,
     shape: 0,
 };
 
+#[cold]
+#[inline(never)]
+fn reserve_one<T>(buf: &mut Vec<T>) -> Option<()> {
+    buf.try_reserve(1).ok()
+}
+
+#[inline]
+fn try_push<T>(buf: &mut Vec<T>, value: T) -> Option<()> {
+    if buf.len() == buf.capacity() {
+        reserve_one(buf)?;
+    }
+    buf.push(value);
+    Some(())
+}
+
+#[cold]
+#[inline(never)]
+fn reserve_more<T>(buf: &mut Vec<T>, extra: usize) -> Option<()> {
+    buf.try_reserve(extra).ok()
+}
+
+#[inline]
+fn try_resize<T: Copy>(buf: &mut Vec<T>, len: usize, value: T) -> Option<()> {
+    if let Some(extra) = len.checked_sub(buf.len())
+        && buf.capacity().wrapping_sub(buf.len()) < extra
+    {
+        reserve_more(buf, extra)?;
+    }
+    buf.resize(len, value);
+    Some(())
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct Base {
+struct Bank {
     terms: Vec<Term>,
     far: Vec<u32>,
     marks: Vec<(u64, u32)>,
 }
 
+impl Bank {
+    const fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    #[inline]
+    fn get(&self, at: u32) -> Option<&Term> {
+        self.terms.get(index(at))
+    }
+
+    #[inline]
+    fn range(&self, at: u32, term: &Term) -> u32 {
+        if term.uses_far() {
+            self.reach_marked(at).unwrap_or(u32::MAX)
+        } else {
+            u32::BITS.wrapping_sub(term.mask.leading_zeros())
+        }
+    }
+
+    fn measured(&self, at: u32) -> Option<Measured> {
+        let &term = self.get(at)?;
+        Some(Measured {
+            term,
+            range: self.range(at, &term),
+            level: 0,
+        })
+    }
+
+    #[inline(never)]
+    fn reach_marked(&self, at: u32) -> Option<u32> {
+        let own = 1_u64.wrapping_shl(at);
+        let &(marks, start) = self.marks.get(index(at.wrapping_shr(6)))?;
+        if marks & own == 0 {
+            return None;
+        }
+        let before = (marks & own.wrapping_sub(1)).count_ones();
+        self.far.get(index(start.wrapping_add(before))).copied()
+    }
+
+    fn mark(&mut self, at: usize, range: u32) -> Option<()> {
+        let start = u32::try_from(self.far.len()).ok()?;
+        let block = at.wrapping_shr(6);
+        let need = block.checked_add(1)?;
+        if self.marks.len() < need {
+            try_resize(&mut self.marks, need, (0, start))?;
+        }
+        try_push(&mut self.far, range)?;
+        self.marks.get_mut(block)?.0 |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
+        Some(())
+    }
+
+    fn clear(&mut self) {
+        self.terms.clear();
+        self.far.clear();
+        self.marks.clear();
+    }
+
+    fn push(&mut self, made: &Measured) -> Option<()> {
+        if self.terms.len() == self.terms.capacity() {
+            reserve_one(&mut self.terms)?;
+        }
+        if made.term.uses_far() {
+            self.mark(self.terms.len(), made.range)?;
+        }
+        self.terms.push(made.term);
+        Some(())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Base {
+    bank: Bank,
+    gap: BTreeMap<u32, u32>,
+}
+
 impl Base {
     #[must_use]
     pub const fn len(&self) -> usize {
-        self.terms.len()
+        self.bank.len()
     }
 
     #[must_use]
     pub fn all(&self) -> &[Term] {
-        &self.terms
+        &self.bank.terms
     }
 
     #[must_use]
     #[inline]
     pub fn get(&self, at: u32) -> Option<&Term> {
-        self.terms.get(index(at))
+        self.bank.get(at)
     }
 
     #[must_use]
@@ -142,62 +292,112 @@ impl Base {
 
     #[inline(never)]
     fn reach(&self, at: u32) -> u32 {
-        let mark = self.marks.get(index(at.wrapping_shr(6)));
-        let far = mark.and_then(|&(marks, start)| {
-            let own = 1_u64.wrapping_shl(at);
-            let before = (marks & own.wrapping_sub(1)).count_ones();
-            self.far.get(index(start.wrapping_add(before)))
-        });
-        far.copied().unwrap_or(u32::MAX)
+        self.bank
+            .reach_marked(at)
+            .or_else(|| self.gap.get(&at).copied())
+            .unwrap_or(u32::MAX)
     }
 
-    fn mark(&mut self, range: u32) -> Option<()> {
-        let at = self.terms.len();
-        let start = u32::try_from(self.far.len()).ok()?;
-        let block = at.wrapping_shr(6);
-        if self.marks.len() <= block {
-            self.marks.resize(block.saturating_add(1), (0, start));
-        }
-        self.marks.get_mut(block)?.0 |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
-        self.far.push(range);
-        Some(())
+    pub(super) fn mark(&mut self, at: usize, range: u32) -> Option<()> {
+        self.bank.mark(at, range)
     }
 
     #[inline]
     pub(super) fn gather(&self, ahead: &[[u32; 2]]) {
         let mut seen = 0;
         for at in ahead.as_flattened() {
-            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.shape);
+            seen |= self.peek(at & !SCRATCH);
         }
         core::hint::black_box(seen);
     }
 
     #[inline]
-    pub(super) fn refer(&mut self, at: u32) -> Option<()> {
-        self.terms.get_mut(index(at))?.refer();
+    pub(super) fn peek(&self, at: u32) -> u32 {
+        self.get(at).map_or(0, |term| term.shape)
+    }
+
+    #[inline]
+    pub(super) fn set(&mut self, at: u32, term: Term) -> Option<()> {
+        *self.bank.terms.get_mut(index(at))? = term;
         Some(())
     }
 
-    fn clear(&mut self) {
-        self.terms.clear();
-        self.far.clear();
-        self.marks.clear();
+    pub(super) fn fill(&mut self, at: u32, made: &Measured) -> Option<()> {
+        if made.term.uses_far() {
+            self.gap.insert(at, made.range);
+        }
+        self.set(at, made.term)
+    }
+
+    pub(super) fn reopen(&mut self, from: usize, to: usize) -> Option<()> {
+        if to > index(FORGOTTEN.0) {
+            return None;
+        }
+        self.bank.terms.truncate(from);
+        try_resize(&mut self.bank.terms, to, INVALID)
+    }
+
+    pub(super) fn detach(&mut self, from: usize) -> Option<Vec<(u32, u32)>> {
+        let mut found = Vec::new();
+        let first = from.wrapping_shr(6);
+        let len = u32::try_from(self.bank.far.len()).unwrap_or(u32::MAX);
+        let (marks, start) = self.bank.marks.get(first).copied().unwrap_or((0, len));
+        let below = 1_u64
+            .wrapping_shl(u32::try_from(from & 63).unwrap_or(0))
+            .wrapping_sub(1);
+        let kept = start.wrapping_add((marks & below).count_ones());
+        let mut far = self.bank.far.iter().skip(index(kept));
+        let mut block = u32::try_from(first).unwrap_or(0);
+        let mut left = !below;
+        for &(marks, _) in self.bank.marks.iter().skip(first) {
+            let mut marks = marks & left;
+            while marks != 0 {
+                let at = block.wrapping_shl(6) | marks.trailing_zeros();
+                if let Some(&range) = far.next() {
+                    try_push(&mut found, (at, range))?;
+                }
+                marks &= marks.wrapping_sub(1);
+            }
+            left = u64::MAX;
+            block = block.wrapping_add(1);
+        }
+        let truncated = self.bank.marks.len() > first;
+        self.bank.marks.truncate(first.saturating_add(1));
+        if let Some((marks, _)) = self.bank.marks.last_mut() {
+            *marks &= if truncated { below } else { u64::MAX };
+        }
+        self.bank.far.truncate(index(kept));
+        for (at, range) in core::mem::take(&mut self.gap) {
+            self.bank.mark(index(at), range)?;
+        }
+        Some(found)
+    }
+
+    #[inline]
+    pub(super) fn refer(&mut self, at: u32) -> Option<()> {
+        self.bank.terms.get_mut(index(at))?.refer();
+        Some(())
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
-        if made.term.uses_far() {
-            self.mark(made.range)?;
+        if self.bank.len() >= index(FORGOTTEN.0) {
+            return None;
         }
-        self.terms.push(made.term);
-        Some(())
+        self.bank.push(made)
     }
 
     #[inline]
     pub(super) fn apply(&mut self, meta: &mut Meta<'_>, f: u32, x: u32) -> Option<()> {
-        let function = self.terms.get_mut(index(f))?;
+        if self.bank.len() >= index(FORGOTTEN.0) {
+            return None;
+        }
+        if self.bank.terms.len() == self.bank.terms.capacity() {
+            reserve_one(&mut self.bank.terms)?;
+        }
+        let function = self.bank.terms.get_mut(index(f))?;
         function.refer();
         let (mask, shape) = (function.mask, function.shape & !FLAGS);
-        let arg = self.terms.get_mut(index(x))?;
+        let arg = self.bank.terms.get_mut(index(x))?;
         arg.refer();
         let (mask, other) = (mask | arg.mask, arg.shape & !FLAGS);
         let shape = if (shape ^ other) <= SIZE_MAX || other <= SIZE_MAX {
@@ -212,9 +412,9 @@ impl Base {
         if mask & FAR != 0 {
             let range = |at| Some(self.range(at, self.get(at)?));
             let range = range(f)?.max(range(x)?);
-            self.mark(range)?;
+            self.bank.mark(self.bank.terms.len(), range)?;
         }
-        self.terms.push(Term {
+        self.bank.terms.push(Term {
             node: Node::App(TermId(f), TermId(x)),
             mask,
             shape,
@@ -232,6 +432,11 @@ impl Term {
             mask,
             shape: 0,
         }
+    }
+
+    #[must_use]
+    pub(super) const fn with(self, node: Node) -> Self {
+        Self { node, ..self }
     }
 
     #[must_use]
@@ -564,7 +769,7 @@ impl<'a> Meta<'a> {
         Ok(Self::leaf(node, params))
     }
 
-    const fn leaf(node: Node, params: u32) -> Measured {
+    pub(super) const fn leaf(node: Node, params: u32) -> Measured {
         Measured {
             term: Term {
                 node,
@@ -670,7 +875,7 @@ impl<'a> Meta<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Spare {
     copies: Copies,
-    scratch: Base,
+    scratch: Bank,
     levels: Vec<u32>,
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
@@ -690,7 +895,7 @@ pub struct Terms<'a> {
     base: &'a [Term],
     copies: Copies,
     meta: Meta<'a>,
-    scratch: Base,
+    scratch: Bank,
     levels: Vec<u32>,
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
@@ -934,7 +1139,7 @@ impl<'a> Terms<'a> {
     }
 }
 
-fn find(base: &Base, scratch: &Base, levels: &[u32], id: TermId) -> Option<Measured> {
+fn find(base: &Base, scratch: &Bank, levels: &[u32], id: TermId) -> Option<Measured> {
     base.measured(id.0).or_else(|| {
         let at = id.scratch_index()?;
         Some(Measured {

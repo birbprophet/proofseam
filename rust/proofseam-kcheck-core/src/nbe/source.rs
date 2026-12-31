@@ -1,9 +1,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::exports::{Exports, Marks, Moves};
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
-use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
+use super::term::{Base, FORGOTTEN, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{LevelArena, LevelId};
 use crate::limits::payload_limit;
@@ -37,7 +38,7 @@ pub fn hash_nat(value: &Nat) -> u32 {
 
 #[derive(Clone, Debug)]
 pub struct Source {
-    exports: Option<Vec<TermId>>,
+    exports: Option<Exports>,
     base: Base,
     meta: Meta<'static>,
     nats: Vec<Nat>,
@@ -81,15 +82,13 @@ impl Source {
     }
 
     #[must_use]
-    pub const fn export_len(&self) -> usize {
-        match &self.exports {
-            None => self.base.len(),
-            Some(exports) => exports.len(),
-        }
+    pub fn export_len(&self) -> usize {
+        let mapped = self.exports.as_ref().map(Exports::len);
+        mapped.map_or_else(|| self.base.len(), index)
     }
 
     #[must_use]
-    pub const fn room(&self) -> usize {
+    pub fn room(&self) -> usize {
         self.max_nodes.saturating_sub(self.export_len())
     }
 
@@ -98,18 +97,49 @@ impl Source {
     pub fn exported(&self, id: u32) -> Option<TermId> {
         self.exports.as_ref().map_or_else(
             || (index(id) < self.base.len()).then_some(TermId(id)),
-            |exports| exports.get(index(id)).copied(),
+            |exports| exports.get(id),
         )
     }
 
     pub fn alias(&mut self, id: u32) -> Result<u32, Code> {
-        let at = self.exported(id).ok_or(Fail::Invalid)?;
+        let at = self.thaw(id).ok_or(Fail::Invalid)?;
         let next = self.admit(self.export_len())?;
         let len = u32::try_from(self.base.len()).map_err(|_| Fail::Nodes)?;
         self.exports
-            .get_or_insert_with(|| (0..len).map(TermId).collect())
-            .push(at);
+            .get_or_insert_with(|| Exports::new(len))
+            .alias(at)
+            .ok_or(Fail::Nodes)?;
         Ok(next)
+    }
+
+    #[inline]
+    pub fn thaw(&mut self, id: u32) -> Option<TermId> {
+        match &mut self.exports {
+            None => self.exported(id),
+            Some(exports) => exports.thaw(&mut self.base, &mut self.meta, id),
+        }
+    }
+
+    #[must_use]
+    pub fn marks(&mut self) -> Option<Marks> {
+        let len = u32::try_from(self.base.len()).ok()?;
+        let exports = self.exports.get_or_insert_with(|| Exports::new(len));
+        exports.marks()
+    }
+
+    #[must_use]
+    pub fn reclaimable(&self) -> bool {
+        self.exports.as_ref().is_none_or(Exports::linear)
+    }
+
+    #[must_use]
+    pub fn crowded(&self) -> bool {
+        self.exports.as_ref().is_some_and(Exports::crowded)
+    }
+
+    #[must_use]
+    pub fn reclaim(&mut self, marks: Marks) -> Option<Moves> {
+        self.exports.as_mut()?.reclaim(&mut self.base, marks)
     }
 
     #[must_use]
@@ -159,10 +189,10 @@ impl Source {
     #[inline]
     pub(super) fn append(&mut self, term: Measured) -> Result<TermId, Code> {
         self.admit(self.export_len())?;
-        let id = self.admit(self.base.len())?;
-        self.base.push(&term).ok_or(Fail::Invalid)?;
+        let id = admit(self.base.len(), index(FORGOTTEN.0))?;
+        self.base.push(&term).ok_or(Fail::Nodes)?;
         if let Some(exports) = &mut self.exports {
-            exports.push(TermId(id));
+            exports.push(TermId(id)).ok_or(Fail::Nodes)?;
         }
         Ok(TermId(id))
     }
@@ -200,11 +230,12 @@ impl Source {
 
     #[inline]
     pub fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId> {
-        self.keep(Node::App(self.exported(function.0)?, self.exported(arg.0)?))
+        let (function, arg) = (self.thaw(function.0)?, self.thaw(arg.0)?);
+        self.keep(Node::App(function, arg))
     }
 
     #[inline(never)]
-    fn bind(&mut self, base: &mut Base, found: Binding) -> Option<()> {
+    fn bind(meta: &mut Meta<'_>, base: &mut Base, found: Binding) -> Option<()> {
         base.refer(found.ty)?;
         base.refer(found.body)?;
         let (domain, inner) = (base.measured(found.ty)?, base.measured(found.body)?);
@@ -214,7 +245,7 @@ impl Source {
         } else {
             Node::Lam(ty, body)
         };
-        base.push(&self.meta.join(node, &domain, &inner, true).ok()?)
+        base.push(&meta.join(node, &domain, &inner, true).ok()?)
     }
 
     #[inline]
@@ -234,7 +265,7 @@ impl Source {
             whole = if let Some((f, x)) = records.application(at) {
                 base.apply(&mut self.meta, f, x)
             } else if let Some(binding) = records.binding(at) {
-                self.bind(&mut base, binding)
+                Self::bind(&mut self.meta, &mut base, binding)
             } else {
                 break;
             };
@@ -249,17 +280,41 @@ impl Source {
 
     #[inline(never)]
     fn append_mapped(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
+        let exports = self.exports.as_mut()?;
+        let (base, meta) = (&mut self.base, &mut self.meta);
+        let mut lane = exports.lane();
         for count in 0..most {
-            let at = self.export_len();
+            if count.is_multiple_of(GATHERED) {
+                exports.gather(base, records.ahead(GATHERED));
+            }
+            let at = index(exports.len());
+            let mut live = |base: &mut Base, meta: &mut Meta<'_>, id: u32| {
+                let near = lane.near(id);
+                near.map(|term| term.0).or_else(|| {
+                    let found = exports.thaw(base, meta, id)?;
+                    lane = exports.lane();
+                    Some(found.0)
+                })
+            };
             if let Some((f, x)) = records.application(at) {
-                self.push_app(ExportId(f), ExportId(x))?;
-            } else if let Some(found) = records.binding(at) {
-                let (ty, body) = (ExportId(found.ty), ExportId(found.body));
-                if found.is_forall {
-                    self.push_forall(ty, body)?;
-                } else {
-                    self.push_lam(ty, body)?;
+                let (f, x) = (live(base, meta, f)?, live(base, meta, x)?);
+                let len = base.len();
+                if len >= index(FORGOTTEN.0) {
+                    return None;
                 }
+                let id = u32::try_from(len).ok()?;
+                base.apply(meta, f, x)?;
+                exports.push(TermId(id))?;
+            } else if let Some(found) = records.binding(at) {
+                let ty = live(base, meta, found.ty)?;
+                let body = live(base, meta, found.body)?;
+                let len = base.len();
+                if len >= index(FORGOTTEN.0) {
+                    return None;
+                }
+                let id = u32::try_from(len).ok()?;
+                Self::bind(meta, base, Binding { ty, body, ..found })?;
+                exports.push(TermId(id))?;
             } else {
                 return Some(count);
             }
@@ -268,11 +323,13 @@ impl Source {
     }
 
     pub fn push_lam(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
-        self.keep(Node::Lam(self.exported(ty.0)?, self.exported(body.0)?))
+        let (ty, body) = (self.thaw(ty.0)?, self.thaw(body.0)?);
+        self.keep(Node::Lam(ty, body))
     }
 
     pub fn push_forall(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
-        self.keep(Node::Pi(self.exported(ty.0)?, self.exported(body.0)?))
+        let (ty, body) = (self.thaw(ty.0)?, self.thaw(body.0)?);
+        self.keep(Node::Pi(ty, body))
     }
 
     fn export_described(&mut self, levels: &LevelArena, node: Node) -> Option<ExportId> {
@@ -295,15 +352,13 @@ impl Source {
                 return self.export_described(levels, Node::Const { name, levels: args });
             }
             ExportNode::BVar(idx) => Node::BVar(idx),
-            ExportNode::Let(ty, value, body) => Node::Let(
-                self.exported(ty.0)?,
-                self.exported(value.0)?,
-                self.exported(body.0)?,
-            ),
+            ExportNode::Let(ty, value, body) => {
+                Node::Let(self.thaw(ty.0)?, self.thaw(value.0)?, self.thaw(body.0)?)
+            }
             ExportNode::Proj(name, idx, value) => Node::Proj {
                 name,
                 idx,
-                value: self.exported(value.0)?,
+                value: self.thaw(value.0)?,
             },
             ExportNode::Lit(Literal::Nat(id)) => Node::Nat(id.0),
             ExportNode::Lit(Literal::Str(id)) => Node::Str(id.0),

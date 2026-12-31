@@ -6,6 +6,7 @@ mod conv;
 mod copies;
 mod decl;
 mod eval;
+mod exports;
 mod fail;
 mod fuel;
 mod identity;

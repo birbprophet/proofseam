@@ -795,7 +795,7 @@ impl<S: Store> StreamState<S> {
         let admitted = self.store.admit_entry(&entry)?;
         self.admitted.push(line_no);
         Some(match admitted {
-            Ok(()) => Ok(rest),
+            Ok(()) => self.advance().map(|()| rest),
             Err(err) => Err(map_kernel_err(line_no, err)),
         })
     }
@@ -820,12 +820,12 @@ impl<S: Store> StreamState<S> {
     }
 
     fn closed_after<const N: usize>(
-        &self,
+        &mut self,
         at: &mut Cursor<'_>,
         prefix: &[u8; N],
     ) -> Option<ExportId> {
-        self.expr_after(at, prefix)
-            .filter(|&id| self.store.export_is_closed(id))
+        let id = self.expr_after(at, prefix)?;
+        self.store.export_is_closed(id).then_some(id)
     }
 
     fn read_direct<'a>(&mut self, bytes: &'a [u8]) -> Option<&'a [u8]> {
@@ -1196,7 +1196,8 @@ impl<S: Store> StreamState<S> {
         if !self.parse_only {
             self.admitted.push(line_no);
             let admitted = self.store.admit(block);
-            return admitted.map_err(|err| map_kernel_err(line_no, err));
+            admitted.map_err(|err| map_kernel_err(line_no, err))?;
+            return self.advance();
         }
         for decl in block {
             self.env
@@ -1410,7 +1411,7 @@ impl<S: Store> StreamState<S> {
     }
 
     fn closed_export_key(
-        &self,
+        &mut self,
         obj: &JsonObject<'_>,
         key: &str,
         line_no: usize,
@@ -1423,6 +1424,15 @@ impl<S: Store> StreamState<S> {
             ));
         }
         Ok(id)
+    }
+
+    fn advance(&mut self) -> Result<(), CheckError> {
+        if self.store.ripe() {
+            self.settle(Ok(()))?;
+            let reclaimed = self.store.reclaim();
+            reclaimed.map_err(|_| CheckError::io(0, "checker failed"))?;
+        }
+        Ok(())
     }
 
     fn settle(&mut self, read: Result<(), CheckError>) -> Result<(), CheckError> {
@@ -1582,6 +1592,9 @@ mod model;
 
 #[cfg(test)]
 mod parallel;
+
+#[cfg(test)]
+mod reclaim;
 
 #[cfg(test)]
 mod refusal;
