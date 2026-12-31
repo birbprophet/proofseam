@@ -330,16 +330,23 @@ it.effect(
       const verdict = yield* checkTape({
         seed: 0x232_0011,
         runs: 200,
-        gen: (t) => ({
-          hasModules: t.int(0, 4) > 0,
-          flagImmutable: t.int(0, 3) > 0,
-          inconsistentViolation: t.int(0, 4) === 0,
-          zeroCheckedCount: t.int(0, 5) === 0,
-          entries: Arr.makeBy(t.int(0, 5), (i) => ({
-            name: `Proofseam.M.t${String(i)}`,
-            status: t.pick(statuses) ?? "unchanged",
-          })),
-        }),
+        gen: (t) => {
+          const count = t.int(0, 5);
+          const entries =
+            count === 0
+              ? []
+              : Arr.makeBy(count, (i) => ({
+                  name: `Proofseam.M.t${String(i)}`,
+                  status: t.pick(statuses) ?? "unchanged",
+                }));
+          return {
+            hasModules: t.int(0, 4) > 0,
+            flagImmutable: t.int(0, 3) > 0,
+            inconsistentViolation: t.int(0, 4) === 0,
+            zeroCheckedCount: t.int(0, 3) === 0,
+            entries,
+          };
+        },
         prop: ({
           hasModules,
           flagImmutable,
@@ -395,6 +402,59 @@ it.effect(
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+
+      const countVerdict = yield* exhaustive({
+        axes: {
+          hasModules: [true, false],
+          flagImmutable: [true, false],
+          countMode: [
+            "empty",
+            "zeroChecked",
+            "mismatchChecked",
+            "valid",
+          ] as const,
+        },
+        prop: ({ hasModules, flagImmutable, countMode }) =>
+          Effect.sync(() => {
+            const hash = C.sha256Digest("sig");
+            const entry: W.TheoremHashEntry = {
+              name: "Proofseam.M.t0",
+              status: "unchanged",
+              baseHash: hash,
+              headHash: hash,
+            };
+            const entries: ReadonlyArray<W.TheoremHashEntry> =
+              countMode === "empty" ? [] : [entry];
+            const checkedCount = {
+              empty: 0,
+              zeroChecked: 0,
+              mismatchChecked: 2,
+              valid: 1,
+            }[countMode];
+            const report: W.StatementImmutabilityReport = {
+              immutable: flagImmutable,
+              mode: "lake",
+              toolchain: "leanprover/lean4:v4.29.0",
+              durationMs: 10,
+              checkedCount,
+              entries,
+              violations: [],
+            };
+            const res = judgeImmutabilityReport({
+              report,
+              affectedModules: hasModules ? ["proofseam.a"] : [],
+            });
+            assert.strictEqual(
+              Result.isSuccess(res),
+              hasModules && flagImmutable && countMode === "valid"
+            );
+          }),
+      });
+      assert.strictEqual(
+        countVerdict._tag,
+        "Passed",
+        JSON.stringify(countVerdict)
+      );
     }),
   TIMEOUT
 );
