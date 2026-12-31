@@ -31838,7 +31838,8 @@
     "packages/ops/src/contract-mirror-guard.mbt.test.ts": {
       "covers": [
         "packages/ops/src/contract-mirror-guard.ts",
-        "packages/ops/src/contract-mirror-guard/check.ts"
+        "packages/ops/src/contract-mirror-guard/check.ts",
+        "toolchain.manifest.json"
       ],
       "timeoutSeconds": 60,
       "breaks": [
