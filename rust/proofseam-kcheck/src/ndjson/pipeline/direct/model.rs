@@ -115,9 +115,8 @@ fn exercise_adversarial_operands<const WIDTH: usize>(id: usize) {
     let tail_fn = format!("}},\"ie\":{id}}}\n{:160}", "");
     let head_lam = format!("{{\"ie\":{id},\"lam\":{{\"binderInfo\":\"default\",\"body\":");
     let tail_body = format!(",\"name\":0,\"type\":{prev}}}}}\n{:160}", "");
-    let head_forall = format!(
-        "{{\"forallE\":{{\"binderInfo\":\"default\",\"body\":{prev},\"name\":0,\"type\":"
-    );
+    let head_forall =
+        format!("{{\"forallE\":{{\"binderInfo\":\"default\",\"body\":{prev},\"name\":0,\"type\":");
     let tail_forall = format!("}},\"ie\":{id}}}\n{:160}", "");
     for fill in [0x00_u8, 0xff_u8] {
         let pad = [fill; WIDTH];

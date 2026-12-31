@@ -1216,7 +1216,11 @@ fn packed_block_decode_handles_valid_and_adversarial_widths() {
             ..Block::default()
         };
         valid_block.decode();
-        assert_eq!(valid_block.nodes.len(), 2, "width {width} id {id} valid block");
+        assert_eq!(
+            valid_block.nodes.len(),
+            2,
+            "width {width} id {id} valid block"
+        );
 
         let tail = format!(",\"fn\":{prev}}},\"ie\":{id}}}\n{:160}", "");
         for fill in [0x00_u8, 0xff_u8] {
@@ -1229,7 +1233,10 @@ fn packed_block_decode_handles_valid_and_adversarial_widths() {
                 ..Block::default()
             };
             bad_block.decode();
-            assert!(bad_block.nodes.is_empty(), "width {width} id {id} fill {fill:#x}");
+            assert!(
+                bad_block.nodes.is_empty(),
+                "width {width} id {id} fill {fill:#x}"
+            );
         }
     }
 }
