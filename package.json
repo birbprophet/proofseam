@@ -41,7 +41,6 @@
     "prepare": "vp config --no-agent && effect-tsgo patch --oxlint --tsrs",
     "ready": "vp exec toolchain ready",
     "dogfood": "bun run packages/ops/src/dogfood-self.ts",
-    "statements:update": "bun run packages/ops/src/dogfood-self.ts --update-statements",
     "contract:lock": "bun run packages/ops/src/contract-lock.ts",
     "select:shards": "node packages/ops/src/select-shards.ts",
     "semguard:check": "semguard check --no-server",

@@ -8360,196 +8360,103 @@
       ]
     },
     "packages/ops/src/dogfood-statements.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/dogfood-statements.ts",
-        "packages/ops/src/dogfood-statements-2.mbt.test.ts"
-      ],
+      "covers": ["packages/ops/src/dogfood-statements.ts"],
       "breaks": [
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "C.canonicalJson(entry) === C.canonicalJson(known)",
-          "replace": "true",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "gitLine(runGit, root, [\"rev-parse\", \"--is-shallow-repository\"]) !== \"false\"",
+          "replace": "false",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "trusted?.toolchain === baseline.toolchain &&",
-          "replace": "true &&",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (report === undefined || matching.length !== 1)",
-          "replace": "if (report === undefined)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    report.specHash !== receipt.specHash ||\n    report.toolchain !== receipt.toolchain\n",
-          "replace": "    report.toolchain !== receipt.toolchain\n",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    report.specHash !== receipt.specHash ||\n    report.toolchain !== receipt.toolchain\n",
-          "replace": "    report.specHash !== receipt.specHash\n",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "? claim\n        : { ...claim, evidence: `${claim.evidence}; stmt=${statement}` };",
-          "replace": "? claim\n        : claim;",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (own.success.theoremCount !== statements.success.size)",
+          "find": "if (head === undefined || merged === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (owned.has(name))",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (false) return Result.succeed(merged);",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "before === undefined || before === \"\" || before === ZERO_SHA",
+          "replace": "before === undefined",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (pushed === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (unowned.length > 0)",
+          "find": "if (listedFiles === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (!verdict.accepted)",
+          "find": "if (content === undefined)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (verdict.addedTheorems.length > 0)",
+          "find": "if (baseBarrel !== undefined && !W.isImportOnlyLean(baseBarrel))",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (!sameNames(verdict.modulesCompared, modules))",
+          "find": "if (headBarrel !== undefined && !W.isImportOnlyLean(headBarrel))",
           "replace": "if (false)",
-          "killedBy": "refuses verdicts that skip a module or a theorem"
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "return verdict.preservedTheorems.length === theorems",
-          "replace": "return true",
-          "killedBy": "refuses verdicts that skip a module or a theorem"
+          "find": "      pin.module === input.module &&\n      pin.path === input.path &&\n      pin.sha256 === digest",
+          "replace": "      pin.path === input.path &&\n      pin.sha256 === digest",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "toolchains.length === 1 ? toolchains[0] : \"\"",
-          "replace": "toolchains[0]",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
+          "find": "      pin.module === input.module &&\n      pin.path === input.path &&\n      pin.sha256 === digest",
+          "replace": "      pin.module === input.module &&\n      pin.path === input.path",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "Rec.size(t) > 0 ||",
-          "replace": "true ||",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
+          "find": "    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
+          "replace": "    changedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "Rec.size(m) > 0 ||",
-          "replace": "true ||",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
+          "find": "    [...bfs(affectedModules, (mod) => forward.get(mod) ?? [])],",
+          "replace": "    affectedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "onExcessProperty: \"error\"",
-          "replace": "onExcessProperty: \"ignore\"",
-          "killedBy": "reads back exactly the baselines it builds and refuses malformed ones"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (baseline.toolchain !== toolchain)",
+          "find": "if (affectedModules.length === 0)",
           "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (stale.length > 0)",
-          "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "if (!report.immutable || report.violations.length > 0 || broken.length > 0)",
+          "replace": "if (!report.immutable)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "return refuseRegressions(input);",
-          "replace": "return Result.void;",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "return regressions.length === 0",
-          "replace": "return true",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (next === statement) return [];",
-          "replace": "if (next !== undefined) return [];",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (next === statement) return [];",
-          "replace": "if (next === undefined || next === statement) return [];",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    pinned: { toolchain: input.toolchain },",
-          "replace": "    pinned: {},",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "refuseRegressions({ baseline, trusted: input.trusted })",
-          "replace": "refuseRegressions({ baseline, trusted: undefined })",
-          "killedBy": "never writes a baseline that weakens the merge base"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (Result.isFailure(reconciled)) return Result.fail(reconciled.failure);\n",
-          "replace": "",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "if (reported !== theorem.transitiveClosureHash)",
-          "replace": "if (false)",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        toolchain: \"any\",",
-          "replace": "        toolchain: report.toolchain,",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        axioms: [],\n        definitions: Arr.map",
-          "replace": "        axioms,\n        definitions: Arr.map",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "          module: \"any\",\n",
-          "replace": "",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        definitions: Arr.map(definitions, (d) => ({\n          ...d,\n          module: \"any\",\n          axioms: [],\n        })),",
-          "replace": "        definitions: [],",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
+          "find": "if (!report.immutable || report.violations.length > 0 || broken.length > 0)",
+          "replace": "if (report.violations.length > 0)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         }
       ]
     },
@@ -20202,20 +20109,6 @@
           "find": "if (receipts[0].policy?.policyDigest !== minted.policyDigest)",
           "replace": "if (false)",
           "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
-        }
-      ]
-    },
-    "packages/ops/src/dogfood-statements-2.mbt.test.ts": {
-      "covers": [
-        "packages/ops/src/dogfood-statements.ts",
-        "packages/ops/src/dogfood-statements.mbt.test.ts"
-      ],
-      "breaks": [
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "        policy: C.DEFAULT_VERIFICATION_POLICY,\n",
-          "replace": "",
-          "killedBy": "accepts a Lean tree only when its baseline matches it and keeps every merge-base statement"
         }
       ]
     },
