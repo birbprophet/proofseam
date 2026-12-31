@@ -405,6 +405,9 @@ impl<'a> TelHost<'a> for Core<'a> {
             .filter(|_| place < self.visible)?;
         Some((c.ty, c.arity))
     }
+    fn tel_pmask(&self, name: NameId) -> u64 {
+        self.pmask(name)
+    }
     fn tel_enabled(&self, bit: u32) -> bool {
         self.caches.enabled(bit)
     }

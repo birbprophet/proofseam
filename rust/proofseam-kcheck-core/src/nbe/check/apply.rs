@@ -1,8 +1,8 @@
 use alloc::vec::Vec;
 
 use super::super::constant::{
-    TelCheckCtx, TelParam, TelSpan, check_app_tail_entry, check_const_app_entry, const_head_val,
-    eval_tel_domain, eval_tel_result, expect_tel, resolve_const_tel,
+    TelCheckCtx, TelParam, TelSpan, bit_set, check_app_tail_entry, check_const_app_entry,
+    const_head_val, eval_tel_domain, eval_tel_result, expect_tel, resolve_const_tel,
 };
 use super::super::fail::{Fail, Res};
 use super::super::state::{Core, Side};
@@ -102,6 +102,7 @@ impl Core<'_> {
             let list = self.list_at(callee.levels, scope.root())?;
             (list, self.const_root(callee.name, list)?)
         };
+        let pmask = self.pmask(callee.name);
         let mut frame = self.heap.root_frame(root)?;
         let mut values = [Val::NONE; DIRECT];
         let mut bound = false;
@@ -110,6 +111,7 @@ impl Core<'_> {
         while let Some(at) = left.checked_sub(1)
             && let (Some(&arg), Some(slot)) = (spine.get(at), values.get_mut(at))
         {
+            let param_idx = count.wrapping_sub(left);
             let param = self
                 .caches
                 .telescopes
@@ -117,7 +119,8 @@ impl Core<'_> {
                 .ok_or(Fail::Invalid)?;
             left = at;
             let depends = param.has(TelParam::DEPENDS);
-            let used = want || depends;
+            let erased = !depends && bit_set(pmask, param_idx);
+            let used = (want && !erased) || depends;
             let outside;
             let info = if let Some(info) = self.heap.terms.base().get(index(arg.0)) {
                 info
@@ -133,7 +136,11 @@ impl Core<'_> {
                 expect_tel(self, found.ty(), param, frame.scope(), root)?;
                 found.value
             };
-            *slot = found;
+            *slot = if want && erased {
+                self.heap.erased()?
+            } else {
+                found
+            };
             if depends || bound {
                 self.heap
                     .grow(&mut frame, if depends { found } else { Val::NONE })?;

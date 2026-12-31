@@ -342,7 +342,7 @@ impl Core<'_> {
                     return self.quote_binders(is_lam, domain, local, next);
                 }
             }
-            Cell::Thunk { .. } | Cell::Void => return Err(Fail::Invalid.into()),
+            Cell::Thunk { .. } | Cell::Void | Cell::Erased => return Err(Fail::Invalid.into()),
         };
         self.make(node)
     }

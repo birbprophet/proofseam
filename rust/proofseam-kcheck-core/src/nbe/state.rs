@@ -948,6 +948,14 @@ impl<'a> Core<'a> {
         }
     }
 
+    #[inline]
+    pub(super) fn pmask(&self, name: NameId) -> u64 {
+        if self.caches.pending.is_some() {
+            return 0;
+        }
+        self.constant(name).map_or(0, |c| c.pmask)
+    }
+
     pub(super) fn require_declared(&self, word: Word) -> Res<NameId> {
         let name = self.word(word);
         self.library
