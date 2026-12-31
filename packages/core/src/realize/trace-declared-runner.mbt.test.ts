@@ -322,7 +322,8 @@ const runFaultScenarios = (
     readonly mode: string;
     readonly code: string;
     readonly ranged: boolean;
-  }>
+  }>,
+  concurrency = 2
 ) =>
   E.gen(function* () {
     const maxBytes = 1024;
@@ -366,7 +367,7 @@ const runFaultScenarios = (
                 : undefined;
             return [s.mode, { res, orphan }] as const;
           }),
-        { concurrency: 2 }
+        { concurrency }
       )
     );
     const result = yield* exhaustive({
@@ -451,17 +452,22 @@ it.live(
     withTempDir((dir) =>
       E.gen(function* () {
         const script = writeFile(dir, "producer.mjs", PRODUCER_SCRIPT);
-        yield* runFaultScenarios(dir, script, [
-          { mode: "nonzero-after-complete", code: "producer", ranged: false },
-          { mode: "killed-after-complete", code: "producer", ranged: false },
-          { mode: "slow-timeout", code: "producer", ranged: false },
-          { mode: "silent-timeout", code: "producer", ranged: false },
-          { mode: "stdout-overflow", code: "producer", ranged: false },
-          { mode: "stdout-infinite", code: "producer", ranged: false },
-          { mode: "stderr-overflow", code: "producer", ranged: false },
-          { mode: "orphan-with-stdout", code: "producer", ranged: false },
-          { mode: "orphan-detached-stdio", code: "producer", ranged: false },
-        ]);
+        yield* runFaultScenarios(
+          dir,
+          script,
+          [
+            { mode: "nonzero-after-complete", code: "producer", ranged: false },
+            { mode: "killed-after-complete", code: "producer", ranged: false },
+            { mode: "slow-timeout", code: "producer", ranged: false },
+            { mode: "silent-timeout", code: "producer", ranged: false },
+            { mode: "stdout-overflow", code: "producer", ranged: false },
+            { mode: "stdout-infinite", code: "producer", ranged: false },
+            { mode: "stderr-overflow", code: "producer", ranged: false },
+            { mode: "orphan-with-stdout", code: "producer", ranged: false },
+            { mode: "orphan-detached-stdio", code: "producer", ranged: false },
+          ],
+          1
+        );
 
         const longErr = makeToml({
           reference: [NODE_BIN, script, "ok"],
