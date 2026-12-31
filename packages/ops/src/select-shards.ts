@@ -2675,9 +2675,11 @@ const routeFiles = (
     } else if (under(f, "lean")) add("lean", "packages", "core-mbt");
     else if (under(f, "rust") || f === "deny.toml") {
       add("rust");
-      if (under(f, "rust/proofseam-kcheck-core") || under(f, "rust/.cargo")) {
+      const isCargoConfig = under(f, "rust/.cargo");
+      if (under(f, "rust/proofseam-kcheck-core") || isCargoConfig) {
         add("formal", "core-mbt");
-        formalTargets.add(KCHECK_REPLAY);
+        if (isCargoConfig) flags.fullFormal = true;
+        else formalTargets.add(KCHECK_REPLAY);
         if (canScopeCore && context.coreCandidates.includes(KCHECK_REPLAY))
           coreRoots.add(KCHECK_REPLAY);
         else flags.fullCore = true;

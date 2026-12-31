@@ -78,17 +78,19 @@ const GPU_MODES = new Map<string, true | "auto" | undefined>([
 ]);
 
 const USAGE =
-  "usage: formal [--gpu] [--mutate] [--spec <path> ...] [--changed <path>[,<path>...] ...] [--since <ref>] [--shard <i/n>]\n";
+  "usage: formal [doctor|plan] [--gpu] [--mutate] [--spec <path> ...] [--changed <path>[,<path>...] ...] [--since <ref>] [--shard <i/n>] [--max-shards <n>]\n";
 export const HELP = `${USAGE}
 options:
   -h, --help                 show this help and exit
   doctor                     read-only readiness check: load manifests and specs, run no checks
+  plan                       compute the formal shard plan without running checks
   --gpu                      try GPU acceleration for Spock checks
   --mutate                   run Spock invariant mutation checks
   --spec <path>              run only the specified tracked .spock spec
   --changed <path>[,...]     scope checks to targets affected by changed paths
   --since <ref>              run every check, but only break suites affected since <ref>
   --shard <i/n>              run shard i of n
+  --max-shards <n>           maximum shard count for formal plan
   FORMAL_SINCE=<ref>         same as --since when no --spec or --changed is given
 `;
 
@@ -136,6 +138,7 @@ export const formalOptions = {
   changed: { type: "string", multiple: true },
   since: { type: "string" },
   shard: { type: "string", multiple: true },
+  "max-shards": { type: "string" },
 } as const;
 
 export const isFormalHelp = (argv: ReadonlyArray<string>): boolean => {
@@ -143,7 +146,7 @@ export const isFormalHelp = (argv: ReadonlyArray<string>): boolean => {
     return A.some(argv, (arg) => arg === "-h" || arg === "--help");
   const parsed = R.try(() =>
     parseArgs({
-      args: [...argv],
+      args: argv[0] === "plan" ? argv.slice(1) : [...argv],
       options: formalOptions,
       strict: true,
       allowPositionals: false,
