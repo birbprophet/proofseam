@@ -11127,6 +11127,12 @@
           "find": "const version = Sh.isRec(versions) ? versions[name] : undefined;",
           "replace": "const version = Sh.isRec(versions) ? versions[name] ?? supported[name] : undefined;",
           "killedBy": "native runtime records require each supported version"
+        },
+        {
+          "file": "packages/cli/package.json",
+          "find": "\"default\": \"./dist/index.mjs\"",
+          "replace": "\"default\": \"./dist/contract.mjs\"",
+          "killedBy": "packed CLI runs lightweight commands and refuses missing formal"
         }
       ]
     },
