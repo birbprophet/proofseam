@@ -458,6 +458,18 @@ const reproMarkdown = (r: WitnessReport) => {
   )}`;
 };
 
+export const formatApprovals = (
+  report: Pick<WitnessReport, "acceptedAxiomUses">
+) => {
+  const uses = report.acceptedAxiomUses ?? [];
+  if (uses.length === 0) return "";
+  const rows = A.map(
+    uses,
+    (use) => `- ${cl(use.declaration)} uses ${cl(use.axiom)}`
+  );
+  return `\n\nAccepted axiom uses (${String(uses.length)})\n${A.join(rows, "\n")}`;
+};
+
 export const renderPrReport = (r: VerdictReport): string => {
   const {
     conflicts,
@@ -473,7 +485,7 @@ export const renderPrReport = (r: VerdictReport): string => {
     effBlock,
     isUnres,
   } = reportFacts(r);
-  const ledger = `\n\n${renderAssuranceLedger(
+  const ledger = `${formatApprovals(r)}\n\n${renderAssuranceLedger(
     buildAssuranceLedger({ report: r })
   )}`;
   const repro = reproMarkdown(r);

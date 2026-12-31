@@ -56,11 +56,7 @@ it.live(
               file: `src/mod${ext}`,
               source: src,
             });
-            assert.isTrue(
-              R.isSuccess(res),
-              R.isFailure(res) ? res.failure : ""
-            );
-            if (R.isFailure(res)) return;
+            assert(R.isSuccess(res), R.isFailure(res) ? res.failure : "");
             const bySym = new Map(A.map(res.success, (e) => [e.symbol, e]));
             assert.strictEqual(bySym.get(fnName)?.kind, "ts_function");
             assert.strictEqual(bySym.get(fnName)?.line, 1);
@@ -182,8 +178,7 @@ it.live(
         file: "rust/src/lib.rs",
         source: rustSrc,
       });
-      assert.isTrue(R.isSuccess(res), R.isFailure(res) ? res.failure : "");
-      if (R.isFailure(res)) return;
+      assert(R.isSuccess(res), R.isFailure(res) ? res.failure : "");
       const entries = res.success;
       const names = new Set(A.map(entries, (e) => e.symbol));
       for (const expected of [
@@ -601,11 +596,7 @@ it.live(
         "\n"
       );
       const tsRes = extractTsExports({ file: "src/r2.ts", source: tsSrc });
-      assert.isTrue(
-        R.isSuccess(tsRes),
-        R.isFailure(tsRes) ? tsRes.failure : ""
-      );
-      if (R.isFailure(tsRes)) return;
+      assert(R.isSuccess(tsRes), R.isFailure(tsRes) ? tsRes.failure : "");
       const tsBySym = new Map(A.map(tsRes.success, (e) => [e.symbol, e.kind]));
       assert.strictEqual(tsBySym.get("alias"), "ts_reexport");
       assert.strictEqual(tsBySym.get("TypeAlias"), "ts_type");
@@ -652,11 +643,7 @@ it.live(
         file: "rust/src/r2.rs",
         source: rustR2Src,
       });
-      assert.isTrue(
-        R.isSuccess(rustR2),
-        R.isFailure(rustR2) ? rustR2.failure : ""
-      );
-      if (R.isFailure(rustR2)) return;
+      assert(R.isSuccess(rustR2), R.isFailure(rustR2) ? rustR2.failure : "");
       const r2BySym = new Map(A.map(rustR2.success, (e) => [e.symbol, e]));
       for (const expected of [
         "δ",
@@ -872,11 +859,7 @@ it.live(
               file: "rust/src/generics.rs",
               source: src,
             });
-            assert.isTrue(
-              R.isSuccess(res),
-              R.isFailure(res) ? res.failure : ""
-            );
-            if (R.isFailure(res)) return;
+            assert(R.isSuccess(res), R.isFailure(res) ? res.failure : "");
             const syms = new Set(A.map(res.success, (e) => e.symbol));
             assert.isTrue(syms.has(`Foo<${tyA}>::method`), src);
             assert.isTrue(syms.has(`Foo<${other}>::method`), src);
@@ -931,11 +914,7 @@ it.live(
         file: "rust/src/r3.rs",
         source: traitAndConstSrc,
       });
-      assert.isTrue(
-        R.isSuccess(rustR3),
-        R.isFailure(rustR3) ? rustR3.failure : ""
-      );
-      if (R.isFailure(rustR3)) return;
+      assert(R.isSuccess(rustR3), R.isFailure(rustR3) ? rustR3.failure : "");
       const r3Syms = new Set(A.map(rustR3.success, (e) => e.symbol));
       for (const expected of [
         "Foo",

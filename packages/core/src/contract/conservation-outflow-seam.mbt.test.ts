@@ -3,6 +3,7 @@ import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import { format } from "effect/Formatter";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
@@ -1963,7 +1964,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               assert.strictEqual(v1.verdictDigest, v2.verdictDigest);
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(verdict._tag, "Passed", format(verdict));
       }),
     30_000
   );
@@ -2055,7 +2056,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               assert.isTrue(expired.accepted, JSON.stringify(expired.findings));
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(verdict._tag, "Passed", format(verdict));
       }),
     30_000
   );
@@ -2157,7 +2158,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               );
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(verdict._tag, "Passed", format(verdict));
       }),
     30_000
   );
@@ -2214,7 +2215,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               );
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(verdict._tag, "Passed", format(verdict));
       }),
     30_000
   );
@@ -2318,7 +2319,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               assert.isTrue(bid <= fairBid - cut);
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(verdict._tag, "Passed", format(verdict));
       }),
     30_000
   );
@@ -2464,7 +2465,7 @@ describe("Conservation, Netted-Reserve & Rolling-Window Outflow Seam MBT", () =>
               assert.isTrue(offer(full) > 0n);
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.strictEqual(verdict._tag, "Passed", format(verdict));
       }),
     30_000
   );

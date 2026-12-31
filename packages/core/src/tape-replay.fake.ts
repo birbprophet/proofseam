@@ -2,6 +2,7 @@ import { assert } from "@effect/vitest";
 import { checkTape, encodeTape, makeTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import { format } from "effect/Formatter";
 
 export type Tape = ReturnType<typeof makeTape>;
 
@@ -24,11 +25,7 @@ export const checkTapeRuns = Effect.fnUntraced(function* <A, E, R>(o: {
         gen: (t) => o.gen(t, run),
         prop: (value) => o.prop(value, run),
       });
-      assert.strictEqual(
-        verdict._tag,
-        "Passed",
-        JSON.stringify({ run, verdict })
-      );
+      assert.strictEqual(verdict._tag, "Passed", format({ run, verdict }));
     }),
     { concurrency: o.concurrency, discard: true }
   );
@@ -63,10 +60,6 @@ export const replayTapeRuns = Effect.fnUntraced(function* <A, E, R>(o: {
           o.prop(replayed, run)
         ),
     });
-    assert.strictEqual(
-      verdict._tag,
-      "Passed",
-      JSON.stringify({ run, verdict })
-    );
+    assert.strictEqual(verdict._tag, "Passed", format({ run, verdict }));
   }
 });

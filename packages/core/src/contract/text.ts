@@ -672,9 +672,15 @@ const ProofseamConfigRaw = St({
   ),
   traceChecks: Opt(TraceChecksConfig),
 });
-export const ProofseamConfig = S.Unknown.check(
-  F((v: unknown) => configPrecheckError(v))
-).pipe(S.decodeTo(ProofseamConfigRaw));
+export const ProofseamConfig = Object.assign(
+  S.Unknown.check(F((v: unknown) => configPrecheckError(v))).pipe(
+    S.decodeTo(ProofseamConfigRaw)
+  ),
+  {
+    fields: ProofseamConfigRaw.fields,
+    mapFields: ProofseamConfigRaw.mapFields.bind(ProofseamConfigRaw),
+  }
+);
 export type ProofseamConfig = typeof ProofseamConfig.Type;
 export const ProofseamConfigJson = S.fromJsonString(ProofseamConfig);
 export const decodeProofseamConfig = (raw: string) =>
@@ -727,6 +733,7 @@ export const RepairRecipe = St({
 });
 export type RepairRecipe = typeof RepairRecipe.Type;
 export interface DiagnosticFinding {
+  readonly refusal?: true;
   readonly code: ProofseamDiagnosticCode;
   readonly severity: "error" | "warning";
   readonly file: string;
@@ -796,7 +803,7 @@ const RECIPES: ReadonlyArray<RepairRecipe> = [
     category: "verifier",
     title: "Unresolved proof obligation",
     summary:
-      "Fix the syntax error or split the file so its obligations resolve.",
+      "Fix the syntax error, or split the file if analysis exhausted its work-limit budget, so its obligations resolve.",
     before: "checkTape({ gen, prop: (x) => { assert(x === f(x) })",
     after: "checkTape({ gen, prop: (x) => { assert(x === f(x)); } })",
   },
@@ -829,8 +836,21 @@ export const explainDiagnostic = (code: string): Option.Option<RepairRecipe> =>
     : Option.none();
 export const formatExplain = (x: RepairRecipe) =>
   `${x.code} [${x.category}] - ${x.title}\n${x.summary}\nBefore: ${x.before}\nAfter:  ${x.after}`;
-export const isBaselinable = (code: ProofseamDiagnosticCode): boolean =>
-  code !== "PROOFSEAM_ANALYZER_REFUSAL";
+export interface ObligationBudgetDetail {
+  readonly steps: number;
+  readonly workLimit: number;
+}
+export const formatObligationBudgetMessage = (
+  detail: ObligationBudgetDetail
+): string =>
+  `Unresolved proof obligation: work-limit budget exhausted (${String(detail.steps)} steps used, limit ${String(detail.workLimit)}). Split the file or simplify the obligation so analysis finishes within budget.`;
+export const isBaselinable = (
+  finding: ProofseamDiagnosticCode | DiagnosticFinding
+): boolean => {
+  if (typeof finding !== "string" && finding.refusal === true) return false;
+  const code = typeof finding === "string" ? finding : finding.code;
+  return code !== "PROOFSEAM_ANALYZER_REFUSAL";
+};
 const Entry = St({
   file: NE,
   codes: A(
@@ -903,8 +923,9 @@ export const ratchetBaseline = (i: {
     addCodes(foundMap, f.file, [f.code]);
     const allowed = baseMap.get(f.file);
     if (!allowed) added.add(f.file);
-    if (!isBaselinable(f.code)) refused.add(f.file);
-    if (!isBaselinable(f.code) || !allowed?.has(f.code)) regressions.push(f);
+    const refusal = !isBaselinable(f);
+    if (refusal) refused.add(f.file);
+    if (refusal || !allowed?.has(f.code)) regressions.push(f);
   }
   const resolved: Array<string> = [];
   const remaining: Array<BaselineEntry> = [];

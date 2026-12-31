@@ -35,7 +35,13 @@ export { WellFormedString, WellFormedText, WorkerReply } from "./text.ts";
 export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
 export { AntiTheaterBinding, decodeAntiTheaterBindingJson } from "./text.ts";
 export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
-export { digestOf, formatExplain, isSettledTrustStatus } from "./text.ts";
+export {
+  digestOf,
+  formatExplain,
+  formatObligationBudgetMessage,
+  isSettledTrustStatus,
+} from "./text.ts";
+export type { ObligationBudgetDetail } from "./text.ts";
 export {
   isBaselinable,
   makeBaselineManifest,

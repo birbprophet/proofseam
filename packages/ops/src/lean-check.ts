@@ -6,11 +6,12 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join, relative } from "node:path";
+import { delimiter, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as Arr from "effect/Array";
@@ -190,7 +191,7 @@ const forbidden: ReadonlyArray<readonly [RegExp, string]> = [
     "unsafe attribute",
   ],
   [/\bset_option\s+warningAsError\s+false\b/u, "warningAsError disabled"],
-  [/\bset_option\s+linter\.[\w.]+\s+false\b/u, "linter disabled"],
+  [/\bset_option\s+(?:weak\.)?linter\.[\w.]+\s+false\b/u, "linter disabled"],
   [
     /\bset_option\s+(?:autoImplicit|relaxedAutoImplicit|debug\.skipKernelTC)\s+true\b/u,
     "unsafe option enabled",
@@ -248,12 +249,17 @@ const leanHeader = (source: string) => {
   return { imports, end, prelude };
 };
 
-const leanAntiSlopFindings = (
-  file: string,
-  source: string,
-  isRoot: boolean,
-  forbidPlausible: boolean
-): Array<string> => {
+export const leanAntiSlopFindings = ({
+  file,
+  source,
+  isRoot,
+  forbidPlausible,
+}: {
+  readonly file: string;
+  readonly source: string;
+  readonly isRoot: boolean;
+  readonly forbidPlausible: boolean;
+}): Array<string> => {
   const stripped = stripLeanStrings(Str.replaceAll(/[«»]/gu, "")(source));
   const rules = [...forbidden, leanImport];
   const ruleHits = Arr.flatMap(rules, ([pattern, label]) => {
@@ -322,9 +328,10 @@ const Lakefile = Schema.Struct({
   leanOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
 
-const parseLakefile = (text: string) => {
+export const parseLakefile = (text: string) => {
   const invalid = (error: string) => ({
     roots: [] as ReadonlyArray<string>,
+    exeNames: [] as ReadonlyArray<string>,
     exeSrcDirs: [] as ReadonlyArray<string>,
     options: {} as Readonly<Record<string, unknown>>,
     errors: [error] as ReadonlyArray<string>,
@@ -349,11 +356,16 @@ const parseLakefile = (text: string) => {
   );
   const roots = Arr.flatten(rootGroups);
   const exeErrors: Array<string> = [];
+  const exeNames: Array<string> = [];
   const exeSrcDirs: Array<string> = [];
   for (const exe of exes) {
+    if (exe.name === undefined) {
+      exeErrors.push("[[lean_exe]] without name");
+      continue;
+    }
     if (exe.srcDir === undefined || !safeExeSrcDir.test(exe.srcDir)) {
       exeErrors.push(
-        `[[lean_exe]] ${exe.name ?? "<unnamed>"} requires isolated kebab-case srcDir`
+        `[[lean_exe]] ${exe.name} requires isolated kebab-case srcDir`
       );
       continue;
     }
@@ -364,14 +376,16 @@ const parseLakefile = (text: string) => {
       )
     ) {
       exeErrors.push(
-        `[[lean_exe]] ${exe.name ?? "<unnamed>"} srcDir overlaps [[lean_lib]] root ${exe.srcDir}`
+        `[[lean_exe]] ${exe.name} srcDir overlaps [[lean_lib]] root ${exe.srcDir}`
       );
       continue;
     }
+    exeNames.push(exe.name);
     exeSrcDirs.push(exe.srcDir);
   }
   return {
     roots,
+    exeNames,
     exeSrcDirs,
     options: decoded.value.leanOptions ?? {},
     errors: [
@@ -411,11 +425,14 @@ class LeanCommandError extends Schema.TaggedError<
 const capture = (
   cmd: string,
   args: ReadonlyArray<string>,
-  input?: string
+  input?: string,
+  timeout = 0
 ): Promise<string> =>
   Effect.runPromise(
     Effect.callback<string, LeanCommandError>((resume) => {
       const child = spawn(cmd, [...args], {
+        timeout,
+        killSignal: "SIGKILL",
         cwd: leanDir,
         env,
         stdio: ["pipe", "pipe", "pipe"],
@@ -438,179 +455,245 @@ const capture = (
           )
         );
       });
-      child.once("close", (code) => {
+      child.once("close", (code, signal) => {
         if (code === 0) resume(Effect.succeed(stdout));
         else
           resume(
-            Effect.fail(LeanCommandError.make({ message: stdout + stderr }))
+            Effect.fail(
+              LeanCommandError.make({
+                message: `${cmd} exited with ${signal ?? String(code)}: ${stdout}${stderr}`,
+              })
+            )
           );
       });
       child.stdin.end(input);
     })
   );
 
-const lakefile = parseLakefile(
-  readFileSync(join(leanDir, "lakefile.toml"), "utf8")
-);
-const libRoots = lakefile.roots;
-const exeSrcDirSet = new Set(lakefile.exeSrcDirs);
-const allSources = Arr.sort(
-  Arr.filter(
-    walk(leanDir, ".lean"),
-    (file) =>
-      !Arr.contains(Str.split(/[\\/]/u)(relative(leanDir, file)), ".lake")
-  ),
-  Order.String
-);
-const isExeSource = (file: string): boolean => {
-  const parts = Str.split(/[\\/]/u)(relative(leanDir, file));
-  return parts.length > 1 && exeSrcDirSet.has(parts[0]);
-};
-const sources = Arr.filter(allSources, (file) => !isExeSource(file));
-const exeSources = Arr.filter(allSources, isExeSource);
-
-const modules = Arr.map(sources, (file) => {
-  const rel = Str.replace(
-    /\.lean$/u,
-    ""
-  )(Str.replaceAll("\\", "/")(relative(leanDir, file)));
-  return {
-    moduleName: Str.replaceAll("/", ".")(rel),
-    olean: join(oleanRoot, `${rel}.olean`),
-    rel,
-  };
-});
-
-const violations: Array<string> = [
-  ...Arr.flatMap(sources, (file, i) => {
-    const rel = Str.replaceAll("\\", "/")(relative(root, file));
-    return leanAntiSlopFindings(
-      rel,
-      readFileSync(file, "utf8"),
-      rootFile.test(rel) ||
-        Arr.contains(libRoots, modules[i]?.moduleName ?? ""),
-      true
+const isMain = (): boolean => {
+  const argv1 = process.argv[1];
+  if (argv1 === undefined || argv1 === "") return false;
+  try {
+    return (
+      realpathSync(resolve(argv1)) ===
+      realpathSync(fileURLToPath(import.meta.url))
     );
-  }),
-  ...Arr.flatMap(exeSources, (file) => {
-    const rel = Str.replaceAll("\\", "/")(relative(root, file));
-    return leanAntiSlopFindings(rel, readFileSync(file, "utf8"), false, false);
-  }),
-  ...Arr.map(lakefile.errors, (error) => `lean/lakefile.toml: ${error}`),
-];
-for (const option of [
-  "warningAsError",
-  "autoImplicit",
-  "relaxedAutoImplicit",
-] as const) {
-  const want = option === "warningAsError";
-  if (lakefile.options[option] !== want)
-    violations.push(`lean/lakefile.toml: missing ${option} = ${String(want)}`);
-}
-if (sources.length === 0) violations.push("lean:check: no Lean sources");
-if (libRoots.length === 0)
-  violations.push("lean/lakefile.toml: no [[lean_lib]] root");
-const graph = new Map(
-  Arr.map(modules, ({ moduleName }, i) => [
-    moduleName,
-    Arr.map(
-      leanHeader(readFileSync(sources[i] ?? "", "utf8")).imports,
-      ({ name }) => name
+  } catch {
+    return false;
+  }
+};
+
+const runMain = async (): Promise<void> => {
+  const lakefile = parseLakefile(
+    readFileSync(join(leanDir, "lakefile.toml"), "utf8")
+  );
+  const libRoots = lakefile.roots;
+  const exeSrcDirSet = new Set(lakefile.exeSrcDirs);
+  const allSources = Arr.sort(
+    Arr.filter(
+      walk(leanDir, ".lean"),
+      (file) =>
+        !Arr.contains(Str.split(/[\\/]/u)(relative(leanDir, file)), ".lake")
     ),
-  ])
-);
-for (const orphan of orphanModules(libRoots, graph))
-  violations.push(`lean:check: ${orphan} unreachable from library roots`);
-if (violations.length > 0) fail(Arr.join(violations, "\n"));
+    Order.String
+  );
+  const isExeSource = (file: string): boolean => {
+    const parts = Str.split(/[\\/]/u)(relative(leanDir, file));
+    return parts.length > 1 && exeSrcDirSet.has(parts[0]);
+  };
+  const sources = Arr.filter(allSources, (file) => !isExeSource(file));
+  const exeSources = Arr.filter(allSources, isExeSource);
 
-requireTool("lake");
-requireTool("leanchecker");
-requireTool("rustc");
+  const modules = Arr.map(sources, (file) => {
+    const rel = Str.replace(
+      /\.lean$/u,
+      ""
+    )(Str.replaceAll("\\", "/")(relative(leanDir, file)));
+    return {
+      moduleName: Str.replaceAll("/", ".")(rel),
+      olean: join(oleanRoot, `${rel}.olean`),
+      rel,
+    };
+  });
 
-const expected = new Set(Arr.map(modules, ({ rel }) => `${rel}.olean`));
-if (existsSync(oleanRoot)) {
-  for (const file of walk(oleanRoot, ".olean")) {
-    const rel = Str.replaceAll("\\", "/")(relative(oleanRoot, file));
-    if (expected.has(rel)) continue;
-    const stem = Str.replace(/\.olean$/u, "")(rel);
-    for (const suffix of [
-      ".olean",
-      ".olean.hash",
-      ".ilean",
-      ".ilean.hash",
-      ".trace",
-    ]) {
-      rmSync(join(oleanRoot, `${stem}${suffix}`), { force: true });
+  const exeModules = Arr.map(exeSources, (file) => {
+    const parts = Str.split(/[\\/]/u)(relative(leanDir, file));
+    const rel = Str.replace(/\.lean$/u, "")(Arr.join(Arr.drop(parts, 1), "/"));
+    return {
+      moduleName: Str.replaceAll("/", ".")(rel),
+      olean: join(oleanRoot, `${rel}.olean`),
+      rel,
+    };
+  });
+
+  const allModules = [...modules, ...exeModules];
+
+  const violations: Array<string> = [
+    ...Arr.flatMap(sources, (file, i) => {
+      const rel = Str.replaceAll("\\", "/")(relative(root, file));
+      return leanAntiSlopFindings({
+        file: rel,
+        source: readFileSync(file, "utf8"),
+        isRoot:
+          rootFile.test(rel) ||
+          Arr.contains(libRoots, modules[i]?.moduleName ?? ""),
+        forbidPlausible: true,
+      });
+    }),
+    ...Arr.flatMap(exeSources, (file) => {
+      const rel = Str.replaceAll("\\", "/")(relative(root, file));
+      return leanAntiSlopFindings({
+        file: rel,
+        source: readFileSync(file, "utf8"),
+        isRoot: false,
+        forbidPlausible: false,
+      });
+    }),
+    ...Arr.map(lakefile.errors, (error) => `lean/lakefile.toml: ${error}`),
+  ];
+  for (const option of [
+    "warningAsError",
+    "autoImplicit",
+    "relaxedAutoImplicit",
+  ] as const) {
+    const want = option === "warningAsError";
+    if (lakefile.options[option] !== want)
+      violations.push(
+        `lean/lakefile.toml: missing ${option} = ${String(want)}`
+      );
+  }
+  if (sources.length === 0) violations.push("lean:check: no Lean sources");
+  if (libRoots.length === 0)
+    violations.push("lean/lakefile.toml: no [[lean_lib]] root");
+  const graph = new Map(
+    Arr.map(modules, ({ moduleName }, i) => [
+      moduleName,
+      Arr.map(
+        leanHeader(readFileSync(sources[i] ?? "", "utf8")).imports,
+        ({ name }) => name
+      ),
+    ])
+  );
+  for (const orphan of orphanModules(libRoots, graph))
+    violations.push(`lean:check: ${orphan} unreachable from library roots`);
+  if (violations.length > 0) fail(Arr.join(violations, "\n"));
+
+  requireTool("lake");
+  requireTool("leanchecker");
+  requireTool("rustc");
+
+  const expected = new Set(Arr.map(allModules, ({ rel }) => `${rel}.olean`));
+  if (existsSync(oleanRoot)) {
+    for (const file of walk(oleanRoot, ".olean")) {
+      const rel = Str.replaceAll("\\", "/")(relative(oleanRoot, file));
+      if (expected.has(rel)) continue;
+      const stem = Str.replace(/\.olean$/u, "")(rel);
+      for (const suffix of [
+        ".olean",
+        ".olean.hash",
+        ".ilean",
+        ".ilean.hash",
+        ".trace",
+      ]) {
+        rmSync(join(oleanRoot, `${stem}${suffix}`), { force: true });
+      }
     }
   }
-}
 
-const buildArgs = [
-  "build",
-  "--wfail",
-  "proofseam",
-  "Assay",
-  ...(readEnv("PROOFSEAM_LEAN_PREBUILT") === "1" ? ["--no-build"] : []),
-];
-const build = spawnSync("lake", buildArgs, {
-  cwd: leanDir,
-  env,
-  encoding: "utf8",
-  maxBuffer: 64 * 1024 * 1024,
-  stdio: ["ignore", "pipe", "pipe"],
-});
-if (build.error) throw build.error;
-process.stdout.write(build.stdout);
-process.stderr.write(build.stderr);
-if (build.status !== 0) process.exit(build.status ?? 1);
-if (/\bwarning:/iu.test(build.stdout + build.stderr))
-  fail("lean:check: lake build logged a warning");
+  const buildArgs = [
+    "build",
+    "--wfail",
+    "proofseam",
+    "Assay",
+    ...lakefile.exeNames,
+    ...(readEnv("PROOFSEAM_LEAN_PREBUILT") === "1" ? ["--no-build"] : []),
+  ];
+  const build = spawnSync("lake", buildArgs, {
+    cwd: leanDir,
+    env,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (build.error) throw build.error;
+  process.stdout.write(build.stdout);
+  process.stderr.write(build.stderr);
+  if (build.status !== 0) process.exit(build.status ?? 1);
+  if (/\bwarning:/iu.test(build.stdout + build.stderr))
+    fail("lean:check: lake build logged a warning");
 
-const missing = Arr.map(
-  Arr.filter(modules, ({ olean }) => !existsSync(olean)),
-  ({ rel }) => rel
-);
-if (missing.length > 0)
-  fail(`lean:check: missing built modules ${Arr.join(missing, ", ")}`);
+  const missing = Arr.map(
+    Arr.filter(allModules, ({ olean }) => !existsSync(olean)),
+    ({ rel }) => rel
+  );
+  if (missing.length > 0)
+    fail(`lean:check: missing built modules ${Arr.join(missing, ", ")}`);
 
-const stale = Arr.filter(
-  Arr.map(walk(oleanRoot, ".olean"), (file) =>
-    Str.replaceAll("\\", "/")(relative(oleanRoot, file))
-  ),
-  (rel) => !expected.has(rel)
-);
-if (stale.length > 0)
-  fail(`lean:check: stale olean modules ${Arr.join(stale, ", ")}`);
+  const stale = Arr.filter(
+    Arr.map(walk(oleanRoot, ".olean"), (file) =>
+      Str.replaceAll("\\", "/")(relative(oleanRoot, file))
+    ),
+    (rel) => !expected.has(rel)
+  );
+  if (stale.length > 0)
+    fail(`lean:check: stale olean modules ${Arr.join(stale, ", ")}`);
 
-const targetNames = Arr.join(
-  Arr.map(modules, ({ moduleName }) => `\`${moduleName}`),
-  ", "
-);
-const audit = Arr.join(
-  [
-    ...Arr.map(modules, ({ moduleName }) => `import ${moduleName}`),
-    "import Lean.CoreM",
-    "import Lean.Util.CollectAxioms",
-    "open Lean",
-    "#eval show CoreM Unit from do",
-    "  let env ← getEnv",
-    `  let targets := [${targetNames}]`,
-    "  let allowed := [`propext, `Classical.choice, `Quot.sound]",
-    "  let names := env.constants.fold (init := #[]) fun names name _ =>",
-    "    match env.getModuleIdxFor? name with",
-    "    | some idx =>",
-    "      if h : idx.toNat < env.header.modules.size then",
-    "        if targets.contains env.header.modules[idx].module then names.push name else names",
-    "      else names",
-    "    | none => names",
-    "  for name in names do",
-    "    let axioms ← collectAxioms name",
-    "    let unexpected := axioms.filter fun ax => !allowed.contains ax",
-    "    unless unexpected.isEmpty do",
-    '      throwError s!"forbidden axioms in {name}: {unexpected}"',
-  ],
-  "\n"
-);
+  const pbt = join(leanDir, ".lake", "build", "bin", "pbt");
+  const trace = Schema.decodeSync(
+    Schema.fromJsonString(Schema.Struct({ outputs: Schema.NonEmptyString }))
+  )(readFileSync(`${pbt}.trace`, "utf8"));
+  const actualHash = Str.trim(
+    await capture(
+      "lean",
+      ["--stdin"],
+      'import Lake.Build.Trace\n#eval show IO Unit from do IO.println (← Lake.computeFileHash ".lake/build/bin/pbt")\n',
+      60_000
+    )
+  );
+  if (actualHash !== trace.outputs)
+    fail("lean:check: pbt differs from Lake link output");
+  process.stdout.write(await capture(pbt, [], undefined, 60_000));
+
+  const targetNames = Arr.join(
+    Arr.map(allModules, ({ moduleName }) => `\`${moduleName}`),
+    ", "
+  );
+  const audit = Arr.join(
+    [
+      ...Arr.map(allModules, ({ moduleName }) => `import ${moduleName}`),
+      "import Lean.CoreM",
+      "import Lean.Util.CollectAxioms",
+      "open Lean",
+      "#eval show CoreM Unit from do",
+      "  let env ← getEnv",
+      `  let targets := [${targetNames}]`,
+      "  let allowed := [`propext, `Classical.choice, `Quot.sound]",
+      "  let names := env.constants.fold (init := #[]) fun names name _ =>",
+      "    match env.getModuleIdxFor? name with",
+      "    | some idx =>",
+      "      if h : idx.toNat < env.header.modules.size then",
+      "        if targets.contains env.header.modules[idx].module then names.push name else names",
+      "      else names",
+      "    | none => names",
+      "  for name in names do",
+      "    let axioms ← collectAxioms name",
+      "    let unexpected := axioms.filter fun ax => !allowed.contains ax",
+      "    unless unexpected.isEmpty do",
+      '      throwError s!"forbidden axioms in {name}: {unexpected}"',
+    ],
+    "\n"
+  );
+
+  await Promise.all([
+    capture("lake", ["env", "lean", "--stdin"], audit),
+    checkRustEmission(),
+    ...Arr.map(kcheckOracles, checkKCheckOracle),
+    runCheckers(allModules),
+  ]);
+  process.stdout.write(
+    `lean:check: ${String(sources.length + exeSources.length)} files scanned, ${String(allModules.length)} modules replayed\n`
+  );
+};
 
 const probe = Arr.join(
   [
@@ -664,11 +747,13 @@ const checkRustEmission = async (): Promise<void> => {
   }
 };
 
-const runCheckers = async (): Promise<void> => {
-  const expected = Arr.map(modules, ({ moduleName }) => moduleName);
+const runCheckers = async (
+  allModules: ReadonlyArray<{ readonly moduleName: string }>
+): Promise<void> => {
+  const expected = Arr.map(allModules, ({ moduleName }) => moduleName);
   const outputs = await Promise.all(
     Arr.map(Arr.range(0, 3), (worker) => {
-      const group = Arr.filter(modules, (_, index) => index % 4 === worker);
+      const group = Arr.filter(allModules, (_, index) => index % 4 === worker);
       const script = Arr.join(
         [
           "import LeanChecker",
@@ -737,12 +822,6 @@ const checkKCheckOracle = async ({
   );
 };
 
-await Promise.all([
-  capture("lake", ["env", "lean", "--stdin"], audit),
-  checkRustEmission(),
-  ...Arr.map(kcheckOracles, checkKCheckOracle),
-  runCheckers(),
-]);
-process.stdout.write(
-  `lean:check: ${String(sources.length)} files scanned, ${String(modules.length)} modules replayed\n`
-);
+if (isMain()) {
+  await runMain();
+}

@@ -199,7 +199,22 @@ const followsReference = Effect.scoped(
         ["-o", "Hidden.olean", "Hidden.lean"],
       ],
     });
-    const { stdout } = yield* lean(["Probe.lean"]);
+    const probe = yield* Effect.result(lean(["Probe.lean"]));
+    if (Result.isFailure(probe)) {
+      const { cause } = probe.failure;
+      if (
+        cause instanceof Error &&
+        "stdout" in cause &&
+        typeof cause.stdout === "string"
+      )
+        assert.notMatch(
+          cause.stdout,
+          /Probe\.lean:\d+:\d+: error: (?:mismatch |cyclic dependency: Nat)/u,
+          cause.stdout
+        );
+      return yield* probe.failure;
+    }
+    const { stdout } = probe.success;
     assert.sameMembers(Str.split("\n")(Str.trim(stdout)), [
       "hidden: [inValue]",
       "typed: [inType]",
@@ -420,7 +435,7 @@ it.live(
             role === "thm" ? thmMap.get(declName) : defMap.get(declName);
           return { declName, expectedAx, entry };
         };
-        yield* exhaustive({
+        const verdict = yield* exhaustive({
           axes: {
             block: [
               "disjointLeft",
@@ -437,6 +452,7 @@ it.live(
               assert.deepStrictEqual(entry.axioms, expectedAx, declName);
             }),
         });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.deepStrictEqual(defMap.get("Even.s")?.axioms, ["Y", "Z"]);
         const tThm = thmMap.get("t");
         assert.isDefined(tThm);

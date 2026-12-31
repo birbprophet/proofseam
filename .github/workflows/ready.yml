@@ -622,7 +622,7 @@ jobs:
         working-directory: lean
         env:
           LEAN_NUM_THREADS: "4"
-        run: lake build --wfail proofseam Assay
+        run: lake build --wfail proofseam Assay pbt
       - name: Check formal models
         if: matrix.shard.formal == true
         env:

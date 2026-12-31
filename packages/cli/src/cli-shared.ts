@@ -25,12 +25,12 @@ import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
 export type CliServices = ChildProcessSpawner | FileSystem | Path;
-export const CLI_VERSION = "1.5.0";
+export const CLI_VERSION = "1.6.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
 export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--lang ts|rust|auto] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix]
-  [--dry-run] [--baseline init|update] [--json]
+  [--dry-run] [--baseline init|update] [--strict-zero] [--json]
 Scan source files for PROOFSEAM_* diagnostics, optionally preview or apply safe
 mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratchet
 (proofseam-baseline.json).
@@ -45,6 +45,10 @@ by the fail-closed AST Zero-Magic-Constant Formula Gate (TypeScript/JS and Rust)
 witness.governedConfigModules and witness.liveStateCalls name the modules and calls that prove
 a config or chain-state value. An imported or unresolved config name without that proof is refused.
 A scoped run keeps baseline entries outside the scope.
+--strict-zero requires version 1, explicit gate mode and only additive settings supported by this command.
+It scans with --lang auto and refuses baseline entries, --math-path,
+conflicting flags (--preview, --fix, --dry-run, --baseline, --include, --exclude), any finding,
+or any incomplete or empty scan.
 --dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
 --fix and --baseline init|update are mutually exclusive.
 Exit 0 on clean/preview/updated baseline, 1 on usage, IO, or schema error, 2 on findings or regression.`;
@@ -53,7 +57,7 @@ Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
 Exposes tools: proofseam_explain, proofseam_analyze, proofseam_coverage, proofseam_gate_boundary, audit_assumptions, spec_audit.
 Exit 0 on clean EOF, 1 on usage or transport error.`;
 export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
-  [--assay-samples N] [--audit-timeout-ms MS] [--json] [--tui]
+  [--assay-samples N] [--audit-timeout-ms MS] [--strict-zero] [--json] [--tui]
 Runs formal, witness, realize, and verifier tiers that are enabled for DIR,
 plus gates, contractLocks, and traceChecks declared in proofseam.json.
 verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
@@ -65,6 +69,9 @@ realize.check "verify" adds a full crate realization of each crate's request to 
 --check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
 --check-emitters covers every library root and each local module it imports.
 Assay flags fail closed when a Lean root has no lakefile.toml or when --assay-samples has no active Assay flag.
+--strict-zero requires version 1, explicit gate mode and only additive settings supported by this command.
+It always runs witness with --lang auto and refuses baseline entries, --tui, any finding,
+or any incomplete or empty scan.
 --tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
 Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier or when no tier ran.`;
 export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
@@ -325,16 +332,18 @@ export const walkAst = (o: {
   readonly visit: (n: Record<string, unknown>) => void;
   readonly skip?: (n: Record<string, unknown>) => string;
 }): void => {
-  const go = (n: unknown): void => {
+  const pending = [o.node];
+  while (pending.length > 0) {
+    const n = pending.pop();
     if (A.isArray(n)) {
-      for (const c of n) go(c);
+      for (let i = n.length - 1; i >= 0; i -= 1) pending.push(n[i]);
     } else if (isRec(n)) {
       o.visit(n);
       const sk = o.skip?.(n) ?? "";
-      for (const [k, v] of D.toEntries(n)) if (k !== sk) go(v);
+      for (const [k, v] of D.toEntries(n).reverse())
+        if (k !== sk) pending.push(v);
     }
-  };
-  go(o.node);
+  }
 };
 
 export const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
@@ -557,7 +566,7 @@ const VERIFY_VAL_FLAGS = ws(
 );
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
-  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty --check --update --allow-continue-on-error"
+  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty --check --update --allow-continue-on-error --strict-zero"
 );
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];
