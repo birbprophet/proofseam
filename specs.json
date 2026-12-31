@@ -5422,12 +5422,6 @@
           "find": "let vac ← goals.anyM (isVacuous env cSet)",
           "replace": "let vac := false",
           "killedBy": "classifies every premise shape directly with the vacuity predicate"
-        },
-        {
-          "file": "packages/core/src/verifier/lean-driver.ts",
-          "find": "else if claims.size == xs.size then pure []",
-          "replace": "else if false then pure []",
-          "killedBy": "classifies every premise shape directly with the vacuity predicate"
         }
       ]
     },

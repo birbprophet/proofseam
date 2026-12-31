@@ -1174,7 +1174,7 @@ def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) :=
     if dropped.any xt.containsFVar then dropped := dropped.push x.fvarId! else kept := kept.push x
   return kept
 def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
-  if claims.isEmpty then pure [xs] else if claims.size == xs.size then pure [] else claims.toList.mapM (withoutClaim xs)
+  if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
 def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
   let w ← Meta.whnf ty
   let .const n us := w.getAppFn | return none

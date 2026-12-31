@@ -153,7 +153,8 @@ const SHAPES = {
       `def ${id}_claim : Prop := False\ntheorem ${id} : ¬ ${id}_claim := id`
   ),
   closedNot: open((id, c) => `theorem ${id} : ¬ (${c} = ${c + 1}) := by omega`),
-  closedConjunct: open(
+  closedConjunct: vacuous(
+    1,
     (id, c) =>
       `def ${id}_claim : Prop := ${c} = ${c + 1} ∧ ${c + 1} = ${c + 2}\ntheorem ${id} : ¬ ${id}_claim := by unfold ${id}_claim; omega`
   ),
