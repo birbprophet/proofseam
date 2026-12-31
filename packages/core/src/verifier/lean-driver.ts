@@ -1163,8 +1163,8 @@ partial def premiseTelescope (type : Expr) (k : Expr → Nat → Array Expr → 
   match t with
   | .forallE n d b bi => Meta.withLocalDecl n bi d fun x => premiseTelescope (b.instantiate1 x) k (xs.push x) unfold
   | _ =>
-    let k := k t xs.size
-    if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]
+    let k := fun a c => Meta.withDefault (k t xs.size a c)
+    let run := if t.isAppOfArity \`Not 1 then refutedPremises [t.getArg! 0] xs #[] k else k xs #[]; if unfold then run else Meta.withReducible run
 def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) := do
   let mut dropped : Array FVarId := #[claim]
   let mut kept : Array Expr := #[]
