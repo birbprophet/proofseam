@@ -15,6 +15,7 @@ import * as T from "effect/String";
 import {
   AnalyzeFix,
   applyTextEdits,
+  mayHaveFixCandidate,
   planSourceFixes,
   type TextEdit,
 } from "./analyze-fixes.ts";
@@ -605,86 +606,137 @@ const runAnalysis = E.fn("Proofseam.runAnalyzeReport")(function* (
       src.set(f.rel, readAnalyzeSourceNoFollow(target));
     }
   });
-  const parsedCache = new Map<string, ReturnType<typeof W.parseJsSync>>();
-  const parsedFor = (rel: string, source: string) => {
-    if (!JS_RE.test(rel)) return undefined;
-    const hit = parsedCache.get(rel);
-    if (hit !== undefined) return hit;
-    const next = W.parseJsSync({ filename: rel, source });
-    parsedCache.set(rel, next);
-    return next;
-  };
-  const planEdits = () =>
-    A.flatMap(files, (f) => {
-      if (f.sym) return [];
-      const source = src.get(f.rel) ?? "";
-      return planSourceFixes({
-        filename: f.rel,
-        source,
-        parsed: parsedFor(f.rel, source),
-      });
+  const collectFile = (
+    file: { readonly rel: string },
+    source: string,
+    parsedAst: ReturnType<typeof W.parseJsSync> | undefined
+  ) =>
+    W.collectDiagnostics({
+      source,
+      filename: file.rel,
+      parsed: parsedAst,
+      lang,
+      ...math,
     });
-  const avail = planEdits();
-  const planned = fix ? avail : [];
-  let applied = 0;
-  if (fix && !dryRun && planned.length > 0) {
-    const byFile = new Map<string, Array<TextEdit>>();
-    for (const e of planned)
-      byFile.set(e.fix.file, [...(byFile.get(e.fix.file) ?? []), e]);
-    const edits = yield* E.forEach(
-      [...byFile.entries()],
-      ([rel, list]) => {
-        const cur = src.get(rel) ?? "";
-        const next = applyTextEdits({
-          filename: rel,
-          source: cur,
-          edits: list,
-        });
-        if (R.isFailure(next)) return E.fail(fail("config", next.failure));
-        return E.succeed(
-          next.success === cur
-            ? null
-            : { rel, next: next.success, n: list.length }
-        );
-      },
-      { concurrency: 1 }
-    );
-    yield* E.forEach(
-      A.filter(edits, (w): w is NonNullable<typeof w> => w !== null),
-      (w) =>
-        writeAtomic(path.resolve(root, w.rel), w.next, true).pipe(
-          E.tap(() =>
-            E.sync(() => {
-              src.set(w.rel, w.next);
-              parsedCache.delete(w.rel);
-              applied += w.n;
-            })
-          )
-        ),
-      { concurrency: 1 }
-    );
-  }
-  const rem = fix && !dryRun ? planEdits() : avail;
-  const fxLines = new Set(
-    A.map(rem, (e) => fxKey(e.fix.file, e.fix.line, e.fix.code))
-  );
-  const aliased = yield* io(() =>
-    A.map(mathAliases, (f) => ({
-      filename: f.rel,
-      source: readAnalyzeSourceNoFollow(f.real),
-    }))
-  );
-  const raw = [
-    ...A.flatMap(files, (f) => {
-      const source = src.get(f.rel) ?? "";
-      return W.collectDiagnostics({
-        source,
+  const readAliased = () =>
+    io(() =>
+      A.map(mathAliases, (f) => ({
         filename: f.rel,
-        parsed: parsedFor(f.rel, source),
-        lang,
-        ...math,
+        source: readAnalyzeSourceNoFollow(f.real),
+      }))
+    );
+  const canWrite = fix && !dryRun;
+  let planned: ReadonlyArray<TextEdit> = [];
+  let applied = 0;
+  let fxLines: Set<string>;
+  let fileRaw: Array<C.DiagnosticFinding>;
+  let aliased: ReadonlyArray<{
+    readonly filename: string;
+    readonly source: string;
+  }>;
+  if (!canWrite) {
+    aliased = yield* readAliased();
+    const avail: Array<TextEdit> = [];
+    fxLines = new Set<string>();
+    fileRaw = [];
+    for (const f of files) {
+      const source = src.get(f.rel) ?? "";
+      src.delete(f.rel);
+      const parsed =
+        !f.sym && JS_RE.test(f.rel) && mayHaveFixCandidate(source)
+          ? W.parseJsSync({ filename: f.rel, source })
+          : undefined;
+      if (!f.sym) {
+        for (const e of planSourceFixes({
+          filename: f.rel,
+          source,
+          parsed,
+        })) {
+          avail.push(e);
+          fxLines.add(fxKey(e.fix.file, e.fix.line, e.fix.code));
+        }
+      }
+      for (const finding of collectFile(f, source, parsed))
+        fileRaw.push(finding);
+    }
+    planned = fix ? avail : [];
+  } else {
+    const parsedCache = new Map<string, ReturnType<typeof W.parseJsSync>>();
+    const parsedFor = (rel: string, source: string) => {
+      if (!JS_RE.test(rel)) return undefined;
+      const hit = parsedCache.get(rel);
+      if (hit !== undefined) return hit;
+      const next = W.parseJsSync({ filename: rel, source });
+      parsedCache.set(rel, next);
+      return next;
+    };
+    const planEdits = () =>
+      A.flatMap(files, (f) => {
+        if (f.sym) return [];
+        const source = src.get(f.rel) ?? "";
+        if (!JS_RE.test(f.rel) || !mayHaveFixCandidate(source)) return [];
+        return planSourceFixes({
+          filename: f.rel,
+          source,
+          parsed: parsedFor(f.rel, source),
+        });
       });
-    }),
+    const avail = planEdits();
+    planned = avail;
+    if (planned.length > 0) {
+      const byFile = new Map<string, Array<TextEdit>>();
+      for (const e of planned)
+        byFile.set(e.fix.file, [...(byFile.get(e.fix.file) ?? []), e]);
+      const edits = yield* E.forEach(
+        [...byFile.entries()],
+        ([rel, list]) => {
+          const cur = src.get(rel) ?? "";
+          const next = applyTextEdits({
+            filename: rel,
+            source: cur,
+            edits: list,
+          });
+          if (R.isFailure(next)) return E.fail(fail("config", next.failure));
+          return E.succeed(
+            next.success === cur
+              ? null
+              : { rel, next: next.success, n: list.length }
+          );
+        },
+        { concurrency: 1 }
+      );
+      yield* E.forEach(
+        A.filter(edits, (w): w is NonNullable<typeof w> => w !== null),
+        (w) =>
+          writeAtomic(path.resolve(root, w.rel), w.next, true).pipe(
+            E.tap(() =>
+              E.sync(() => {
+                src.set(w.rel, w.next);
+                parsedCache.delete(w.rel);
+                applied += w.n;
+              })
+            )
+          ),
+        { concurrency: 1 }
+      );
+    }
+    const rem = planEdits();
+    fxLines = new Set(
+      A.map(rem, (e) => fxKey(e.fix.file, e.fix.line, e.fix.code))
+    );
+    aliased = yield* readAliased();
+    fileRaw = [];
+    for (const f of files) {
+      const source = src.get(f.rel) ?? "";
+      src.delete(f.rel);
+      const parsed = parsedCache.get(f.rel);
+      parsedCache.delete(f.rel);
+      for (const finding of collectFile(f, source, parsed))
+        fileRaw.push(finding);
+    }
+  }
+  const raw = [
+    ...fileRaw,
     ...A.flatMap(aliased, (f) =>
       W.collectFormulaDiagnostics({ ...f, ...math })
     ),
