@@ -366,7 +366,7 @@ const runFaultScenarios = (
                 : undefined;
             return [s.mode, { res, orphan }] as const;
           }),
-        { concurrency: 4 }
+        { concurrency: 2 }
       )
     );
     const result = yield* exhaustive({
@@ -578,7 +578,7 @@ it.live(
                     order: "candidate-first",
                   }),
                 ],
-                { concurrency: 3 }
+                { concurrency: 2 }
               );
               if (S.includes("nonzero-after-complete")(source))
                 assert.strictEqual(
@@ -650,7 +650,7 @@ it.live(
             ]),
             runCli(["trace-diff", "--cwd", dir, "--config", "proofseam.toml"]),
           ],
-          { concurrency: 3 }
+          { concurrency: 2 }
         );
         assert.strictEqual(allRes.exitCode, 1);
         const parsedAllRes = parseStrictJson(allRes.output);
