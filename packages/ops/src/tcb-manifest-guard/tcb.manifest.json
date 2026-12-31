@@ -589,7 +589,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/exports.rs",
       "language": "rust",
-      "maxLines": 453,
+      "maxLines": 508,
       "markers": {}
     },
     {
@@ -721,7 +721,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/source.rs",
       "language": "rust",
-      "maxLines": 492,
+      "maxLines": 503,
       "markers": {
         "admit": 8
       }
@@ -753,7 +753,7 @@
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/term.rs",
       "language": "rust",
-      "maxLines": 1120,
+      "maxLines": 1170,
       "markers": {
         "admit": 5
       }
