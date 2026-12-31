@@ -138,7 +138,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/cli/src/policy-diff-integration.mbt.test.ts", 32.86],
   ["packages/cli/src/policy-mint-integration.mbt.test.ts", 10.02],
   ["packages/cli/src/refinement-precondition-gate.mbt.test.ts", 1.89],
-  ["packages/cli/src/seam-manifest-gate.mbt.test.ts", 2.18],
   ["packages/cli/src/stateful-drift-kinds.mbt.test.ts", 1.31],
   ["packages/cli/src/targeted-mutation-gate.mbt.test.ts", 1.33],
   ["packages/cli/src/test-receipt-integrity-gate.mbt.test.ts", 1.4],
@@ -186,7 +185,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ],
   ["packages/core/src/contract/refinement-precondition-seam.mbt.test.ts", 0.3],
   ["packages/core/src/contract/revert-persistence-seam.mbt.test.ts", 0.34],
-  ["packages/core/src/contract/seam-manifest-ratchet.mbt.test.ts", 0.21],
   ["packages/core/src/contract/seek-equivalence.mbt.test.ts", 0.31],
   ["packages/core/src/contract/shell-scan-2.mbt.test.ts", 0.42],
   ["packages/core/src/contract/shell-scan.mbt.test.ts", 0.29],
@@ -399,7 +397,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/ops/src/dogfood-mint.mbt.test.ts", 0.34],
   ["packages/ops/src/dogfood-receipt.mbt.test.ts", 0.43],
   ["packages/ops/src/dogfood-seal.mbt.test.ts", 1.8],
-  ["packages/ops/src/dogfood-statements-2.mbt.test.ts", 2.02],
   ["packages/ops/src/dogfood-statements.mbt.test.ts", 0.23],
   ["packages/ops/src/driver-catch-guard-2.mbt.test.ts", 0.32],
   ["packages/ops/src/driver-catch-guard-3.mbt.test.ts", 0.63],
@@ -949,6 +946,314 @@ const hasLocalRequireBinding = (code: string): boolean =>
     code
   );
 
+const isExternalPackageSpecifier = (specifier: string): boolean =>
+  PACKAGE_IMPORT.test(specifier) &&
+  !/^@proofseam(?:\/|$)/u.test(specifier) &&
+  !/^(?:node:)?module(?:\/|$)/u.test(specifier);
+
+const isUnmaskedToken = (code: string, index: number, end: number): boolean =>
+  !parsesAsModule(`${code.slice(0, index)}1 1${code.slice(end)}`);
+
+const matchToken = (
+  code: string,
+  start: number,
+  token: string
+): number | undefined => {
+  const at = skipGaps(code, start);
+  if (!code.startsWith(token, at)) return undefined;
+  const end = at + token.length;
+  if (/^\w+$/u.test(token) && /[\p{ID_Continue}$]/u.test(code[end] ?? ""))
+    return undefined;
+  return end;
+};
+
+const matchImportMetaUrlCall = (
+  code: string,
+  open: number
+): number | undefined => {
+  if (code[open] !== "(") return undefined;
+  let at: number | undefined = open + 1;
+  for (const token of ["import", ".", "meta", ".", "url", ")"]) {
+    at = matchToken(code, at, token);
+    if (at === undefined) return undefined;
+  }
+  return at;
+};
+
+const isUnaliasedModuleCreateRequireImport = (
+  code: string,
+  index: number,
+  end: number
+): boolean => {
+  const after = skipGaps(code, end);
+  if (code[after] !== "," && code[after] !== "}") return false;
+  const before = skipBackGaps(code, index);
+  if (code[before] !== "{" && code[before] !== ",") return false;
+  let back = before;
+  while (back >= 0 && code[back] !== "{") {
+    const ch = code[back] ?? "";
+    if (ch === "," || /[\p{ID_Continue}$]/u.test(ch)) {
+      back = skipBackGaps(code, back);
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      back -= 1;
+      while (back >= 0 && code[back] !== quote) {
+        if (code[back - 1] === "\\") back -= 2;
+        else back -= 1;
+      }
+      if (back < 0) return false;
+      back = skipBackGaps(code, back);
+      continue;
+    }
+    return false;
+  }
+  if (back < 0 || code[back] !== "{") return false;
+  const beforeBrace = skipBackGaps(code, back);
+  const importStart = beforeBrace - "import".length + 1;
+  if (
+    importStart < 0 ||
+    !code.startsWith("import", importStart) ||
+    /[\p{ID_Continue}$]/u.test(code[importStart - 1] ?? "")
+  )
+    return false;
+  const prevBeforeImport = skipBackGaps(code, importStart);
+  if (prevBeforeImport >= 0 && code[prevBeforeImport] === ".") return false;
+  let fwd = after;
+  while (fwd < code.length && code[fwd] !== "}") {
+    const tok =
+      textAt(QUOTED, code, fwd) ||
+      textAt(NAME, code, fwd) ||
+      textAt(/,/uy, code, fwd);
+    if (tok === "") return false;
+    fwd = skipGaps(code, fwd + tok.length);
+  }
+  if (code[fwd] !== "}") return false;
+  const fromAt = matchToken(code, fwd + 1, "from");
+  if (fromAt === undefined) return false;
+  const specAt = skipGaps(code, fromAt);
+  const quoted = textAt(QUOTED, code, specAt);
+  if (quoted === "") return false;
+  const spec = decodeQuoted(quoted);
+  return spec === "node:module" || spec === "module";
+};
+
+const matchConstBindingBefore = (
+  code: string,
+  index: number
+): { readonly name: string; readonly nameStart: number } | undefined => {
+  const eq = skipBackGaps(code, index);
+  if (eq < 0 || code[eq] !== "=") return undefined;
+  const beforeEq = code[eq - 1] ?? "";
+  if (
+    beforeEq === "=" ||
+    beforeEq === "!" ||
+    beforeEq === "<" ||
+    beforeEq === ">"
+  )
+    return undefined;
+  const nameEnd = skipBackGaps(code, eq) + 1;
+  if (nameEnd <= 0) return undefined;
+  let nameStart = nameEnd;
+  while (nameStart > 0 && /[\p{ID_Continue}$]/u.test(code[nameStart - 1] ?? ""))
+    nameStart -= 1;
+  const name = code.slice(nameStart, nameEnd);
+  if (
+    !/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(name) ||
+    name === "require" ||
+    name === "createRequire" ||
+    name === "import" ||
+    name === "export"
+  )
+    return undefined;
+  const constEnd = skipBackGaps(code, nameStart) + 1;
+  const constStart = constEnd - "const".length;
+  if (
+    constStart < 0 ||
+    !code.startsWith("const", constStart) ||
+    /[\p{ID_Continue}$]/u.test(code[constStart - 1] ?? "")
+  )
+    return undefined;
+  if (!parsesAsModule(`${code.slice(0, constStart)};${code.slice(constStart)}`))
+    return undefined;
+  return { name, nameStart };
+};
+
+const collectCreateRequireSpecifiers = (
+  code: string
+): ReadonlyArray<string> => {
+  let imported = false;
+  const loaders = new Map<string, number>();
+  const specifiers: Array<string> = [];
+  for (const { 0: word, index } of code.matchAll(/\bcreateRequire\b/gu)) {
+    const end = index + word.length;
+    if (!isUnmaskedToken(code, index, end)) continue;
+    if (isUnaliasedModuleCreateRequireImport(code, index, end)) {
+      imported = true;
+      continue;
+    }
+    if (code[skipBackGaps(code, index)] === ".")
+      throw new Error(`unsupported module loader at ${index}`);
+    const open = skipGaps(code, end);
+    const afterCall = matchImportMetaUrlCall(code, open);
+    if (afterCall === undefined)
+      throw new Error(`unsupported module loader at ${open}`);
+    const next = skipGaps(code, afterCall);
+    if (code[next] === "(") {
+      const spec = callSpecifier(code, next);
+      if (!isExternalPackageSpecifier(spec))
+        throw new Error(`unsupported module loader at ${next}`);
+      specifiers.push(spec);
+      continue;
+    }
+    if (code[next] === "." || code[next] === "?" || code[next] === "[")
+      throw new Error(`unsupported module loader at ${next}`);
+    const binding = matchConstBindingBefore(code, index);
+    if (binding === undefined || loaders.has(binding.name))
+      throw new Error(`unsupported module loader at ${index}`);
+    loaders.set(binding.name, binding.nameStart);
+  }
+  if (!imported) throw new Error("unsupported module loader");
+  for (const [name, declStart] of loaders) {
+    const escaped = name.replaceAll("$", "\\$");
+    const identPattern = new RegExp(
+      `(?<![\\p{ID_Continue}$])${escaped}(?![\\p{ID_Continue}$])`,
+      "gu"
+    );
+    for (const { index: pos } of code.matchAll(identPattern)) {
+      if (pos === declStart) continue;
+      if (!isUnmaskedToken(code, pos, pos + name.length)) continue;
+      if (code[skipBackGaps(code, pos)] === ".")
+        throw new Error(`unsupported module loader at ${pos}`);
+      let open = skipGaps(code, pos + name.length);
+      if (code.startsWith("?.", open)) open = skipGaps(code, open + 2);
+      const spec = callSpecifier(code, open);
+      if (!isExternalPackageSpecifier(spec))
+        throw new Error(`unsupported module loader at ${open}`);
+      specifiers.push(spec);
+    }
+  }
+  return specifiers;
+};
+
+const erasedKeywordOffsets = (
+  source: string,
+  code: string
+): ReadonlySet<number> => {
+  const offsets = new Set<number>();
+  let i = 0;
+  while (i < source.length) {
+    if (source[i] === code[i]) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    let lastDiff = i;
+    while (j < source.length) {
+      if (source[j] !== code[j]) lastDiff = j;
+      else if (!/\s/u.test(source[j] ?? "")) break;
+      j += 1;
+    }
+    const spanEnd = lastDiff + 1;
+    let at = i;
+    const templateBraces: Array<number> = [];
+    const scanTemplate = (start: number): number => {
+      let pos = start;
+      while (pos < spanEnd) {
+        const ch = source[pos];
+        if (ch === "\\") {
+          pos += 2;
+          continue;
+        }
+        if (ch === "`") return pos + 1;
+        if (ch === "$" && source[pos + 1] === "{") {
+          templateBraces.push(0);
+          return pos + 2;
+        }
+        pos += 1;
+      }
+      throw new Error(`unterminated type template at ${start}`);
+    };
+    while (at < spanEnd) {
+      const ch = source[at] ?? "";
+      if (/\s/u.test(ch)) {
+        at += 1;
+        continue;
+      }
+      if (source.startsWith("//", at)) {
+        at += 2;
+        while (at < spanEnd && !/[\r\n\u2028\u2029]/u.test(source[at] ?? ""))
+          at += 1;
+        continue;
+      }
+      if (source.startsWith("/*", at)) {
+        const close = source.indexOf("*/", at + 2);
+        if (close < 0 || close + 2 > spanEnd)
+          throw new Error(`unterminated type comment at ${at}`);
+        at = close + 2;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        let pos = at + 1;
+        let closed = false;
+        while (pos < spanEnd) {
+          const c = source[pos];
+          if (c === "\\") {
+            pos += 2;
+            continue;
+          }
+          if (c === quote) {
+            pos += 1;
+            closed = true;
+            break;
+          }
+          if (c === "\r" || c === "\n") break;
+          pos += 1;
+        }
+        if (!closed) throw new Error(`unterminated type string at ${at}`);
+        at = pos;
+        continue;
+      }
+      if (ch === "`") {
+        at = scanTemplate(at + 1);
+        continue;
+      }
+      if (templateBraces.length > 0) {
+        const top = templateBraces.length - 1;
+        if (ch === "{") {
+          templateBraces[top] = (templateBraces[top] ?? 0) + 1;
+          at += 1;
+          continue;
+        }
+        if (ch === "}") {
+          const depth = templateBraces[top] ?? 0;
+          if (depth === 0) {
+            templateBraces.pop();
+            at = scanTemplate(at + 1);
+          } else {
+            templateBraces[top] = depth - 1;
+            at += 1;
+          }
+          continue;
+        }
+      }
+      const ident = textAt(NAME, source, at);
+      if (ident !== "") {
+        if (ident === "import" || ident === "export") offsets.add(at);
+        at += ident.length;
+        continue;
+      }
+      at += 1;
+    }
+    if (templateBraces.length > 0)
+      throw new Error(`unterminated type template at ${i}`);
+    i = spanEnd;
+  }
+  return offsets;
+};
+
 const findSpecifiers = (
   file: string,
   source: string,
@@ -974,21 +1279,23 @@ const findSpecifiers = (
   );
   const localRequire =
     allowProdRequire && !importsModule && hasLocalRequireBinding(code);
+  let erasedKeywords: ReadonlySet<number> | undefined;
+  let hasCreateRequire = false;
   for (const { 0: word, index } of source.matchAll(
     /\b(?:import|export|require|createRequire)\b/gu
   )) {
     const end = index + word.length;
     if (!code.startsWith(word, index)) {
       if (word === "require" || word === "createRequire") continue;
-      if (
-        allowProdRequire &&
-        /["'`]/u.test(source[index - 1] ?? "") &&
-        /["'`]/u.test(source[end] ?? "")
-      )
-        continue;
+      erasedKeywords ??= erasedKeywordOffsets(source, code);
+      if (!erasedKeywords.has(index)) continue;
       if (word === "export" && !isErasedExportList(source, end)) continue;
       const erased = erasedSpecifier(source, end);
       if (erased !== undefined) found.add(erased);
+      continue;
+    }
+    if (word === "createRequire") {
+      if (isUnmaskedToken(code, index, end)) hasCreateRequire = true;
       continue;
     }
     let open = skipGaps(code, end);
@@ -1005,6 +1312,8 @@ const findSpecifiers = (
     const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;
     if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));
   }
+  if (hasCreateRequire)
+    for (const spec of collectCreateRequireSpecifiers(code)) found.add(spec);
   return found;
 };
 
@@ -2103,11 +2412,13 @@ export const deriveRuntimeDependents = ({
       file.startsWith(".github/workflows/"),
     ["packages/ops/src/select-shards.mbt.test.ts"]
   );
+  const isWalkRoot = (file: string): boolean =>
+    !file.includes("/") || /^(?:\.github|apps|packages)\//u.test(file);
   addRule(
     "select-shards-imports-walk",
     (file) =>
       CODE_FILE.test(file) &&
-      (!file.includes("/") || /^(?:\.github|apps|packages)\//u.test(file)) &&
+      (isWalkRoot(file) || file.startsWith("examples/")) &&
       !file.includes("/node_modules/") &&
       !file.includes("/dist/"),
     ["packages/ops/src/select-shards-imports.mbt.test.ts"]
@@ -2151,7 +2462,6 @@ export interface ScopeContext {
 const isDogfoodFullTrigger = (f: string): boolean =>
   under(f, "packages/cli") ||
   f === "lean/proofseam.lean" ||
-  f === "lean/statement-baseline.json" ||
   under(f, "packages/ops/src/fixtures") ||
   under(f, "rust/proofseam-core") ||
   (f.startsWith("packages/ops/src/dogfood-") && !PROOF_SOURCE.test(f)) ||

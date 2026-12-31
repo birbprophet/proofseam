@@ -96,6 +96,13 @@ it.effect(
               tcbLoc: 1,
               deBruijnBudgetLoc: 2_200,
               theoremCount: older ? 2 : 1,
+              vacuity: [
+                {
+                  name: "main",
+                  hypothesisCount: size,
+                  status: size > 0 ? "unwitnessed" : "unconditioned",
+                },
+              ],
               claims: [
                 ...(older ? [legacy] : []),
                 { name: "main", status: "proven", ...faulty(fault, premises) },
@@ -114,6 +121,21 @@ it.effect(
               referencePremiseTag(premises),
               label
             );
+            for (const status of ["unconditioned", "unwitnessed"] as const)
+              for (const hypothesisCount of [0, 1, size])
+                for (const name of ["main", "legacy"]) {
+                  const vacuity = [{ name, status, hypothesisCount }];
+                  const consistent =
+                    size === 0 ||
+                    (name === "main" &&
+                      status === "unwitnessed" &&
+                      hypothesisCount > 0);
+                  assert.strictEqual(
+                    Schema.is(C.VerificationReceipt)({ ...receipt, vacuity }),
+                    consistent,
+                    label
+                  );
+                }
             const digest = C.receiptDigest(receipt);
             assert.strictEqual(digest, referenceDigest(receipt), label);
             const bare: C.VerificationReceipt = {

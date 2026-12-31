@@ -153,6 +153,11 @@ const SHAPES = {
       `def ${id}_claim : Prop := False\ntheorem ${id} : ¬ ${id}_claim := id`
   ),
   closedNot: open((id, c) => `theorem ${id} : ¬ (${c} = ${c + 1}) := by omega`),
+  closedConjunct: vacuous(
+    1,
+    (id, c) =>
+      `def ${id}_claim : Prop := ${c} = ${c + 1} ∧ ${c + 1} = ${c + 2}\ntheorem ${id} : ¬ ${id}_claim := by unfold ${id}_claim; omega`
+  ),
   closedNe: open((id, c) => `theorem ${id} : ${c} ≠ ${c + 1} := by omega`),
   universalNe: open(
     (id, c) => `theorem ${id} (x : Nat) : x ≠ x + ${c + 1} := by omega`
@@ -415,6 +420,10 @@ const SHAPES = {
   refutedIff: open(
     (id, c) => `theorem ${id} : ¬ (${c} = ${c} ↔ ${c} = ${c + 1}) := by omega`
   ),
+  universalRefutedIff: open(
+    (id, c) =>
+      `theorem ${id} (x : Nat) : ¬ (x = x ↔ x = x + ${c + 1}) := by omega`
+  ),
   indexedClaim: open(
     (id, c) =>
       `inductive ${id}_claim : Nat → Prop\n  | mk (x : Nat) (a : x < 0) (b : x = ${c}) : ${id}_claim (x + 1)\ntheorem ${id} (x : Nat) : ¬ ${id}_claim x := fun h => by cases h; omega`
@@ -451,6 +460,7 @@ const KEYS = [
   "literalFalse",
   "aliasedFalse",
   "closedNot",
+  "closedConjunct",
   "closedNe",
   "universalNe",
   "noExample",
@@ -503,6 +513,7 @@ const KEYS = [
   "idleFamily",
   "emptyType",
   "refutedIff",
+  "universalRefutedIff",
   "indexedClaim",
   "recursiveClaim",
   "fieldlessField",
