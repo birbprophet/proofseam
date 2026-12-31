@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use super::super::super::fail::{Code, Fail, Res};
 use super::super::super::library::Library;
-use super::super::super::model::script::Random;
+use super::super::super::model::script::{LIMITS, Random};
 use super::super::super::recall::WarmBinders;
 use super::super::super::state::{Core, Switches};
 use super::super::super::tables::Tables;
