@@ -6982,21 +6982,34 @@ it.effect(
       const nested =
         "checkTape(" + Str.repeat(100000)("(") + "1" + Str.repeat(100001)(")");
       for (const input of [
-        { source: prefix, obligationWorkLimit: Number.NaN },
-        { source: nested },
-        { source: "checkTape({" },
+        {
+          label: "nan-work-limit",
+          source: prefix,
+          obligationWorkLimit: Number.NaN,
+        },
+        { label: "nested-parens", source: nested },
+        { label: "syntax-error", source: "checkTape({" },
       ]) {
-        const findings = collectDiagnostics({ filename, ...input });
+        const { label, ...diagInput } = input;
+        const findings = collectDiagnostics({ filename, ...diagInput });
         const syntax = input.source === "checkTape({";
-        assert.strictEqual(findings.length, 1);
-        assert.strictEqual(findings[0]?.code, UNRESOLVED);
-        assert.strictEqual(findings[0]?.message, "Unresolved proof obligation");
+        assert.strictEqual(findings.length, 1, label);
+        assert.strictEqual(findings[0]?.code, UNRESOLVED, label);
+        assert.strictEqual(
+          findings[0]?.message,
+          "Unresolved proof obligation",
+          label
+        );
         const ratchet = C.ratchetBaseline({
           baseline: manifest.success,
           findings,
         });
-        assert.strictEqual(ratchet.ok, syntax);
-        assert.deepStrictEqual(ratchet.regressions, syntax ? [] : findings);
+        assert.strictEqual(ratchet.ok, syntax, label);
+        assert.deepStrictEqual(
+          ratchet.regressions,
+          syntax ? [] : findings,
+          label
+        );
       }
       for (const workLimit of [
         0,
@@ -7063,11 +7076,37 @@ it.effect(
           [UNRESOLVED, 1, true],
         ]
       );
-      const flat = 'eval("1");\n' + prefix + "1" + Str.repeat(15000)("+1");
+      const flatSource = 'eval("1");\n' + prefix + "1+1;";
+      const makeDeepBinaryParsed = (depth: number) => {
+        const realParsed = parseSourceSync({ filename, source: flatSource });
+        const body = realParsed.program["body"];
+        if (!Arr.isArray(body)) throw new Error("expected body array");
+        const stmt: unknown = body.at(-1);
+        if (!isRecord(stmt) || !("expression" in stmt))
+          throw new Error("expected statement object");
+        const expr = stmt["expression"];
+        if (!isRecord(expr) || !("left" in expr) || !("right" in expr))
+          throw new Error("expected binary expression object");
+        const right = expr["right"];
+        if (!isRecord(right)) throw new Error("expected right literal object");
+        let node = { ...expr };
+        for (let i = 1; i < depth; i += 1) {
+          const next = { ...expr };
+          next["left"] = node;
+          next["right"] = { ...right };
+          node = next;
+        }
+        stmt["expression"] = node;
+        return realParsed;
+      };
+      const flatParsed = makeDeepBinaryParsed(200_000);
       for (const mathPaths of [[], [filename]]) {
+        const label =
+          mathPaths.length > 0 ? "deep-binary:math" : "deep-binary:plain";
         const findings = collectDiagnostics({
           filename,
-          source: flat,
+          source: flatSource,
+          parsed: flatParsed,
           mathPaths,
         });
         assert.strictEqual(
@@ -7075,17 +7114,20 @@ it.effect(
             findings,
             (f) => f.code === UNRESOLVED && f.refusal === true
           ).length,
-          1
+          1,
+          label
         );
         assert.isTrue(
           Arr.some(
             findings,
             (f) => f.code === "PROOFSEAM_UNSAFE_CODE" && f.line === 1
-          )
+          ),
+          label
         );
         assert.strictEqual(
           Arr.some(findings, (f) => f.code === "PROOFSEAM_ANALYZER_REFUSAL"),
-          mathPaths.length > 0
+          mathPaths.length > 0,
+          label
         );
       }
       const calls =
