@@ -6980,7 +6980,7 @@ it.effect(
       ]);
       if (Result.isFailure(manifest)) throw manifest.failure;
       const nested =
-        "checkTape(" + Str.repeat(20000)("(") + "1" + Str.repeat(20001)(")");
+        "checkTape(" + Str.repeat(100000)("(") + "1" + Str.repeat(100001)(")");
       for (const input of [
         { source: prefix, obligationWorkLimit: Number.NaN },
         { source: nested },
