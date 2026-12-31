@@ -5,7 +5,12 @@ Catch silent spec drift and weakened guarantees in Lean 4, `#![no_std]` Rust, an
 ## Invariants
 
 - **Soundness:** never weaken a specification, theorem, guard, kernel check, or baseline to pass. Anything missing, timed out, or unresolved fails closed.
-- **Proof-first:** back behavior with Lean proofs, formal models, or property, model-based, and conformance checks. Add no traditional unit tests.
+- **Language split:** Rust for hot compute and trusted code; TypeScript with Effect for orchestration.
+- **Runners:** public repo; CI runs on GitHub-hosted `ubuntu-latest` only (sole exception: `macos-15` in `kcheck-release.yml`).
+- **Proof-first:** back behavior with Lean proofs, formal models, deterministic simulation, or property, model-based, and conformance checks, plus mutation breaks and bug replay (with external sealed-holdout support). Add no traditional unit tests.
+- **No waivers or ratchets:** no debt ratchets, no waivers, strict lint in every language (`standard`, `vp check`, `knip`, `no-comments`, `rust:check`, `lean:check`).
+- **Executable checks over prose:** delete prose that a check already enforces.
+- **CI budget:** target: `ready.yml` within 120s, superseded runs are cancelled (`concurrency.cancel-in-progress`), caches are content-addressed (`hashFiles`).
 - **No exemptions:** zero `standard.exempt` entries.
 - **Comment-free:** authored source files contain no comments.
 - **Layer isolation:** `@proofseam/cli` depends on `@proofseam/core`, never the reverse; nothing imports the private `@proofseam/ops` tooling; `lean/` and `rust/` stand alone. `.semguard/rules/core-domain-boundaries.dl` defines the domain boundaries within core.
