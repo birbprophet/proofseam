@@ -43,8 +43,20 @@ const decodeArtifact = Schema.decodeUnknownOption(
 
 type RustRun = { readonly passed: boolean; readonly output: string };
 
+const SUITE_NAME = /^[A-Za-z0-9_-]+$/u;
+
+export const mutantTargetDir = (input: {
+  readonly suite: string;
+  readonly optLevel: "0" | "1";
+}): string => {
+  const { optLevel, suite } = input;
+  if (!SUITE_NAME.test(suite))
+    throw new Error(`${suite} is not a valid Cargo target name`);
+  return join(TARGET_DIR, "kcheck-mutants", `opt${optLevel}`, suite);
+};
+
 const compile = (suite: string, optLevel: "0" | "1"): string => {
-  const targetDir = optLevel === "0" ? TARGET_DIR : join(TARGET_DIR, "opt1");
+  const targetDir = mutantTargetDir({ suite, optLevel });
   const targetFlags =
     process.env["CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] ??
     process.env["CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS"] ??
@@ -52,6 +64,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     CARGO_TARGET_DIR: targetDir,
+    CARGO_BUILD_BUILD_DIR: targetDir,
     CARGO_PROFILE_DEV_OPT_LEVEL: optLevel,
     CARGO_PROFILE_DEV_DEBUG: "0",
     RUSTFLAGS:
@@ -70,7 +83,7 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
       targetDir,
       "-p",
       "proofseam-kcheck",
-      "--test",
+      suite === "proofseam-kcheck" ? "--bin" : "--test",
       suite,
       "--no-run",
       "--message-format=json",
@@ -100,7 +113,8 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
     Option.match(decodeArtifact(line), {
       onNone: () => [],
       onSome: ({ executable, target }) =>
-        target.name === suite && Arr.contains(target.kind, "test")
+        target.name === suite &&
+        Arr.contains(target.kind, suite === "proofseam-kcheck" ? "bin" : "test")
           ? [executable]
           : [],
     })
@@ -110,6 +124,11 @@ const compile = (suite: string, optLevel: "0" | "1"): string => {
     throw new Error(`${suite} has no single test binary: ${output}`);
   return executable;
 };
+
+export const compileTarget = (input: {
+  readonly suite: string;
+  readonly optLevel: "0" | "1";
+}): string => compile(input.suite, input.optLevel);
 
 const executeAsync = async (input: {
   readonly binary: string;
@@ -178,14 +197,17 @@ const executeAsync = async (input: {
   return { passed, output };
 };
 
-export const describeRustSuite = (input: {
-  readonly title: string;
-  readonly behavior: string;
-  readonly suite: string;
-  readonly optLevel: "0" | "1";
-  readonly tests: readonly [string, ...ReadonlyArray<string>];
-  readonly seeded: string;
-}): void => {
+export const describeRustSuite = (
+  input: {
+    readonly title: string;
+    readonly behavior: string;
+    readonly optLevel: "0" | "1";
+    readonly tests: readonly [string, ...ReadonlyArray<string>];
+  } & (
+    | { readonly suite: string; readonly seeded: string }
+    | { readonly suite: "cli" | "proofseam-kcheck"; readonly seeded?: never }
+  )
+): void => {
   const { behavior, optLevel, seeded, suite, tests, title } = input;
   describe(title, () => {
     let binary = "";
@@ -244,6 +266,7 @@ export const describeRustSuite = (input: {
       HOOK_TIMEOUT_MS
     );
 
+    if (seeded === undefined) return;
     it.effect(
       `fails closed for every invalid ${SEEDS_VARIABLE} value`,
       () =>

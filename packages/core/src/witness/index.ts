@@ -47,6 +47,7 @@ import {
 } from "./core.ts";
 import {
   AnalysisReport,
+  invalidAllowAxiom,
   invalidSpecRoot,
   resolveAnalyzeOperation,
   runAnalyze,
@@ -67,6 +68,7 @@ import {
   AssuranceLedgerRow,
   buildAssuranceLedger,
   effectiveBlocking,
+  formatApprovals,
   renderAssuranceLedger,
   renderPrReport,
 } from "./report.ts";
@@ -107,6 +109,8 @@ const prepCtx = function* (i: DiffLeanSpecsInput, hOnly: boolean) {
     return yield* err(`Invalid timeoutMs: ${String(i.timeoutMs)}`);
   const badRoot = invalidSpecRoot(i.specRoots);
   if (badRoot !== undefined) return yield* err(`Invalid specRoot: ${badRoot}`);
+  const badAxiom = invalidAllowAxiom(i.allowAxioms);
+  if (badAxiom !== undefined) return yield* err(badAxiom);
   const t0 = yield* Clock.currentTimeMillis;
   const ld = yield* sync(() => {
     const [bp, hp] = [i.basePath, i.headPath];
@@ -157,7 +161,13 @@ const prepCtx = function* (i: DiffLeanSpecsInput, hOnly: boolean) {
     );
     const drv = yield* ensureBin(rt);
     const ctx: Ctx = [rt, drv, lr, i.timeoutMs, li];
-    return yield* runLean({ c: ctx, pl, o: hOnly, sr: i.specRoots });
+    return yield* runLean({
+      c: ctx,
+      pl,
+      o: hOnly,
+      sr: i.specRoots,
+      allowAxioms: i.allowAxioms,
+    });
   }).pipe(
     E.catchTag("GateHit", (g) =>
       E.succeed({
@@ -171,7 +181,39 @@ const prepCtx = function* (i: DiffLeanSpecsInput, hOnly: boolean) {
   const mode = lr ? ("lake" as const) : ("standalone" as const);
   const toolchain = res.version ? `leanprover/lean4:v${res.version}` : rt0.tc;
   const durationMs = (yield* Clock.currentTimeMillis) - t0;
-  return { ld, res, mode, toolchain, durationMs };
+  const acceptedAxiomUses = res.acceptedAxiomUses ?? [];
+  const requested = i.allowAxioms ?? [];
+  const used = new Set(A.map(acceptedAxiomUses, (use) => use.axiom));
+  const unused = A.filter(requested, (name) => !used.has(name));
+  if (A.some(acceptedAxiomUses, (use) => !requested.includes(use.axiom)))
+    return yield* err("Unexpected axiom approval");
+  const approvals = {
+    acceptedAxiomUses,
+    acceptedAxiomUseCount: acceptedAxiomUses.length,
+  };
+  if (unused.length > 0 || (hOnly && res.findings.length > 0)) {
+    const lines = A.map(
+      res.findings,
+      (f) => `${f.kind} ${f.name}: ${f.detail}`
+    );
+    for (const name of unused)
+      lines.push(`Invalid or unused --allow-axiom: ${name}`);
+    return yield* WitnessError.make({
+      message: A.join(lines, "\n") + formatApprovals(approvals),
+      ...(requested.length === 0
+        ? {}
+        : {
+            axiomJson: encodeSources({
+              ...approvals,
+              unusedAllowAxioms: unused,
+              errors: lines,
+            }),
+          }),
+    });
+  }
+  const summary: Partial<typeof approvals> =
+    requested.length > 0 ? approvals : {};
+  return { ld, res, mode, toolchain, durationMs, approvals: summary };
 };
 
 const encodeSources = S.encodeSync(S.fromJsonString(S.Json));
@@ -183,7 +225,10 @@ const byModule = Order.mapInput(
 export const diffLeanSpecs = E.fn("Witness.diffLeanSpecs")(function* (
   i: DiffLeanSpecsInput
 ) {
-  const { ld, res, mode, toolchain, durationMs } = yield* prepCtx(i, false);
+  const { ld, res, mode, toolchain, durationMs, approvals } = yield* prepCtx(
+    i,
+    false
+  );
   const pr = `${i.prTitle ?? ""}\n${i.prBody ?? ""}`;
   const [hasPr, prL] = [Str.trim(pr) !== "", Str.toLowerCase(pr)];
   const um = (f: DeclFinding) =>
@@ -208,6 +253,7 @@ export const diffLeanSpecs = E.fn("Witness.diffLeanSpecs")(function* (
         : (m.get("_PSMod") ?? "")
     );
   const report = {
+    ...approvals,
     verdict: v,
     blocking: false,
     mode,
@@ -228,9 +274,10 @@ const hThm = (sig: string) =>
 export const verifyStatementImmutability = E.fn(
   "Witness.verifyStatementImmutability"
 )(function* (i: VerifyStatementImmutabilityInput) {
-  const { res, mode, toolchain, durationMs } = yield* prepCtx(i, true);
-  if (res.findings.length > 0)
-    return yield* err(res.findings[0]?.detail ?? "Untrusted module");
+  const { res, mode, toolchain, durationMs, approvals } = yield* prepCtx(
+    i,
+    true
+  );
   const flt = i.theorems && i.theorems.length > 0 ? i.theorems : undefined;
   const allK = [...Rec.keys(res.baseTheorems), ...Rec.keys(res.headTheorems)];
   const ns = A.sort(Order.String)(A.dedupe(flt ?? allK));
@@ -265,6 +312,7 @@ export const verifyStatementImmutability = E.fn(
     (e) => e.status === "changed" || e.status === "removed"
   );
   return {
+    ...approvals,
     immutable: violations.length === 0,
     mode,
     toolchain,
@@ -334,6 +382,7 @@ export type { AnalyzeOperation, DagNode, RunAnalyzeInput } from "./dx.ts";
 export { classifyTsProfile, parseJsSync } from "./js-parse.ts";
 export { detectTautologicalObligations } from "./obligation-tautology.ts";
 export type {
+  ObligationBudgetExhaustion,
   ObligationFinding,
   ObligationFindingKind,
 } from "./obligation-tautology.ts";
@@ -474,17 +523,18 @@ export const evaluateSeamDependencies = (input: SeamDepsInput) => {
   return { passed: violations.length === 0, reachable: order, violations };
 };
 
-const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--spec-root PREFIX] [--timeout MS] [--json] [--gate]
+const HELP = `proofseam-witness BASE HEAD [--project DIR] [--lean-path PATH] [--spec-root PREFIX] [--allow-axiom NAME]... [--timeout MS] [--json] [--gate]
   [--pr-title TEXT] [--pr-body TEXT] or --immutability [--theorem NAME]
 proofseam-witness analyze [--cwd DIR] [--lang ts|rust|auto] [--preview | --baseline init|update] [--include GLOB]... [--exclude GLOB]... [--json]
 proofseam-witness explain CODE
 
+--allow-axiom accepts new uses of one unchanged base axiom by exact full name (including literal guillemet names such as Own.«a b»). Duplicates, wildcards, and unused names are errors.
 Use --base PATH and --head PATH in place of positional paths.
 Exit 0 on success, 1 on error, 2 on a blocked gate or failed analysis.`;
 
 const VALUE_FLAGS = new Set(
   Str.split(" ")(
-    "--base --head --project --pr-title --pr-body --lean-path --theorem --spec-root --baseline --cwd --timeout --include --exclude --lang"
+    "--base --head --project --pr-title --pr-body --lean-path --allow-axiom --theorem --spec-root --baseline --cwd --timeout --include --exclude --lang"
   )
 );
 const BOOL_FLAGS = new Set(
@@ -548,7 +598,12 @@ const normalizeArgv = (
         const v = Str.slice(eq.value + 1)(a);
         if (!VALUE_FLAGS.has(k) || BOOL_FLAGS.has(k))
           return E.fail(fail(`Unknown: ${a}`));
-        if (v === "" && !FREE_FLAGS.has(k) && k !== "--spec-root")
+        if (
+          v === "" &&
+          !FREE_FLAGS.has(k) &&
+          k !== "--spec-root" &&
+          k !== "--allow-axiom"
+        )
           return E.fail(fail(`Unknown: ${a}`));
         out.push(a);
         continue;
@@ -559,7 +614,7 @@ const normalizeArgv = (
         const free = FREE_FLAGS.has(a);
         if (!free && Str.startsWith("--")(nx))
           return E.fail(fail(`Unknown: ${a}`));
-        if (!free && a !== "--spec-root" && nx === "")
+        if (!free && a !== "--spec-root" && a !== "--allow-axiom" && nx === "")
           return E.fail(fail(`Unknown: ${a}`));
         if (free || (Str.startsWith("-")(nx) && !Str.startsWith("--")(nx))) {
           out.push(`${a}=${nx}`);
@@ -584,6 +639,7 @@ const SHARED_FLAGS = {
   project: Flag.String("project").pipe(Flag.optional),
   prTitle: Flag.String("pr-title").pipe(Flag.optional),
   prBody: Flag.String("pr-body").pipe(Flag.optional),
+  allowAxiom: Flag.String("allow-axiom").pipe(Flag.atLeast(0)),
   leanPath: Flag.String("lean-path").pipe(Flag.atLeast(0)),
   theorem: Flag.String("theorem").pipe(Flag.atLeast(0)),
   specRoot: Flag.String("spec-root").pipe(Flag.atLeast(0)),
@@ -614,7 +670,8 @@ interface WitnessRunState {
 }
 
 export const runCli = E.fn("Witness.runCli")(function* (
-  av: ReadonlyArray<string>
+  av: ReadonlyArray<string>,
+  strictZero: boolean = false
 ): E.fn.Return<CliResult, WitnessError> {
   const norm = yield* normalizeArgv(av);
   const state: WitnessRunState = {
@@ -633,6 +690,8 @@ export const runCli = E.fn("Witness.runCli")(function* (
     },
     (cfg) =>
       E.gen(function* () {
+        if ((yield* rootParent).allowAxiom.length > 0)
+          return yield* fail("--allow-axiom requires comparison");
         const code = Option.getOrUndefined(cfg.code);
         const rec = code ? C.explainDiagnostic(code) : undefined;
         if (!rec || rec._tag === "None")
@@ -644,6 +703,8 @@ export const runCli = E.fn("Witness.runCli")(function* (
   const analyzeCmd = Command.make("analyze", {}, () =>
     E.gen(function* () {
       const f = yield* rootParent;
+      if (f.allowAxiom.length > 0)
+        return yield* fail("--allow-axiom requires comparison");
       const bmOpt = Option.getOrUndefined(f.baseline);
       const count =
         Number(bmOpt !== undefined) +
@@ -664,13 +725,16 @@ export const runCli = E.fn("Witness.runCli")(function* (
         preview: f.preview,
         baselineMode: bm,
       }).pipe(E.mapError((e) => fail(e.message)));
-      const ran = yield* runAnalyze({
-        cwd: Option.getOrUndefined(f.cwd) ?? ".",
-        operation,
-        ...(langOpt === undefined ? {} : { lang: langOpt }),
-        ...(f.include.length > 0 ? { include: f.include } : {}),
-        ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
-      }).pipe(E.mapError((e) => fail(String(e))));
+      const ran = yield* runAnalyze(
+        {
+          cwd: Option.getOrUndefined(f.cwd) ?? ".",
+          operation,
+          ...(langOpt === undefined ? {} : { lang: langOpt }),
+          ...(f.include.length > 0 ? { include: f.include } : {}),
+          ...(f.exclude.length > 0 ? { exclude: f.exclude } : {}),
+        },
+        strictZero
+      ).pipe(E.mapError((e) => fail(String(e))));
       state.result = f.json
         ? { ...ran, output: yield* toJ(encA, ran.analysis) }
         : ran;
@@ -689,6 +753,8 @@ export const runCli = E.fn("Witness.runCli")(function* (
         const badRoot = invalidSpecRoot(cfg.specRoot);
         if (badRoot !== undefined)
           return yield* fail(`Invalid --spec-root: ${badRoot}`);
+        const badAxiom = invalidAllowAxiom(cfg.allowAxiom);
+        if (badAxiom !== undefined) return yield* fail(badAxiom);
         const basePath =
           Option.getOrUndefined(cfg.base) ?? Option.getOrUndefined(cfg.baseArg);
         const headPath =
@@ -703,6 +769,7 @@ export const runCli = E.fn("Witness.runCli")(function* (
         if (cfg.theorem.length > 0 && thms.length === 0)
           return yield* fail("Invalid --theorem");
         const req = {
+          allowAxioms: cfg.allowAxiom,
           basePath,
           headPath,
           projectDir: Option.getOrUndefined(cfg.project),
@@ -718,7 +785,9 @@ export const runCli = E.fn("Witness.runCli")(function* (
             ...req,
             theorems: t,
           });
-          const output = cfg.json ? yield* toJ(encI, r) : fmtI(r);
+          const output = cfg.json
+            ? yield* toJ(encI, r)
+            : fmtI(r) + formatApprovals(r);
           state.result = {
             immutReport: r,
             output,
@@ -744,7 +813,7 @@ export const runCli = E.fn("Witness.runCli")(function* (
     E.gen(function* () {
       const services = yield* Layer.build(NodeServices.layer);
       yield* Command.runWith(rootCmd, {
-        version: "1.5.0",
+        version: "1.6.0",
         renderErrors: false,
       })(norm).pipe(
         E.provideService(CliOutput.Presenter, {
@@ -764,6 +833,12 @@ export const runCli = E.fn("Witness.runCli")(function* (
       if (S.is(WitnessError)(e)) return e;
       if (CliError.isCliError(e)) return fail(`Unknown: ${cliErrorText(e)}`);
       return fail(String(e));
+    }),
+    E.catch((error) => {
+      if (error.axiomJson === undefined || !norm.includes("--json"))
+        return E.fail(error);
+      state.result = { output: error.axiomJson, exitCode: 1 };
+      return E.void;
     })
   );
 

@@ -55,6 +55,7 @@ import {
   type StagePlan,
   splitAliased,
 } from "../staged-exec.ts";
+import { toolDirs } from "../tool-path.ts";
 
 export const isRec = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !A.isArray(v);
@@ -236,6 +237,10 @@ export class ProcExecError extends S.TaggedError<
   progressEvents: S.optionalKey(S.Int),
   partialStdout: S.optionalKey(S.String),
   partialStderr: S.optionalKey(S.String),
+  truncated: S.optionalKey(S.Boolean),
+  overflowStream: S.optionalKey(S.Literals(["stdout", "stderr"])),
+  signal: S.optionalKey(S.String),
+  leftoverChildren: S.optionalKey(S.Boolean),
 }) {}
 
 export class UnstartedError extends S.TaggedError<
@@ -257,6 +262,9 @@ export interface ProcInput {
   readonly stallTimeoutMs?: number | undefined;
   readonly maxTimeoutMs?: number | undefined;
   readonly pollIntervalMs?: number | undefined;
+  readonly maxStdoutBytes?: number | undefined;
+  readonly maxStderrBytes?: number | undefined;
+  readonly rejectLeftoverChildren?: boolean | undefined;
   readonly onProgress?: ((bytes: number) => E.Effect<void>) | undefined;
   readonly onStdoutChunk?: ((chunk: Uint8Array) => void) | undefined;
   readonly onStderrChunk?: ((chunk: Uint8Array) => void) | undefined;
@@ -288,20 +296,24 @@ const readStream = (
   cmd: string,
   onProgress?: (bytes: number) => E.Effect<void>,
   onText?: (chunk: string) => void,
-  onChunk?: (chunk: Uint8Array) => void
+  onChunk?: (chunk: Uint8Array) => void,
+  maxBytes?: number
 ) =>
   E.suspend(() => {
     let total = 0;
+    const limit = maxBytes ?? MAX_BUF;
     return s.pipe(
       Stream.mapError((err) =>
         ProcExecError.make({ message: err.message, cause: err })
       ),
       Stream.tap((c) => {
         total += c.byteLength;
-        if (total > MAX_BUF)
+        if (total > limit)
           return E.fail(
             ProcExecError.make({
               message: `${label} maxBuffer length exceeded: ${cmd}`,
+              truncated: true,
+              overflowStream: label,
             })
           );
         if (onChunk !== undefined) onChunk(c);
@@ -313,6 +325,22 @@ const readStream = (
       ),
       Stream.mkString
     );
+  });
+
+const groupAlive = (pgid: number): boolean =>
+  R.match(
+    R.try(() => process.kill(-pgid, 0)),
+    {
+      onSuccess: () => true,
+      onFailure: (e) => (isRec(e) ? e["code"] : undefined) === "EPERM",
+    }
+  );
+const stopProcessGroup = (pgid: number) =>
+  E.gen(function* () {
+    R.try(() => process.kill(-pgid, "SIGTERM"));
+    yield* E.sleep(50);
+    if (groupAlive(pgid)) R.try(() => process.kill(-pgid, "SIGKILL"));
+    yield* E.sleep(20);
   });
 
 const procEnv = (mode?: ProcEnvMode, env?: Record<string, string>) => {
@@ -343,7 +371,7 @@ const isRunnable = (path: string) =>
 const locateCommand = (i: ProcInput, env: NodeJS.ProcessEnv) => {
   const cwd = resolve(i.cwd);
   if (Str.includes("/")(i.cmd)) return resolve(cwd, i.cmd);
-  const dirs = Str.split(delimiter)(env["PATH"] ?? "/usr/bin:/bin");
+  const dirs = toolDirs({ ...env, PATH: env["PATH"] ?? "/usr/bin:/bin" });
   return Option.getOrElse(
     A.findFirst(
       A.map(dirs, (d) => resolve(cwd, d, i.cmd)),
@@ -716,7 +744,8 @@ const spawnProc = (
             : (t) => {
                 partial.stdout += t;
               },
-          i.onStdoutChunk
+          i.onStdoutChunk,
+          i.maxStdoutBytes
         ),
         readStream(
           h.stderr,
@@ -728,7 +757,8 @@ const spawnProc = (
             : (t) => {
                 partial.stderr += t;
               },
-          i.onStderrChunk
+          i.onStderrChunk,
+          i.maxStderrBytes
         ).pipe(E.tap((text) => Def.succeed(printed, text))),
         h.exitStatus.pipe(mapErr),
         report,
@@ -739,6 +769,7 @@ const spawnProc = (
     if (status._tag === "Signaled")
       return yield* ProcExecError.make({
         message: `Command terminated by signal ${status.signal}: ${i.cmd}`,
+        signal: String(status.signal),
       });
     const code = Number(status.code);
     if (call !== undefined) {
@@ -747,6 +778,22 @@ const spawnProc = (
         return yield* ProcExecError.make({
           message: `Command failed to spawn: ${i.cmd}: bwrap did not confirm its exit: ${Str.trim(stderr)}`,
         });
+    }
+    const pgid = Number(h.pid);
+    if (
+      i.rejectLeftoverChildren === true &&
+      process.platform !== "win32" &&
+      Number.isInteger(pgid) &&
+      pgid > 1 &&
+      groupAlive(pgid)
+    ) {
+      yield* stopProcessGroup(pgid);
+      return yield* ProcExecError.make({
+        message: `Command left child process running: ${i.cmd}`,
+        leftoverChildren: true,
+        partialStdout: stdout,
+        partialStderr: stderr,
+      });
     }
     return { code, stdout, stderr };
   }).pipe(E.scoped);

@@ -10,6 +10,8 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.fake.ts";
+
 const SHA_CHECKOUT = "11d5960a326750d5838078e36cf38b85af677262";
 const SHA_SETUP = "cab1ab9eaff52d4857875f4f2c016e36af8f2c76";
 
@@ -356,58 +358,99 @@ it.effect(
           }).violations,
           (v) => v.code
         );
-      const workflowWith = (key: string) =>
-        `permissions:\n  contents: write\njobs:\n  ${key}\n${CAPPED_JOB_BODY}`;
+      const spellingCases = [
+        ...Arr.map(EQUIVALENT_JOB_KEYS, (key) => ({
+          kind: "equivalent" as const,
+          key,
+          label: key,
+        })),
+        ...Arr.map(AMBIGUOUS_JOB_KEYS, (key) => ({
+          kind: "ambiguous" as const,
+          key,
+          label: key,
+        })),
+        ...Arr.map(UNSUPPORTED_ESCAPES, (ch) => ({
+          kind: "escape" as const,
+          ch,
+          label: `escape:${ch}`,
+        })),
+        ...Arr.map(AMBIGUOUS_DOCUMENT_NAMES, (name) => ({
+          kind: "document" as const,
+          name,
+          label: name,
+        })),
+      ];
+      assert.strictEqual(spellingCases.length, 119);
       const seen = new Set<string>();
-      const verdict = yield* checkTape({
-        seed: 0xc0a7_e5c5,
-        runs: 1500,
-        gen: (t) => ({
-          kind:
-            t.pick([
-              "equivalent",
-              "ambiguous",
-              "escape",
-              "document",
-            ] as const) ?? "equivalent",
-          equivalent: t.pick(EQUIVALENT_JOB_KEYS) ?? "build:",
-          ambiguous: t.pick(AMBIGUOUS_JOB_KEYS) ?? '"\\x62uild":',
-          escape: t.pick(UNSUPPORTED_ESCAPES) ?? "x",
-          at: t.int(0, 5),
-          document: t.pick(AMBIGUOUS_DOCUMENT_NAMES) ?? "secondDocument",
-        }),
-        prop: ({ kind, equivalent, ambiguous, escape, at, document }) =>
-          Effect.sync(() => {
-            if (kind === "equivalent") {
-              seen.add(equivalent);
-              assert.deepStrictEqual(codesOf(workflowWith(equivalent)), [
-                "permission-escalation",
-              ]);
-              return;
-            }
-            if (kind === "ambiguous") {
-              seen.add(ambiguous);
-              assert.deepStrictEqual(codesOf(workflowWith(ambiguous)), [
-                "workflow-parse-error",
-              ]);
-              return;
-            }
-            if (kind === "escape") {
-              seen.add(`escape:${escape}`);
-              const key = `"${Str.slice(0, at)("build")}\\${escape}${Str.slice(at)("build")}":`;
-              assert.deepStrictEqual(codesOf(workflowWith(key)), [
-                "workflow-parse-error",
-              ]);
-              return;
-            }
-            seen.add(document);
-            const source = AMBIGUOUS_DOCUMENTS[document](
-              `jobs:\n  build:\n    permissions: { contents: read }\n${CAPPED_JOB_BODY}`
-            );
-            assert.deepStrictEqual(codesOf(source), ["workflow-parse-error"]);
+      const baseSeed = 0xc0a7_e5c5;
+      const completedPairs = new Set<string>();
+      const allVerdict = yield* exhaustive({
+        axes: { index: Arr.range(0, spellingCases.length - 1) },
+        prop: ({ index }) =>
+          Effect.gen(function* () {
+            const entry = spellingCases[index];
+            assert.isDefined(entry, String(index));
+            let completed = 0;
+            const verdict = yield* checkTape({
+              seed: (baseSeed + index * 13) >>> 0,
+              runs: 13,
+              gen: (t) => ({
+                at: t.int(0, 5),
+                stepTag: `ok${String(t.int(1, 9999))}`,
+              }),
+              prop: ({ at: randomAt, stepTag }) =>
+                Effect.sync(() => {
+                  const body = Str.replace(
+                    "echo ok",
+                    `echo ${stepTag}`
+                  )(CAPPED_JOB_BODY);
+                  if (entry.kind === "equivalent") {
+                    assert.deepStrictEqual(
+                      codesOf(
+                        `permissions:\n  contents: write\njobs:\n  ${entry.key}\n${body}`
+                      ),
+                      ["permission-escalation"]
+                    );
+                  } else if (entry.kind === "ambiguous") {
+                    assert.deepStrictEqual(
+                      codesOf(
+                        `permissions:\n  contents: write\njobs:\n  ${entry.key}\n${body}`
+                      ),
+                      ["workflow-parse-error"]
+                    );
+                  } else if (entry.kind === "escape") {
+                    const at = completed < 6 ? completed : randomAt;
+                    const key = `"${Str.slice(0, at)("build")}\\${entry.ch}${Str.slice(at)("build")}":`;
+                    assert.deepStrictEqual(
+                      codesOf(
+                        `permissions:\n  contents: write\njobs:\n  ${key}\n${body}`
+                      ),
+                      ["workflow-parse-error"]
+                    );
+                    completedPairs.add(`${entry.ch}:${String(at)}`);
+                  } else {
+                    const source = AMBIGUOUS_DOCUMENTS[entry.name](
+                      `jobs:\n  build:\n    permissions: { contents: read }\n${body}`
+                    );
+                    assert.deepStrictEqual(codesOf(source), [
+                      "workflow-parse-error",
+                    ]);
+                  }
+                  completed += 1;
+                  seen.add(entry.label);
+                }),
+            });
+            assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+            assert.strictEqual(completed, 13, entry.label);
           }),
       });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(allVerdict._tag, "Passed", JSON.stringify(allVerdict));
+      assert.sameMembers(
+        [...completedPairs],
+        Arr.flatMap(UNSUPPORTED_ESCAPES, (ch) =>
+          Arr.map([0, 1, 2, 3, 4, 5], (at) => `${ch}:${String(at)}`)
+        )
+      );
       assert.sameMembers(
         [...seen],
         [
@@ -1356,8 +1399,7 @@ it.effect(
         "utf8"
       );
       const decoded = C.decodeContractLockManifestJson(raw);
-      assert.isTrue(Result.isSuccess(decoded));
-      if (Result.isFailure(decoded)) return;
+      assert(Result.isSuccess(decoded));
       assert.isDefined(decoded.success.governanceFiles);
       const legacyJson = JSON.stringify({
         schemaVersion: decoded.success.schemaVersion,
@@ -1370,8 +1412,7 @@ it.effect(
         }),
       });
       const legacyDecoded = C.decodeContractLockManifestJson(legacyJson);
-      assert.isTrue(Result.isSuccess(legacyDecoded));
-      if (Result.isFailure(legacyDecoded)) return;
+      assert(Result.isSuccess(legacyDecoded));
       assert.isUndefined(legacyDecoded.success.governanceFiles);
       assert.strictEqual(
         C.computeContractLockDigest({
@@ -1503,8 +1544,7 @@ it.effect(
                 const only = C.makeContractLockManifest({
                   governanceFiles: [{ path: "AGENTS.md", sha256: agentsSha }],
                 });
-                assert.isTrue(Result.isSuccess(only));
-                if (Result.isFailure(only)) return;
+                assert(Result.isSuccess(only));
                 res = C.evaluateContractLock({
                   manifest: only.success,
                   governanceFileContents: { "AGENTS.md": agentsText },
@@ -1711,8 +1751,7 @@ it.effect(
                 const parsed = C.parseStrictJson(
                   JSON.stringify({ ...baseManifest, constructor: { bad: 1 } })
                 );
-                assert.isTrue(Result.isSuccess(parsed));
-                if (Result.isFailure(parsed)) return;
+                assert(Result.isSuccess(parsed));
                 assert.isTrue(
                   Result.isFailure(C.decodeContractLockManifest(parsed.success))
                 );
@@ -2228,8 +2267,7 @@ it.effect(
       const govEntryProtoRes = C.parseStrictJson(
         `{"__proto__":{"polluted":true},"path":"AGENTS.md","sha256":"${agentsSha}"}`
       );
-      assert.isTrue(Result.isSuccess(govEntryProtoRes));
-      if (Result.isFailure(govEntryProtoRes)) return;
+      assert(Result.isSuccess(govEntryProtoRes));
       const protoInGov = {
         ...m1,
         governanceFiles: [govEntryProtoRes.success],

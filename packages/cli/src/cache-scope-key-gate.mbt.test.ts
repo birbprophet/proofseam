@@ -343,6 +343,25 @@ it.effect(
 
         const linkCwd = path.join(dir, "cwd-link");
         fs.symlinkSync(dir, linkCwd);
+        const sourceFree = write(
+          dir,
+          "inline.json",
+          JSON.stringify({ ...VALID_INPUT, entries: [ALERT_ENTRY] })
+        );
+        const linked = yield* run([
+          "gate",
+          "cache-scope-key",
+          "--input",
+          sourceFree,
+          "--cwd",
+          linkCwd,
+          "--json",
+        ]);
+        assert.strictEqual(linked.exitCode, 2, linked.output);
+        assert.include(
+          Arr.map(parseVerdict(linked.output).violations, (f) => f.code),
+          "invalid-input"
+        );
         const linkCwdRes = yield* run([
           "gate",
           "cache-scope-key",

@@ -15,6 +15,7 @@ import {
   diffTraceJsonl,
   formatTraceDiffMarkdown,
   formatTraceDiffText,
+  hashEntrypointFile,
   parseTraceJsonl,
   type TraceCoverageEvidence,
   type TraceDiffReceiptWithCoverage,
@@ -25,10 +26,13 @@ import {
 import { runCli as runRealizeCli } from "@proofseam/core/realize/cli";
 import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as O from "effect/Option";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+
+import { readEntrypoint } from "./trace-diff.ts";
 
 const REF_DIGEST = C.sha256Digest("ref-entrypoint-v1");
 
@@ -903,5 +907,111 @@ it.live(
           )
         )
       );
+    })
+);
+
+it.live(
+  "binds only regular workspace entry points through their open descriptors",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* exhaustive({
+        axes: {
+          depth: [0, 1, 3],
+          absolute: [true, false],
+          swap: ["rename", "link"] as const,
+        },
+        prop: ({ depth, absolute, swap }) =>
+          Effect.sync(() => {
+            const base = fs.mkdtempSync(path.join(os.tmpdir(), "ps-entry-"));
+            try {
+              const cwd = path.join(base, "work");
+              const dir = path.join(
+                cwd,
+                Str.repeat(depth)("nested/"),
+                "sources"
+              );
+              fs.mkdirSync(dir, { recursive: true });
+              const file = path.join(dir, "step.ts");
+              const other = path.join(base, "work-other");
+              const content = `step ${String(depth)}`;
+              fs.writeFileSync(file, content);
+              fs.writeFileSync(other, "different");
+              const name = (p: string) =>
+                absolute ? p : path.relative(cwd, p);
+              const digest = (p: string) => hashEntrypointFile(cwd, name(p));
+              const expected = O.some(C.sha256Digest(content));
+              assert.deepStrictEqual(digest(file), expected);
+              const alias = path.join(cwd, "alias");
+              fs.symlinkSync(path.dirname(dir), alias);
+              const leaf = path.join(dir, "link");
+              fs.symlinkSync(file, leaf);
+              for (const p of [
+                dir,
+                other,
+                leaf,
+                path.join(alias, "sources/step.ts"),
+              ])
+                assert.isTrue(O.isNone(digest(p)), p);
+              assert.isTrue(O.isNone(hashEntrypointFile("/dev", "null")));
+              const actual = readEntrypoint({
+                cwd,
+                entry: name(file),
+                open: (target, flags) => {
+                  const fd = fs.openSync(target, flags);
+                  fs.renameSync(file, `${file}.old`);
+                  if (swap === "link") fs.symlinkSync(other, file);
+                  else fs.renameSync(other, file);
+                  return fd;
+                },
+              });
+              assert.deepStrictEqual(actual, expected);
+              assert.isTrue(fs.existsSync(`${file}.old`));
+            } finally {
+              fs.rmSync(base, { recursive: true, force: true });
+            }
+          }),
+      });
+      assert.strictEqual(verdict.runs, 12);
+    })
+);
+
+it.live(
+  "checks regular entries through search-only parents without following links",
+  () =>
+    Effect.gen(function* () {
+      const result = yield* exhaustive({
+        axes: {
+          mode: [0o111, 0o711, 0o000],
+          absolute: [true, false],
+          link: [true, false],
+        },
+        prop: ({ mode, absolute, link }) =>
+          Effect.sync(() => {
+            const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ps-search-"));
+            const dir = path.join(cwd, "private");
+            fs.mkdirSync(dir);
+            try {
+              const script = '#!/bin/sh\necho \'{"tick":0,"state":{"x":1}}\'\n';
+              const target = path.join(dir, "run");
+              fs.writeFileSync(target, script, { mode: 0o700 });
+              const file = link ? path.join(dir, "alias") : target;
+              if (link) fs.symlinkSync(target, file);
+              fs.chmodSync(dir, mode);
+              const entry = absolute ? file : path.relative(cwd, file);
+              const allowed =
+                !link &&
+                (mode === 0o711 ||
+                  (mode === 0o111 && process.platform === "linux"));
+              assert.deepStrictEqual(
+                hashEntrypointFile(cwd, entry),
+                allowed ? O.some(C.sha256Digest(script)) : O.none()
+              );
+            } finally {
+              fs.chmodSync(dir, 0o700);
+              fs.rmSync(cwd, { recursive: true, force: true });
+            }
+          }),
+      });
+      assert.strictEqual(result.runs, 12);
     })
 );

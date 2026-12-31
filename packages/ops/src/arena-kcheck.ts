@@ -582,8 +582,8 @@ interface TrainerResult {
   readonly errorMessage: string;
 }
 
-const readMonotonicNanos = (): bigint =>
-  Effect.runSync(Clock.monotonicTimeNanos);
+const LIVE_CLOCK = Clock.Clock.defaultValue();
+const readMonotonicNanos = (): bigint => LIVE_CLOCK.monotonicTimeNanosUnsafe();
 
 const elapsedMs = (startNanos: bigint, endNanos: bigint): number =>
   Math.round(Number(endNanos - startNanos) / 1e6);
@@ -680,10 +680,11 @@ const runTrainer = (options: {
   readonly inputPath: string;
   readonly rawDir: string;
   readonly prefix: string;
-}): Promise<TrainerResult> =>
-  Effect.runPromise(
+}): Promise<TrainerResult> => {
+  const baseEnv = { ...process.env };
+  return Effect.runPromise(
     Effect.gen(function* () {
-      const started = yield* Clock.monotonicTimeNanos;
+      const started = readMonotonicNanos();
       const result = yield* Effect.callback<{
         readonly status: number;
         readonly stdout: string;
@@ -697,7 +698,7 @@ const runTrainer = (options: {
           ["--jobs", "1", ...options.trainArgs, options.inputPath],
           {
             env: {
-              ...process.env,
+              ...baseEnv,
               LLVM_PROFILE_FILE: join(
                 options.rawDir,
                 `${options.prefix}%p-%m.profraw`
@@ -737,7 +738,7 @@ const runTrainer = (options: {
           child.kill("SIGKILL");
         });
       });
-      const finished = yield* Clock.monotonicTimeNanos;
+      const finished = readMonotonicNanos();
       return {
         label: options.label,
         ...result,
@@ -745,7 +746,7 @@ const runTrainer = (options: {
       };
     })
   );
-
+};
 const emitTrainerOutput = (res: TrainerResult): void => {
   const tag = `[${res.label}]`;
   for (const line of Str.split("\n")(Str.trim(res.stdout))) {
@@ -903,7 +904,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     if (!isExecutable(trainer))
       return fail(`instrumented trainer binary missing: ${trainer}`);
 
-    const trainStarted = await Effect.runPromise(Clock.monotonicTimeNanos);
+    const trainStarted = readMonotonicNanos();
     let trainInit: TrainerResult;
     let trainStd: TrainerResult;
     if (parallelTrain) {
@@ -943,7 +944,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
         prefix: "std-",
       });
     }
-    const trainFinished = await Effect.runPromise(Clock.monotonicTimeNanos);
+    const trainFinished = readMonotonicNanos();
     const trainTotalMs = elapsedMs(trainStarted, trainFinished);
 
     emitTrainerOutput(trainInit);
@@ -1810,7 +1811,7 @@ const runOneParityCase = (options: {
 }): Promise<ParityCaseResult> =>
   Effect.runPromise(
     Effect.gen(function* () {
-      const started = yield* Clock.monotonicTimeNanos;
+      const started = readMonotonicNanos();
       if (options.tracker?.isAborted() === true) {
         return {
           path: options.casePath,
@@ -1938,7 +1939,7 @@ const runOneParityCase = (options: {
       const maybeResult = yield* trackedChild.pipe(
         Effect.timeoutOption(options.timeoutMs)
       );
-      const finished = yield* Clock.monotonicTimeNanos;
+      const finished = readMonotonicNanos();
       const durationMs = elapsedMs(started, finished);
       return Option.match(maybeResult, {
         onNone: () => ({

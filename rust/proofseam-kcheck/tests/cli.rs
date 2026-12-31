@@ -1652,6 +1652,27 @@ fn accepts_inner_binder_annotations_and_canonical_axioms() -> Result<(), String>
     let summary = String::from_utf8_lossy(&out.stdout);
     assert!(summary.contains("axioms=3 defs=5 thms=1"));
     assert!(summary.contains("inductives=8 ctors=14 recs=9"));
+    for (name, params, id, ty) in [
+        ("propext", "[]", 100, 647),
+        ("Classical.choice", "[2]", 106, 670),
+        ("Quot.sound", "[2]", 113, 724),
+    ] {
+        let row = |value: u32| {
+            format!(
+                r#"{{"axiom":{{"isUnsafe":false,"levelParams":{params},"name":{id},"type":{value}}}}}"#
+            )
+        };
+        let original = row(ty);
+        assert_eq!(ANNOTATIONS.matches(&original).count(), 1);
+        let (prefix, _) = ANNOTATIONS
+            .split_once(&original)
+            .ok_or("missing standard axiom")?;
+        reject_standard(
+            &[],
+            &format!("{prefix}{}\n", row(540)),
+            &format!("standard axiom does not have its canonical type: {name}"),
+        )?;
+    }
     Ok(())
 }
 
