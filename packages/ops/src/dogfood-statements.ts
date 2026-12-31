@@ -21,8 +21,16 @@ import * as Str from "effect/String";
 const LEAN_DIR = "lean";
 const LEAN_PROOFSEAM_DIR = "lean/proofseam";
 export const LEAN_BARREL_PATH = "lean/proofseam.lean";
+export const LEAN_CONFIG_PATHS: ReadonlyArray<string> = [
+  "lean/lean-toolchain",
+  "lean/lakefile.toml",
+  "lean/lake-manifest.json",
+];
 const LEAN_MODULE_PATH = /^lean\/(proofseam\/[a-z0-9_/]+)\.lean$/u;
 const ZERO_SHA = Str.repeat(40)("0");
+
+const isLeanConfigPath = (filePath: string): boolean =>
+  Arr.contains(LEAN_CONFIG_PATHS, filePath);
 
 export interface RetiredLeanModule {
   readonly module: string;
@@ -118,13 +126,14 @@ export const readBaseLeanTree = (input: {
       "--",
       LEAN_PROOFSEAM_DIR,
       LEAN_BARREL_PATH,
+      ...LEAN_CONFIG_PATHS,
     ],
   });
   if (listedFiles === undefined)
     return Result.fail(`cannot list Lean files at ${base}`);
   const paths = Arr.filter(
     Arr.map(Str.split("\n")(listedFiles), Str.trim),
-    (p) => p !== "" && Str.endsWith(".lean")(p)
+    (p) => p !== "" && (Str.endsWith(".lean")(p) || isLeanConfigPath(p))
   );
   const tree = new Map<string, string>();
   for (const file of paths) {
@@ -153,6 +162,11 @@ const readHeadLeanTree = (
       const barrelFull = join(root, LEAN_BARREL_PATH);
       if (lstatSync(barrelFull, { throwIfNoEntry: false })?.isFile())
         tree.set(LEAN_BARREL_PATH, readFileSync(barrelFull, "utf8"));
+      for (const configPath of LEAN_CONFIG_PATHS) {
+        const configFull = join(root, configPath);
+        if (lstatSync(configFull, { throwIfNoEntry: false })?.isFile())
+          tree.set(configPath, readFileSync(configFull, "utf8"));
+      }
       const proofseamDir = join(root, LEAN_PROOFSEAM_DIR);
       if (lstatSync(proofseamDir, { throwIfNoEntry: false })?.isDirectory()) {
         for (const rel of Arr.sort(
@@ -242,7 +256,7 @@ export const planLeanImmutability = (input: {
   const pathByMod = new Map<string, string>();
 
   for (const [filePath, source] of baseTree) {
-    if (filePath === LEAN_BARREL_PATH) continue;
+    if (filePath === LEAN_BARREL_PATH || isLeanConfigPath(filePath)) continue;
     const parsed = moduleFromPath(filePath);
     if (parsed === undefined)
       return Result.fail(`unexpected Lean path at merge-base: ${filePath}`);
@@ -250,7 +264,7 @@ export const planLeanImmutability = (input: {
     pathByMod.set(parsed.module, filePath);
   }
   for (const [filePath, source] of headTree) {
-    if (filePath === LEAN_BARREL_PATH) continue;
+    if (filePath === LEAN_BARREL_PATH || isLeanConfigPath(filePath)) continue;
     const parsed = moduleFromPath(filePath);
     if (parsed === undefined)
       return Result.fail(`unexpected Lean path at HEAD: ${filePath}`);
@@ -289,7 +303,13 @@ export const planLeanImmutability = (input: {
     if (baseSrc !== headSrc) changedModules.push(mod);
   }
 
-  if (changedModules.length === 0)
+  const configChanged = Arr.some(
+    LEAN_CONFIG_PATHS,
+    (configPath) => baseTree.get(configPath) !== headTree.get(configPath)
+  );
+  const knownMods = new Set([...baseSources.keys(), ...headSources.keys()]);
+
+  if (changedModules.length === 0 && (!configChanged || knownMods.size === 0))
     return Result.succeed({
       kind: "unchanged",
       affectedModules: [],
@@ -298,7 +318,6 @@ export const planLeanImmutability = (input: {
       headFiles: new Map(),
     });
 
-  const knownMods = new Set([...baseSources.keys(), ...headSources.keys()]);
   const forward = new Map<string, Array<string>>();
   const reverse = new Map<string, Array<string>>();
   for (const mod of knownMods) {
@@ -317,10 +336,12 @@ export const planLeanImmutability = (input: {
     }
   }
 
-  const affectedModules = Arr.sort(
-    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],
-    Order.String
-  );
+  const affectedModules = configChanged
+    ? Arr.sort([...knownMods], Order.String)
+    : Arr.sort(
+        [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],
+        Order.String
+      );
   const closureModules = Arr.sort(
     [...bfs(affectedModules, (mod) => forward.get(mod) ?? [])],
     Order.String
@@ -358,6 +379,14 @@ export const judgeImmutabilityReport = (input: {
   const { report, affectedModules } = input;
   if (affectedModules.length === 0)
     return Result.fail("expected at least one affected Lean module");
+  if (
+    report.checkedCount <= 0 ||
+    report.entries.length === 0 ||
+    report.checkedCount !== report.entries.length
+  )
+    return Result.fail(
+      `expected checked Lean theorems for affected modules: ${listed(affectedModules)}`
+    );
   const broken = Arr.filter(
     report.entries,
     (e) => e.status === "changed" || e.status === "removed"

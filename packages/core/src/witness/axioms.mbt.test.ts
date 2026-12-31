@@ -609,4 +609,66 @@ describe("Lean witness", () => {
       ),
     120_000
   );
+
+  it.live(
+    "detects predicate weakening referenced through structure fields and inductive constructors",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const root = yield* workspace;
+          const render = (weakened: boolean, extraGap: boolean) => {
+            const body = weakened ? "True" : "n > 5";
+            const proof = weakened ? "True.intro" : "(by decide : 10 > 5)";
+            return Arr.join(
+              [
+                `def Good (n : Nat) : Prop := ${body}`,
+                "structure ValidStruct (n : Nat) : Prop where",
+                "  ok : Good n",
+                "inductive ValidInd (n : Nat) : Prop where",
+                "  | mk : Good n → ValidInd n",
+                "structure InnerStruct (n : Nat) : Prop where",
+                "  ok : Good n",
+                "structure OuterStruct (n : Nat) : Prop where",
+                "  inner : InnerStruct n",
+                `theorem structClaim : ValidStruct 10 := ⟨${proof}⟩`,
+                `theorem indClaim : ValidInd 10 := ValidInd.mk ${proof}`,
+                `theorem nestedClaim : OuterStruct 10 := ⟨⟨${proof}⟩⟩`,
+              ],
+              extraGap ? "\n\n" : "\n"
+            );
+          };
+          const verdict = yield* exhaustive({
+            axes: { weakened: [true, false] },
+            prop: ({ weakened }) =>
+              Effect.gen(function* () {
+                const basePath = path.join(root, `ctor-base-${weakened}.lean`);
+                const headPath = path.join(root, `ctor-head-${weakened}.lean`);
+                fs.writeFileSync(basePath, render(false, false));
+                fs.writeFileSync(headPath, render(weakened, true));
+                const outcome = yield* Effect.result(
+                  verifyStatementImmutability({ basePath, headPath })
+                );
+                assert.isTrue(
+                  Result.isSuccess(outcome),
+                  Result.isFailure(outcome) ? outcome.failure.message : ""
+                );
+                if (Result.isSuccess(outcome)) {
+                  const rep = outcome.success;
+                  assert.strictEqual(rep.checkedCount, 3);
+                  assert.strictEqual(rep.immutable, !weakened);
+                  assert.deepStrictEqual(
+                    Arr.map(rep.violations, (v) => v.name).sort(),
+                    weakened ? ["indClaim", "nestedClaim", "structClaim"] : []
+                  );
+                  for (const v of rep.violations)
+                    assert.strictEqual(v.status, "changed");
+                }
+              }),
+          });
+          assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          assert.strictEqual(verdict.runs, 2);
+        })
+      ),
+    120_000
+  );
 });

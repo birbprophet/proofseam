@@ -12,6 +12,7 @@ import {
   type GitRunner,
   judgeImmutabilityReport,
   LEAN_BARREL_PATH,
+  LEAN_CONFIG_PATHS,
   planLeanImmutability,
   readBaseLeanTree,
   resolveMergeBase,
@@ -120,7 +121,7 @@ it.effect(
             const runGit: GitRunner = ({ args }) => {
               if (args[0] === "ls-tree")
                 return listOk
-                  ? "lean/proofseam/a.lean\nlean/proofseam/notes.txt\n"
+                  ? `lean/proofseam/a.lean\nlean/proofseam/notes.txt\n${Arr.join(LEAN_CONFIG_PATHS, "\n")}\n`
                   : undefined;
               if (args[0] === "show") return showOk ? raw : undefined;
               return undefined;
@@ -135,8 +136,11 @@ it.effect(
               return;
             }
             const map = settled(res);
-            assert.strictEqual(map.size, 1);
+            assert.strictEqual(map.size, 1 + LEAN_CONFIG_PATHS.length);
             assert.strictEqual(map.get("lean/proofseam/a.lean"), raw);
+            for (const configPath of LEAN_CONFIG_PATHS)
+              assert.strictEqual(map.get(configPath), raw);
+            assert.isFalse(map.has("lean/proofseam/notes.txt"));
           }),
       });
       assert.strictEqual(
@@ -159,6 +163,9 @@ it.effect(
         "unchanged",
         "leafChanged",
         "baseChangedWithImporter",
+        "toolchainChanged",
+        "lakefileChanged",
+        "manifestChanged",
         "deletedUnapproved",
         "deletedApproved",
         "deletedWrongDigest",
@@ -181,6 +188,9 @@ it.effect(
               "import proofseam.a\nimport proofseam.b\nimport proofseam.c\n";
             const baseTree = new Map<string, string>([
               [LEAN_BARREL_PATH, barrel],
+              ["lean/lean-toolchain", "leanprover/lean4:v4.29.0\n"],
+              ["lean/lakefile.toml", 'name = "proofseam"\n'],
+              ["lean/lake-manifest.json", '{"version":"1.1.0"}\n'],
               ["lean/proofseam/a.lean", modA],
               ["lean/proofseam/b.lean", modB],
               ["lean/proofseam/c.lean", modC],
@@ -195,6 +205,15 @@ it.effect(
               );
             } else if (scenario === "baseChangedWithImporter") {
               headTree.set("lean/proofseam/a.lean", LEAN_THEOREM("a", "\n"));
+            } else if (scenario === "toolchainChanged") {
+              headTree.set("lean/lean-toolchain", "leanprover/lean4:v4.30.0\n");
+            } else if (scenario === "lakefileChanged") {
+              headTree.set(
+                "lean/lakefile.toml",
+                'name = "proofseam"\nmoreLeanArgs = []\n'
+              );
+            } else if (scenario === "manifestChanged") {
+              headTree.set("lean/lake-manifest.json", '{"version":"1.2.0"}\n');
             } else if (scenario === "deletedUnapproved") {
               baseTree.set("lean/proofseam/r.lean", modR);
             } else if (scenario === "deletedApproved") {
@@ -270,13 +289,26 @@ it.effect(
                 [...plan.headFiles.keys()],
                 ["proofseam/a.lean", "proofseam/b.lean", "proofseam/c.lean"]
               );
-            } else if (scenario === "baseChangedWithImporter") {
-              assert.strictEqual(plan.kind, "compare");
+            } else if (
+              scenario === "baseChangedWithImporter" ||
+              scenario === "toolchainChanged" ||
+              scenario === "lakefileChanged" ||
+              scenario === "manifestChanged"
+            ) {
+              assert.strictEqual(plan.kind, "compare", scenario);
               assert.deepStrictEqual(plan.affectedModules, [
                 "proofseam.a",
                 "proofseam.b",
                 "proofseam.c",
               ]);
+              assert.sameMembers(
+                [...plan.baseFiles.keys()],
+                ["proofseam/a.lean", "proofseam/b.lean", "proofseam/c.lean"]
+              );
+              assert.sameMembers(
+                [...plan.headFiles.keys()],
+                ["proofseam/a.lean", "proofseam/b.lean", "proofseam/c.lean"]
+              );
             } else {
               assert.strictEqual(plan.kind, "compare", scenario);
               assert.deepStrictEqual(plan.affectedModules, ["proofseam.r"]);
@@ -302,12 +334,19 @@ it.effect(
           hasModules: t.int(0, 4) > 0,
           flagImmutable: t.int(0, 3) > 0,
           inconsistentViolation: t.int(0, 4) === 0,
-          entries: Arr.makeBy(t.int(1, 5), (i) => ({
+          zeroCheckedCount: t.int(0, 5) === 0,
+          entries: Arr.makeBy(t.int(0, 5), (i) => ({
             name: `Proofseam.M.t${String(i)}`,
             status: t.pick(statuses) ?? "unchanged",
           })),
         }),
-        prop: ({ hasModules, flagImmutable, inconsistentViolation, entries }) =>
+        prop: ({
+          hasModules,
+          flagImmutable,
+          inconsistentViolation,
+          zeroCheckedCount,
+          entries,
+        }) =>
           Effect.sync(() => {
             const hash = C.sha256Digest("sig");
             const mapped: Array<W.TheoremHashEntry> = Arr.map(entries, (e) => ({
@@ -320,12 +359,13 @@ it.effect(
               mapped,
               (e) => e.status === "changed" || e.status === "removed"
             );
+            const checkedCount = zeroCheckedCount ? 0 : mapped.length;
             const report: W.StatementImmutabilityReport = {
               immutable: flagImmutable,
               mode: "lake",
               toolchain: "leanprover/lean4:v4.29.0",
               durationMs: 10,
-              checkedCount: mapped.length,
+              checkedCount,
               entries: mapped,
               violations: inconsistentViolation ? [] : broken,
             };
@@ -334,7 +374,12 @@ it.effect(
               affectedModules: hasModules ? ["proofseam.a"] : [],
             });
             const shouldPass =
-              hasModules && flagImmutable && broken.length === 0;
+              hasModules &&
+              flagImmutable &&
+              broken.length === 0 &&
+              checkedCount > 0 &&
+              mapped.length > 0 &&
+              checkedCount === mapped.length;
             assert.strictEqual(Result.isSuccess(res), shouldPass);
             if (Result.isSuccess(res)) {
               assert.strictEqual(res.success.checkedCount, mapped.length);

@@ -8406,6 +8406,12 @@
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "(p) => p !== \"\" && (Str.endsWith(\".lean\")(p) || isLeanConfigPath(p))",
+          "replace": "(p) => p !== \"\" && Str.endsWith(\".lean\")(p)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
           "find": "if (baseBarrel !== undefined && !W.isImportOnlyLean(baseBarrel))",
           "replace": "if (false)",
           "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
@@ -8430,8 +8436,14 @@
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
-          "replace": "    changedModules,",
+          "find": "        [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
+          "replace": "        changedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "  const configChanged = Arr.some(\n    LEAN_CONFIG_PATHS,\n    (configPath) => baseTree.get(configPath) !== headTree.get(configPath)\n  );",
+          "replace": "  const configChanged = false;",
           "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
         },
         {
@@ -8444,6 +8456,12 @@
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "if (affectedModules.length === 0)",
           "replace": "if (false)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "    report.checkedCount <= 0 ||\n    report.entries.length === 0 ||\n    report.checkedCount !== report.entries.length",
+          "replace": "    false",
           "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
         },
         {
@@ -29967,6 +29985,12 @@
           "find": "bSet.contains a && !axCh.contains a &&",
           "replace": "bSet.contains a && !ch.contains a &&",
           "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "| some (.inductInfo _) =>\n        for d in step k false do if !vis.contains d then q := q.push d",
+          "replace": "| some (.inductInfo _) => pure ()",
+          "killedBy": "Lean witness detects predicate weakening referenced through structure fields and inductive constructors"
         },
         {
           "file": "packages/core/src/witness/dx.ts",
