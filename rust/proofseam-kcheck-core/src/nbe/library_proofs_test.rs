@@ -439,22 +439,10 @@ fn prop_arg_erasure_covers_opaque_quot_lift_and_dependent_structure_proj() -> Re
         let op_ex = push(&mut session.own.store, ExportNode::Const(op_name, empty))?;
         let p1_ex = push(&mut session.own.store, ExportNode::Const(p1_name, empty))?;
         let p2_ex = push(&mut session.own.store, ExportNode::Const(p2_name, empty))?;
-        let op1 = TermId(
-            session
-                .own
-                .store
-                .resolve_export(push(&mut session.own.store, ExportNode::App(op_ex, p1_ex))?)
-                .ok_or("op1")?
-                .0,
-        );
-        let op2 = TermId(
-            session
-                .own
-                .store
-                .resolve_export(push(&mut session.own.store, ExportNode::App(op_ex, p2_ex))?)
-                .ok_or("op2")?
-                .0,
-        );
+        let e1 = push(&mut session.own.store, ExportNode::App(op_ex, p1_ex))?;
+        let e2 = push(&mut session.own.store, ExportNode::App(op_ex, p2_ex))?;
+        let op1 = TermId(session.own.store.resolve_export(e1).ok_or("op1")?.0);
+        let op2 = TermId(session.own.store.resolve_export(e2).ok_or("op2")?.0);
         session
             .checker
             .inside(&mut session.own.store, |core| {
@@ -683,9 +671,7 @@ fn prop_arg_erasure_agrees_with_erase_disabled_on_valid_and_invalid_batch() -> R
     let split = script.items.len().saturating_sub(10);
     let prefix = script.items.get(..split).ok_or("prefix")?;
     let cases = script.items.get(split..).ok_or("cases")?;
-    let expected = [
-        true, true, true, true, true, true, false, false, false, false,
-    ];
+    let expected = [true, true, true, true, true, true, false, false, false, false];
     let mut session = Session::open(&script, Setup::PLAIN).map_err(fail)?;
     for item in prefix {
         session.admit(item).map_err(fail)?;
@@ -694,18 +680,16 @@ fn prop_arg_erasure_agrees_with_erase_disabled_on_valid_and_invalid_batch() -> R
     for item in cases {
         let decls = session.own.declarations(item).ok_or("decls")?;
         let decl = decls.first().ok_or("decl")?;
-        let (ty_ex, val_ex) = match decl {
+        let (ty_id, val_id) = match decl {
             crate::env::Declaration::Definition { header, value, .. } => (header.ty, *value),
             crate::env::Declaration::Theorem {
                 header,
-                value: crate::env::Proof::Term(value),
+                value: crate::expr::Proof::Term(value),
                 ..
             } => (header.ty, *value),
             _ => return Err("unexpected decl".into()),
         };
-        let ty = TermId(session.own.store.resolve_export(ty_ex).ok_or("ty")?.0);
-        let val = TermId(session.own.store.resolve_export(val_ex).ok_or("val")?.0);
-        pairs.push((ty, val));
+        pairs.push((TermId(ty_id.0), TermId(val_id.0)));
     }
     session
         .checker
