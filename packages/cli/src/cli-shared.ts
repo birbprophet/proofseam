@@ -716,13 +716,28 @@ export const requireUnlinkedPath = ({
     (message) => new Error(message)
   );
 
+const READ_OPEN_FLAGS =
+  fs.constants.O_RDONLY |
+  fs.constants.O_NOFOLLOW |
+  ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
+
 export const readUtf8Strict = (file: string | number) => {
-  const target =
-    typeof file === "number"
-      ? file
-      : requireUnlinkedPath({ targetPath: file, kind: "file" });
+  let bytes: Buffer;
+  if (typeof file === "number") {
+    bytes = fs.readFileSync(file);
+  } else {
+    const target = requireUnlinkedPath({ targetPath: file, kind: "file" });
+    const fd = fs.openSync(target, READ_OPEN_FLAGS);
+    try {
+      if (!fs.fstatSync(fd).isFile())
+        throw new Error(`Not a regular file: ${file}`);
+      bytes = fs.readFileSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
   return R.getOrThrowWith(
-    decodeStrictUtf8({ bytes: fs.readFileSync(target), label: String(file) }),
+    decodeStrictUtf8({ bytes, label: String(file) }),
     (message) => new Error(message)
   );
 };
