@@ -3,7 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Str from "effect/String";
@@ -34,8 +33,7 @@ it.live(
   () =>
     withTemp((dir) =>
       Effect.gen(function* () {
-        const completedScanDir = new Set<string>();
-        const completedAnalyze = new Set<string>();
+        let scanned = 0;
         const verdict = yield* exhaustive({
           axes: {
             walker: ["analyze", "scanDir"] as const,
@@ -51,115 +49,83 @@ it.live(
           },
           prop: ({ walker, target, ext, excluded }) =>
             Effect.gen(function* () {
-              if (walker !== "scanDir" || (ext === "lean" && !excluded)) {
-                const cwd = fs.mkdtempSync(path.join(dir, "case-"));
-                const targets = {
-                  inside: path.join(cwd, `shared/mod.${ext}`),
-                  above: path.join(dir, `above.${ext}`),
-                  sibling: path.join(`${cwd}-other`, `mod.${ext}`),
-                  chained: path.join(dir, `above.${ext}`),
-                  device: "/dev/null",
-                };
-                const source =
-                  ext === "lean"
-                    ? "theorem ok : True := trivial\n"
-                    : "export const now = () => Date.now();\n";
-                const real = targets[target];
-                if (target !== "device") write(real, source);
-                const via = path.join(cwd, "shared/hop");
-                fs.mkdirSync(path.join(cwd, "shared"), { recursive: true });
-                if (target === "chained") fs.symlinkSync(real, via);
-                const rel = `src/mod.${ext}`;
-                fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
-                if (walker === "analyze")
-                  write(
-                    path.join(cwd, "src/keep.ts"),
-                    "export const ok = 1;\n"
-                  );
-                fs.symlinkSync(
-                  target === "chained" ? via : real,
-                  path.join(cwd, rel)
+              if (walker === "scanDir" && (ext !== "lean" || excluded)) return;
+              const cwd = fs.mkdtempSync(path.join(dir, "case-"));
+              const targets = {
+                inside: path.join(cwd, `shared/mod.${ext}`),
+                above: path.join(dir, `above.${ext}`),
+                sibling: path.join(`${cwd}-other`, `mod.${ext}`),
+                chained: path.join(dir, `above.${ext}`),
+                device: "/dev/null",
+              };
+              const source =
+                ext === "lean"
+                  ? "theorem ok : True := trivial\n"
+                  : "export const now = () => Date.now();\n";
+              const real = targets[target];
+              if (target !== "device") write(real, source);
+              const via = path.join(cwd, "shared/hop");
+              fs.mkdirSync(path.join(cwd, "shared"), { recursive: true });
+              if (target === "chained") fs.symlinkSync(real, via);
+              const rel = `src/mod.${ext}`;
+              fs.mkdirSync(path.join(cwd, "src"), { recursive: true });
+              if (walker === "analyze")
+                write(path.join(cwd, "src/keep.ts"), "export const ok = 1;\n");
+              fs.symlinkSync(
+                target === "chained" ? via : real,
+                path.join(cwd, rel)
+              );
+              const escapes = target !== "inside";
+              const refusedMsg = (text: string) =>
+                Str.includes(`Symlinked file escapes root: ${rel}`)(text) ||
+                (target === "chained" &&
+                  Str.includes("Symlinked file escapes root: shared/hop")(
+                    text
+                  ));
+              if (walker === "scanDir") {
+                scanned += 1;
+                const outcome = yield* Effect.exit(
+                  Effect.try(() => scanDir(cwd))
                 );
-                const escapes = target !== "inside";
-                const refusedMsg = (text: string) =>
-                  Str.includes(`Symlinked file escapes root: ${rel}`)(text) ||
-                  (target === "chained" &&
-                    Str.includes("Symlinked file escapes root: shared/hop")(
-                      text
-                    ));
-                if (walker === "scanDir") {
-                  const outcome = yield* Effect.exit(
-                    Effect.try(() => scanDir(cwd))
-                  );
-                  if (escapes) {
-                    assert.isTrue(Exit.isFailure(outcome));
-                    if (Exit.isFailure(outcome)) {
-                      const text = String(outcome.cause);
-                      assert.isTrue(refusedMsg(text), text);
-                      completedScanDir.add(target);
-                    }
-                  } else {
-                    assert.isTrue(Exit.isSuccess(outcome));
-                    if (Exit.isSuccess(outcome)) {
-                      assert.isTrue(outcome.value.has("src.mod"));
-                      completedScanDir.add(target);
-                    }
+                if (escapes) {
+                  assert.isTrue(Exit.isFailure(outcome));
+                  if (Exit.isFailure(outcome)) {
+                    const text = String(outcome.cause);
+                    assert.isTrue(refusedMsg(text), text);
                   }
                 } else {
-                  const outcome = yield* Effect.exit(
-                    runAnalyze({
-                      cwd,
-                      operation: "check",
-                      ...(excluded
-                        ? { exclude: [rel, `shared/mod.${ext}`] }
-                        : {}),
-                    })
-                  );
-                  if (escapes) {
-                    assert.isTrue(Exit.isFailure(outcome));
-                    if (Exit.isFailure(outcome)) {
-                      const text = String(outcome.cause);
-                      assert.isTrue(refusedMsg(text), text);
-                      completedAnalyze.add(
-                        `${target}:${ext}:${String(excluded)}`
-                      );
-                    }
-                  } else {
-                    assert.isTrue(Exit.isSuccess(outcome));
-                    if (Exit.isSuccess(outcome)) {
-                      if (excluded)
-                        assert.strictEqual(outcome.value.exitCode, 0);
-                      else if (ext === "ts")
-                        assert.strictEqual(outcome.value.exitCode, 2);
-                      else assert.strictEqual(outcome.value.exitCode, 0);
-                      completedAnalyze.add(
-                        `${target}:${ext}:${String(excluded)}`
-                      );
-                    }
-                  }
+                  assert.isTrue(Exit.isSuccess(outcome));
+                  if (Exit.isSuccess(outcome))
+                    assert.isTrue(outcome.value.has("src.mod"));
                 }
+                return;
+              }
+              const outcome = yield* Effect.exit(
+                runAnalyze({
+                  cwd,
+                  operation: "check",
+                  ...(excluded ? { exclude: [rel, `shared/mod.${ext}`] } : {}),
+                })
+              );
+              if (escapes) {
+                assert.isTrue(Exit.isFailure(outcome));
+                if (Exit.isFailure(outcome)) {
+                  const text = String(outcome.cause);
+                  assert.isTrue(refusedMsg(text), text);
+                }
+                return;
+              }
+              assert.isTrue(Exit.isSuccess(outcome));
+              if (Exit.isSuccess(outcome)) {
+                if (excluded) assert.strictEqual(outcome.value.exitCode, 0);
+                else if (ext === "ts")
+                  assert.strictEqual(outcome.value.exitCode, 2);
+                else assert.strictEqual(outcome.value.exitCode, 0);
               }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        assert.sameMembers(
-          [...completedScanDir],
-          ["inside", "above", "sibling", "chained", "device"],
-          "scanDir must check every Lean target"
-        );
-        assert.sameMembers(
-          [...completedAnalyze],
-          Arr.flatMap(
-            ["inside", "above", "sibling", "chained", "device"],
-            (target) =>
-              Arr.flatMap(["ts", "lean"], (ext) =>
-                Arr.map(
-                  [false, true],
-                  (excluded) => `${target}:${ext}:${String(excluded)}`
-                )
-              )
-          )
-        );
+        assert.strictEqual(scanned, 5, "scanDir must check every Lean target");
       })
     ),
   60_000

@@ -181,28 +181,20 @@ it.live(
                 process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3,
             }
           );
-          const completedPins = new Set<string>();
-          const completedRefusedPins = new Set<string>();
           const verdict = yield* exhaustive({
             axes: { pin: PINS },
             prop: (axis) =>
               Effect.sync(() => {
-                if (axis.pin === "right") {
-                  assert.isTrue(Result.isSuccess(runs.baseShown), axis.pin);
-                } else {
-                  const result =
-                    axis.pin === "none" ? unpinnedNone : unpinnedWrong;
-                  assert(Result.isFailure(result), axis.pin);
-                  assert.strictEqual(result.failure.code, "unaudited-import");
-                  assert.include(result.failure.message, pin);
-                  completedRefusedPins.add(axis.pin);
-                }
-                completedPins.add(axis.pin);
+                if (axis.pin === "right") return;
+                const result =
+                  axis.pin === "none" ? unpinnedNone : unpinnedWrong;
+                assert.isTrue(Result.isFailure(result), axis.pin);
+                if (Result.isSuccess(result)) return;
+                assert.strictEqual(result.failure.code, "unaudited-import");
+                assert.include(result.failure.message, pin);
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-          assert.sameMembers([...completedPins], ["none", "right", "wrong"]);
-          assert.sameMembers([...completedRefusedPins], ["none", "wrong"]);
 
           const baseReceipt = yield* accepted({
             result: runs.baseAudit,

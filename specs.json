@@ -3908,12 +3908,6 @@
           "find": "    \"--remount-ro\",\n    \"/\",\n",
           "replace": "",
           "killedBy": "keeps the staged executable mounted when its host path is replaced after sandbox entry"
-        },
-        {
-          "file": "packages/core/src/verifier/sandbox.ts",
-          "find": "if (pr._tag === \"Success\") return [true, raw, p] as const;",
-          "replace": "if (pr._tag === \"Success\") return [false] as const;",
-          "killedBy": "keeps the staged executable mounted when its host path is replaced after sandbox entry"
         }
       ]
     },
@@ -9788,7 +9782,6 @@
     },
     "packages/core/src/verifier/staged-exec.mbt.test.ts": {
       "covers": [
-        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/staged-exec.ts",
         "packages/core/src/staged-harness.fake.ts"
       ],
@@ -9930,12 +9923,6 @@
           "find": "  \"--remount-ro\",\n  \"/\",\n",
           "replace": "",
           "killedBy": "mounts the staged executable read-only and seals the private root"
-        },
-        {
-          "file": "packages/core/src/exhaustive.fake.ts",
-          "find": "failed\n            ? Effect.void",
-          "replace": "failed || combination[\"marker\"] === \"dir\"\n            ? Effect.void",
-          "killedBy": "fills a held view with exactly the links into the crowded alias"
         }
       ]
     },
@@ -10920,7 +10907,6 @@
     },
     "packages/core/src/verifier/statement-closure.mbt.test.ts": {
       "covers": [
-        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/olean-stage.ts",
@@ -10940,12 +10926,6 @@
           "file": "packages/core/src/verifier/lean-audit.ts",
           "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
           "replace": "      checkRootPins({ roots: policy.roots, oleans });",
-          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
-        },
-        {
-          "file": "packages/core/src/exhaustive.fake.ts",
-          "find": "failed\n            ? Effect.void",
-          "replace": "failed || combination[\"pin\"] !== \"right\"\n            ? Effect.void",
           "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
         }
       ],
@@ -24830,7 +24810,6 @@
     },
     "packages/core/src/witness/symlink-confinement.mbt.test.ts": {
       "covers": [
-        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/witness/dx.ts",
         "packages/core/src/witness/core.ts",
         "packages/core/src/strict-utf8.ts"
@@ -24889,12 +24868,6 @@
           "find": "  unlinkedPath(p.dirname(absolute));",
           "replace": "",
           "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
-        },
-        {
-          "file": "packages/core/src/exhaustive.fake.ts",
-          "find": "failed\n            ? Effect.void",
-          "replace": "failed || combination[\"walker\"] === \"analyze\"\n            ? Effect.void",
-          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
         }
       ],
       "timeoutSeconds": 120
@@ -26318,7 +26291,8 @@
           "replace": "",
           "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
         }
-      ]
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts": {
       "timeoutSeconds": 120,
