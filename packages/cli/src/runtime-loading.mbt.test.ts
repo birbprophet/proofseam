@@ -173,6 +173,54 @@ const installPacked = (dir: string, exclude: ReadonlySet<string>) => {
   return { consumer, name, version, bin };
 };
 
+const probeLibrary = ({
+  consumer,
+  name,
+  includeTui,
+}: {
+  readonly consumer: string;
+  readonly name: string;
+  readonly includeTui: boolean;
+}) =>
+  Effect.gen(function* () {
+    const body = includeTui
+      ? "JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name })"
+      : "JSON.stringify({ packageName: cli.packageName })";
+    const expected = includeTui
+      ? JSON.stringify({ packageName: name, tuiElements: "opentui" })
+      : JSON.stringify({ packageName: name });
+    const probes = [
+      {
+        file: "probe.cjs",
+        code: `const cli = require(${JSON.stringify(name)});\nprocess.stdout.write(${body});\n`,
+      },
+      {
+        file: "probe.mjs",
+        code: `import * as cli from ${JSON.stringify(name)};\nprocess.stdout.write(${body});\n`,
+      },
+    ] as const;
+    const outputs: Array<string> = [];
+    const verdict = yield* exhaustive({
+      axes: { probe: probes },
+      prop: ({ probe }) =>
+        Effect.sync(() => {
+          putFile(consumer)(probe.file, probe.code);
+          const result = spawnSync(
+            process.execPath,
+            [probe.file],
+            options(consumer)
+          );
+          assert.isUndefined(result.error);
+          assert.strictEqual(result.status, 0, result.stderr);
+          assert.strictEqual(result.stdout, expected, result.stderr);
+          outputs.push(result.stdout);
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(outputs.length, 2);
+    assert.strictEqual(outputs[0], outputs[1]);
+  });
+
 it.live(
   "packed CLI runs lightweight commands and refuses missing formal",
   () =>
@@ -247,6 +295,7 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        yield* probeLibrary({ consumer, name, includeTui: false });
       })
     ),
   120_000
@@ -554,6 +603,7 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        yield* probeLibrary({ consumer, name, includeTui: true });
       })
     ),
   120_000
