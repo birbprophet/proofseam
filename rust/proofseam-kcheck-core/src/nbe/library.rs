@@ -12,6 +12,7 @@ use super::source::Source;
 use super::table::{index, stacked};
 use super::term::{Node, Term, TermId};
 use super::words::{WORDS, Word};
+use crate::env::QuotKind;
 use crate::level::{Level, LevelArena, LevelId, NameId};
 
 const MOST_VISITS: u32 = 64;
@@ -223,7 +224,7 @@ impl Library {
             };
             same && self.place(name) == Some(place)
                 && (made.params, made.arity, made.ty) == (known.params, known.arity, known.ty)
-                && (made.proof, made.skip) == (known.proof, known.skip)
+                && (made.proof, made.skip, made.pmask) == (known.proof, known.skip, known.pmask)
         })
     }
 
@@ -361,10 +362,12 @@ impl Draft<'_> {
             return Err(Fail::Invalid.into());
         }
         let mut domains = Domains::new();
-        let (skip, proof, target) = if matches!(kind, Kind::Theorem { .. }) {
-            (0, Proof::Always, None)
+        let (skip, pmask, proof, target) = if matches!(kind, Kind::Theorem { .. }) {
+            (0, 0, Proof::Always, None)
         } else {
-            self.proofs(ty, &mut domains)
+            let (skip, non_dep, proof, target) = self.proofs(ty, &mut domains);
+            let pmask = self.erasure_mask(kind, non_dep);
+            (skip, pmask, proof, target)
         };
         self.affordable()?;
         Ok(Made {
@@ -377,13 +380,51 @@ impl Draft<'_> {
                 kind,
                 proof,
                 skip,
+                pmask,
             },
         })
     }
 
-    fn proofs(&mut self, ty: TermId, domains: &mut Domains) -> (u64, Proof, Option<Target>) {
+    fn erasure_mask(&self, kind: Kind, non_dep: u64) -> u64 {
+        if non_dep == 0 {
+            return 0;
+        }
+        match kind {
+            Kind::Axiom | Kind::Opaque => non_dep,
+            Kind::Quot(QuotKind::Lift) => non_dep & !0x28_u64,
+            Kind::Definition { value, .. } => {
+                let mut dead = 0_u64;
+                let mut bit = 1_u64;
+                let mut cur = value;
+                while bit != 0
+                    && let Some(term) = self.source.base().get(cur.0)
+                    && let Node::Lam(_, inner) = term.node
+                {
+                    if self
+                        .source
+                        .base()
+                        .get(inner.0)
+                        .is_some_and(|body| !body.uses_bound())
+                    {
+                        dead |= bit;
+                    }
+                    bit = bit.wrapping_shl(1);
+                    cur = inner;
+                }
+                non_dep & dead
+            }
+            Kind::Pending
+            | Kind::Theorem { .. }
+            | Kind::Quot(_)
+            | Kind::Inductive(_)
+            | Kind::Constructor(_)
+            | Kind::Recursor(_) => 0,
+        }
+    }
+
+    fn proofs(&mut self, ty: TermId, domains: &mut Domains) -> (u64, u64, Proof, Option<Target>) {
         let mut binders = Vec::new();
-        let (mut skip, mut bit) = (0_u64, 1_u64);
+        let (mut skip, mut non_dep, mut bit) = (0_u64, 0_u64, 1_u64);
         let mut term = ty;
         let tail = loop {
             let node = self.node(term);
@@ -392,6 +433,14 @@ impl Draft<'_> {
             };
             if bit != 0 && self.inhabits_prop(domain, &mut binders, domains) == Proof::Always {
                 skip |= bit;
+                if self
+                    .source
+                    .base()
+                    .get(body.0)
+                    .is_some_and(|inner| !inner.uses_bound())
+                {
+                    non_dep |= bit;
+                }
             }
             bit = bit.wrapping_shl(1);
             binders.push(domain);
@@ -406,7 +455,7 @@ impl Draft<'_> {
             sort,
         };
         let proof = self.inhabits_prop(term, &mut binders, domains);
-        (skip, proof, Some(target))
+        (skip, non_dep, proof, Some(target))
     }
 
     fn inhabits_prop(

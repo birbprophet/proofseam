@@ -22,6 +22,7 @@ impl Core<'_> {
             | Cell::Nat(_)
             | Cell::Str(_)
             | Cell::Bytes(_) => look.proof = Proof::Never,
+            Cell::Erased => look.proof = Proof::Always,
             _ => {}
         }
         Ok(look)

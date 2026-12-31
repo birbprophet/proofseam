@@ -101,18 +101,24 @@ pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) ->
 
 pub(super) fn admit(core: &mut Core<'_>, header: &Header, body: Body) -> Res<()> {
     begin(core);
-    let sort = check_header(core, header)?;
-    match body {
-        Body::Axiom => check_axiom(core, header),
-        Body::Quot(kind) => check_quot(core, header, kind),
-        Body::Definition(value, _) | Body::Opaque(value) => check_value(core, header, value),
-        Body::Theorem(value) => {
-            if !core.level_zero(sort)? {
-                return Err(Fail::NotProp(header.name).into());
+    let prev = core.erase();
+    core.set_erase(true);
+    let result = (|| {
+        let sort = check_header(core, header)?;
+        match body {
+            Body::Axiom => check_axiom(core, header),
+            Body::Quot(kind) => check_quot(core, header, kind),
+            Body::Definition(value, _) | Body::Opaque(value) => check_value(core, header, value),
+            Body::Theorem(value) => {
+                if !core.level_zero(sort)? {
+                    return Err(Fail::NotProp(header.name).into());
+                }
+                check_value(core, header, value)
             }
-            check_value(core, header, value)
         }
-    }
+    })();
+    core.set_erase(prev);
+    result
 }
 
 pub(super) fn kind_of(draft: &mut Draft<'_>, body: Body) -> Kind {

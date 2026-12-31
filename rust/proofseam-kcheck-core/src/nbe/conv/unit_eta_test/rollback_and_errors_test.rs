@@ -64,6 +64,7 @@ fn cyclic_alias_exhausts_steps_without_poisoning_or_leaking() -> Made<()> {
                         },
                         proof: Proof::Never,
                         skip: 0,
+                        pmask: 0,
                     });
                 }
                 let v1 = core.heap.make(Cell::Const {

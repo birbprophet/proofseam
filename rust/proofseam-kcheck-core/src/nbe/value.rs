@@ -44,6 +44,7 @@ const KIND_PI0: u32 = 9;
 const KIND_THUNK0: u32 = 10;
 const KIND_APP_STEP: u32 = 11;
 const KIND_ROOT: u32 = 12;
+const KIND_ERASED: u32 = 13;
 const LANE: usize = 32;
 pub(super) const FLAT_APP_LIMIT: usize = 64;
 pub(super) const SHORT_APP: usize = 7;
@@ -68,6 +69,7 @@ pub enum Cell {
     Pi { term: TermId, env: u32 },
     PiOf(Val),
     Thunk { term: TermId, env: u32 },
+    Erased,
 }
 
 const _: () = assert!(core::mem::size_of::<Slot>() <= 24);
@@ -1502,6 +1504,7 @@ impl<'a> Heap<'a> {
                 (KIND_BYTES, id, 0, 0)
             }
             Cell::PiOf(value) => (KIND_PI_OF, value.0, 0, self.level(value)),
+            Cell::Erased => (KIND_ERASED, 0, 0, 0),
             Cell::Void
             | Cell::App { .. }
             | Cell::AppStep { .. }
@@ -1529,6 +1532,25 @@ impl<'a> Heap<'a> {
         self.known.put(at, hash, id);
         self.cell_l1.set(hash, kind, a, b, id);
         Ok(Val(id))
+    }
+
+    #[inline]
+    pub fn erased(&mut self) -> Result<Val, Code> {
+        self.make(Cell::Erased)
+    }
+
+    #[must_use]
+    pub fn has_erased(&self) -> bool {
+        let hash = hash_tagged_pair(KIND_ERASED, 0, 0);
+        self.cell_l1.get(hash, KIND_ERASED, 0, 0).is_some()
+            || self
+                .known
+                .seek(hash, |id| {
+                    self.slots
+                        .get(index(id))
+                        .is_some_and(|s| s.cell == Cell::Erased)
+                })
+                .is_ok()
     }
 
     pub fn local(&mut self, level: u32, ty: Val) -> Result<Val, Code> {

@@ -62,7 +62,9 @@ impl Core<'_> {
             Cell::Proj { name, idx, value } => self.infer_proj(name, idx, value),
             Cell::Lam { .. } => self.heap.make(Cell::PiOf(at)),
             Cell::Pi { .. } | Cell::PiOf(_) => self.infer_pi(at),
-            Cell::Local { .. } | Cell::Thunk { .. } | Cell::Void => Err(Fail::Invalid.into()),
+            Cell::Local { .. } | Cell::Thunk { .. } | Cell::Void | Cell::Erased => {
+                Err(Fail::Invalid.into())
+            }
         }
     }
 
