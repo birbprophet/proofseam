@@ -433,7 +433,7 @@ impl Core<'_> {
 
     #[inline]
     fn spine_pmask(&self, mut head: TermId, mut count: usize) -> (u64, usize) {
-        if self.caches.pending.is_some() {
+        if self.no_erase || self.caches.pending.is_some() {
             return (0, 0);
         }
         let terms = self.heap.terms.base();
@@ -635,7 +635,7 @@ impl Core<'_> {
     #[inline]
     fn erase_const_args(&mut self, head: Val, base: usize) -> Res<()> {
         let count = self.args.len().saturating_sub(base);
-        if count == 0 || self.caches.pending.is_some() {
+        if count == 0 || self.no_erase || self.caches.pending.is_some() {
             return Ok(());
         }
         let Some((name, _)) = self.head_const(head) else {

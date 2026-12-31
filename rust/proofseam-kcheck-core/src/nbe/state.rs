@@ -772,6 +772,7 @@ pub struct Core<'a> {
     pub(super) var_types: BTreeMap<u32, TermId>,
     pub(super) limits: Limits,
     pub(super) v320: bool,
+    pub(super) no_erase: bool,
     pub(super) steps: u64,
     pub(super) ceiling: u64,
     pub(super) speculating: bool,
@@ -834,6 +835,7 @@ impl<'a> Core<'a> {
             var_types: BTreeMap::new(),
             limits,
             v320,
+            no_erase: false,
             steps: 0,
             ceiling: limits.max_steps,
             speculating: false,
@@ -950,7 +952,7 @@ impl<'a> Core<'a> {
 
     #[inline]
     pub(super) fn pmask(&self, name: NameId) -> u64 {
-        if self.caches.pending.is_some() {
+        if self.no_erase || self.caches.pending.is_some() {
             return 0;
         }
         self.constant(name).map_or(0, |c| c.pmask)
