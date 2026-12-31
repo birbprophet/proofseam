@@ -1175,8 +1175,8 @@ def withoutClaim (xs : Array Expr) (claim : FVarId) : Meta.MetaM (Array Expr) :=
   return kept
 def premiseSets (xs : Array Expr) (claims : Array FVarId) : Meta.MetaM (List (Array Expr)) :=
   if claims.isEmpty then pure [xs] else claims.toList.mapM (withoutClaim xs)
-def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
-  let w ← Meta.whnf ty
+def soleConstructor? (ty : Expr) (unfold : Bool := true) : Meta.MetaM (Option (Expr × Expr)) := do
+  let w ← if unfold then Meta.whnf ty else Meta.whnfR ty
   let .const n us := w.getAppFn | return none
   if n == \`Iff then return none
   let some (.inductInfo ind) := (← getEnv).find? n | return none
@@ -1187,21 +1187,21 @@ def soleConstructor? (ty : Expr) : Meta.MetaM (Option (Expr × Expr)) := do
   if ctor.numFields == 0 || args.size != ind.numParams then return none
   let fn := mkAppN (mkConst ctorName us) args
   return some (fn, ← Meta.inferType fn)
-partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields : Expr) (xs : Array Expr) (claims : Array FVarId) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
+partial def fieldPremises (env : Environment) (cSet : Std.HashSet Name) (fields : Expr) (xs : Array Expr) (claims : Array FVarId) (unfold : Bool := true) (k : Array Expr → Array FVarId → Meta.MetaM α) : Meta.MetaM α := do
   let .forallE n d b _ := fields | k xs claims
   let q := d.headBeta
   let isClaim ← Meta.isProp q
   let isIdle := !b.hasLooseBVars
   let isOpen ← if isClaim then pure true else if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else pure false
   if isOpen then
-    if let some (fn, inner) ← soleConstructor? q then
+    if let some (fn, inner) ← soleConstructor? q unfold then
       let curried ← Meta.forallTelescope inner fun ys _ => Meta.mkForallFVars ys (b.instantiate1 (mkAppN fn ys))
-      return ← fieldPremises env cSet curried xs claims k
+      return ← fieldPremises env cSet curried xs claims unfold k
   let absurd ← if isClaim then literalFalse q else pure false
   Meta.withLocalDeclD n (if absurd then mkConst \`False else q) fun x =>
-    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) k
-def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Expr) (ambientCount : Nat) (all : Array Expr) (claims : Array FVarId) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
-  let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType)).isSome
+    fieldPremises env cSet (b.instantiate1 x) (xs.push x) (if isOpen && !absurd then claims.push x.fvarId! else claims) unfold k
+def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Expr) (ambientCount : Nat) (all : Array Expr) (claims : Array FVarId) (unfold : Bool := true) (k : List (Array Expr) → Meta.MetaM α) : Meta.MetaM α := do
+  let splits ← claims.anyM fun c => return (← soleConstructor? (← c.getType) unfold).isSome
   if !splits then return ← k []
   let start := (all.findIdx? fun x => claims.contains x.fvarId!).getD all.size
   let fields ← instantiateMVars (← Meta.mkForallFVars (all.extract start all.size) (mkConst \`False))
@@ -1212,7 +1212,7 @@ def withFieldSets (env : Environment) (cSet : Std.HashSet Name) (conclusion : Ex
     if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then
       needed := needed.push xt
       ambient := ambient.push x
-  fieldPremises env cSet fields ambient.reverse #[] fun xs claims => do k (← premiseSets xs claims)
+  fieldPremises env cSet fields ambient.reverse #[] unfold fun xs claims => do k (← premiseSets xs claims)
 partial def conclusionTypes (type : Expr) (branch : String := "") (xs : Array Expr := #[]) (places : Array String := #[]) : Meta.MetaM (List (Expr × String × Array String)) := do
   let t ← premiseHead type (!branch.startsWith ".")
   match t with
@@ -1253,7 +1253,7 @@ def buildWitnessType (xs : Array Expr) (hypIdxs : Array Nat) : Meta.MetaM Expr :
 def checkVacuity (env : Environment) (cSet : Std.HashSet Name) (c : Name) (ci : ConstantInfo) : Meta.MetaM (Nat × String × String) := do
   let mut result := (0, "unconditioned", "")
   for (part, branch, _) in ← conclusionTypes ci.type "." do
-    let outcome ← premiseTelescope part (unfold := branch == ".") fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims fun fieldSets => do
+    let outcome ← premiseTelescope part (unfold := branch == ".") fun conclusion ambientCount all claims => withFieldSets env cSet conclusion ambientCount all claims (unfold := branch == ".") fun fieldSets => do
       let mut hCount := 0
       let mut witnesses : List Expr := []
       let mut goals : List Expr := []
