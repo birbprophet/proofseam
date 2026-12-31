@@ -1532,10 +1532,11 @@ def atomStatus (env : Environment) (cSet derivedSet opaqueVal : Std.HashSet Name
       pure false
   if headProj || (← withOpaqueProjectKeep opaqueVal (bindsProject env cSet derivedSet univ eRed)) then return .genuine
   return if !mentionsProject env cSet derivedSet eRed then .neutral else .bad
-partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) : Meta.MetaM UStat := do
+partial def negatedStatus (env : Environment) (cSet derivedSet opaqueVal opaqueAll : Std.HashSet Name) (univ : Std.HashSet FVarId) (hyps : Array Expr) (e : Expr) (checkHyp : Bool := true) : Meta.MetaM UStat := do
   let e0 ← withOpaqueProject opaqueAll (Meta.whnf e.consumeMData)
   let e1 ← whnfOpaque opaqueVal e0
-  if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
+  if checkHyp then
+    if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h (mkApp (mkConst \`Not) e1)) then return .bad
   if e1.isAppOfArity \`And 2 || e1.isAppOfArity \`Or 2 then
     return .join true (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 0)) (← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e1.getArg! 1))
   if ← isTrivialConclusion opaqueVal e1 then return .bad
@@ -1546,7 +1547,7 @@ partial def universalStatus (env : Environment) (cSet derivedSet opaqueVal opaqu
   let e0 ← Meta.whnfR e.consumeMData
   if e0.isAppOfArity \`Not 1 then
     if ← hyps.anyM (fun h => hypImpliesAtom opaqueVal h e0) then return .trivial
-    return ← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e0.getArg! 0)
+    return ← negatedStatus env cSet derivedSet opaqueVal opaqueAll univ hyps (e0.getArg! 0) false
   if e0.isForall then
     return ← Meta.withReducible <| Meta.forallTelescopeReducing e0 fun xs body => do
       let mut u := univ
