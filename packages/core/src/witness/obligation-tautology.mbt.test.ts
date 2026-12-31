@@ -7089,9 +7089,13 @@ it.effect(
           throw new Error("expected binary expression object");
         const right = expr["right"];
         if (!isRecord(right)) throw new Error("expected right literal object");
-        let node: Record<string, unknown> = { ...expr };
-        for (let i = 1; i < depth; i += 1)
-          node = { ...expr, left: node, right: { ...right } };
+        let node = { ...expr };
+        for (let i = 1; i < depth; i += 1) {
+          const next = { ...expr };
+          next["left"] = node;
+          next["right"] = { ...right };
+          node = next;
+        }
         stmt["expression"] = node;
         return realParsed;
       };
