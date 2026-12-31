@@ -669,11 +669,7 @@ describe("Lean witness", () => {
                       weakened ? "changed" : "unchanged",
                       name
                     );
-                    assert.strictEqual(
-                      violatedNames.has(name),
-                      weakened,
-                      name
-                    );
+                    assert.strictEqual(violatedNames.has(name), weakened, name);
                   }
                   if (!weakened) assert.deepStrictEqual(rep.violations, []);
                 }
