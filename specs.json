@@ -58,7 +58,7 @@
         "packages/ops/src/merge-base.ts"
       ],
       "synced": {
-        "packages/ops/src/workflow-lock.ts": "f8449c61ba5a869a62c9d1e2da102fc547a7678dce2a6acc47ea38e1b91e042c",
+        "packages/ops/src/workflow-lock.ts": "09c4031e1e2e695ccb13f256063612b469649130153b513537a41b19a7e2ec3c",
         "packages/ops/src/merge-base.ts": "8ea4ed97862eb410b45e8ba98471722abcefff3171972b4c7be093a6969b8e0c"
       },
       "timeoutSeconds": 6,
@@ -29968,6 +29968,163 @@
           "killedBy": "enforces symlink confinement, baseline ratcheting, and fail-closed refusal on unclosed Rust tokens"
         }
       ]
+    },
+    "packages/core/src/witness/axioms.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/driver.lean",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/core/src/witness/plan.ts",
+        "packages/core/src/witness/core.ts",
+        "packages/core/src/witness/report.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "a != n && (!axB.contains a || axCh.contains a)",
+          "replace": "a != n && !bSet.contains a && (!axB.contains a || axCh.contains a)",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "!axB.contains a || axCh.contains a",
+          "replace": "!axB.contains a",
+          "killedBy": "Lean witness reports changed out-of-scope axioms on in-scope dependents under spec roots in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "forbidden a || (a != n",
+          "replace": "(forbidden a && !axB.contains a) || (a != n",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch0.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if false && axH.all ownerAx.contains then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if true then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if !bSet.contains n then findings",
+          "replace": "if !bSet.contains n && !hOnly then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "const lines = A.map(\n      res.findings,\n      (f) => `${f.kind} ${f.name}: ${f.detail}`\n    );",
+          "replace": "const lines = A.map(A.filter(res.findings, (entry) => entry.declKind !== \"theorem\"), (f) => `${f.kind} ${f.name}: ${f.detail}`);",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "const lines = A.map(\n      res.findings,\n      (f) => `${f.kind} ${f.name}: ${f.detail}`\n    );",
+          "replace": "const lines = A.map(A.filter(res.findings, (entry) => entry.declKind !== \"axiom\"), (f) => `${f.kind} ${f.name}: ${f.detail}`);",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "allowed.contains a.toString",
+          "replace": "(allowed.any fun token => a.toString.startsWith token)",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "&& !forbidden a && bSet.contains a",
+          "replace": "&& bSet.contains a",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&\n      (envB.find? a matches some (.axiomInfo _))",
+          "replace": "(!bSet.contains a || (!axCh.contains a && (envB.find? a matches some (.axiomInfo _))))",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch0.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "replace": "if (false && !AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "replace": "if (false && seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "unused.length > 0 || (hOnly",
+          "replace": "(unused.length > 0 && used.size === 0) || (hOnly",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "allowAxioms: cfg.allowAxiom,",
+          "replace": "allowAxioms: cfg.allowAxiom.slice(0, 1),",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/plan.ts",
+          "find": "encodeAxioms(allowAxioms)",
+          "replace": "encodeAxioms([])",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "acceptedAxiomUseCount: acceptedAxiomUses.length",
+          "replace": "acceptedAxiomUseCount: used.size",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "const approvalFields = {\n  acceptedAxiomUses: S.optionalKey(AxiomUses),",
+          "replace": "const approvalFields = {",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/report.ts",
+          "find": "${cl(use.declaration)} uses ${cl(use.axiom)}",
+          "replace": "${cl(use.axiom)}",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "fmtI(r) + formatApprovals(r)",
+          "replace": "fmtI(r)",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        }
+      ],
+      "timeoutSeconds": 120
     },
     "packages/core/src/witness/coverage.mbt.test.ts": {
       "covers": [
