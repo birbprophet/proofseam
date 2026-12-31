@@ -339,8 +339,10 @@ fn prop_arg_erasure_deduplicates_proofs_and_rejects_ill_typed_arguments() -> Res
                 assert_eq!(core.constant(fpoly_name).map(|c| c.pmask), Some(0));
                 assert_eq!(core.constant(usep_name).map(|c| c.pmask), Some(0));
                 assert_eq!(core.constant(deadp_name).map(|c| c.pmask), Some(1));
+                core.set_erase(true);
                 let v1 = core.open_term(app1);
                 let v2 = core.open_term(app2);
+                core.set_erase(false);
                 assert!(v1.is_ok() && v1 == v2, "{v1:?} vs {v2:?}");
                 if let Ok(val) = v1 {
                     let arg0 = core.heap.app_arg(val, 0);

@@ -29,7 +29,7 @@ const NONE_ENTRY: u32 = u32::MAX;
 pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
 const FLAG_PERSIST: u8 = 1;
-const FLAG_NO_ERASE: u8 = 2;
+const FLAG_ERASE: u8 = 2;
 
 #[derive(Clone, Debug)]
 struct RecentNatEntry {
@@ -951,22 +951,22 @@ impl<'a> Core<'a> {
     }
 
     #[inline]
-    pub(super) const fn no_erase(&self) -> bool {
-        self.flags & FLAG_NO_ERASE != 0
+    pub(super) const fn erase(&self) -> bool {
+        self.flags & FLAG_ERASE != 0
     }
 
     #[inline]
-    pub(super) const fn set_no_erase(&mut self, on: bool) {
+    pub(super) const fn set_erase(&mut self, on: bool) {
         if on {
-            self.flags |= FLAG_NO_ERASE;
+            self.flags |= FLAG_ERASE;
         } else {
-            self.flags &= !FLAG_NO_ERASE;
+            self.flags &= !FLAG_ERASE;
         }
     }
 
     #[inline]
     pub(super) fn pmask(&self, name: NameId) -> u64 {
-        if self.no_erase() || self.caches.pending.is_some() {
+        if !self.erase() || self.caches.pending.is_some() {
             return 0;
         }
         self.constant(name).map_or(0, |c| c.pmask)

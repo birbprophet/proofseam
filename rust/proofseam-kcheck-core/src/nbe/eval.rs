@@ -33,16 +33,14 @@ impl Core<'_> {
 
     #[inline]
     fn closed_value(&mut self, term: TermId, info: &Term, scope: &Scope) -> Res<Val> {
-        if !self.no_erase() || !self.heap.has_erased() {
-            let root = scope.root();
-            if root == 0 || info.params() == 0 {
-                let known = self.fixed.get(term);
-                if known != Val::NONE {
-                    return Ok(known);
-                }
-            } else if let Some(known) = self.caches.rooted.find(pair(term.0, root)) {
-                return Ok(Val(known));
+        let root = scope.root();
+        if root == 0 || info.params() == 0 {
+            let known = self.fixed.get(term);
+            if known != Val::NONE {
+                return Ok(known);
             }
+        } else if let Some(known) = self.caches.rooted.find(pair(term.0, root)) {
+            return Ok(Val(known));
         }
         self.eval_closed(term, info, scope)
     }
@@ -53,9 +51,6 @@ impl Core<'_> {
     }
 
     fn store_closed(&mut self, term: TermId, key: Option<u64>, value: Val) {
-        if self.no_erase() && self.heap.has_erased() {
-            return;
-        }
         if let Some(key) = key {
             self.caches.rooted.keep(key, value.0);
         } else if self.caches.enabled(7) {
@@ -189,9 +184,6 @@ impl Core<'_> {
         self.tick()?;
         hit(Event::EvalApp);
         hit(Event::EvalShared);
-        if self.no_erase() && self.heap.has_erased() {
-            return self.eval_spine(f, x, scope, false);
-        }
         if !shared::fits_inline(info) {
             return shared::eval_far_app(self, term, f, x, scope);
         }
@@ -226,10 +218,7 @@ impl Core<'_> {
         if let Node::BVar(idx) = info.node {
             return self.heap.peek(scope, idx);
         }
-        if info.closed()
-            && (scope.root() == 0 || info.params() == 0)
-            && (!self.no_erase() || !self.heap.has_erased())
-        {
+        if info.closed() && (scope.root() == 0 || info.params() == 0) {
             return self.fixed.get(term);
         }
         Val::NONE
@@ -444,7 +433,7 @@ impl Core<'_> {
 
     #[inline]
     fn spine_pmask(&self, mut head: TermId, mut count: usize) -> (u64, usize) {
-        if self.no_erase() || self.caches.pending.is_some() {
+        if !self.erase() || self.caches.pending.is_some() {
             return (0, 0);
         }
         let terms = self.heap.terms.base();
@@ -646,7 +635,7 @@ impl Core<'_> {
     #[inline]
     fn erase_const_args(&mut self, head: Val, base: usize) -> Res<()> {
         let count = self.args.len().saturating_sub(base);
-        if count == 0 || self.no_erase() || self.caches.pending.is_some() {
+        if count == 0 || !self.erase() || self.caches.pending.is_some() {
             return Ok(());
         }
         let Some((name, _)) = self.head_const(head) else {

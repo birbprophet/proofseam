@@ -759,26 +759,14 @@ impl Core<'_> {
         ) {
             return Ok(term);
         }
-        let prev = self.no_erase();
-        self.set_no_erase(true);
-        let result = (|| {
-            let at = self.open_term(term)?;
-            let value = self.whnf(at, Mode::Full)?;
-            self.quote(value)
-        })();
-        self.set_no_erase(prev);
-        result
+        let at = self.open_term(term)?;
+        let value = self.whnf(at, Mode::Full)?;
+        self.quote(value)
     }
 
     pub(super) fn type_of(&mut self, term: TermId) -> Res<TermId> {
-        let prev = self.no_erase();
-        self.set_no_erase(true);
-        let result = (|| {
-            let ty = self.check(term, &TOP, false)?.ty;
-            self.quote(ty)
-        })();
-        self.set_no_erase(prev);
-        result
+        let ty = self.check(term, &TOP, false)?.ty;
+        self.quote(ty)
     }
 
     pub(super) fn imported(&mut self, term: TermId) -> Res<TermId> {
