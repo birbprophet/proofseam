@@ -221,46 +221,31 @@ it.effect(
             exact: false,
             ordinary: true,
           });
-        const historical = {
-          schemaVersion: source.schemaVersion,
-          workflows: source.workflows,
-          invariants: source.invariants,
-        };
         const prior = {
-          ...historical,
-          invariants: Arr.map(source.invariants, (item) => {
-            if (item.id === "job:rust")
+          ...source,
+          governanceFiles: Arr.map(source.governanceFiles ?? [], (entry) => {
+            if (entry.path === "SECURITY.md")
               return {
-                ...item,
-                oracleDigest:
-                  "sha256:fe345e4e7f7a07f2d0372ff6d67a6df1ea7a8a4b2f2e611b55b8e54579e090cb",
+                ...entry,
+                sha256:
+                  "d3c814235978bbd6541fdcf151aa0db03c8c5428d367fd51f41be0485db395da",
               };
-            if (item.id === "step:rust/Check Rust")
-              return {
-                ...item,
-                oracleDigest:
-                  "sha256:386b8b6e36cbe0f545486cb49c444196554735f5a74b5ae5064ee760d77b17d1",
-              };
-            return item;
+            return entry;
           }),
         };
         const priorText = JSON.stringify({
           ...prior,
           manifestDigest: C.computeContractLockDigest(prior),
         });
-        const approvedHead = {
-          ...historical,
-          manifestDigest: C.computeContractLockDigest(historical),
-        };
         const currentText = JSON.stringify(lock(2));
         for (const clean of [true, false]) {
           for (const sameBase of [true, false]) {
-            for (const head of [approvedHead, lock(5), lock(4), source]) {
+            for (const head of [source, lock(5), lock(4)]) {
               yield* verify({
                 base: sameBase ? priorText : currentText,
                 head,
                 clean,
-                exact: sameBase && head === approvedHead,
+                exact: sameBase && head === source,
                 ordinary: !sameBase && head === source,
               });
             }
