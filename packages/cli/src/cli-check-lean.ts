@@ -33,6 +33,13 @@ import {
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
 
+type RunCliRes = {
+  readonly output: string;
+  readonly exitCode: number;
+  readonly audit?: { readonly ok: boolean } | undefined;
+  readonly verify?: { readonly ok: boolean } | undefined;
+};
+
 export type RealizeConfig = NonNullable<C.ProofseamConfig["realize"]>;
 
 export interface LeanProject {
@@ -198,15 +205,7 @@ export const cliCheckLeanOps = {
     readonly crates: RealizeConfig["crates"];
     readonly runCli: (
       args: ReadonlyArray<string>
-    ) => E.Effect<
-      {
-        readonly output: string;
-        readonly exitCode: number;
-        readonly audit?: { readonly ok: boolean } | undefined;
-        readonly verify?: { readonly ok: boolean } | undefined;
-      },
-      unknown
-    >;
+    ) => E.Effect<RunCliRes, unknown>;
     readonly verifyArgs: (
       cwd: string,
       crate: RealizeConfig["crates"][number]
