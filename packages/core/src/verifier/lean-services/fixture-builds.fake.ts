@@ -77,7 +77,10 @@ const FORGERIES = {
     entries: [
       ...entries,
       ...Arr.makeBy(6, (depth) => ({
-        name: Arr.join(Arr.makeBy(depth + 1, () => Str.repeat(200)("d")), "/"),
+        name: Arr.join(
+          Arr.makeBy(depth + 1, () => Str.repeat(200)("d")),
+          "/"
+        ),
         mode: 0o755,
         body: null,
       })),

@@ -214,8 +214,7 @@ export const registerPinsAndAuditTests = () => {
                 write(path.join(dir, "Main.lean"), `import ${root}.A\n`);
                 if (shadow === "file")
                   write(path.join(dir, `${root}.lean`), "");
-                if (shadow === "dir")
-                  write(path.join(dir, root, "B.lean"), "");
+                if (shadow === "dir") write(path.join(dir, root, "B.lean"), "");
                 const req = {
                   moduleName: "Main",
                   specHash: "unpinned",

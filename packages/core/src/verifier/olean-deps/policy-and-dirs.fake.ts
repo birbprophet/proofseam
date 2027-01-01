@@ -124,8 +124,7 @@ export const registerPolicyAndDirTests = () => {
                 const measured = (loc: number) =>
                   attempt(() =>
                     parseBuildOutput({
-                      out:
-                        `n:MODLOC:M:${String(loc)}::\nn:DRV:${V.KERNEL_VERSION}:${String(loc)}\n`,
+                      out: `n:MODLOC:M:${String(loc)}::\nn:DRV:${V.KERNEL_VERSION}:${String(loc)}\n`,
                       nonce: "n",
                       expectedMods: 1,
                       budgetLoc,
