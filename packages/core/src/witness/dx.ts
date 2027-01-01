@@ -529,6 +529,7 @@ export const runAnalyze = E.fn("Witness.runAnalyze")(function* (
           throw new Error(
             `Symlinked ${st.isDirectory() ? "directory" : "file"} escapes root: ${toDisp(nextRel)}`
           );
+        return targetReal;
       },
     })
   );
