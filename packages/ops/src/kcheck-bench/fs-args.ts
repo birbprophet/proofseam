@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join, resolve, sep } from "node:path";
+import { delimiter, join, sep } from "node:path";
 
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";

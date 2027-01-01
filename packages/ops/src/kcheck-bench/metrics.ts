@@ -1,5 +1,4 @@
 import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
 
 import { parseStrictJson } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";

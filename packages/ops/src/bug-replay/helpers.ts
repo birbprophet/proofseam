@@ -9,7 +9,6 @@ import {
   equivalenceSummary,
   type MutationManifest,
   type MutateRunnerDeps,
-  type MutationEntry,
   type MutationReplayReport,
   rejectPathTraversal,
   validEquivalence,
@@ -21,9 +20,7 @@ import type {
   BugSplitFilter,
   HoldoutEntryLike,
   HoldoutReplayReport,
-  HoldoutVerifyReport,
   LadderTotals,
-  TargetVerificationReport,
 } from "./schemas.ts";
 
 const validateRunPaths = (
@@ -121,7 +118,7 @@ const validatePublicReplayEquivalence = (input: {
 const buildHoldoutReplayBase = (input: {
   readonly manifestSha256: string;
   readonly replay: MutationReplayReport;
-  readonly byLadder: ReadonlyArray<LadderTotals>;
+  readonly byLadder: LadderTotals;
 }): Omit<HoldoutReplayReport, "results"> => ({
   kind: "holdout",
   manifestSha256: input.manifestSha256,
@@ -180,40 +177,6 @@ const resolveHoldoutPaths = (input: {
     };
   });
 
-const projectEntryToMutation = (
-  entry: HoldoutEntryLike | BugReplayEntryLike
-): MutationEntry => ({
-  id: entry.id,
-  file: entry.file,
-  find: entry.find,
-  replace: entry.replace,
-  expectedOutcome: entry.expectedOutcome,
-  ladder: entry.ladder,
-  oracle: entry.oracle,
-  ...("label" in entry && entry.label !== undefined
-    ? { label: entry.label }
-    : {}),
-  ...("reason" in entry && entry.reason !== undefined
-    ? { reason: entry.reason }
-    : {}),
-  ...("review" in entry && entry.review !== undefined
-    ? { review: entry.review }
-    : {}),
-});
-
-const buildHoldoutVerifyBase = (input: {
-  readonly manifestSha256: string;
-  readonly rawReport: TargetVerificationReport;
-}): Omit<HoldoutVerifyReport, "rows"> => ({
-  kind: "holdout",
-  manifestSha256: input.manifestSha256,
-  total: input.rawReport.total,
-  matched: input.rawReport.matched,
-  missingFiles: input.rawReport.missingFiles,
-  mismatched: input.rawReport.mismatched,
-  ok: input.rawReport.ok,
-});
-
 const runProjected = (input: {
   readonly options: BugReplayRunCommand;
   readonly projected: MutationManifest;
@@ -233,8 +196,6 @@ const runProjected = (input: {
   });
 
 export const bugReplayHelperOps = {
-  buildHoldoutVerifyBase,
-  projectEntryToMutation,
   resolveHoldoutPaths,
   runProjected,
   buildHoldoutReplayBase,

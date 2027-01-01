@@ -43,12 +43,12 @@ const runBugReplayCliWith = <
   ) => Result.Result<TManifest, string>;
   readonly toKcheckBenchManifest: (args: {
     readonly manifest: TManifest;
-    readonly split?: BugSplitFilter;
+    readonly split: BugSplitFilter;
   }) => Result.Result<MutationManifest, string>;
   readonly verifyBugReplayTargets: (args: {
     readonly manifest: TManifest;
     readonly sourceRoot: string;
-    readonly split?: BugSplitFilter;
+    readonly split: BugSplitFilter;
   }) => Result.Result<TargetVerificationReport, string>;
   readonly verifyHoldoutTargets: (args: {
     readonly publicManifest: TManifest;

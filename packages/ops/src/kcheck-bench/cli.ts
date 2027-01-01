@@ -32,34 +32,46 @@ const formatMutationReport = (input: {
 };
 
 const parseMutationManifestWith = <
-  TEntry extends { readonly id: string; readonly file: string },
+  TEntry extends {
+    readonly id: string;
+    readonly file: string;
+    readonly find: string;
+    readonly replace: string;
+  },
   TManifest extends { readonly mutations: ReadonlyArray<TEntry> },
 >(input: {
   readonly raw: string;
-  readonly decode: (value: unknown) => Result.Result<TManifest, unknown>;
+  readonly decode: (
+    value: unknown
+  ) => Result.Result<TManifest, { readonly message: string }>;
   readonly validEquivalence: (entry: TEntry) => boolean;
-}): Result.Result<TManifest, string> => {
-  const parsed = parseStrictJson(input.raw);
-  if (Result.isFailure(parsed))
-    return Result.fail(`invalid JSON: ${parsed.failure.message}`);
-  const decoded = input.decode(parsed.success);
-  if (Result.isFailure(decoded))
-    return Result.fail(`invalid mutation manifest: ${String(decoded.failure)}`);
-  const seen = new Set<string>();
-  for (const entry of decoded.success.mutations) {
-    if (seen.has(entry.id))
-      return Result.fail(`duplicate mutation id: ${entry.id}`);
-    seen.add(entry.id);
-    const pathCheck = kcheckBenchFsArgsOps.validateSafeRelativePath(entry.file);
-    if (Result.isFailure(pathCheck))
-      return Result.fail(
-        `invalid mutation ${entry.id} file: ${pathCheck.failure}`
-      );
-    if (!input.validEquivalence(entry))
-      return Result.fail(`invalid equivalence metadata: ${entry.id}`);
-  }
-  return Result.succeed(decoded.success);
-};
+}): Result.Result<TManifest, string> =>
+  Result.gen(function* () {
+    const parsed = yield* Result.mapError(
+      parseStrictJson(input.raw),
+      ({ message }) => `invalid mutation manifest JSON: ${message}`
+    );
+    const manifest = yield* Result.mapError(
+      input.decode(parsed),
+      ({ message }) => `invalid mutation manifest schema: ${message}`
+    );
+    const seenIds = new Set<string>();
+    for (const entry of manifest.mutations) {
+      if (!input.validEquivalence(entry))
+        return yield* Result.fail("invalid equivalent mutation");
+      if (seenIds.has(entry.id)) {
+        return yield* Result.fail(`duplicate mutation id: ${entry.id}`);
+      }
+      seenIds.add(entry.id);
+      yield* kcheckBenchFsArgsOps.validateSafeRelativePath(entry.file);
+      if (entry.find === entry.replace) {
+        return yield* Result.fail(
+          `no-op mutation ${entry.id}: find and replace are identical`
+        );
+      }
+    }
+    return manifest;
+  });
 
 const runBenchCliWith = (input: {
   readonly argv: ReadonlyArray<string>;
