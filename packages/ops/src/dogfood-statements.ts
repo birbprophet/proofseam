@@ -38,14 +38,7 @@ export interface RetiredLeanModule {
   readonly sha256: C.Sha256Digest;
 }
 
-const APPROVED_RETIRED_LEAN_MODULES: ReadonlyArray<RetiredLeanModule> = [
-  {
-    module: "proofseam.ratchet",
-    path: "lean/proofseam/ratchet.lean",
-    sha256:
-      "sha256:e6ad54a5c863004b14f8baf542f63aef010034c801de789c636090eccc13f71c",
-  },
-];
+const APPROVED_RETIRED_LEAN_MODULES: ReadonlyArray<RetiredLeanModule> = [];
 
 export type GitRunner = (input: {
   readonly root: string;

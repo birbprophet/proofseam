@@ -132,18 +132,18 @@ Checked by `toolchain-pins.mbt.test.ts` and `vector-policy.mbt.test.ts`; `rust-r
 
 ## Self-Check Boundary
 
-The contract lock and Lean statement baseline use the merge base of `HEAD` and `origin/main`. If that is `HEAD`, they use the merge base with the supplied `BASE`, falling back to `HEAD^` when `BASE` is absent or the result is still `HEAD`. The static job supplies no `BASE`, so on a multi-commit push this can differ from the pre-push tip. The specs guard also uses event refs. If all its merge bases are `HEAD`, it checks the first parent when available. An unreadable comparison commit or listed file fails the check.
+The contract lock and Lean statement baseline use the merge base of `HEAD` and `origin/main`. If that is `HEAD`, they use the merge base with the supplied `BASE`, falling back to `HEAD^` when `BASE` is absent or the result is still `HEAD`. The static job supplies no `BASE`, so on a multi-commit push this can differ from the pre-push tip. An unreadable comparison commit or listed file fails the check.
 
-Git comparisons require full history. If a comparison commit lacks the contract lock, the Lean statement baseline, or `specs.json` and fetched `origin/main` contains that file, the check fails and asks you to update from main. If neither tree contains it, that commit contributes no baseline for that file. The working copy and any other applicable comparison commits are still checked.
+Git comparisons require full history. If a comparison commit lacks the contract lock or the Lean statement baseline and fetched `origin/main` contains that file, the check fails and asks you to update from main. If neither tree contains it, that commit contributes no baseline for that file. The working copy and any other applicable comparison commits are still checked.
 
 **Checked against the merge base, failing closed:**
 
 - A theorem recorded there cannot be altered or dropped, even if the pull request also regenerates `lean/statement-baseline.json`. New theorems, new proofs, and moves between modules are allowed.
-- Nothing locked there can be loosened or removed, even if the pull request also regenerates `.github/contract-lock.json`. New checks, scripts, and tasks are allowed. The lock requires the listed jobs, checks their observed properties and preserves the sequence of step labels within each job. Selected gate steps have separate checks of their definitions. `vp run contract:lock --write` also refuses to change an existing entry unless it is named with `--replace`, including `--replace governance:PATH` for a locked governance file. Writing a digest does not approve it. An owner-approved replacement requires the exact base and head manifest digests in `APPROVED_RELOCK`.
-- `specs.json` keeps every break of every suite at the merge base, in order, so a moved or renamed suite counts as deleted. `packages/ops/src/specs-anchors.ts` pins one owner-approved exception: ten breaks of transition code that was removed, at fixed positions in two suites. They may be absent only if the digest of that suite at the merge base, from its first break through the last retired one, matches the pin. Every other break is still compared. The pins have no effect once the ten breaks are gone from the merge base. Changing a pin is a change to this trust boundary and needs review. `killedBy` and `covers` are not compared, and the digest leaves out `killedBy`. Checked by `specs-anchors.mbt.test.ts`.
+- Nothing locked there can be loosened or removed when compared against a base manifest. New checks, scripts, and tasks are allowed. The lock requires the listed jobs, checks their observed properties and preserves the sequence of step labels within each job. Selected gate steps have separate checks of their definitions. `vp run contract:lock --write` also refuses to change an existing entry unless it is named with `--replace`, including `--replace governance:PATH` for a locked governance file.
 
 **Other repository checks:**
 
+- `specs.json` (including manifests listed in `includes`) validates every suite's mutation break anchors for unique matches without duplicates, verifies that every `covers` path is a tracked regular file, and resolves every `killedBy` and `twinTestRef` reference. Checked by `specs-anchors.mbt.test.ts`.
 - `lean:check` rejects Lake build warnings and compares the hash of `pbt` with Lake’s recorded link output before running it.
 - `protocols.mbt.test.ts` replays bounded Spock traces for lock approval, crash recovery and trajectory narrowing and sealing.
 
