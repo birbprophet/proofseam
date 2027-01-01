@@ -256,11 +256,7 @@ export const runStableLiteralsAndMutables = (seed: number) =>
             const x = `item${id}`;
             const check = (
               body: string,
-              expected:
-                | typeof unsafe
-                | typeof ambient
-                | typeof unresolved
-                | ""
+              expected: typeof unsafe | typeof ambient | typeof unresolved | ""
             ) => {
               const source = `${Str.repeat(depth)("{")}${body}${Str.repeat(depth)("}")}`;
               putFile(cwd)("sample.ts", source);

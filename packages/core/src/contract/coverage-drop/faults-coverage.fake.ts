@@ -10,15 +10,8 @@ import {
   ZEROED,
 } from "./fixtures.fake.ts";
 
-const {
-  discloseAll,
-  edit,
-  erased,
-  excuseIn,
-  mapSuites,
-  withExports,
-  without,
-} = coverageDropOps;
+const { discloseAll, edit, erased, excuseIn, mapSuites, withExports, without } =
+  coverageDropOps;
 
 export const COVERAGE_FAULTS = {
   unchanged: ({ w }) => ({ input: inputOf({ base: w, head: w }), codes: [] }),
