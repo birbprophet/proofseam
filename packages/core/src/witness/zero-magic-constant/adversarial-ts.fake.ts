@@ -269,5 +269,4 @@ export const registerAdversarialTsTests = () => {
       }),
     TIMEOUT
   );
-
 };

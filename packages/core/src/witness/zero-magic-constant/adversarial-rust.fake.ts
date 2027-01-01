@@ -238,5 +238,4 @@ export const registerAdversarialRustTests = () => {
       }),
     TIMEOUT
   );
-
 };

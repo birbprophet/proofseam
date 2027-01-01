@@ -65,5 +65,4 @@ export const registerLexicalScopeTests = () => {
       ]),
     TIMEOUT
   );
-
 };

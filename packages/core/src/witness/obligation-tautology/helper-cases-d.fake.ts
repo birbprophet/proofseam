@@ -1,7 +1,4 @@
-import {
-  type Code,
-  UNRESOLVED,
-} from "./shared.fake.ts";
+import { type Code, UNRESOLVED } from "./shared.fake.ts";
 
 export const HELPER_CASES_D: ReadonlyArray<
   readonly [name: string, source: string, expected: ReadonlyArray<Code>]

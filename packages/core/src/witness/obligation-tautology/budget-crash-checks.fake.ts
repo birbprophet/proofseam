@@ -17,7 +17,6 @@ export const assertBudgetCrashRecovery = ({
   readonly buildBudgetProgram: (depth: number, padLines: number) => string;
   readonly expectedMessage: (steps: number, limit: number) => string;
 }) => {
-
   const baseSource = buildBudgetProgram(4, 2);
   const zeroBudget = W.detectTautologicalObligations({
     filename: "zero.mbt.test.ts",
@@ -57,9 +56,7 @@ export const assertBudgetCrashRecovery = ({
     filename: "parse.mbt.test.ts",
     source: parseErrSource,
   });
-  assert.deepStrictEqual(parseFindings, [
-    { kind: "unresolved", offset: 0 },
-  ]);
+  assert.deepStrictEqual(parseFindings, [{ kind: "unresolved", offset: 0 }]);
   const parseDiags = collectDiagnostics({
     filename: "parse.mbt.test.ts",
     source: parseErrSource,
@@ -87,11 +84,7 @@ export const assertBudgetCrashRecovery = ({
     const body = realParsed.program["body"];
     if (!Arr.isArray(body)) throw new Error("expected body array");
     const stmt: unknown = body.at(-1);
-    if (
-      typeof stmt !== "object" ||
-      stmt === null ||
-      !("expression" in stmt)
-    )
+    if (typeof stmt !== "object" || stmt === null || !("expression" in stmt))
       throw new Error("expected statement object");
     const expr: unknown = stmt.expression;
     if (typeof expr !== "object" || expr === null || !("arguments" in expr))
@@ -179,11 +172,7 @@ export const assertBudgetCrashRecovery = ({
       findings,
     });
     assert.strictEqual(ratchet.ok, syntax, label);
-    assert.deepStrictEqual(
-      ratchet.regressions,
-      syntax ? [] : findings,
-      label
-    );
+    assert.deepStrictEqual(ratchet.regressions, syntax ? [] : findings, label);
   }
   for (const workLimit of [
     0,
@@ -209,8 +198,7 @@ export const assertBudgetCrashRecovery = ({
     );
   }
   for (const separator of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
-    const call =
-      "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
+    const call = "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
     const source = Arr.join(
       [
         'import { assert } from "vitest";',
@@ -317,10 +305,7 @@ export const assertBudgetCrashRecovery = ({
       obligationWorkLimit: 200,
     });
   const intact = report();
-  assert.deepStrictEqual(
-    Arr.map(intact, (f) => f.line),
-    [1, 2, 3, 4]
-  );
+  assert.deepStrictEqual(Arr.map(intact, (f) => f.line), [1, 2, 3, 4]);
   assert.isDefined(intact[0]);
   assert.include(intact[0].message, "work-limit budget exhausted");
   const registry = C.DIAGNOSTIC_REGISTRY;
@@ -400,10 +385,7 @@ export const assertBudgetCrashRecovery = ({
     assert.strictEqual(crashDiags.length, 1);
     assert.strictEqual(crashDiags[0]?.code, UNRESOLVED);
     assert.strictEqual(crashDiags[0]?.line, 1);
-    assert.strictEqual(
-      crashDiags[0]?.message,
-      "Unresolved proof obligation"
-    );
+    assert.strictEqual(crashDiags[0]?.message, "Unresolved proof obligation");
     assert.notInclude(crashDiags[0]?.message ?? "", "work-limit");
     assert.notInclude(crashDiags[0]?.message ?? "", "budget");
     assert.strictEqual(crashDiags[0]?.severity, "error");

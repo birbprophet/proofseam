@@ -241,5 +241,4 @@ export const registerLoaderAndRustScopeTests = () => {
       ]),
     TIMEOUT
   );
-
 };

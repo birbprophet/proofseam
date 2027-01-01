@@ -267,5 +267,4 @@ export const registerFuzzAndBudgetTests = () => {
       }),
     TIMEOUT
   );
-
 };

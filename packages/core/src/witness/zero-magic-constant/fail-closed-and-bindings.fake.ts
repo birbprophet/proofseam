@@ -174,7 +174,7 @@ export const registerFailClosedAndBindingTests = () => {
         assert.strictEqual(vNarrow.violations.length, 2);
 
         const { collectDiagnostics } = yield* Effect.promise(
-          () => import("./dx.ts")
+          () => import("../dx.ts")
         );
         const diagsWithMath = collectDiagnostics({
           filename: "src/math/fee.ts",
@@ -333,5 +333,4 @@ export const registerFailClosedAndBindingTests = () => {
       ]),
     TIMEOUT
   );
-
 };

@@ -18,7 +18,7 @@ export const registerLazyAstParityTests = () => {
     () =>
       Effect.gen(function* () {
         const { collectDiagnostics, collectFormulaDiagnostics } =
-          yield* Effect.promise(() => import("./dx.ts"));
+          yield* Effect.promise(() => import("../dx.ts"));
         const moduleCases = [
           {
             name: "empty",

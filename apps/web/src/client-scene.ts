@@ -452,8 +452,7 @@ export const createScene = ({
           v = y / H,
           d = Math.hypot(x - moonX, y - moonY) / moonR;
         let f = fb(4 * u + v * 1.4, v * 6),
-          mist =
-            max(0, f + 0.27) * exp(-pow((v - 0.45 + 0.53 * u) / 0.128, 2));
+          mist = max(0, f + 0.27) * exp(-pow((v - 0.45 + 0.53 * u) / 0.128, 2));
         let z =
           0.8 +
           6.4 * pow(max(0, (v / shore) * H), 3.8) +

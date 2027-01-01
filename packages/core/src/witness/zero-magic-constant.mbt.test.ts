@@ -91,7 +91,6 @@ describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () =
   );
 });
 
-
 describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
   registerContractAndIdentityTests();
   registerAdversarialTsTests();

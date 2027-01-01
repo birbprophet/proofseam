@@ -1,9 +1,4 @@
-import {
-  CIRCULAR,
-  type Code,
-  UNRESOLVED,
-  VACUOUS,
-} from "./shared.fake.ts";
+import { CIRCULAR, type Code, UNRESOLVED, VACUOUS } from "./shared.fake.ts";
 
 export const HELPER_CASES_C: ReadonlyArray<
   readonly [name: string, source: string, expected: ReadonlyArray<Code>]

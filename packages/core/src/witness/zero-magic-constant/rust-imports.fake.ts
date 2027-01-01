@@ -204,5 +204,4 @@ export const registerRustImportTests = () => {
       ]),
     TIMEOUT
   );
-
 };

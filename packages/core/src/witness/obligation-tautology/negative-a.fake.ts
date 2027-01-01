@@ -1,8 +1,4 @@
-import {
-  type Case,
-  prop,
-  steps,
-} from "./shared.fake.ts";
+import { type Case, prop, steps } from "./shared.fake.ts";
 
 export const LOST: ReadonlyArray<string> = [
   "const s = {}; if (f(1) === 'a') s.c = 1; s.b = 2; s.a = 3; const w = { a: 0, set b(v) { delete s.a; } }; Object.assign(w, s); if (w.a !== s.a) m.r = other;",
