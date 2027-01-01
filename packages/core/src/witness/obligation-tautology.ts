@@ -3,6 +3,7 @@ import * as Order from "effect/Order";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { asJsNode } from "./ast-walker.ts";
 import { type parseJsSync, parseSourceSync } from "./js-parse.ts";
 import {
   applyEffectApi,
@@ -3359,7 +3360,7 @@ const analyzeProgram = (
   if (parsed.internalFailure)
     return [{ kind: "unresolved", offset: 0, refusal: true }];
   if (parsed.errors.length > 0) return [{ kind: "unresolved", offset: 0 }];
-  const program: AstNode = { ...parsed.program };
+  const program: AstNode = asJsNode({ ...parsed.program });
   const unhandled = X.findUnhandledObligationNodes(program);
   if (unhandled.length > 0)
     return A.sort(

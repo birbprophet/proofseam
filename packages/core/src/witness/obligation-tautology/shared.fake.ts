@@ -57,7 +57,18 @@ const steps = (count: number, step: string) =>
 type Callable = (...args: ReadonlyArray<unknown>) => unknown;
 export const isCallable = (x: unknown): x is Callable =>
   typeof x === "function";
-export const isRecord = (x: unknown): x is Record<string, unknown> =>
+type RecVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | symbol
+  | Callable
+  | ReadonlyArray<RecVal>
+  | { readonly [key: string]: RecVal };
+export const isRecord = (x: unknown): x is Record<string, RecVal> =>
   (typeof x === "object" && x !== null) || isCallable(x);
 const caseAt = <T>(cases: ReadonlyArray<T>, run: number): T =>
   Arr.getUnsafe(cases, run % cases.length);

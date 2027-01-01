@@ -9,7 +9,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../exhaustive.fake.ts";
-import { jsChildEntries, type JsNode } from "../ast-walker.ts";
+import { asJsNode, jsChildEntries, type JsNode } from "../ast-walker.ts";
 import { collectDiagnostics } from "../dx.ts";
 import { parseSourceSync } from "../js-parse.ts";
 import * as W from "../obligation-tautology.ts";
@@ -240,7 +240,7 @@ it.effect(
                 for (const child of jsChildEntries(node))
                   instrument(child.node);
               };
-              instrument({ ...parsed.program });
+              instrument(asJsNode({ ...parsed.program }));
               assert.deepStrictEqual(
                 W.analyzeObligations({
                   parsed,
