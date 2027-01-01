@@ -225,7 +225,7 @@ export const sup = {
     return Result.succeed(out);
   },
   cloneObject: (
-    v: Readonly<Record<string, unknown>>,
+    v: Readonly<Record<string, S.Json>>,
     active: Set<object>,
     walk: (item: unknown) => Result.Result<S.Json, string>,
     setJsonField: (

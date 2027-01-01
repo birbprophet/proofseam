@@ -557,7 +557,18 @@ export const refuseTestReceiptIntegrity = (
     ],
   });
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+
+const isRec = (v: unknown): v is Record<string, AstVal> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
 const strProp = (v: unknown, k: string): string | null => {

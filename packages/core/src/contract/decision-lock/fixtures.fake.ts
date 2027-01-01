@@ -262,7 +262,15 @@ export const VALID = manifestOf([
   entryOf(2, "retired", false),
 ]);
 const VALID_JSON = JSON.stringify(VALID);
-type Raw = Record<string, unknown>;
+type RawVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<RawVal>
+  | { readonly [key: string]: RawVal };
+type Raw = Record<string, RawVal>;
 const editEntry = (edit: (e: Raw) => Raw) => (): unknown => ({
   ...VALID,
   entries: Arr.map(VALID.entries, (e, i) => (i === 0 ? edit({ ...e }) : e)),

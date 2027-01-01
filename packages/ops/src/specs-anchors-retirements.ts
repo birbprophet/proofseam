@@ -439,4 +439,19 @@ export const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:58857c37ef5b2c7064ac3aa25fdbe0f353be32c0daa8d52c59070efe844b02d3",
   },
+  {
+    suite:
+      "mbt packages/core/src/contract/adversarial-seam-harness.mbt.test.ts",
+    from: 27,
+    to: 30,
+    digest:
+      "sha256:c552f12dc1050ec3ceb4c9b4a214db8a410889b2b812309a1bf479606b6cc4c0",
+  },
+  {
+    suite: "mbt packages/core/src/contract/targeted-mutation.mbt.test.ts",
+    from: 1,
+    to: 2,
+    digest:
+      "sha256:ac5bab1dc4dd9941a3c1dacae2ee73cefb9df62ad77cdda3e45ac7e7c26a37af",
+  },
 ];

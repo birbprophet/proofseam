@@ -5,7 +5,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
-import { jsKind, type JsNode } from "../ast-walker.ts";
+import { jsKind, type JsNode, type JsVal } from "../ast-walker.ts";
 import { scanJsProgram } from "../dx.ts";
 import {
   classifyTsProfile,
@@ -292,7 +292,7 @@ export const registerAnalyzersFailClosed = (): void => {
             Effect.sync(() => {
               const expectedStart =
                 typeof alien["start"] === "number" ? alien["start"] : 0;
-              const runtimeBody: ReadonlyArray<unknown> = [
+              const runtimeBody: ReadonlyArray<JsVal> = [
                 {
                   type: "ExportNamedDeclaration",
                   declaration: {
@@ -360,7 +360,7 @@ export const registerAnalyzersFailClosed = (): void => {
                 0
               );
 
-              const typeOnlyBody: ReadonlyArray<unknown> = [
+              const typeOnlyBody: ReadonlyArray<JsVal> = [
                 {
                   type: "VariableDeclaration",
                   kind: "const",

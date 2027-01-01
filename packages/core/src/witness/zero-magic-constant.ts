@@ -15,6 +15,7 @@ import {
 import * as C from "../contract/index.ts";
 import { startParserRuntime } from "../contract/parser-runtime.ts";
 import {
+  asJsNode,
   auditSyntax,
   JS_GRAMMAR,
   JS_TYPE_ONLY,
@@ -1941,7 +1942,7 @@ const analyzeTsSource = (input: {
   bindImports(program.body);
   scopes.push();
   inspectStatements(program.body, undefined);
-  const root = { ...program };
+  const root = asJsNode({ ...program });
   inspectTypeKeys(root);
   auditSyntax({
     grammar: JS_GRAMMAR,
