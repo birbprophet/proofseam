@@ -2570,6 +2570,7 @@ const routeFiles = (
     }
     if (
       f === "packages/ops/src/arena-kcheck.ts" ||
+      (below(f, "packages/ops/src/arena-kcheck") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/kcheck-bench.ts" ||
       f === "packages/ops/src/bug-replay.ts" ||
       f === "packages/ops/src/bug-replay.manifest.json"
@@ -2620,7 +2621,8 @@ const routeFiles = (
       f === "packages/ops/src/contract-mirror-guard.ts" ||
       (below(f, "packages/ops/src/contract-mirror-guard") &&
         CODE_FILE.test(f)) ||
-      f === "packages/ops/src/kcheck-alloc-guard.ts"
+      f === "packages/ops/src/kcheck-alloc-guard.ts" ||
+      (below(f, "packages/ops/src/kcheck-alloc-guard") && CODE_FILE.test(f))
     ) {
       add("packages");
       if (canScopeCore && CODE_FILE.test(f)) {
