@@ -13,7 +13,6 @@
     "directory": "packages/cli"
   },
   "bin": {
-    "cli": "./dist/cli.mjs",
     "proofseam": "./dist/cli.mjs",
     "proofseam-witness": "./dist/witness-cli.mjs"
   },

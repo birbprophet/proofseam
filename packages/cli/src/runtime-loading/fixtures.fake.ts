@@ -26,7 +26,6 @@ const decodeManifest = S.decodeUnknownSync(
       name: S.NonEmptyString,
       version: S.NonEmptyString,
       bin: S.Struct({
-        cli: S.NonEmptyString,
         proofseam: S.NonEmptyString,
         "proofseam-witness": S.NonEmptyString,
       }),
