@@ -95,14 +95,20 @@ it.live(
           "rust/seam/src/lib.rs",
           "#![no_std]\n#![forbid(unsafe_code)]\n\npub fn step(x: u32) -> u32 {\n    x\n}\n"
         );
+        const checks = ["audit", "verify"] as const;
+        const requests = ["absent", "other", "unrealized", "garbled"] as const;
+        const modes = ["advisory", "gate"] as const;
+        const completedAudit = new Set<string>();
+        const completedVerify = new Set<string>();
         const verdict = yield* exhaustive({
           axes: {
-            check: ["audit", "verify"] as const,
-            request: ["absent", "other", "unrealized", "garbled"] as const,
-            mode: ["advisory", "gate"] as const,
+            check: checks,
+            request: requests,
+            mode: modes,
           },
           prop: ({ check, request, mode }) =>
             Effect.gen(function* () {
+              const key = `${request}:${mode}`;
               const file = `requests/${request}.json`;
               if (request === "other") putFile(dir)(file, manifest("nope"));
               if (request === "unrealized")
@@ -132,17 +138,26 @@ it.live(
                 check === "audit" ? 0 : 2,
                 result.output
               );
-              if (check === "audit") return;
-              const says = {
-                absent: "not found",
-                other: "does not name crate rust/seam",
-                unrealized: "rejected at validate",
-                garbled: "does not name crate rust/seam",
-              }[request];
-              assert.include(result.output, says);
+              if (check === "audit") {
+                completedAudit.add(key);
+              } else {
+                const says = {
+                  absent: "not found",
+                  other: "does not name crate rust/seam",
+                  unrealized: "rejected at validate",
+                  garbled: "does not name crate rust/seam",
+                }[request];
+                assert.include(result.output, says);
+                completedVerify.add(key);
+              }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const expectedPairs = Arr.flatMap(requests, (request) =>
+          Arr.map(modes, (mode) => `${request}:${mode}`)
+        );
+        assert.sameMembers([...completedAudit], expectedPairs);
+        assert.sameMembers([...completedVerify], expectedPairs);
       })
     ).pipe(Effect.provide(NodeServices.layer)),
   TIMEOUT

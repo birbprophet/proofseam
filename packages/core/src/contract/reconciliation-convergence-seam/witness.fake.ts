@@ -178,57 +178,112 @@ const witnessCase = (index: number, entry: WitnessCase) => {
   it.effect(
     `names exactly the laws each broken reconciler violates with a minimal replayable witness for ${entry[0]}`,
     () =>
-      checkTapeRuns({
-        seed: 0x0337_0001 + index,
-        runs: 1,
-        concurrency: 1,
-        gen: () => entry,
-        prop: ([kind, scenario, codes]) =>
-          Effect.gen(function* () {
-            const v = yield* run(worker(kind, scenario), scenario);
-            assert.deepStrictEqual(codesOf(v), [...codes], kind);
-            assert.isFalse(v.accepted);
-            if (kind === "hidden") return;
-            const needed = FAULT_NEEDED.get(kind);
-            if (needed !== undefined) {
-              const lost = Arr.filter(v.violations, (f) => f.code === LOST);
-              assert.deepStrictEqual(
-                Arr.flatMap(lost, ({ witness }) =>
-                  Arr.flatMap(witness, (step) =>
-                    step._tag === "tick" && step.fault !== null
-                      ? [step.fault.kind]
-                      : []
-                  )
-                ),
-                [needed],
-                kind
-              );
-            }
-            const laws = Arr.filter(v.violations, ({ code }) =>
-              [LOST, COLD, FLIP, DRIFT].includes(code)
-            );
-            yield* Effect.forEach(
-              laws,
-              Effect.fnUntraced(function* (finding) {
-                const { code, witness } = finding;
-                const label = `${kind} ${code} ${JSON.stringify(witness)}`;
-                const again = yield* replay(kind, scenario, finding, witness);
-                assert.include(again, code, label);
-                yield* Effect.forEach(
-                  witness,
-                  (_step, cut) =>
-                    Effect.map(
-                      replay(kind, scenario, finding, Arr.remove(witness, cut)),
-                      (less) => {
-                        assert.notInclude(less, code, `${label} cut ${cut}`);
-                      }
+      Effect.gen(function* () {
+        const [entryKind, , entryCodes] = entry;
+        const expectedLaws = Arr.filter(entryCodes, (code) =>
+          [LOST, COLD, FLIP, DRIFT].includes(code)
+        );
+        const expectedFaultNeeded =
+          entryKind !== "hidden" && FAULT_NEEDED.has(entryKind);
+        let completedHidden = false;
+        let completedVisible = false;
+        let completedFaultCheck = false;
+        const completedLaws = new Set<string>();
+        let expectedCuts = 0;
+        let completedCuts = 0;
+        yield* checkTapeRuns({
+          seed: 0x0337_0001 + index,
+          runs: 1,
+          concurrency: 1,
+          gen: () => entry,
+          prop: ([kind, scenario, codes]) =>
+            Effect.gen(function* () {
+              const v = yield* run(worker(kind, scenario), scenario);
+              assert.deepStrictEqual(codesOf(v), [...codes], kind);
+              assert.isFalse(v.accepted);
+              if (kind === "hidden") {
+                completedHidden = true;
+              } else {
+                const needed = FAULT_NEEDED.get(kind);
+                if (needed !== undefined) {
+                  const lost = Arr.filter(v.violations, (f) => f.code === LOST);
+                  assert.deepStrictEqual(
+                    Arr.flatMap(lost, ({ witness }) =>
+                      Arr.flatMap(witness, (step) =>
+                        step._tag === "tick" && step.fault !== null
+                          ? [step.fault.kind]
+                          : []
+                      )
                     ),
+                    [needed],
+                    kind
+                  );
+                  completedFaultCheck = true;
+                }
+                const laws = Arr.filter(v.violations, ({ code }) =>
+                  [LOST, COLD, FLIP, DRIFT].includes(code)
+                );
+                yield* Effect.forEach(
+                  laws,
+                  Effect.fnUntraced(function* (finding) {
+                    const { code, witness } = finding;
+                    expectedCuts += witness.length;
+                    const label = `${kind} ${code} ${JSON.stringify(witness)}`;
+                    const again = yield* replay(
+                      kind,
+                      scenario,
+                      finding,
+                      witness
+                    );
+                    assert.include(again, code, label);
+                    yield* Effect.forEach(
+                      witness,
+                      (_step, cut) =>
+                        Effect.map(
+                          replay(
+                            kind,
+                            scenario,
+                            finding,
+                            Arr.remove(witness, cut)
+                          ),
+                          (less) => {
+                            assert.notInclude(
+                              less,
+                              code,
+                              `${label} cut ${cut}`
+                            );
+                            completedCuts += 1;
+                          }
+                        ),
+                      { concurrency: 1, discard: true }
+                    );
+                    completedLaws.add(code);
+                  }),
                   { concurrency: 1, discard: true }
                 );
-              }),
-              { concurrency: 1, discard: true }
-            );
-          }),
+                completedVisible = true;
+              }
+            }),
+        });
+        if (entryKind === "hidden") {
+          assert.isTrue(completedHidden, entryKind);
+          assert.isFalse(completedVisible, entryKind);
+          assert.isFalse(completedFaultCheck, entryKind);
+          assert.deepStrictEqual([...completedLaws], [], entryKind);
+          assert.strictEqual(completedCuts, 0, entryKind);
+        } else {
+          assert.isFalse(completedHidden, entryKind);
+          assert.isTrue(completedVisible, entryKind);
+          assert.strictEqual(
+            completedFaultCheck,
+            expectedFaultNeeded,
+            entryKind
+          );
+          assert.sameMembers([...completedLaws], expectedLaws, entryKind);
+          assert.strictEqual(completedCuts, expectedCuts, entryKind);
+          if (expectedLaws.length > 0)
+            assert.isAbove(completedCuts, 0, entryKind);
+        }
       }),
     90_000
   );
