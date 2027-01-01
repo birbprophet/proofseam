@@ -5,9 +5,9 @@ use super::super::super::model::script::Made;
 use super::super::super::state::{Core, Switches};
 use super::super::super::term::{Node, TermId};
 use super::{
-    DEPTHS, Edit, LIMITS, WIDTHS, accepts_script, cases, chain, cliffs, declaration,
-    expected_term, fresh, konst, leaf, library, locals, prefixes_cached, proof, reference_quote,
-    with_script, within,
+    DEPTHS, Edit, LIMITS, WIDTHS, accepts_script, cases, chain, cliffs, declaration, expected_term,
+    fresh, konst, leaf, library, locals, prefixes_cached, proof, reference_quote, with_script,
+    within,
 };
 use crate::limits::Limits;
 
