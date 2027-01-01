@@ -133,7 +133,7 @@ export const closeIt = (it: Iterator<unknown> | AsyncIterator<unknown>) =>
 
 export const decodeChunks = (chunks: ReadonlyArray<Uint8Array>): string => {
   if (chunks.length === 0) return "";
-  const dec = new TextDecoder("utf-8", { fatal: true });
+  const dec = new TextDecoder();
   let text = "";
   for (const chunk of chunks) text += dec.decode(chunk, { stream: true });
   return text + dec.decode();
