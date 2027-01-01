@@ -31,7 +31,15 @@ must_hit=[{name="start",field="hit",value=true}]
 const config =
   template + 'faults=[{name="scale",tick=0,field="x",value=100}]\n';
 const range = S.replace("rows=3", "rows={min=1,max=4}")(config);
-const row = (tick: number, state: Record<string, unknown> = {}) =>
+type RowVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<RowVal>
+  | { readonly [key: string]: RowVal };
+const row = (tick: number, state: Record<string, RowVal> = {}) =>
   encodeTraceJson({
     tick,
     state: {
@@ -225,7 +233,7 @@ it.live(
 it.live("trace tolerances match scalar and rotation boundary models", () =>
   cases(["x", "y", "q"], (field) => {
     for (const delta of [0, 0.125 - 1e-10, 0.125 + 1e-10]) {
-      const v = new Map<string, unknown>([
+      const v = new Map<string, RowVal>([
         ["x", delta],
         ["y", 1 - delta],
         ["q", [-Math.cos(delta / 2), Math.sin(delta / 2), 0, 0]],

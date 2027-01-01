@@ -15,11 +15,21 @@ const parseJsonRecord = S.decodeUnknownSync(
 export const isJsonRecord = (v: unknown): v is Record<string, S.Json> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
+type MergeVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | ReadonlyArray<MergeVal>
+  | { readonly [key: string]: MergeVal };
+
 const mergeRecord = (
   base: Readonly<Record<string, S.Json>>,
-  overrides: Readonly<Record<string, unknown>>
-): Record<string, unknown> => {
-  const out: Record<string, unknown> = {};
+  overrides: Readonly<Record<string, MergeVal>>
+): Record<string, MergeVal> => {
+  const out: Record<string, MergeVal> = {};
   for (const k of Rec.keys(base)) out[k] = base[k];
   for (const k of Rec.keys(overrides)) out[k] = overrides[k];
   return out;

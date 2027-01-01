@@ -1,6 +1,3 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { exhaustive } from "@milkenjoyer/formal/mbt";
@@ -13,10 +10,16 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
 
+import {
+  auditTimeoutOps,
+  BAD_AUDIT_TIMEOUTS,
+  BAD_MCP_TIMEOUTS,
+  makeLeanSpySpawner,
+  seedRealizeCrates,
+  seedTraceAuditFixtures,
+} from "./audit-timeout-cli/fixtures.fake.ts";
 import { runCheck } from "./cli-check.ts";
 import { VerifyStepLimit, verifyModulesIsolated } from "./cli-shared.ts";
 import { putFile, withConsumer } from "./consumer-harness.fake.ts";
@@ -24,24 +27,17 @@ import { runCli } from "./index.ts";
 import { callMcpTool } from "./mcp.ts";
 import { runTuiCheck } from "./tui-host.ts";
 
+const { makeSpyRunCheck, withFakeElanHome } = auditTimeoutOps;
+
 it.live(
   "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed",
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        const badValues = [
-          "0",
-          "-5",
-          "1.5",
-          "NaN",
-          "abc",
-          "3600001",
-          "01",
-        ] as const;
         const v = yield* exhaustive({
           axes: {
             cmd: ["check", "verify"] as const,
-            val: badValues,
+            val: BAD_AUDIT_TIMEOUTS,
           },
           prop: ({ cmd, val }) =>
             Effect.gen(function* () {
@@ -101,7 +97,7 @@ it.live(
         );
         assert.isTrue(Result.isFailure(badRealize));
 
-        for (const badMcp of [0, -1, 1.5, 3_600_001, "100"] as const) {
+        for (const badMcp of BAD_MCP_TIMEOUTS) {
           const called = yield* callMcpTool("spec_audit", {
             cwd: dir,
             auditTimeoutMs: badMcp,
@@ -111,27 +107,7 @@ it.live(
             assert.isTrue(called.success.isError, String(badMcp));
         }
 
-        putFile(dir)(
-          "proofseam.json",
-          JSON.stringify({
-            version: 1,
-            mode: "gate",
-            realize: {
-              crates: [
-                { path: "crates/missing_a" },
-                { path: "crates/valid_b" },
-              ],
-            },
-          })
-        );
-        putFile(dir)(
-          "crates/valid_b/Cargo.toml",
-          '[package]\nname = "valid_b"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\n'
-        );
-        putFile(dir)(
-          "crates/valid_b/src/lib.rs",
-          "#![no_std]\n#![forbid(unsafe_code)]\n\npub fn add(a: u32, b: u32) -> u32 {\n    a.wrapping_add(b)\n}\n"
-        );
+        seedRealizeCrates(dir);
         const auditRes = yield* runRealizeCli([
           "audit",
           "--cwd",
@@ -166,40 +142,7 @@ it.live(
         ]);
         assert.notStrictEqual(advisoryTimeout.exitCode, 0);
 
-        putFile(dir)("ref.txt", "ref-content\n");
-        putFile(dir)("port.txt", "port-content\n");
-        const refDig = C.sha256Digest("ref-content\n");
-        const portDig = C.sha256Digest("port-content\n");
-        const validReceipt = C.sealTraceDiffReceipt({
-          schemaVersion: C.TRACE_DIFF_SCHEMA_VERSION,
-          seamId: "seam-ok",
-          referenceEntrypoint: "ref.txt",
-          referenceDigest: refDig,
-          portEntrypoint: "port.txt",
-          portDigest: portDig,
-          ticksChecked: 1,
-          expectedMinTicks: 1,
-          tolerance: { mode: "exact" },
-          verdict: "equivalent",
-          firstDivergence: null,
-          minimalPrefix: [],
-        });
-        putFile(dir)("receipt-ok.json", `${C.encodeTraceJson(validReceipt)}\n`);
-        putFile(dir)(
-          "manifest.json",
-          JSON.stringify({
-            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
-            seams: [
-              {
-                seamId: "seam-ok",
-                referenceEntrypoint: "ref.txt",
-                portEntrypoint: "port.txt",
-                minTicks: 1,
-                tolerance: { mode: "exact" },
-              },
-            ],
-          })
-        );
+        seedTraceAuditFixtures(dir);
         const taIsolated = yield* runRealizeCli([
           "trace-audit",
           "--manifest",
@@ -221,14 +164,6 @@ it.live(
           )
         );
 
-        const tamperedCopy = {
-          ...validReceipt,
-          seamId: "other",
-        };
-        putFile(dir)(
-          "receipt-tampered-other.json",
-          `${C.encodeTraceJson(tamperedCopy)}\n`
-        );
         const taTamperedOther = yield* runRealizeCli([
           "trace-audit",
           "--manifest",
@@ -255,19 +190,6 @@ it.live(
           { length: 80 },
           () => "receipt-ok.json"
         );
-        putFile(dir)(
-          "manifest-heavy.json",
-          JSON.stringify({
-            schemaVersion: C.TRACE_SEAMS_SCHEMA_VERSION,
-            seams: Array.from({ length: 20 }, (_, i) => ({
-              seamId: i === 0 ? "seam-ok" : `seam-${String(i)}`,
-              referenceEntrypoint: "ref.txt",
-              portEntrypoint: "port.txt",
-              minTicks: 1,
-              tolerance: { mode: "exact" },
-            })),
-          })
-        );
         const taTimeout = yield* runRealizeCli([
           "trace-audit",
           "--manifest",
@@ -289,7 +211,7 @@ it.live(
         );
       })
     ).pipe(Effect.provide(NodeServices.layer)),
-  60_000
+  { timeout: 60_000 }
 );
 
 it.live(
@@ -343,121 +265,56 @@ it.live(
           "lean/Mod.lean",
           "def f : Nat := 1\ntheorem t : f = 1 := rfl\ndef main : Nat := f\n"
         );
-        const makeFakeHandle = (code: number) =>
-          ChildProcessSpawner.makeHandle({
-            pid: ChildProcessSpawner.ProcessId(1),
-            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
-            exitStatus: Effect.succeed({
-              _tag: "Exited" as const,
-              code: ChildProcessSpawner.ExitCode(code),
-            }),
-            isRunning: Effect.succeed(false),
-            kill: () => Effect.void,
-            stdin: Sink.drain,
-            stdout: Stream.empty,
-            stderr: Stream.empty,
-            all: Stream.empty,
-            getInputFd: () => Sink.drain,
-            getOutputFd: () => Stream.empty,
-            unref: Effect.succeed(Effect.void),
-          });
-        const withFakeElanHome = <X, Err, Env>(
-          use: (fakeLean: string) => Effect.Effect<X, Err, Env>
-        ) =>
-          Effect.acquireUseRelease(
-            Effect.sync(() => {
-              const fakeElan = path.join(dir, "fake-elan");
-              const elanBin = path.join(fakeElan, "bin");
-              const ext = process.platform === "win32" ? ".exe" : "";
-              fs.mkdirSync(elanBin, { recursive: true });
-              const fakeLean = path.join(elanBin, `lean${ext}`);
-              const fakeChecker = path.join(elanBin, `leanchecker${ext}`);
-              fs.writeFileSync(fakeLean, "#!/bin/sh\nexit 1\n", {
-                mode: 0o755,
-              });
-              fs.writeFileSync(fakeChecker, "#!/bin/sh\nexit 1\n", {
-                mode: 0o755,
-              });
-              const prevElanHome = process.env.ELAN_HOME;
-              process.env.ELAN_HOME = fakeElan;
-              return {
-                prevElanHome,
-                fakeLean: fs.realpathSync(fakeLean),
-              };
-            }),
-            ({ fakeLean }) => use(fakeLean),
-            ({ prevElanHome }) =>
-              Effect.sync(() => {
-                if (prevElanHome === undefined) delete process.env.ELAN_HOME;
-                else process.env.ELAN_HOME = prevElanHome;
-              })
-          );
-        const makeLeanSpySpawner = (opts: {
-          readonly fakeLean: string;
-          readonly observed: Array<number>;
-          readonly onLean: "sleep" | "fail";
-        }) =>
-          ChildProcessSpawner.make((command) =>
-            Effect.gen(function* () {
-              const isLean =
-                command._tag === "StandardCommand" &&
-                (command.command === opts.fakeLean ||
-                  A.contains(command.args, opts.fakeLean));
-              if (!isLean) return makeFakeHandle(0);
-              const limit = yield* VerifyStepLimit;
-              opts.observed.push(limit);
-              if (opts.onLean === "sleep") yield* Effect.sleep("5 seconds");
-              return makeFakeHandle(1);
-            })
-          );
         const observedWithFlag: Array<number> = [];
         const observedDefault: Array<number> = [];
-        const [antiRes, antiDefaultRes] = yield* withFakeElanHome((fakeLean) =>
-          Effect.all(
-            [
-              Effect.result(
-                runCli([
-                  "verify",
-                  "Mod",
-                  "--cwd",
-                  dir,
-                  "--anti-theater",
-                  "binding.json",
-                  "--audit-timeout-ms",
-                  "1",
-                ]).pipe(
-                  Effect.provideService(
-                    ChildProcessSpawner.ChildProcessSpawner,
-                    makeLeanSpySpawner({
-                      fakeLean,
-                      observed: observedWithFlag,
-                      onLean: "sleep",
-                    })
+        const [antiRes, antiDefaultRes] = yield* withFakeElanHome(
+          dir,
+          (fakeLean) =>
+            Effect.all(
+              [
+                Effect.result(
+                  runCli([
+                    "verify",
+                    "Mod",
+                    "--cwd",
+                    dir,
+                    "--anti-theater",
+                    "binding.json",
+                    "--audit-timeout-ms",
+                    "1",
+                  ]).pipe(
+                    Effect.provideService(
+                      ChildProcessSpawner.ChildProcessSpawner,
+                      makeLeanSpySpawner({
+                        fakeLean,
+                        observed: observedWithFlag,
+                        onLean: "sleep",
+                      })
+                    )
                   )
-                )
-              ),
-              Effect.result(
-                runCli([
-                  "verify",
-                  "Mod",
-                  "--cwd",
-                  dir,
-                  "--anti-theater",
-                  "binding.json",
-                ]).pipe(
-                  Effect.provideService(
-                    ChildProcessSpawner.ChildProcessSpawner,
-                    makeLeanSpySpawner({
-                      fakeLean,
-                      observed: observedDefault,
-                      onLean: "fail",
-                    })
+                ),
+                Effect.result(
+                  runCli([
+                    "verify",
+                    "Mod",
+                    "--cwd",
+                    dir,
+                    "--anti-theater",
+                    "binding.json",
+                  ]).pipe(
+                    Effect.provideService(
+                      ChildProcessSpawner.ChildProcessSpawner,
+                      makeLeanSpySpawner({
+                        fakeLean,
+                        observed: observedDefault,
+                        onLean: "fail",
+                      })
+                    )
                   )
-                )
-              ),
-            ],
-            { concurrency: 1 }
-          )
+                ),
+              ],
+              { concurrency: 1 }
+            )
         );
         const antiOut = Result.isSuccess(antiRes)
           ? antiRes.success.output
@@ -511,41 +368,30 @@ it.live(
         const releaseA = yield* Deferred.make<void>();
         const bDone = yield* Deferred.make<void>();
         const observedTimeouts = new Map<string, number | undefined>();
-        const makeSpyRunCheck =
-          (label: string): typeof runCheck =>
-          (checkInput) =>
-            Effect.gen(function* () {
-              if (label === "a") {
-                yield* Deferred.succeed(aEntered, undefined);
-                yield* Deferred.await(releaseA);
-              } else {
-                yield* Deferred.await(aEntered);
-                yield* Deferred.succeed(bDone, undefined);
-              }
-              observedTimeouts.set(label, checkInput.auditTimeoutMs);
-              return {
-                tool: "proofseam" as const,
-                command: "check" as const,
-                mode: "gate" as const,
-                config: null,
-                ok: true,
-                ran: [],
-                skipped: [],
-                tiers: [],
-              };
-            });
         const fiberA = yield* Effect.forkChild(
           runTuiCheck({
             cwd: dir,
             auditTimeoutMs: 11,
-            runCheckFn: makeSpyRunCheck("a"),
+            runCheckFn: makeSpyRunCheck({
+              label: "a",
+              aEntered,
+              releaseA,
+              bDone,
+              observedTimeouts,
+            }),
           })
         );
         const fiberB = yield* Effect.forkChild(
           runTuiCheck({
             cwd: dir,
             auditTimeoutMs: 22,
-            runCheckFn: makeSpyRunCheck("b"),
+            runCheckFn: makeSpyRunCheck({
+              label: "b",
+              aEntered,
+              releaseA,
+              bDone,
+              observedTimeouts,
+            }),
           })
         );
         yield* Deferred.await(bDone);
@@ -589,5 +435,5 @@ it.live(
         assert.isTrue(Str.includes("missing_b")(realizeTier.summary));
       })
     ).pipe(Effect.provide(NodeServices.layer)),
-  60_000
+  { timeout: 60_000 }
 );

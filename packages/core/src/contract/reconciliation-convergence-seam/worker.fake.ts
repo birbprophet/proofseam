@@ -12,7 +12,7 @@ import {
 } from "./shared.fake.ts";
 
 type CacheMode = "none" | "cursor" | "known" | "latched" | "settledAt";
-const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+const isPlainRecord = (v: unknown): v is Readonly<Record<string, S.Json>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 const readCursor = (v: unknown): number => {
   if (typeof v !== "number" || !Number.isInteger(v))
