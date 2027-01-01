@@ -208,9 +208,7 @@ export const registerFailClosedInputs = (): void => {
           assert.include(codesOf(v), "invalid-input", raw);
         }
 
-        const pollutedObj = {
-          ...VALID_INPUT,
-        };
+        const pollutedObj = { ...VALID_INPUT };
         Object.defineProperty(pollutedObj, "__proto__", {
           value: { polluted: true },
           enumerable: false,

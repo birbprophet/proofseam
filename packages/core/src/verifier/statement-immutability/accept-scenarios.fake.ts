@@ -9,10 +9,7 @@ import {
 
 export const ACCEPT_SCENARIO_HANDLERS = {
   identical: ({ baseReceipt }: ScenarioContext) =>
-    V.compareStatementImmutability({
-      baseReceipt,
-      headReceipt: baseReceipt,
-    }),
+    V.compareStatementImmutability({ baseReceipt, headReceipt: baseReceipt }),
   unchangedWithPublicExpectedAxiom: ({ baseReceipt }: ScenarioContext) => {
     const withExpectedAxiom: C.VerificationReceipt = {
       ...baseReceipt,
@@ -209,10 +206,7 @@ export const ACCEPT_SCENARIO_HANDLERS = {
       },
     ];
     return V.compareStatementImmutability({
-      baseReceipt: {
-        ...baseReceipt,
-        claims: noStmtClaims,
-      },
+      baseReceipt: { ...baseReceipt, claims: noStmtClaims },
       headReceipt: {
         ...baseReceipt,
         specHash: headSpec,
@@ -364,10 +358,7 @@ export const ACCEPT_SCENARIO_HANDLERS = {
         {
           name: "thm_b",
           status: "proven",
-          evidence: makeEvidence({
-            axioms: [],
-            statementText: "True",
-          }),
+          evidence: makeEvidence({ axioms: [], statementText: "True" }),
         },
       ],
     };
@@ -420,11 +411,7 @@ export const ACCEPT_SCENARIO_HANDLERS = {
             },
           ],
           vacuity: [
-            {
-              name: "thm_extra",
-              hypothesisCount: 0,
-              status: "unconditioned",
-            },
+            { name: "thm_extra", hypothesisCount: 0, status: "unconditioned" },
           ],
         },
       ],
@@ -513,10 +500,7 @@ export const ACCEPT_SCENARIO_HANDLERS = {
         patchDigest: patch0,
         toolchain,
       },
-      actualDigests: {
-        closureDigest: closure0,
-        patchDigest: patch0,
-      },
+      actualDigests: { closureDigest: closure0, patchDigest: patch0 },
     });
   },
 } as const;
