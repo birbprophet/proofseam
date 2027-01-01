@@ -506,7 +506,14 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
         (ty, scope): (TermId, &Scope),
         (domain, frame): (TermId, &Scope),
     ) -> Option<Val> {
-        let own = self.leaf(ty, scope).some()?;
+        let info = self.heap.terms.get(ty);
+        if !matches!(
+            info.node,
+            Node::BVar(_) | Node::FVar { .. } | Node::Sort(_) | Node::Const { .. } | Node::Nat(_)
+        ) {
+            return None;
+        }
+        let own = self.leaf_of(info, ty, scope).some()?;
         if self.leaf(domain, frame) != own {
             return None;
         }

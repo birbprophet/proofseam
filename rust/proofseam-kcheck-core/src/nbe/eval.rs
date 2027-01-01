@@ -555,7 +555,8 @@ impl Core<'_> {
             };
             *slot = arg;
             count = count.wrapping_add(1);
-            let Some(Node::App(f, x)) = terms.get(index(head.0)).map(|info| info.node) else {
+            let open = terms.get(index(head.0)).filter(|info| !info.closed());
+            let Some(Node::App(f, x)) = open.map(|info| info.node) else {
                 let own = args.get(..count).unwrap_or_default();
                 return self.long_spine(own, None, head, scope);
             };
