@@ -30,7 +30,7 @@ type AstVal =
   | { readonly [key: string]: AstVal };
 type AstNode = Record<string, AstVal>;
 
-export const isAstNode = (value: unknown): value is AstNode =>
+const isAstNode = (value: unknown): value is AstNode =>
   typeof value === "object" && value !== null && !Arr.isArray(value);
 
 const isStringRawTag = (tag: unknown): boolean =>

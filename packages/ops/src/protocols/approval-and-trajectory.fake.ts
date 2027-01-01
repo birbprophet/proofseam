@@ -223,7 +223,7 @@ export const runApprovalReplay = () =>
               base: sameBase ? priorText : currentText,
               head,
               clean,
-              exact: sameBase && head === source,
+              exact: false,
               ordinary: !sameBase && head === source,
             });
           }

@@ -1,8 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-import * as Config from "effect/Config";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
@@ -83,20 +80,3 @@ export const readAtBase = (input: {
       ? Result.fail(`cannot read ${file} at ${base}`)
       : Result.succeed(text);
   });
-
-export const baseFile = ({
-  root,
-  file,
-}: {
-  readonly root: string;
-  readonly file: string;
-}) =>
-  Config.option(Config.String("BASE")).pipe(
-    Effect.map((before) =>
-      readAtBase({
-        root,
-        file,
-        before: Option.getOrUndefined(Option.filter(before, Str.isNonEmpty)),
-      })
-    )
-  );

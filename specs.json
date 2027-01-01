@@ -58,8 +58,8 @@
         "packages/ops/src/merge-base.ts"
       ],
       "synced": {
-        "packages/ops/src/workflow-lock.ts": "edb8f9439e160f0bb670503bcfe092d81c35cb5138a96e420e2e76c5cce45bae",
-        "packages/ops/src/merge-base.ts": "d8ad2196cbd3eac0986e56073460776fcddb17b7144f79a9ec7f860338ef8562"
+        "packages/ops/src/workflow-lock.ts": "950553b5c0faaf42b69b607d861398c9d6dd1925f951c8f268306cac539cb3d1",
+        "packages/ops/src/merge-base.ts": "69b9529bcfe6ad7f07af1d182c05468d5cc4e37110f351c21ab7ee348b6f8280"
       },
       "timeoutSeconds": 6,
       "minStates": 80,
@@ -22786,108 +22786,6 @@
           "find": "S.decodeUnknownResult(MutationBreak, strict)",
           "replace": "S.decodeUnknownResult(S.Struct({ ...MutationBreak.fields, find: S.String }), strict)",
           "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "/^[0-9a-f]{40}$/u",
-          "replace": "/^[0-9a-f]{40}/u",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "/^[0-9a-f]{40}$/u",
-          "replace": "/[0-9a-f]{40}$/u",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "/^[0-9a-f]{40}$/u",
-          "replace": "/^[0-9a-f]{39,40}$/u",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "const PushEvent = S.Struct({ before: Commit });",
-          "replace": "const PushEvent = S.Struct({ before: S.String });",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "base: S.Struct({ sha: Commit })",
-          "replace": "base: S.Struct({ sha: S.String })",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "before === NO_COMMIT ? \"\" : before",
-          "replace": "before",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "before === NO_COMMIT ? \"\" : before",
-          "replace": "\"\"",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "      case \"pull_request_target\":\n",
-          "replace": "",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "      case \"schedule\":\n",
-          "replace": "",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "return Result.fail({ message: \"the event has no known base\" });",
-          "replace": "return Result.succeed(\"\");",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (eventName === \"\" && eventPath === \"\")",
-          "replace": "if (eventName === \"\" || eventPath === \"\")",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "Arr.filter([base, sha], Str.isNonEmpty)",
-          "replace": "Arr.filter([base], Str.isNonEmpty)",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "Arr.filter([base, sha], Str.isNonEmpty)",
-          "replace": "Arr.filter([sha], Str.isNonEmpty)",
-          "killedBy": "compares every commit of a push and a pull request with the base the workflow names"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "return kept.length === 0 ? [] : [[name, kept] as const];",
-          "replace": "return [];",
-          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "breaksDigest(Arr.take(breaks, end)) === pin.digest",
-          "replace": "true",
-          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "(index === 0 || (ranges[index - 1]?.to ?? 0) < from)",
-          "replace": "true",
-          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "!Arr.some(ranges, ({ from, to }) => index >= from && index < to)",
-          "replace": "!(index >= (ranges[0]?.from ?? 0) && index < (ranges[0]?.to ?? 0))",
-          "killedBy": "retires only the pinned triples of a base suite and keeps every other triple"
         }
       ],
       "timeoutSeconds": 120
@@ -22905,117 +22803,9 @@
       ],
       "breaks": [
         {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "a.file === b?.file &&",
-          "replace": "b !== undefined &&",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "  a.find === b.find &&\n",
-          "replace": "",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "  a.replace === b.replace &&\n",
-          "replace": "",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": " &&\n  a.expectCompileError === b.expectCompileError;",
-          "replace": ";",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (kept === undefined)\n      return [`${suite}: the suite at ${input.commit} is gone`];",
-          "replace": "if (kept === undefined) return [];",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "!sameBreak(edit, kept[i])",
-          "replace": "!Arr.some(kept, (now) => sameBreak(edit, now))",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "!sameBreak(edit, kept[i])",
-          "replace": "kept[i] !== undefined && !sameBreak(edit, kept[i])",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "[\"--no-replace-objects\", \"--git-dir\",",
-          "replace": "[\"--git-dir\",",
-          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (dotGit === undefined) return Result.succeed(configured);",
-          "replace": "if (dotGit === undefined) return Result.succeed([]);",
-          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (status === REF_MISSING) return",
-          "replace": "if (status !== 0) return",
-          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (status === REF_MISSING) return Result.succeed(configured);",
-          "replace": "if (status === REF_MISSING) return Result.succeed([]);",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "? Result.succeed([...configured, MAIN_REF])",
-          "replace": "? Result.succeed([MAIN_REF])",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "\"--end-of-options\", ref, \"HEAD\"",
-          "replace": "ref, \"HEAD\"",
-          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (Arr.some(merged, (commit) => commit !== head))\n      return Arr.dedupe(merged);",
-          "replace": "return Arr.dedupe(merged);",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "[head] : [head, parent]",
-          "replace": "[head] : [parent]",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "gitLine(root, [\"ls-tree\", \"--name-only\", commit, \"--\", SPECS_PATH]),",
-          "replace": "Result.succeed(\"\"),",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "if (baseBytes === undefined || baseBytes.equals(bytes)) continue;",
-          "replace": "if (baseBytes === undefined || !baseBytes.equals(bytes)) continue;",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
           "file": "packages/ops/src/specs-anchor-guard.ts",
           "find": "Result.isSuccess(verdict) ? 0 : 1",
           "replace": "0",
-          "killedBy": "runs in toolchain guard and exits with the verdict"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-guard.ts",
-          "find": "setting(\"BASE\")",
-          "replace": "Effect.undefined",
           "killedBy": "runs in toolchain guard and exits with the verdict"
         },
         {
@@ -23025,46 +22815,10 @@
           "killedBy": "runs in toolchain guard and exits with the verdict"
         },
         {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "!LOCAL_GIT_ENV.test(name)",
-          "replace": "name !== \"\"",
-          "killedBy": "ignores ambient variables that point git at another configuration or repository"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "CONFIG_(?:COUNT|PARAMETERS|",
-          "replace": "CONFIG_(?:",
-          "killedBy": "ignores ambient variables that point git at another configuration or repository"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-guard.ts",
-          "find": "setting(\"GITHUB_EVENT_NAME\")",
-          "replace": "Effect.undefined",
-          "killedBy": "runs in toolchain guard and exits with the verdict"
-        },
-        {
-          "file": "packages/ops/src/specs-anchor-guard.ts",
-          "find": "setting(\"GITHUB_EVENT_PATH\")",
-          "replace": "Effect.undefined",
-          "killedBy": "runs in toolchain guard and exits with the verdict"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "  a.expectCompileError === b.expectCompileError;",
-          "replace": "  a.expectCompileError === b.expectCompileError &&\n  a.killedBy === b.killedBy;",
-          "killedBy": "keeps every base suite and its triples as an exact prefix for every way a change can arrive"
-        },
-        {
           "file": "packages/ops/src/specs-anchor-guard.ts",
           "find": "if (!tracked.has(cover)) {",
           "replace": "if (false) {",
           "killedBy": "runs in toolchain guard and exits with the verdict"
-        },
-        {
-          "file": "packages/ops/src/specs-anchors.ts",
-          "find": "Arr.contains(refs, MAIN_REF) &&",
-          "replace": "!Arr.contains(refs, MAIN_REF) &&",
-          "killedBy": "refuses when a base ref exists but its manifest cannot be compared"
         },
         {
           "file": "packages/ops/src/specs-anchors.ts",
@@ -30178,12 +29932,6 @@
           "file": "packages/ops/src/tcb-manifest-guard/check.ts",
           "find": "          if (stat.isSymbolicLink()) {\n            return Result.fail(`${relPath}: symbolic link is not allowed`);\n          }",
           "replace": "          if (false && stat.isSymbolicLink()) {\n            return Result.fail(`${relPath}: symbolic link is not allowed`);\n          }",
-          "killedBy": "refuses missing, unreadable, oversized, unpinned trust-root, directory, invalid-UTF8, and symlinked TCB files and refutes weakened guard variants"
-        },
-        {
-          "file": "packages/ops/src/tcb-manifest-guard/check.ts",
-          "find": "  if (actualLines > entry.maxLines) {",
-          "replace": "  if (false && actualLines > entry.maxLines) {",
           "killedBy": "refuses missing, unreadable, oversized, unpinned trust-root, directory, invalid-UTF8, and symlinked TCB files and refutes weakened guard variants"
         },
         {

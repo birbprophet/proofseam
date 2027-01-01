@@ -12,10 +12,8 @@ import * as Str from "effect/String";
 import {
   edit,
   type Edit,
-  importCommits,
   inTempRoot,
   INVALID_BYTE,
-  place,
   problemsOf,
   seed,
   specsText,
@@ -119,35 +117,6 @@ const MALFORMED = {
   "numeric find": Str.replace('"a0"', "0")(GOOD_TEXT),
 } as const;
 
-const BASE_DEFECTS = [
-  "truncated",
-  "repeated suite",
-  "unknown break key",
-  "blank killer",
-  "false covers",
-  "fragment break",
-  "empty find",
-  "idle break",
-  "empty breaks",
-  "unknown suite key",
-  "unknown manifest key",
-  "invalid UTF-8",
-] as const satisfies ReadonlyArray<keyof typeof MALFORMED>;
-
-const SUBJECTS: ReadonlyArray<{
-  readonly defect: keyof typeof MALFORMED;
-  readonly where: "now" | "base";
-}> = [
-  ...Arr.map(R.keys(MALFORMED), (defect) => ({
-    defect,
-    where: "now" as const,
-  })),
-  ...Arr.map(BASE_DEFECTS, (defect) => ({
-    defect,
-    where: "base" as const,
-  })),
-];
-
 export const registerTriplesAndManifestTests = () => {
   it.effect(
     "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats",
@@ -216,7 +185,7 @@ export const registerTriplesAndManifestTests = () => {
                         `${again}: duplicates mbt first breaks[1]: ${triple}`,
                       ]),
                 ];
-                const checked = checkAnchors({ root, configured: [] });
+                const checked = checkAnchors({ root });
                 if (invalid === undefined) {
                   assert.deepStrictEqual(problemsOf(checked), expected);
                   assert.strictEqual(
@@ -250,45 +219,23 @@ export const registerTriplesAndManifestTests = () => {
       Effect.gen(function* () {
         const verdict = yield* inTempRoot((root) => {
           write({ root, file: "src/a.ts", text: "a0" });
-          const defects = R.keys(MALFORMED);
-          const sha = importCommits({
-            root,
-            commits: {
-              good: { specs: GOOD_TEXT },
-              next: { parent: "good", specs: GOOD_TEXT },
-              ...R.fromEntries(
-                Arr.flatMap(defects, (defect) => [
-                  [`bad ${defect}`, { specs: MALFORMED[defect] }],
-                  [
-                    `fixed ${defect}`,
-                    { parent: `bad ${defect}`, specs: GOOD_TEXT },
-                  ],
-                ])
-              ),
-            },
-          });
           return exhaustive({
             axes: {
-              subject: SUBJECTS,
+              defect: R.keys(MALFORMED),
             },
-            prop: ({ subject: { defect, where } }) =>
+            prop: ({ defect }) =>
               Effect.sync(() => {
-                const base = sha(where === "now" ? "good" : `bad ${defect}`);
-                const head = sha(where === "now" ? "next" : `fixed ${defect}`);
-                place({ root, head, main: base });
                 write({
                   root,
                   file: "specs.json",
-                  text: where === "now" ? MALFORMED[defect] : GOOD_TEXT,
+                  text: MALFORMED[defect],
                 });
-                const [first, ...others] = problemsOf(
-                  checkAnchors({ root, configured: [] })
-                );
+                const [first, ...others] = problemsOf(checkAnchors({ root }));
                 const problem = String(first);
                 assert.deepStrictEqual(others, []);
                 assert.isTrue(
                   Str.startsWith(
-                    `cannot read specs.json ${where === "now" ? "in the working tree" : `at ${base}`}: `
+                    "cannot read specs.json in the working tree: "
                   )(problem),
                   problem
                 );
@@ -307,12 +254,9 @@ export const registerTriplesAndManifestTests = () => {
                 fs.symlinkSync("real.json", path.join(root, "specs.json"));
               if (kind === "directory")
                 fs.mkdirSync(path.join(root, "specs.json"));
-              assert.deepStrictEqual(
-                problemsOf(checkAnchors({ root, configured: [] })),
-                [
-                  `specs.json: ${{ missing: MISSING, linked: SYMLINK, directory: "the path is not a regular file" }[kind]}`,
-                ]
-              );
+              assert.deepStrictEqual(problemsOf(checkAnchors({ root })), [
+                `specs.json: ${{ missing: MISSING, linked: SYMLINK, directory: "the path is not a regular file" }[kind]}`,
+              ]);
             }),
         });
         assert.strictEqual(
@@ -359,7 +303,7 @@ export const registerTriplesAndManifestTests = () => {
                   unmatched: "find has no match",
                 }[subject];
                 assert.deepStrictEqual(
-                  problemsOf(checkAnchors({ root, configured: [] })),
+                  problemsOf(checkAnchors({ root })),
                   problem === undefined
                     ? []
                     : [

@@ -1,15 +1,5 @@
 import type { TcbLanguage, TcbMarker } from "../tcb-manifest-guard/schema.ts";
 
-export const extForLanguage = (language: TcbLanguage): string => {
-  if (language === "lean") {
-    return ".lean";
-  }
-  if (language === "rust") {
-    return ".rs";
-  }
-  return ".ts";
-};
-
 const markerExecutableSnippet = (
   marker: TcbMarker,
   language: TcbLanguage,
@@ -45,7 +35,10 @@ const markerExecutableSnippet = (
   if (language === "rust") {
     return { src: `pub fn probe${suffix}() { let _ = ${marker}; }\n` };
   }
-  return { src: `export const probe${suffix} = ${marker};\n` };
+  return {
+    src: `export const probe${suffix} = \`def probe${suffix} := ${marker}\\n\`;\n`,
+    embeddedLanguage: "lean",
+  };
 };
 
 const markerCommentDecoy = (

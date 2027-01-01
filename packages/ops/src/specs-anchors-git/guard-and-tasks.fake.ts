@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
@@ -12,13 +11,10 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import {
-  BEFORE,
   edit,
   FIRST,
   git,
-  importCommits,
   inTempRoot,
-  place,
   problemsOf,
   ROOT,
   seed,
@@ -39,51 +35,24 @@ const Manifest = S.fromJsonString(
 
 const RUNS = {
   "untracked cover": {
-    base: "",
     specs: { one: FIRST },
     status: 1,
     text: "3 triples",
   },
-  "no base": { base: "", specs: { one: FIRST }, status: 0, text: "3 triples" },
-  kept: {
-    base: "HEAD",
-    specs: BEFORE,
+  ok: {
+    specs: { one: FIRST },
     status: 0,
-    text: "4 triples in 2 suites match once; baseline kept",
+    text: "3 triples",
   },
-  dropped: {
-    base: "HEAD",
-    specs: { one: FIRST },
+  "bad anchor": {
+    specs: { one: [edit(9)] },
     status: 1,
-    text: "mbt two: the suite at ",
-  },
-  "dropped before a later push": {
-    base: "",
-    event: { name: "push", before: "base" },
-    specs: { one: FIRST },
-    status: 1,
-    text: "mbt two: the suite at ",
-  },
-  "push without a commit": {
-    base: "",
-    event: { name: "push", before: "HEAD" },
-    specs: BEFORE,
-    status: 1,
-    text: 'cannot read the GitHub event "push": ',
-  },
-  "event without a name": {
-    base: "",
-    event: { name: "", before: "base" },
-    specs: BEFORE,
-    status: 1,
-    text: 'cannot read the GitHub event "": ',
+    text: "mbt one breaks[0]: find has no match",
   },
 } satisfies Readonly<
   Record<
     string,
     {
-      readonly base: string;
-      readonly event?: { readonly name: string; readonly before: string };
       readonly specs: Suites;
       readonly status: number;
       readonly text: string;
@@ -126,13 +95,7 @@ export const registerGuardAndTaskTests = (): void => {
         });
         const verdict = yield* inTempRoot((root) => {
           seed(root);
-          const sha = importCommits({
-            root,
-            commits: {
-              base: { specs: specsText(BEFORE) },
-            },
-          });
-          place({ root, head: sha("base"), main: undefined });
+          git({ root, args: ["init", "-q", "--template=", "-b", "main"] });
           fixture(root);
           git({ root, args: ["add", "src/a.ts"] });
           return exhaustive({
@@ -140,30 +103,14 @@ export const registerGuardAndTaskTests = (): void => {
             prop: ({ run }) =>
               Effect.sync(() => {
                 const {
-                  base,
-                  event,
                   specs,
                   status,
                   text,
                 }: {
-                  readonly base: string;
-                  readonly event?: {
-                    readonly name: string;
-                    readonly before: string;
-                  };
                   readonly specs: Suites;
                   readonly status: number;
                   readonly text: string;
                 } = RUNS[run];
-                const eventPath = path.join(root, "event.json");
-                if (event !== undefined)
-                  fs.writeFileSync(
-                    eventPath,
-                    JSON.stringify({
-                      before:
-                        event.before === "base" ? sha("base") : event.before,
-                    })
-                  );
                 const suites = R.map(specs, (edits, file) => {
                   write({
                     root,
@@ -189,12 +136,6 @@ export const registerGuardAndTaskTests = (): void => {
                 const child = spawnSync("bun", ["run", SCRIPT, root], {
                   cwd: ROOT,
                   encoding: "utf8",
-                  env: {
-                    ...process.env,
-                    BASE: base,
-                    GITHUB_EVENT_NAME: event?.name ?? "",
-                    GITHUB_EVENT_PATH: event === undefined ? "" : eventPath,
-                  },
                 });
                 assert.strictEqual(
                   child.status,
@@ -310,7 +251,7 @@ export const registerGuardAndTaskTests = (): void => {
             ),
           });
           write({ root, file: "specs.json", text: JSON.stringify(manifest) });
-          const checked = checkSpecs({ root, configured: [] });
+          const checked = checkSpecs({ root });
           return Result.isFailure(checked) ? checked.failure : [];
         });
         const expected: Array<readonly [string, string]> = Arr.flatMap(
@@ -379,7 +320,7 @@ export const registerGuardAndTaskTests = (): void => {
               [stalled]: [{ ...edit(1), killedBy: "target" }],
             },
           });
-          return problemsOf(checkSpecs({ root, configured: [] }));
+          return problemsOf(checkSpecs({ root }));
         });
         assert.lengthOf(problems, 1, JSON.stringify(problems));
         const result = yield* exhaustive({

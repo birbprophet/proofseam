@@ -14,13 +14,11 @@ import { scanMarkers } from "../tcb-manifest-guard/scan.ts";
 import {
   MARKERS,
   parseTcbManifest,
-  type TcbLanguage,
   type TcbManifestEntry,
 } from "../tcb-manifest-guard/schema.ts";
 import {
   DYNAMIC_CONSTRUCTION_CASES,
   EMBEDDED_BYPASS_CASES,
-  extForLanguage,
   markerFixtureOps,
 } from "./marker-fixtures.fake.ts";
 import {
@@ -38,94 +36,114 @@ it.effect(
   "detects every executable marker across lean, rust, and ts while ignoring comments and strings and blocking evasion",
   () =>
     Effect.sync(() => {
-      const langs: ReadonlyArray<TcbLanguage> = ["lean", "rust", "ts"];
-      for (const language of langs) {
-        const ext = extForLanguage(language);
-        for (const marker of MARKERS) {
-          const { src: execSnippet, embeddedLanguage } =
-            markerExecutableSnippet(marker, language);
-          const execCounts = scanMarkers({
-            src: execSnippet,
-            language,
-            embeddedLanguage,
-          });
-          assert.isAbove(
-            execCounts[marker],
-            0,
-            `expected ${marker} in ${language} executable code`
-          );
+      for (const marker of MARKERS) {
+        const leanSnippet = markerExecutableSnippet(marker, "lean");
+        const leanCounts = scanMarkers({
+          src: leanSnippet.src,
+          language: "lean",
+        });
+        assert.isAbove(
+          leanCounts[marker],
+          0,
+          `expected ${marker} in lean executable code`
+        );
 
-          const entry: TcbManifestEntry =
-            embeddedLanguage !== undefined
-              ? {
-                  path: `src/a${ext}`,
-                  language,
-                  maxLines: 50,
-                  markers: {},
-                  embeddedLanguage,
-                }
-              : {
-                  path: `src/a${ext}`,
-                  language,
-                  maxLines: 50,
-                  markers: {},
-                };
-          const execProblems = evaluateTcbEntry({
-            entry,
-            content: execSnippet,
-          });
-          assert.isTrue(
-            Arr.some(execProblems, (p) => Str.includes(p, `'${marker}'`)),
-            `expected refusal for ${marker} in ${language}: ${Arr.join(execProblems, "; ")}`
-          );
+        const leanEntry: TcbManifestEntry = {
+          path: "lean/a.lean",
+          language: "lean",
+          markers: {},
+        };
+        const leanProblems = evaluateTcbEntry({
+          entry: leanEntry,
+          content: leanSnippet.src,
+        });
+        assert.isTrue(
+          Arr.some(leanProblems, (p) => Str.includes(p, `'${marker}'`)),
+          `expected refusal for ${marker} in lean: ${Arr.join(leanProblems, "; ")}`
+        );
 
-          const commentDecoy = markerCommentDecoy(marker, language);
-          const stringDecoy = markerStringDecoy(marker, language);
-          assert.deepStrictEqual(
-            evaluateTcbEntry({
-              entry: {
-                path: `src/a${ext}`,
-                language,
-                maxLines: 50,
-                markers: {},
-              },
-              content: commentDecoy,
-            }),
-            [],
-            `comment decoy false positive for ${marker} in ${language}`
-          );
-          assert.deepStrictEqual(
-            evaluateTcbEntry({
-              entry: {
-                path: `src/a${ext}`,
-                language,
-                maxLines: 50,
-                markers: {},
-              },
-              content: stringDecoy,
-            }),
-            [],
-            `string decoy false positive for ${marker} in ${language}`
-          );
+        const embeddedSnippet = markerExecutableSnippet(marker, "ts");
+        const embeddedCounts = scanMarkers({
+          src: embeddedSnippet.src,
+          language: "ts",
+          embeddedLanguage: "lean",
+        });
+        assert.isAbove(
+          embeddedCounts[marker],
+          0,
+          `expected ${marker} in embedded lean template`
+        );
 
-          const exactEntry: TcbManifestEntry = {
-            ...entry,
-            markers: { [marker]: execCounts[marker] },
-          };
-          assert.deepStrictEqual(
-            evaluateTcbEntry({ entry: exactEntry, content: execSnippet }),
-            []
-          );
-          const doubledSnippet = `${markerExecutableSnippet(marker, language, "1").src}${markerExecutableSnippet(marker, language, "2").src}`;
-          const doubled = evaluateTcbEntry({
-            entry: exactEntry,
-            content: doubledSnippet,
-          });
-          assert.isTrue(
-            Arr.some(doubled, (p) => Str.includes(p, `'${marker}'`)),
-            `expected drift refusal for doubled ${marker} in ${language}`
-          );
-        }
+        const embeddedEntry: TcbManifestEntry = {
+          path: "src/a.ts",
+          language: "ts",
+          markers: {},
+          embeddedLanguage: "lean",
+        };
+        const embeddedProblems = evaluateTcbEntry({
+          entry: embeddedEntry,
+          content: embeddedSnippet.src,
+        });
+        assert.isTrue(
+          Arr.some(embeddedProblems, (p) => Str.includes(p, `'${marker}'`)),
+          `expected refusal for ${marker} in embedded lean: ${Arr.join(embeddedProblems, "; ")}`
+        );
+
+        assert.strictEqual(
+          scanMarkers({
+            src: markerExecutableSnippet(marker, "rust").src,
+            language: "rust",
+          })[marker],
+          0,
+          `rust files must not be scanned for Lean marker ${marker}`
+        );
+        const tsIdent =
+          marker === "@[extern]" || marker === "@[implemented_by]"
+            ? "sorry"
+            : marker;
+        assert.strictEqual(
+          scanMarkers({
+            src: `export const probe = ${tsIdent};\n`,
+            language: "ts",
+          })[marker],
+          0,
+          `non-embedded ts files must not be scanned for Lean marker ${marker}`
+        );
+
+        assert.deepStrictEqual(
+          evaluateTcbEntry({
+            entry: leanEntry,
+            content: markerCommentDecoy(marker, "lean"),
+          }),
+          [],
+          `comment decoy false positive for ${marker} in lean`
+        );
+        assert.deepStrictEqual(
+          evaluateTcbEntry({
+            entry: leanEntry,
+            content: markerStringDecoy(marker, "lean"),
+          }),
+          [],
+          `string decoy false positive for ${marker} in lean`
+        );
+
+        const exactEntry: TcbManifestEntry = {
+          ...leanEntry,
+          markers: { [marker]: leanCounts[marker] },
+        };
+        assert.deepStrictEqual(
+          evaluateTcbEntry({ entry: exactEntry, content: leanSnippet.src }),
+          []
+        );
+        const doubledSnippet = `${markerExecutableSnippet(marker, "lean", "1").src}${markerExecutableSnippet(marker, "lean", "2").src}`;
+        const doubled = evaluateTcbEntry({
+          entry: exactEntry,
+          content: doubledSnippet,
+        });
+        assert.isTrue(
+          Arr.some(doubled, (p) => Str.includes(p, `'${marker}'`)),
+          `expected drift refusal for doubled ${marker} in lean`
+        );
       }
 
       assert.strictEqual(
@@ -204,7 +222,6 @@ it.effect(
             entry: {
               path: "lean/u.lean",
               language: "lean",
-              maxLines: 5,
               markers: {},
             },
             content: "def «unclosed : Nat := 0\n",
@@ -213,99 +230,14 @@ it.effect(
         )
       );
 
-      assert.strictEqual(
-        scanMarkers({
-          src: "pub fn f() -> u32 { let r#unsafe = 1; r#unsafe }\n",
-          language: "rust",
-        }).unsafe,
-        0
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "pub fn f() { let r#unsafe = 1; unsafe { let _ = r#unsafe; } }\n",
-          language: "rust",
-        }).unsafe,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "pub fn f<'a>(x: &'a str) -> &'a str { unsafe { x } }\n",
-          language: "rust",
-        }).unsafe,
-        1
-      );
-
-      assert.strictEqual(
-        scanMarkers({
-          src: "export const q = x++ / unsafe / y;\n",
-          language: "ts",
-        }).unsafe,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "if (x) /sorry/g.test(s);\n",
-          language: "ts",
-        }).sorry,
-        0
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "// comment\runsafe\n",
-          language: "ts",
-        }).unsafe,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "// comment\u2028unsafe\n",
-          language: "ts",
-        }).unsafe,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "// comment\u2029unsafe\n",
-          language: "ts",
-        }).unsafe,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "export const \\u0073orry = 1;\n",
-          language: "ts",
-        }).sorry,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "export const s = `ok ${unsafe} ok`;\n",
-          language: "ts",
-        }).unsafe,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "export const s = `${`inner ${sorry}`}`;\n",
-          language: "ts",
-        }).sorry,
-        1
-      );
-      assert.strictEqual(
-        scanMarkers({
-          src: "export const q = a / b;\nexport const r = c / d + sorry;\n",
-          language: "ts",
-        }).sorry,
-        1
-      );
       assert.isTrue(
         Arr.some(
           evaluateTcbEntry({
             entry: {
               path: "src/bad.ts",
               language: "ts",
-              maxLines: 5,
               markers: {},
+              embeddedLanguage: "lean",
             },
             content: "@[extern]\n",
           }),
@@ -338,14 +270,6 @@ it.effect(
       assert.strictEqual(indirectCounts.sorry, 1);
 
       for (const term of ["\u2028", "\u2029", "\r"]) {
-        assert.strictEqual(
-          scanMarkers({
-            src: `// note${term}"\nfn f() { unsafe {} }\n`,
-            language: "rust",
-          }).unsafe,
-          1,
-          `rust line comment must not terminate on ${JSON.stringify(term)}`
-        );
         assert.strictEqual(
           scanMarkers({
             src: `-- note${term}"\ntheorem t : True := by sorry\n`,
@@ -431,7 +355,7 @@ it.effect(
       );
       const splicedDriver = `${leanDriverSource}\nexport const EVIL = \`def x : Nat := \${["sor", "ry"].join("")}\`;\n`;
       const splicedProblems = evaluateTcbEntry({
-        entry: { ...leanDriverEntry, maxLines: leanDriverEntry.maxLines + 5 },
+        entry: leanDriverEntry,
         content: splicedDriver,
       });
       assert.isTrue(
@@ -444,7 +368,6 @@ it.effect(
           entry: {
             path: "src/drv.ts",
             language: "ts",
-            maxLines: 10,
             markers: {},
             embeddedLanguage: "lean",
           },

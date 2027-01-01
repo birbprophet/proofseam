@@ -91,7 +91,7 @@ export const git = ({
     input: Buffer.from(input, "latin1"),
   });
 
-export interface Commit {
+interface Commit {
   readonly parent?: string;
   readonly specs?: string;
 }
@@ -140,7 +140,7 @@ export const importCommits = ({
     return sha;
   };
 };
-export const MAIN = ".git/refs/remotes/origin/main";
+const MAIN = ".git/refs/remotes/origin/main";
 export const place = (input: {
   readonly root: string;
   readonly head: string;
@@ -158,10 +158,6 @@ export const edit = (n: number): Edit => ({
   replace: "x",
 });
 export const FIRST = [edit(0), edit(1), edit(2)];
-export const BEFORE = {
-  one: FIRST,
-  two: [{ ...edit(3), killedBy: "gate refuses" }],
-};
 export const writeSpecs = ({
   root,
   suites,

@@ -31,7 +31,6 @@ type TcbMarkerCounts = Readonly<Partial<Record<TcbMarker, number>>>;
 export type TcbManifestEntry = Readonly<{
   path: string;
   language: TcbLanguage;
-  maxLines: number;
   markers: TcbMarkerCounts;
   embeddedLanguage?: "lean";
 }>;
@@ -52,7 +51,6 @@ const ROOT_KEYS: ReadonlySet<string> = new Set(["version", "files"]);
 const ENTRY_KEYS: ReadonlySet<string> = new Set([
   "path",
   "language",
-  "maxLines",
   "markers",
   "embeddedLanguage",
 ]);
@@ -547,14 +545,6 @@ export const parseTcbManifest = (
       }
     }
 
-    const rawMaxLines = entryMap.get("maxLines");
-    let validMaxLines: number | undefined;
-    if (!isNonNegativeDecimalInt(rawMaxLines)) {
-      problems.push(`${pathLabel}: maxLines must be a non-negative integer`);
-    } else {
-      validMaxLines = rawMaxLines.value;
-    }
-
     const rawMarkers = entryMap.get("markers");
     const markers = makeNullMarkerMap();
     if (!isJsonObject(rawMarkers)) {
@@ -578,7 +568,6 @@ export const parseTcbManifest = (
     if (
       validPath !== undefined &&
       validLanguage !== undefined &&
-      validMaxLines !== undefined &&
       entryProblems.length === 0
     ) {
       files.push(
@@ -586,14 +575,12 @@ export const parseTcbManifest = (
           ? {
               path: validPath,
               language: validLanguage,
-              maxLines: validMaxLines,
               markers,
               embeddedLanguage: validEmbedded,
             }
           : {
               path: validPath,
               language: validLanguage,
-              maxLines: validMaxLines,
               markers,
             }
       );

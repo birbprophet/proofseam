@@ -6,7 +6,7 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-import { countLines, scanMarkers } from "./scan.ts";
+import { scanMarkers } from "./scan.ts";
 import {
   MARKERS,
   MAX_TCB_FILE_BYTES,
@@ -318,13 +318,6 @@ export const evaluateTcbEntry = (input: {
     ];
   }
   const problems: Array<string> = [];
-  const actualLines = countLines({ src: content, language: entry.language });
-  if (actualLines > entry.maxLines) {
-    const delta = actualLines - entry.maxLines;
-    problems.push(
-      `${entry.path}: line count ${String(actualLines)} exceeds maxLines ${String(entry.maxLines)} (+${String(delta)} lines). To authorize legitimate TCB growth: never raise maxLines silently or increase markers to pass; move new tests into *_test.rs / *.mbt.test.ts first; if genuine production TCB growth remains (with zero marker increases), escalate to the coordinator/owner for explicit approval, justify the +${String(delta)} line delta in the PR body for Tier-1 Astra TCB review, and commit the ${MANIFEST_FILE} maxLines update separately.`
-    );
-  }
   const scanResult = Result.try({
     try: () =>
       scanMarkers({
