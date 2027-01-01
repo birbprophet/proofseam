@@ -13,7 +13,6 @@ import { refinementScanOps } from "./refinement-precondition-scan.ts";
 import {
   type DisjointAccountPair,
   type DisjointPairRequirement,
-  type FormalRefinementTransition,
   MAX_MISSING_DISJOINT_PAIRS,
   MAX_REFINEMENT_SYMBOL_LENGTH,
   type ProofPreconditionObligation,
@@ -197,7 +196,7 @@ export const computeRefinementPreconditionInputDigest = (
     transitions: input.transitions,
     entrypoints: input.entrypoints,
     canonOb: canonicalObligation,
-    canonEp: (ep) => canonicalEntrypoint(ep as RuntimeEntrypointRecord),
+    canonEp: canonicalEntrypoint,
   });
 
 const digestSourceContent = (content: string): H => {

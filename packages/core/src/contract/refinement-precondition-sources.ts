@@ -88,15 +88,15 @@ const canonicalTransition = (
   ),
 });
 
-const computeInputDigest = (args: {
+const computeInputDigest = <E extends EntrypointShape>(args: {
   readonly schemaVersion: string;
   readonly seamId: string;
   readonly transitions: ReadonlyArray<FormalRefinementTransition>;
-  readonly entrypoints: ReadonlyArray<EntrypointShape>;
+  readonly entrypoints: ReadonlyArray<E>;
   readonly canonOb: (ob: ProofPreconditionObligation) => {
     readonly id: string;
   };
-  readonly canonEp: (ep: EntrypointShape) => { readonly entrypoint: string };
+  readonly canonEp: (ep: E) => { readonly entrypoint: string };
 }): H =>
   digestOf("refinement-precondition-input/1", [
     canonicalJson({

@@ -3,9 +3,9 @@ import * as Num from "effect/Number";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
-import {
-  type RefinementPreconditionFinding,
-  type RefinementTargetKind,
+import type {
+  RefinementPreconditionFinding,
+  RefinementTargetKind,
 } from "./refinement-precondition-schema.ts";
 
 const IDENT_CHAR_RE = /^[\p{ID_Continue}$_]$/u;

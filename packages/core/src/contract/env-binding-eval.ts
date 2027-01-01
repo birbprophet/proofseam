@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import type * as S from "effect/Schema";
 
 import {
   type DeployWrapperBinding,
@@ -228,19 +229,17 @@ const createEvalCtx = (violations: Array<EnvBindingFinding>) => ({
       "<layer>",
       `${field} must not be empty`
     ),
-  dup: (layer: EnvBindingLayer, name: string, wrapperId?: string) =>
-    pushSimple(
-      violations,
-      "duplicate-binding",
-      layer,
-      name,
-      wrapperId !== undefined
-        ? `Duplicate binding ${name} in deploy wrapper ${wrapperId}`
-        : layer === "secret-grant"
-          ? `Duplicate secret grant ${name} in secret-grant`
-          : `Duplicate binding ${name} in ${layer}`,
-      { wrapperId }
-    ),
+  dup: (layer: EnvBindingLayer, name: string, wrapperId?: string) => {
+    let msg = `Duplicate binding ${name} in ${layer}`;
+    if (wrapperId !== undefined) {
+      msg = `Duplicate binding ${name} in deploy wrapper ${wrapperId}`;
+    } else if (layer === "secret-grant") {
+      msg = `Duplicate secret grant ${name} in secret-grant`;
+    }
+    pushSimple(violations, "duplicate-binding", layer, name, msg, {
+      wrapperId,
+    });
+  },
   dupWrap: (wrapperId: string) =>
     pushSimple(
       violations,
@@ -333,14 +332,14 @@ const createEvalCtx = (violations: Array<EnvBindingFinding>) => ({
   ) => {
     const code: EnvBindingViolationCode =
       tag === "omit" ? "missing-in-deploy-wrapper" : "wrapper-silent-strip";
-    const msg =
-      tag === "strip"
-        ? `Deploy wrapper ${wrapperId} strips or unsets binding ${name}`
-        : tag === "allow"
-          ? `Deploy wrapper ${wrapperId} uses allowlist mode and omits binding ${name}`
-          : tag === "scrub"
-            ? `Deploy wrapper ${wrapperId} scrubs env without forwarding binding ${name}`
-            : `Binding ${name} is omitted in deploy wrapper ${wrapperId}`;
+    let msg = `Binding ${name} is omitted in deploy wrapper ${wrapperId}`;
+    if (tag === "strip") {
+      msg = `Deploy wrapper ${wrapperId} strips or unsets binding ${name}`;
+    } else if (tag === "allow") {
+      msg = `Deploy wrapper ${wrapperId} uses allowlist mode and omits binding ${name}`;
+    } else if (tag === "scrub") {
+      msg = `Deploy wrapper ${wrapperId} scrubs env without forwarding binding ${name}`;
+    }
     pushSimple(violations, code, "deploy-wrapper", name, msg, {
       wrapperId,
       expectedKind,
@@ -468,7 +467,7 @@ const pushDupList = (
 
 const sortGrants = <T extends { readonly name: string }>(
   grants: ReadonlyArray<T>,
-  canon: (g: T) => unknown
+  canon: (g: T) => S.Json
 ) =>
   kit.sortBy(grants, (g) => canonicalJson([g.name, canonicalJson(canon(g))]));
 

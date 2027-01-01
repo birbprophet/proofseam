@@ -30,7 +30,7 @@ import {
   type LeanToken,
   scanLeanTokens,
 } from "./dx-lean.ts";
-import { type JsParseResult } from "./js-parse.ts";
+import type { JsParseResult } from "./js-parse.ts";
 import {
   hasNondeterminismPotential,
   nondeterminismOffsets,

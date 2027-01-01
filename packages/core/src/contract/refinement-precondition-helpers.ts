@@ -11,11 +11,11 @@ import {
   type RefinementPreconditionViolationCode,
   refinementSchemaOps,
 } from "./refinement-precondition-schema.ts";
-import {
-  type DischargeShape,
-  type EntrypointShape,
+import type {
+  DischargeShape,
+  EntrypointShape,
 } from "./refinement-precondition-sources.ts";
-import { type Sha256Digest as H } from "./text.ts";
+import type { Sha256Digest as H } from "./text.ts";
 
 const {
   sortStrings,

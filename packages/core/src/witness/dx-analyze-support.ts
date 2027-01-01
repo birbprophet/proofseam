@@ -344,7 +344,7 @@ const parseJsInput = (args: {
 
 const collectZeroMagicFindings = (
   i: DiagnosticInput,
-  mathPaths: ReadonlyArray<string>
+  mathPaths: A.NonEmptyReadonlyArray<string>
 ): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const policy = C.resolveZeroMagicConstantPolicy({
     mathPaths,

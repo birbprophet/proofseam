@@ -251,7 +251,7 @@ const mergeBaselineEntries = (args: {
   readonly bf: string;
   readonly operation: AnalyzeOperation;
   readonly r: ReturnType<typeof C.ratchetBaseline>;
-  readonly preservedEntries: ReadonlyArray<C.BaselineEntry>;
+  readonly preservedEntries: C.BaselineManifest["entries"];
 }) =>
   E.gen(function* () {
     const rNext = yield* E.fromResult(args.r.next);
