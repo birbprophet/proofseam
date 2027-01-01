@@ -207,10 +207,7 @@ export const inspectVerdict = (
     });
   }
   return Result.mapError(decodeVerdictStrict(snapshot), (e) =>
-    policySensitivityJsonOps.safeWellFormed(
-      e.message,
-      "invalid verdict schema"
-    )
+    policySensitivityJsonOps.safeWellFormed(e.message, "invalid verdict schema")
   );
 };
 
