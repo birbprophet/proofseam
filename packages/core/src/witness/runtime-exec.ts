@@ -104,7 +104,7 @@ const readDriver = (): E.Effect<string, WitnessError> =>
     const sections = Str.split(DRIVER_MAIN_MARKER)(core);
     if (sections.length !== 2)
       return yield* err("Malformed driver.lean anchor split");
-    const transDepsPart = `${sections[0] ?? ""}\n`;
+    const transDepsPart = `${sections[0]}\n`;
     const runMainPart = `def runMain ${sections[1] ?? ""}`;
     return A.join(
       [
