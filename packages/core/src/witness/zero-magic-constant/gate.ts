@@ -5,7 +5,7 @@ import { Language, type Node as SyntaxNode, Parser } from "web-tree-sitter";
 import * as C from "../../contract/index.ts";
 import type { JsParseResult } from "../js-parse.ts";
 import type { LoaderRole } from "../zero-magic-provenance.ts";
-import type { rustDriverOps } from "./rust-driver.ts";
+import { rustDriverOps } from "./rust-driver.ts";
 import type { RustDriverCtx, RustDriverHooks } from "./rust-engine.ts";
 import {
   type ExprClass,
@@ -14,7 +14,7 @@ import {
   needsRustAnalyzer,
   type RustAnalyzerStatus,
 } from "./shared.ts";
-import type { tsDriverOps } from "./ts-driver.ts";
+import { tsDriverOps } from "./ts-driver.ts";
 import type { TsDriverCtx, TsDriverHooks } from "./ts-engine.ts";
 
 type ClassifyNumericRawFn = (
@@ -117,6 +117,9 @@ const pushIdleMathViolations = (
 
 export type TrivialSet = ReadonlySet<C.TrivialMathIdentity>;
 export type Findings = ReadonlyArray<C.ZeroMagicConstantFinding>;
+export type GateIn = C.ZeroMagicConstantGateInput;
+export type Verdict = C.ZeroMagicConstantVerdict;
+export type GateOut = Promise<C.ZeroMagicConstantVerdict>;
 
 export interface SourceAnalysisInput {
   readonly file: string;
@@ -206,43 +209,53 @@ const runSource = (
     onTsError
   );
 
-const makeSourceRunner =
-  (
-    tsBase: {
-      readonly classifyNumericRaw: ClassifyNumericRawFn;
-      readonly loaderMemberRole: LoaderMemberRoleFn;
-      readonly loaderModuleRole: (specifier: unknown) => LoaderRole | undefined;
-      readonly tsPropertyName: (node: unknown) => string | undefined;
+const runSourceDriver = (
+  target: "rust" | "typescript" | "javascript",
+  input: SourceAnalysisInput,
+  parser: Parser | undefined,
+  refusal: string,
+  onTsError: (
+    findings: Array<C.ZeroMagicConstantFinding>
+  ) => ReadonlyArray<C.ZeroMagicConstantFinding>,
+  deps: {
+    readonly classifyNumericRaw: ClassifyNumericRawFn;
+    readonly isRustCallee: (node: SyntaxNode) => boolean;
+    readonly loaderMemberRole: LoaderMemberRoleFn;
+    readonly loaderModuleRole: (specifier: unknown) => LoaderRole | undefined;
+    readonly makeRustHooks: (ctx: RustDriverCtx) => RustDriverHooks;
+    readonly makeTsHooks: (ctx: TsDriverCtx) => TsDriverHooks;
+    readonly tsPropertyName: (node: unknown) => string | undefined;
+  }
+): Findings =>
+  runSource(
+    target,
+    input,
+    {
+      parser,
+      refusal,
+      runRust: (i) =>
+        rustDriverOps.runRustDriver(
+          i,
+          {
+            classifyNumericRaw: deps.classifyNumericRaw,
+            isRustCallee: deps.isRustCallee,
+          },
+          deps.makeRustHooks
+        ),
+      runTs: (i) =>
+        tsDriverOps.runTsDriver(
+          i,
+          {
+            classifyNumericRaw: deps.classifyNumericRaw,
+            loaderMemberRole: deps.loaderMemberRole,
+            loaderModuleRole: deps.loaderModuleRole,
+            tsPropertyName: deps.tsPropertyName,
+          },
+          deps.makeTsHooks
+        ),
     },
-    rustBase: {
-      readonly classifyNumericRaw: ClassifyNumericRawFn;
-      readonly isRustCallee: (node: SyntaxNode) => boolean;
-    },
-    makeTsHooks: (ctx: TsDriverCtx) => TsDriverHooks,
-    makeRustHooks: (ctx: RustDriverCtx) => RustDriverHooks,
-    runTs: typeof tsDriverOps.runTsDriver,
-    runRust: typeof rustDriverOps.runRustDriver
-  ) =>
-  (
-    target: "rust" | "typescript" | "javascript",
-    input: SourceAnalysisInput,
-    parser: Parser | undefined,
-    refusal: string,
-    onTsError: (
-      findings: Array<C.ZeroMagicConstantFinding>
-    ) => ReadonlyArray<C.ZeroMagicConstantFinding>
-  ): Findings =>
-    runSource(
-      target,
-      input,
-      {
-        parser,
-        refusal,
-        runRust: (i) => runRust(i, rustBase, makeRustHooks),
-        runTs: (i) => runTs(i, tsBase, makeTsHooks),
-      },
-      onTsError
-    );
+    onTsError
+  );
 
 const finishGateVerdict = (
   checkedFiles: ReadonlyArray<string>,
@@ -285,54 +298,38 @@ const runGate = (
   );
 };
 
-const makeGate =
-  (
-    analyze: (arg: {
-      readonly file: string;
-      readonly language?: C.ZeroMagicConstantLanguage | undefined;
-      readonly policy: C.ResolvedZeroMagicConstantPolicy;
-      readonly source: string;
-    }) => ReadonlyArray<C.ZeroMagicConstantFinding>,
-    getIdle: (
-      policy: C.ResolvedZeroMagicConstantPolicy,
-      checkedFiles: ReadonlyArray<string>
-    ) => ReadonlyArray<string>
-  ) =>
-  (input: C.ZeroMagicConstantGateInput): C.ZeroMagicConstantVerdict =>
-    runGate(input, analyze, getIdle);
+const runGateJson = (
+  raw: string,
+  evaluate: (i: C.ZeroMagicConstantGateInput) => C.ZeroMagicConstantVerdict
+): C.ZeroMagicConstantVerdict => {
+  const decoded = C.decodeZeroMagicConstantInputJson(raw);
+  return R.isFailure(decoded)
+    ? invalidGateInput(decoded.failure)
+    : evaluate(decoded.success);
+};
 
-const makeGateJson =
-  (evaluate: (i: C.ZeroMagicConstantGateInput) => C.ZeroMagicConstantVerdict) =>
-  (raw: string): C.ZeroMagicConstantVerdict => {
-    const decoded = C.decodeZeroMagicConstantInputJson(raw);
-    return R.isFailure(decoded)
-      ? invalidGateInput(decoded.failure)
-      : evaluate(decoded.success);
-  };
-
-const makeRunGateJson =
-  (
-    prepare: () => Promise<RustAnalyzerStatus>,
-    evaluate: (i: C.ZeroMagicConstantGateInput) => C.ZeroMagicConstantVerdict
-  ) =>
-  async (raw: string): Promise<C.ZeroMagicConstantVerdict> => {
-    const decoded = C.decodeZeroMagicConstantInputJson(raw);
-    if (R.isFailure(decoded)) return invalidGateInput(decoded.failure);
-    const { files, policy } = decoded.success;
-    if (
-      needsRustAnalyzer({
-        files: A.map(files, (f) => f.path),
-        mathPaths: policy.mathPaths,
-      })
-    )
-      await prepare();
-    return evaluate(decoded.success);
-  };
+const runGateJsonAsync = async (
+  raw: string,
+  prepare: () => Promise<RustAnalyzerStatus>,
+  evaluate: (i: C.ZeroMagicConstantGateInput) => C.ZeroMagicConstantVerdict
+): Promise<C.ZeroMagicConstantVerdict> => {
+  const decoded = C.decodeZeroMagicConstantInputJson(raw);
+  if (R.isFailure(decoded)) return invalidGateInput(decoded.failure);
+  const { files, policy } = decoded.success;
+  if (
+    needsRustAnalyzer({
+      files: A.map(files, (f) => f.path),
+      mathPaths: policy.mathPaths,
+    })
+  )
+    await prepare();
+  return evaluate(decoded.success);
+};
 
 export const gateOps = {
   loadRustParserRuntime,
-  makeGate,
-  makeGateJson,
-  makeRunGateJson,
-  makeSourceRunner,
+  runGate,
+  runGateJson,
+  runGateJsonAsync,
+  runSourceDriver,
 };

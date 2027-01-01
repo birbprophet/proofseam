@@ -535,7 +535,7 @@ export interface RustDriverHooks {
   ) => boolean;
   readonly mc: (
     node: RustNode,
-    recv: RustNode | null,
+    recv: RustNode | null | undefined,
     method: string,
     args: ReadonlyArray<RustNode>,
     ctxName: string | undefined,
@@ -547,7 +547,7 @@ export interface RustDriverHooks {
     ctxName: string | undefined
   ) => void;
   readonly fm: (
-    fieldNode: RustNode | null,
+    fieldNode: RustNode | null | undefined,
     ctxName: string | undefined
   ) => void;
   readonly sc: (

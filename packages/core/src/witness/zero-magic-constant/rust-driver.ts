@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import type { Node as RustNode, Parser } from "web-tree-sitter";
 
 import type * as C from "../../contract/index.ts";
@@ -192,7 +193,7 @@ const runRustDriver = (
       const name = unrawRust(node.childForFieldName("name")?.text ?? "");
       return (
         owner?.type !== "qualified_type" ||
-        ["type", "alias"].some((field) =>
+        Arr.some(["type", "alias"], (field) =>
           hooks.qp(rustPathSegments(owner.childForFieldName(field)), name)
         )
       );

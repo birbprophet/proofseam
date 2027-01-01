@@ -16,7 +16,7 @@ import {
 const { listProp, makeSpanFromOffsets, strProp, tsRootIdent } = zmcSharedOps;
 
 interface ParseErrorFirst {
-  readonly pos?: number;
+  readonly pos?: number | undefined;
   readonly message: string;
 }
 

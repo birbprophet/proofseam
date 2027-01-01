@@ -452,7 +452,7 @@ export interface TsDriverHooks {
   readonly cp: (attempt: {
     readonly parsed: {
       readonly errors: ReadonlyArray<{
-        readonly pos?: number;
+        readonly pos?: number | undefined;
         readonly message: string;
       }>;
     };

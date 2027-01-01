@@ -207,10 +207,10 @@ const makeTsHooks = (ctx: Z.TsDriverCtx): Z.TsDriverHooks => {
     (isTrustedRoot({ name, policy }) && nameProvenance(name) === "unverified");
 
   const cpow = (root: string) => {
-    return (
+    const ok =
       isTrustedRoot({ name: root, policy }) &&
-      nameProvenance(root) === "verified"
-    );
+      nameProvenance(root) === "verified";
+    return ok;
   };
 
   return {
@@ -356,9 +356,10 @@ const makeTsHooks = (ctx: Z.TsDriverCtx): Z.TsDriverHooks => {
       }
     },
     lp: (prov, path) => {
+      const next = meetProvenance(["input", prov]);
       return prov === "verified" && isLiveStateCall({ path, policy })
         ? "verified"
-        : meetProvenance(["input", prov]);
+        : next;
     },
     lv,
     mi: (body) => {
@@ -380,7 +381,8 @@ const makeTsHooks = (ctx: Z.TsDriverCtx): Z.TsDriverHooks => {
     pr,
     rk,
     rp: (isAllowed, args) => {
-      return isAllowed
+      const modAllowed = isAllowed;
+      return modAllowed
         ? moduleProvenance(tsStaticString(args[0]))
         : "unverified";
     },
@@ -582,14 +584,15 @@ const makeRustHooks = (ctx: Z.RustDriverCtx): Z.RustDriverHooks => {
     of: (child) => child.type !== "visibility_modifier",
     pp: (type) => (isTrustedRustType(type) ? "verified" : "input"),
     pw: (rootName) => {
-      return (
+      const ok =
         isTrustedRoot({ name: rootName, policy }) &&
-        nameProvenance(rootName) === "verified"
-      );
+        nameProvenance(rootName) === "verified";
+      return ok;
     },
     qp: (part, name) =>
       part === undefined || names.isExternalValue([...part, name]),
     rs: (resolved) => {
+      if (resolved.length === 0) return "input";
       return isLiveStateCall({ path: resolved, policy }) ? "verified" : "input";
     },
     sc: (node, pathNode, allowExternalScopedIdentifierInspection, ctxName) => {
@@ -607,8 +610,8 @@ const makeRustHooks = (ctx: Z.RustDriverCtx): Z.RustDriverHooks => {
     },
     sp: (fn, args) => {
       if (fn !== null) {
-        if (args.length === 2) {
-          if (args[0] !== undefined) {
+        if (fn.isNamed) {
+          if (args.length === 2) {
             settled.add(args[0]?.id);
           }
         }
@@ -638,7 +641,8 @@ const makeRustHooks = (ctx: Z.RustDriverCtx): Z.RustDriverHooks => {
       return false;
     },
     ub: (name) => {
-      return valueOf(name)?.item ?? valueOf(name) === undefined;
+      const ok = valueOf(name)?.item ?? valueOf(name) === undefined;
+      return ok;
     },
     va: (body, enumName, ov) => {
       if (body.type !== "") {
@@ -661,14 +665,15 @@ const makeRustHooks = (ctx: Z.RustDriverCtx): Z.RustDriverHooks => {
   };
 };
 
-const runSource = G.makeSourceRunner(
-  { classifyNumericRaw, loaderMemberRole, loaderModuleRole, tsPropertyName },
-  { classifyNumericRaw, isRustCallee },
-  makeTsHooks,
+const D = {
+  classifyNumericRaw,
+  isRustCallee,
+  loaderMemberRole,
+  loaderModuleRole,
   makeRustHooks,
-  Z.tsDriverOps.runTsDriver,
-  Z.rustDriverOps.runRustDriver
-);
+  makeTsHooks,
+  tsPropertyName,
+};
 
 export const analyzeZeroMagicConstantSource = (
   input: Z.SourceAnalysisInput
@@ -686,20 +691,16 @@ export const analyzeZeroMagicConstantSource = (
     });
     return findings;
   };
-  return runSource(target, input, rustParser, rustRefusal, onErr);
+  return G.runSourceDriver(target, input, rustParser, rustRefusal, onErr, D);
 };
 
-export const evaluateZeroMagicConstantGate = G.makeGate(
-  analyzeZeroMagicConstantSource,
-  (policy, checkedFiles) =>
+export const evaluateZeroMagicConstantGate = (input: Z.GateIn): Z.Verdict =>
+  G.runGate(input, analyzeZeroMagicConstantSource, (policy, checkedFiles) =>
     C.idleMathPaths({ files: checkedFiles, mathPaths: policy.mathPaths })
-);
+  );
 
-export const evaluateZeroMagicConstantGateJson = G.makeGateJson(
-  evaluateZeroMagicConstantGate
-);
+export const evaluateZeroMagicConstantGateJson = (raw: string): Z.Verdict =>
+  G.runGateJson(raw, evaluateZeroMagicConstantGate);
 
-export const runZeroMagicConstantGateJson = G.makeRunGateJson(
-  prepareRustAnalyzer,
-  evaluateZeroMagicConstantGate
-);
+export const runZeroMagicConstantGateJson = (raw: string): Z.GateOut =>
+  G.runGateJsonAsync(raw, prepareRustAnalyzer, evaluateZeroMagicConstantGate);

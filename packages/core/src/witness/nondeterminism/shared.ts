@@ -1,5 +1,4 @@
 import * as A from "effect/Array";
-import { dual } from "effect/Function";
 
 import {
   type AstWalkControl,
@@ -75,23 +74,6 @@ const hasHoisted = (
 
 const withKey = (key: string | undefined, fn: (k: string) => Chains): Chains =>
   key === undefined ? [] : fn(key);
-
-export const makeCollectAliases =
-  (hub: HubDeps) =>
-  (program: unknown): AliasMap =>
-    collectAliasesFor(program, hub);
-
-export const makeOffsets =
-  (analyze: (program: unknown) => NondeterminismAnalysis) =>
-  (program: unknown): ReadonlyArray<number> =>
-    analyze(program).offsets;
-
-export const makePotentialCheck = (
-  impl: (nodes: ReadonlySet<string>, hasComputed?: boolean) => boolean
-): {
-  (hasComputed?: boolean): (nodes: ReadonlySet<string>) => boolean;
-  (nodes: ReadonlySet<string>, hasComputed?: boolean): boolean;
-} => dual((args) => typeof args[0] === "object" && args[0] !== null, impl);
 
 export const isNode = (v: unknown): v is Node =>
   typeof v === "object" && v !== null && !A.isArray(v);
@@ -545,7 +527,7 @@ export interface HubDeps {
   readonly writtenMembers: (nodes: Nodes) => NodeSet;
 }
 
-const collectAliasesFor = (program: unknown, hub: HubDeps): AliasMap => {
+export const collectAliasesFor = (program: unknown, hub: HubDeps): AliasMap => {
   const nodes = hub.collectNodes(program);
   const consts = constStringsOf(nodes, hub);
   return hub.aliasesOf(nodes, hub.shadowedLoaders(nodes), consts);

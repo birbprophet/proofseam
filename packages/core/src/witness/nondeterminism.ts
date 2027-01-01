@@ -1,4 +1,5 @@
 import * as A from "effect/Array";
+import { dual } from "effect/Function";
 
 import * as E from "./nondeterminism/effect-bindings.ts";
 import { ndEffectRunOps } from "./nondeterminism/effect-runners.ts";
@@ -481,8 +482,9 @@ const hasUnresolvedComputedMember = (
   rk: S.KeyOfFn,
   written: S.NodeSet
 ) => {
+  const ok = O.isComputedMember(node, written, rk);
   return (
-    O.isComputedMember(node, written, rk) &&
+    ok &&
     !isStaticNonStringKey(node["property"]) &&
     resolve(node["object"]).length > 0
   );
@@ -547,7 +549,11 @@ const hasNondeterminismPotentialImpl = (
       nodes.has("generateKeySync"))) ||
   O.hasAny(nodes, E.EFFECT_RUNNER_NAMES);
 
-export const hasNondeterminismPotential = S.makePotentialCheck(
+export const hasNondeterminismPotential: {
+  (hasComputed?: boolean): (nodes: ReadonlySet<string>) => boolean;
+  (nodes: ReadonlySet<string>, hasComputed?: boolean): boolean;
+} = dual(
+  (args) => typeof args[0] === "object" && args[0] !== null,
   hasNondeterminismPotentialImpl
 );
 
@@ -572,7 +578,8 @@ const hub: S.HubDeps = {
   writtenMembers,
 };
 
-export const collectAliases = S.makeCollectAliases(hub);
+export const collectAliases = (program: unknown): S.AliasMap =>
+  S.collectAliasesFor(program, hub);
 
 export const analyzeNondeterminism = (
   program: unknown
@@ -601,4 +608,6 @@ export const analyzeNondeterminism = (
   );
 };
 
-export const nondeterminismOffsets = S.makeOffsets(analyzeNondeterminism);
+export const nondeterminismOffsets = (
+  program: unknown
+): ReadonlyArray<number> => analyzeNondeterminism(program).offsets;
