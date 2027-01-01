@@ -27,7 +27,7 @@ const convert = (node: unknown): Decoded => {
     return { ok: true, value: items };
   }
   if (!Yaml.isMap(node)) return refused("unknown node");
-  const out: Record<string, unknown> = {};
+  const out: Record<string, never> = {};
   for (const { key, value } of node.items) {
     const name = convert(key);
     if (!name.ok) return name;

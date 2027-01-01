@@ -132,7 +132,7 @@ const graphLimitError = (
   return undefined;
 };
 
-const isUnknownObj = (v: unknown): v is Readonly<Record<string, unknown>> =>
+const isUnknownObj = (v: unknown): v is Readonly<Record<string, S.Json>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
 const hasForbiddenKey = (
@@ -412,7 +412,7 @@ const canonicalizeKeys = (value: unknown): unknown => {
       assign(source);
       continue;
     }
-    const out: Record<string, unknown> = {};
+    const out: Record<string, S.Json> = {};
     assign(out);
     active.add(source);
     stack.push({ kind: "exit", source });

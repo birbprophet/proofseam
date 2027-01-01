@@ -8,6 +8,7 @@ import * as Str from "effect/String";
 import { type Language, Parser } from "web-tree-sitter";
 
 import {
+  asJsNode,
   type AstWalkerPreset,
   classifyAstNodeKind,
   classifyWithPreset,
@@ -36,7 +37,7 @@ export const registerPresetsAndBabel = (getRust: () => Language): void => {
               ...(Str.includes("</")(source) ? (["jsx"] as const) : []),
             ],
           });
-          return { ...(estree ? file.program : file) };
+          return asJsNode({ ...(estree ? file.program : file) });
         };
         const adversarialCases: ReadonlyArray<{
           readonly expected: ReadonlyArray<number>;

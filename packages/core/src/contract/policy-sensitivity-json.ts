@@ -4,7 +4,7 @@ import * as Result from "effect/Result";
 import type * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { isExactFieldKey, isPlainRecord } from "./seam-value.ts";
+import { isExactFieldKey, isPlainRecord, type SeamRec } from "./seam-value.ts";
 
 const MAX_VALUE_DEPTH = 64;
 export const FORBIDDEN_POLICY_KEYS = new Set([
@@ -46,7 +46,7 @@ export const safeKeyLabel = (key: string | symbol): string =>
     : safeWellFormed(key, "<invalid-key>");
 
 const readOwnDataProp = (
-  obj: Readonly<Record<string, unknown>>,
+  obj: Readonly<SeamRec>,
   key: string
 ):
   | { readonly ok: true; readonly present: false }

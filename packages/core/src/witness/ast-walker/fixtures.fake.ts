@@ -4,7 +4,7 @@ import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
-import type { JsNode, NodeRole } from "../ast-walker.ts";
+import { asJsNode, type JsNode, type NodeRole } from "../ast-walker.ts";
 
 export const TIMEOUT = 60_000;
 
@@ -211,18 +211,19 @@ const gate = (file: string, source: string): C.ZeroMagicConstantVerdict =>
     files: [{ path: file, source }],
   });
 
-export const parseJs = (source: string): JsNode => ({
-  ...parse(source, {
-    sourceType: "module",
-    createParenthesizedExpressions: true,
-    plugins: [
-      "estree",
-      "decorators-legacy",
-      "typescript",
-      ...(Str.includes("</")(source) ? (["jsx"] as const) : []),
-    ],
-  }).program,
-});
+export const parseJs = (source: string): JsNode =>
+  asJsNode({
+    ...parse(source, {
+      sourceType: "module",
+      createParenthesizedExpressions: true,
+      plugins: [
+        "estree",
+        "decorators-legacy",
+        "typescript",
+        ...(Str.includes("</")(source) ? (["jsx"] as const) : []),
+      ],
+    }).program,
+  });
 
 export const JS_SYNTAX = [
   "export { a } from 'b' with { type: 'json' }; export * as c from 'd' with { type: 'json' }; import e from 'f' with { type: 'json' };",

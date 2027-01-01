@@ -6,7 +6,17 @@ import * as Result from "effect/Result";
 
 type TaskField = string | boolean;
 type Task = Readonly<Record<string, TaskField>>;
-type Node = Readonly<Record<string, unknown>>;
+type NodeVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<NodeVal>
+  | { readonly [key: string]: NodeVal };
+type Node = Readonly<Record<string, NodeVal>>;
 
 const isNode = (v: unknown): v is Node => Predicate.isObject(v);
 const nodesAt = (node: Node, key: string): ReadonlyArray<Node> => {

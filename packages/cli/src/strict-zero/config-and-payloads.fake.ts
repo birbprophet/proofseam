@@ -6,6 +6,7 @@ import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 
+import type { AnyRec } from "../cli-shared.ts";
 import { runCli } from "../index.ts";
 import {
   DEFAULT_BASELINE_FILE,
@@ -26,7 +27,7 @@ const runCliRaw = (args: ReadonlyArray<string>) =>
 
 export const registerConfigAndPayloadTests = (): void => {
   it("refuses every configured exception field in proofseam.json across analyze, check, and witness analyze", async () => {
-    const configs: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+    const configs: ReadonlyArray<readonly [string, Readonly<AnyRec>]> = [
       ["mode advisory", { version: 1, mode: "advisory", witness: {} }],
       [
         "witness.baseline",

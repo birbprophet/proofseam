@@ -325,7 +325,7 @@ const Lakefile = Schema.Struct({
       })
     )
   ),
-  leanOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  leanOptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
 });
 
 export const parseLakefile = (text: string) => {
@@ -333,7 +333,7 @@ export const parseLakefile = (text: string) => {
     roots: [] as ReadonlyArray<string>,
     exeNames: [] as ReadonlyArray<string>,
     exeSrcDirs: [] as ReadonlyArray<string>,
-    options: {} as Readonly<Record<string, unknown>>,
+    options: {} as Readonly<Record<string, Schema.Json>>,
     errors: [error] as ReadonlyArray<string>,
   });
   if (typeof Bun === "undefined")

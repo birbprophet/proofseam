@@ -9,7 +9,11 @@ import {
   safeKeyLabel,
 } from "./policy-sensitivity-json.ts";
 import { canonicalJson } from "./receipt.ts";
-import { isPlainRecord, NonBlankWellFormedString } from "./seam-value.ts";
+import {
+  isPlainRecord,
+  NonBlankWellFormedString,
+  type SeamRec,
+} from "./seam-value.ts";
 import {
   decodeStrict,
   digestOf,
@@ -172,7 +176,7 @@ export const inspectVerdict = (
   raw: unknown
 ): Result.Result<PolicyVerdict, string> => {
   if (!isPlainRecord(raw)) return Result.fail("verdict must be a plain object");
-  const snapshot: Record<string, unknown> = {};
+  const snapshot: SeamRec = {};
   let ownKeys: Array<string | symbol>;
   try {
     ownKeys = Reflect.ownKeys(raw);
@@ -283,7 +287,7 @@ export const policySensitivityCheckOps = {
 
 export const policySensitivitySchemaOps = {
   extractPerturbationPayloads: (args: {
-    readonly raw: Readonly<Record<string, unknown>>;
+    readonly raw: Readonly<SeamRec>;
     readonly idRaw: string;
     readonly declaredFields: ReadonlyArray<PolicyFieldName>;
     readonly declaredSet: ReadonlySet<string>;

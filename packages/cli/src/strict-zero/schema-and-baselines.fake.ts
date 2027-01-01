@@ -11,6 +11,7 @@ import * as R from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as T from "effect/String";
 
+import type { AnyRec } from "../cli-shared.ts";
 import {
   DEFAULT_BASELINE_FILE,
   strictConfigRefusals,
@@ -256,8 +257,8 @@ export const registerSchemaAndBaselineTests = (): void => {
         res.stdout
       );
       expect(verifyStrictZeroAnalysisResult(report)).toEqual([]);
-      const fields: Record<string, unknown> = report;
-      const base: Record<string, unknown> = report.baseline ?? {};
+      const fields: Readonly<AnyRec> = report;
+      const base: Readonly<AnyRec> = report.baseline ?? {};
       for (const k of Rec.keys(fields))
         expect(
           verifyStrictZeroAnalysisResult(Rec.remove(fields, k)).length,

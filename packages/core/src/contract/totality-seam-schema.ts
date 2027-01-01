@@ -10,6 +10,7 @@ import {
   isSafeNat,
   isSafeSeed,
   NonBlankWellFormedString as NB,
+  type SeamRec,
   SeamSeed,
 } from "./seam-value.ts";
 import { decodeStrict, kit, Nat, Sha256Digest as H } from "./text.ts";
@@ -312,7 +313,7 @@ type ValidatedTopLevel =
       readonly meta: WitnessMeta;
       readonly inputCount: number;
       readonly allowEmptyInput: boolean;
-      readonly outcome: Record<string, unknown>;
+      readonly outcome: SeamRec;
     }
   | { readonly ok: false; readonly verdict: TotalitySeamVerdict };
 
