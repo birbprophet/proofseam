@@ -465,27 +465,29 @@ const makeProfile = (args: {
     args.preservedConjuncts * 25,
 });
 
+type DecodedSpecs<M> =
+  | { readonly _tag: "Success"; readonly success: M }
+  | { readonly _tag: "Failure"; readonly failure: string };
+
+type DecodedWaivers =
+  | {
+      readonly _tag: "Success";
+      readonly success: ReadonlyArray<FaultStrengthWaiver>;
+    }
+  | {
+      readonly _tag: "Failure";
+      readonly failure: { readonly message: string };
+    };
+
 const evaluateSpecsJsonWith = <M>(args: {
   readonly baseSpecsJson: string;
   readonly headSpecsJson: string;
   readonly waivers?: ReadonlyArray<FaultStrengthWaiver>;
-  readonly decodeSpecs: (
-    raw: string
-  ) =>
-    | { readonly _tag: "Success"; readonly success: M }
-    | { readonly _tag: "Failure"; readonly failure: string };
+  readonly decodeSpecs: (raw: string) => DecodedSpecs<M>;
   readonly hasForbidden: (v: unknown) => string | undefined;
   readonly decodeWaivers: (
-    w: ReadonlyArray<FaultStrengthWaiver>
-  ) =>
-    | {
-        readonly _tag: "Success";
-        readonly success: ReadonlyArray<FaultStrengthWaiver>;
-      }
-    | {
-        readonly _tag: "Failure";
-        readonly failure: { readonly message: string };
-      };
+    waivers: ReadonlyArray<FaultStrengthWaiver>
+  ) => DecodedWaivers;
   readonly evaluate: (input: {
     readonly schemaVersion: typeof FAULT_STRENGTH_DIFF_SCHEMA_VERSION;
     readonly baseSpecs: M;
