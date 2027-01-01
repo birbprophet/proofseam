@@ -1,6 +1,9 @@
 @import "tailwindcss" source(none);
 @import "./theme.css";
 @source "./brand.ts";
+@source "./brand-shared.ts";
+@source "./brand-foundations.ts";
+@source "./brand-controls.ts";
 @source "./chrome.ts";
 @source "./frames.ts";
 @source "./ui.ts";
