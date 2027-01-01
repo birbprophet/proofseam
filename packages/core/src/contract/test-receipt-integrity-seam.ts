@@ -7,17 +7,23 @@ import { canonicalJson } from "./receipt.ts";
 import { isPlainRecord } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import {
-  downgrade,
+  astOps,
   type ExecCtx,
   type ScopedResetHit,
-  suiteCovers,
 } from "./test-receipt-integrity-seam/ast-helpers.ts";
-import * as Ev from "./test-receipt-integrity-seam/eval-helpers.ts";
-import * as Msg from "./test-receipt-integrity-seam/receipt-messages.ts";
-import { isSavedOriginalRestore } from "./test-receipt-integrity-seam/saved-originals.ts";
-import { scanTestSourceHygieneWithHooks } from "./test-receipt-integrity-seam/scanner-core.ts";
+import {
+  evalOps as Ev,
+  type HygieneSourceInput,
+  type MutationHitInfo,
+} from "./test-receipt-integrity-seam/eval-helpers.ts";
+import { msgOps as M } from "./test-receipt-integrity-seam/receipt-messages.ts";
+import { savedOps } from "./test-receipt-integrity-seam/saved-originals.ts";
+import { scanCoreOps } from "./test-receipt-integrity-seam/scanner-core.ts";
 import * as Sch from "./test-receipt-integrity-seam/schema.ts";
 import { digestOf, type Sha256Digest as H, kit, sha256Digest } from "./text.ts";
+
+const { downgrade, suiteCovers } = astOps;
+const { isSavedOriginalRestore } = savedOps;
 
 export {
   GlobalOrMockMutationKind,
@@ -114,7 +120,7 @@ const checkSourcesBounds = (sources: ReadonlyArray<Src>) => {
       duplicates.add(s.path);
     } else seen.add(s.path);
     if (s.content !== null && s.content.length > MAX_TEST_RECEIPT_SOURCE_CHARS)
-      Msg.trackOversized(oversized, s.path, s.content.length);
+      M.trackOversized(oversized, s.path, s.content.length);
   }
   return Ev.formatSourceBoundsErr(duplicates, oversized);
 };
@@ -152,7 +158,7 @@ const digestSourceContent = (content: string): H => {
 };
 
 const canonicalHygieneRecord = (h: Sch.TestFileHygieneRecord) =>
-  Sch.canonicalHygieneRecord(h, digestSourceContent);
+  Sch.schOps.canonicalHygieneRecord(h, digestSourceContent);
 
 export const computeTestReceiptIntegrityInputDigest = (input: Inp): H => {
   const box = {
@@ -176,7 +182,7 @@ const buildVerdict = (body: Sch.VerdictBody): Vrd => {
       ? sorted.slice(0, MAX_TEST_RECEIPT_TOTAL_DIAGNOSTICS)
       : sorted;
   const accepted = capped.length === 0;
-  return Sch.sealReceiptVerdict(body, accepted, capped);
+  return Sch.schOps.sealReceiptVerdict(body, accepted, capped);
 };
 
 export const refuseTestReceiptIntegrity = (message: string): Vrd =>
@@ -198,7 +204,7 @@ const scanInternal = (args: {
   readonly source: string;
   readonly filePath?: string | undefined;
 }) =>
-  scanTestSourceHygieneWithHooks(args, {
+  scanCoreOps.scanTestSourceHygieneWithHooks(args, {
     pushResetHit,
     advanceSeqCtx: (cur, _ctx, term) => {
       let curCtx = cur;
@@ -249,7 +255,7 @@ const scanInternal = (args: {
     },
     pushHoistedMocks: (hoistedLines, scanState, mutations) => {
       if (hoistedLines.length > 0 && scanState.hasAnyMock) {
-        Msg.pushHoisted(hoistedLines, mutations);
+        M.pushHoisted(hoistedLines, mutations);
       }
     },
   });
@@ -297,7 +303,7 @@ const unmockCovers = (
   return Arr.some(covering, (r) => r.kind === "unmock" && r.target === target);
 };
 
-const checkHygieneSource = (input: Ev.HygieneSourceInput) => {
+const checkHygieneSource = (input: HygieneSourceInput) => {
   const hm = (k: Parameters<typeof Ev.pushHygieneMsg>[1], d?: string): void =>
     Ev.pushHygieneMsg(input.violations, k, input.filePath, d);
   let sourceText: string | undefined;
@@ -349,7 +355,7 @@ const checkHygieneSource = (input: Ev.HygieneSourceInput) => {
     hasUnstubAllGlobals,
     hasUnstubAllEnvs,
   } = sum;
-  const dirUnc = (m: Ev.MutationHitInfo) =>
+  const dirUnc = (m: MutationHitInfo) =>
     Ev.checkDirectRestoreUncovered(
       m,
       scanned,
@@ -411,7 +417,7 @@ const evaluateHygiene = (input: {
 
   for (const rec of sortedRecords) {
     if (seenPaths.has(rec.filePath)) {
-      Msg.pushDupHygiene(input.violations, rec.filePath);
+      M.pushDupHygiene(input.violations, rec.filePath);
       continue;
     }
     seenPaths.add(rec.filePath);
@@ -420,7 +426,7 @@ const evaluateHygiene = (input: {
     if (shared) sharedWorkerFiles += 1;
     const lookupPath = rec.sourcePath ?? rec.filePath;
     const primary = checkHygieneSource(
-      Msg.primHygiene(rec, lookupPath, shared, input)
+      M.primHygiene(rec, lookupPath, shared, input)
     );
     let isMutating = primary.mutating;
     if (
@@ -429,7 +435,7 @@ const evaluateHygiene = (input: {
       input.receiptFileSet.has(rec.filePath)
     ) {
       if (
-        checkHygieneSource(Msg.actHygiene(rec.filePath, shared, input)).mutating
+        checkHygieneSource(M.actHygiene(rec.filePath, shared, input)).mutating
       )
         isMutating = true;
     }
@@ -462,7 +468,7 @@ const evaluateValidated = (
       p.minExecutedAssertions < 1 ||
       p.requireExecutedCountsOnPassed !== true
     ) {
-      Msg.pushWeakPolicy(violations);
+      M.pushWeakPolicy(violations);
     }
     minPassed = Math.max(1, p.minExecutedPassedTests);
     minAssertions = Math.max(1, p.minExecutedAssertions);
@@ -471,11 +477,11 @@ const evaluateValidated = (
   const requiredSet = new Set<string>();
   for (const req of sortStrings(input.requiredFiles ?? [])) {
     if (requiredSet.has(req)) {
-      Msg.pushDupReq(violations, req);
+      M.pushDupReq(violations, req);
     } else requiredSet.add(req);
   }
   if (input.files.length === 0) {
-    Msg.pushEmptyReceipt(violations);
+    M.pushEmptyReceipt(violations);
   }
 
   const sortedFiles = kit.sortBy(input.files, (f) =>
@@ -483,13 +489,13 @@ const evaluateValidated = (
   );
   const seenFiles = new Set<string>();
   const checkedFiles: Array<string> = [];
-  const sums = Msg.newSums();
+  const sums = M.newSums();
   let validPassedTests = 0;
   let validExecutedAssertions = 0;
 
   for (const file of sortedFiles) {
     if (seenFiles.has(file.filePath)) {
-      Msg.pushDupFile(violations, file.filePath);
+      M.pushDupFile(violations, file.filePath);
       continue;
     }
     seenFiles.add(file.filePath);
@@ -513,7 +519,7 @@ const evaluateValidated = (
         `Aggregate test counts overflow safe integer bounds at ${file.filePath}`
       );
     }
-    Msg.setSums(
+    M.setSums(
       sums,
       nextPassed,
       nextFailed,
@@ -523,27 +529,27 @@ const evaluateValidated = (
       nextAssertions
     );
 
-    const sumCounts = Msg.sumFileCounts(file);
+    const sumCounts = M.sumFileCounts(file);
     const sumMatchesTotal =
-      Msg.isSafeFileSum(file, sumCounts) && sumCounts === file.totalTests;
-    if (!sumMatchesTotal) Msg.pushCountMismatch(violations, file, sumCounts);
+      M.isSafeFileSum(file, sumCounts) && sumCounts === file.totalTests;
+    if (!sumMatchesTotal) M.pushCountMismatch(violations, file, sumCounts);
     const assertionMatches =
       file.assertionCount === undefined ||
       file.assertionCount === file.executedAssertions;
-    if (!assertionMatches) Msg.pushAssertionMismatch(violations, file);
+    if (!assertionMatches) M.pushAssertionMismatch(violations, file);
 
     const isRequired = file.required === true || requiredSet.has(file.filePath);
     if (file.status === "passed" && file.failedTests > 0) {
-      Msg.pushFailedMarkedPassed(violations, file);
+      M.pushFailedMarkedPassed(violations, file);
     } else if (file.status === "failed" || file.failedTests > 0) {
-      Msg.pushFileFailed(violations, file);
+      M.pushFileFailed(violations, file);
     }
 
     if (
       file.status === "skipped" &&
       (file.skippedTests === 0 || file.passedTests > 0)
     ) {
-      Msg.pushSkippedInconsistent(violations, file);
+      M.pushSkippedInconsistent(violations, file);
     } else Ev.checkNonSkippedStatusConsistency(file, violations);
 
     if (file.status === "passed") {
@@ -555,7 +561,7 @@ const evaluateValidated = (
           file.todoTests === 0 &&
           file.pendingTests === 0
         ) {
-          Msg.pushPassedUnderMin(violations, "skipped", file, minPassed);
+          M.pushPassedUnderMin(violations, "skipped", file, minPassed);
         } else if (
           file.passedTests === 0 &&
           file.todoTests > 0 &&
@@ -563,13 +569,13 @@ const evaluateValidated = (
           file.skippedTests === 0 &&
           file.pendingTests === 0
         ) {
-          Msg.pushPassedUnderMin(violations, "todo", file, minPassed);
+          M.pushPassedUnderMin(violations, "todo", file, minPassed);
         } else {
-          Msg.pushPassedUnderMin(violations, "zero", file, minPassed);
+          M.pushPassedUnderMin(violations, "zero", file, minPassed);
         }
       }
       if (file.executedAssertions < minAssertions) {
-        Msg.pushLowAssertions(violations, file, minAssertions);
+        M.pushLowAssertions(violations, file, minAssertions);
       }
       if (
         sumMatchesTotal &&
@@ -586,14 +592,14 @@ const evaluateValidated = (
 
   for (const req of requiredSet) {
     if (!seenFiles.has(req)) {
-      Msg.pushMissingRequired(violations, req);
+      M.pushMissingRequired(violations, req);
     }
   }
   if (
     input.files.length > 0 &&
     (validPassedTests < 1 || validExecutedAssertions < 1)
   ) {
-    Msg.pushVacuousReceipt(
+    M.pushVacuousReceipt(
       violations,
       validPassedTests,
       validExecutedAssertions
@@ -615,7 +621,7 @@ const evaluateValidated = (
     sourcesDigest,
     checkedFiles,
     checkedHygieneFiles: hygieneStats.checkedHygieneFiles,
-    totals: Msg.makeTotals(
+    totals: M.makeTotals(
       seenFiles.size,
       requiredSet.size,
       validPassedTests,
@@ -627,7 +633,7 @@ const evaluateValidated = (
   });
 };
 
-const entries = Msg.createEntries(
+const entries = M.createEntries(
   decodeTestReceiptIntegrityInput,
   decodeTestReceiptIntegrityInputJson,
   checkSourcesBounds,

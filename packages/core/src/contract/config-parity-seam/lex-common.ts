@@ -2,15 +2,10 @@ import * as Num from "effect/Number";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-import {
-  MAX_CONFIG_PARITY_STRING_LENGTH,
-  sEnds,
-  sIdx,
-  sInc,
-  sSlice,
-  sStarts,
-} from "./schema.ts";
+import { MAX_CONFIG_PARITY_STRING_LENGTH, schOps } from "./schema.ts";
 import { parseExactDecimalValue } from "./value-canon.ts";
+
+const { sEnds, sIdx, sInc, sSlice, sStarts } = schOps;
 
 export type ExtractionErrorCode =
   | "unresolved-symbol"
@@ -23,12 +18,12 @@ export type ExtractionError = {
   readonly message: string;
 };
 
-export const extFail = (
+const extFail = (
   code: ExtractionErrorCode,
   message: string
 ): Result.Result<never, ExtractionError> => Result.fail({ code, message });
 
-export const inRange = (n: number, min: number, max: number): boolean =>
+const inRange = (n: number, min: number, max: number): boolean =>
   Num.between({ minimum: min, maximum: max })(n);
 export const isAsciiAlpha = (ch: number): boolean =>
   inRange(ch, 65, 90) || inRange(ch, 97, 122);
@@ -42,7 +37,7 @@ export const isIdentCont = (ch: number): boolean =>
 export const isWs = (ch: number): boolean =>
   ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d;
 
-export const decodeCommonEscape = (
+const decodeCommonEscape = (
   src: string,
   pos: number
 ): Result.Result<readonly [string, number], string> => {
@@ -129,4 +124,10 @@ export const validateExactFloatDecimal = (
       `Numeric literal ${canonicalDecimal} does not round-trip exactly in IEEE-754`
     );
   return Result.succeed(canonicalDecimal);
+};
+
+export const lexOps = {
+  decodeCommonEscape,
+  extFail,
+  inRange,
 };

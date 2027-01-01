@@ -117,9 +117,9 @@ export interface ScheduleResult {
   readonly witnessTruncated: boolean;
 }
 
-export const bigMax = (a: bigint, b: bigint): bigint => (a >= b ? a : b);
+const bigMax = (a: bigint, b: bigint): bigint => (a >= b ? a : b);
 
-export const subClamp = (a: bigint, b: bigint): bigint => (a >= b ? a - b : 0n);
+const subClamp = (a: bigint, b: bigint): bigint => (a >= b ? a - b : 0n);
 
 export const resolveLimits = (
   limits: AdversarialRevertCostLimits | undefined
@@ -178,10 +178,10 @@ export const canonicalStateKey = (state: MachineState): string => {
   return `${String(state.epoch)}|${String(state.actualWorkerSpent)}|${String(state.trackedGlobalSpent)}|${String(state.globalReserved)}|${Arr.join(";")(sortedPerId)}`;
 };
 
-export const canRetry = (cfg: ModelConfig, id: IdentityState): boolean =>
+const canRetry = (cfg: ModelConfig, id: IdentityState): boolean =>
   id.actualCost > 0n && id.retries < cfg.limits.maxRetriesPerIdentity;
 
-export const effectiveTrackedOnAdmit = (
+const effectiveTrackedOnAdmit = (
   cfg: ModelConfig,
   trackedSpent: bigint,
   isRetry: boolean
@@ -194,7 +194,7 @@ export const effectiveTrackedOnAdmit = (
   return trackedSpent;
 };
 
-export const applyAdmit = (
+const applyAdmit = (
   cfg: ModelConfig,
   state: MachineState,
   idIdx: number,
@@ -230,7 +230,7 @@ export const applyAdmit = (
   };
 };
 
-export const applyRollover = (
+const applyRollover = (
   cfg: ModelConfig,
   state: MachineState
 ): MachineState => {
@@ -256,7 +256,7 @@ export const applyRollover = (
   };
 };
 
-export const checkIdentityBaseOverflows = (
+const checkIdentityBaseOverflows = (
   id: IdentityState,
   name: string,
   epoch: number
@@ -340,7 +340,7 @@ export const checkGlobalOverflows = (
   return null;
 };
 
-export const makeWitnessStep = (
+const makeWitnessStep = (
   step: number,
   act: ConcreteAction,
   cfg: ModelConfig,
@@ -371,7 +371,7 @@ export const makeWitnessStep = (
   };
 };
 
-export const buildWitnessFromNodes = (
+const buildWitnessFromNodes = (
   nodes: ReadonlyArray<BfsNode>,
   leafIdx: number,
   cfg: ModelConfig,
@@ -404,7 +404,7 @@ export const buildWitnessFromNodes = (
   return { actions, steps, truncated };
 };
 
-export const replayWitnessActions = (
+const replayWitnessActions = (
   cfg: ModelConfig,
   actions: ReadonlyArray<ConcreteAction>,
   canAdmit: (
@@ -446,7 +446,7 @@ export const replayWitnessActions = (
   return state;
 };
 
-export const makeBreach = (
+const makeBreach = (
   code: AdversarialRevertCostViolationCode,
   identity: string | undefined,
   epoch: number,
@@ -461,3 +461,17 @@ export const makeBreach = (
   limitCost,
   message,
 });
+
+export const modelOps = {
+  applyAdmit,
+  applyRollover,
+  bigMax,
+  buildWitnessFromNodes,
+  canRetry,
+  checkIdentityBaseOverflows,
+  effectiveTrackedOnAdmit,
+  makeBreach,
+  makeWitnessStep,
+  replayWitnessActions,
+  subClamp,
+};

@@ -1,10 +1,12 @@
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
-import { extFail, type ExtractionError } from "./lex-common.ts";
+import { type ExtractionError, lexOps } from "./lex-common.ts";
 import type { RustToken } from "./rust-lex.ts";
 
-export const isRustCfgAttr = (
+const { extFail } = lexOps;
+
+const isRustCfgAttr = (
   tokens: ReadonlyArray<RustToken>,
   start: number,
   end: number
@@ -57,7 +59,7 @@ export interface RustBraceFrame {
   readonly hasCfg: boolean;
 }
 
-export const findBalancedRustDelimiterEnd = (
+const findBalancedRustDelimiterEnd = (
   tokens: ReadonlyArray<RustToken>,
   openIdx: number
 ): number => {
@@ -287,7 +289,7 @@ export const analyzeRustScopes = (
 export const isRustSelectorValid = (selector: string): boolean =>
   /^[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*$/u.test(selector);
 
-export const skipRustAttr = (
+const skipRustAttr = (
   tokens: ReadonlyArray<RustToken>,
   start: number
 ): number => {
@@ -308,4 +310,10 @@ export const skipRustAttr = (
     j += 1;
   }
   return tokens.length;
+};
+
+export const rustScopeOps = {
+  findBalancedRustDelimiterEnd,
+  isRustCfgAttr,
+  skipRustAttr,
 };

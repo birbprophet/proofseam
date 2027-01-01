@@ -3,10 +3,10 @@ import * as Arr from "effect/Array";
 import { isNonBlankWellFormed } from "../seam-value.ts";
 import { kit } from "../text.ts";
 import {
-  bigMax,
   type BfsResult,
   type EffectiveLimits,
   type ModelConfig,
+  modelOps,
   type ScheduleResult,
 } from "./model.ts";
 import {
@@ -23,7 +23,9 @@ import {
   type SourceSpecShape,
 } from "./schema.ts";
 
-export const pushDuplicateIdentityViolations = (
+const { bigMax } = modelOps;
+
+const pushDuplicateIdentityViolations = (
   sortedRawIds: ReadonlyArray<string>,
   violations: Array<FindingShape>
 ): void => {
@@ -45,7 +47,7 @@ export const pushDuplicateIdentityViolations = (
   }
 };
 
-export const collectScheduleAndSpecDuplicates = (
+const collectScheduleAndSpecDuplicates = (
   input: InputShape,
   violations: Array<FindingShape>
 ): {
@@ -96,7 +98,7 @@ export const collectScheduleAndSpecDuplicates = (
   return { sortedSchedules, sortedSourceSpecs };
 };
 
-export const checkLimitViolations = (
+const checkLimitViolations = (
   uniqueIds: ReadonlyArray<string>,
   epochs: number,
   input: InputShape,
@@ -143,7 +145,7 @@ export const checkLimitViolations = (
   }
 };
 
-export const buildModelConfig = (
+const buildModelConfig = (
   input: InputShape,
   uniqueIds: ReadonlyArray<string>,
   epochs: number,
@@ -178,7 +180,7 @@ export interface EvalRunTotals {
   shortestLength: number;
 }
 
-export const recordCandidateWitness = (
+const recordCandidateWitness = (
   run: EvalRunTotals,
   steps: ReadonlyArray<RevertCostWitnessStep> | null,
   truncated: boolean,
@@ -192,7 +194,7 @@ export const recordCandidateWitness = (
   }
 };
 
-export const recordBfsResult = (
+const recordBfsResult = (
   run: EvalRunTotals,
   limits: EffectiveLimits,
   violations: Array<FindingShape>,
@@ -253,7 +255,7 @@ export const recordBfsResult = (
   return null;
 };
 
-export const recordScheduleOutcome = (
+const recordScheduleOutcome = (
   run: EvalRunTotals,
   violations: Array<FindingShape>,
   scheduleId: string,
@@ -297,7 +299,7 @@ export const recordScheduleOutcome = (
   }
 };
 
-export const pushMalformedSourceViolations = (
+const pushMalformedSourceViolations = (
   malformedPathCount: number,
   malformedContentPaths: ReadonlySet<string>,
   malformedContentAnonCount: number,
@@ -328,7 +330,7 @@ export const pushMalformedSourceViolations = (
   }
 };
 
-export const pushDuplicateSourcePathViolations = (
+const pushDuplicateSourcePathViolations = (
   duplicatePaths: ReadonlySet<string>,
   violations: Array<FindingShape>
 ): void => {
@@ -344,7 +346,7 @@ export const pushDuplicateSourcePathViolations = (
   }
 };
 
-export const makePolicyFinding = (
+const makePolicyFinding = (
   code: FindingShape["code"],
   message: string,
   observedCost?: string,
@@ -357,7 +359,7 @@ export const makePolicyFinding = (
   message,
 });
 
-export const replayAllSchedules = (
+const replayAllSchedules = (
   cfg: ModelConfig,
   uniqueIds: ReadonlyArray<string>,
   sortedSchedules: ReadonlyArray<RevertCostFaultSchedule>,
@@ -386,4 +388,18 @@ export const replayAllSchedules = (
     const scRes = replaySchedule(cfg, sc, idIndexMap, violations);
     recordScheduleOutcome(run, violations, sc.id, scRes, fmtAmount);
   }
+};
+
+export const evalOps = {
+  buildModelConfig,
+  checkLimitViolations,
+  collectScheduleAndSpecDuplicates,
+  makePolicyFinding,
+  pushDuplicateIdentityViolations,
+  pushDuplicateSourcePathViolations,
+  pushMalformedSourceViolations,
+  recordBfsResult,
+  recordCandidateWitness,
+  recordScheduleOutcome,
+  replayAllSchedules,
 };

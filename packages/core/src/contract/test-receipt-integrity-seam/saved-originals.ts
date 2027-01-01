@@ -3,26 +3,30 @@ import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import {
-  formatStaticPath,
-  hookKindOf,
-  isDescribeCall,
+  astOps,
   isFunctionNode,
-  isGlobalOrEnvObjectCall,
   isMetaKey,
   isRec,
-  pathsOverlap,
-  propKeyName,
   type ScopedResetHit,
-  strProp,
-  suiteCovers,
   targetOfGlobalMember,
   unwrapExpr,
-  viMethodOf,
   type VitestAliases,
 } from "./ast-helpers.ts";
 import type { GlobalOrMockMutationKind } from "./schema.ts";
-import {
-  type BindingTracker,
+import { type BindingTracker, shadowOps } from "./shadow-tracker.ts";
+
+const {
+  formatStaticPath,
+  hookKindOf,
+  isDescribeCall,
+  isGlobalOrEnvObjectCall,
+  pathsOverlap,
+  propKeyName,
+  strProp,
+  suiteCovers,
+  viMethodOf,
+} = astOps;
+const {
   collectDirectShadows,
   collectHoistedShadows,
   collectPatternNames,
@@ -32,9 +36,9 @@ import {
   recordBindingCandidate,
   recordMutationAt,
   scanPatternTargets,
-} from "./shadow-tracker.ts";
+} = shadowOps;
 
-export const collectSavedOriginals = (
+const collectSavedOriginals = (
   body: ReadonlyArray<unknown>,
   aliases: VitestAliases
 ): BindingTracker => {
@@ -297,7 +301,7 @@ export const collectSavedOriginals = (
   return tracker;
 };
 
-export const isSavedOriginalRestore = (
+const isSavedOriginalRestore = (
   tracker: BindingTracker,
   rhs: unknown,
   target: string | null,
@@ -313,7 +317,7 @@ export const isSavedOriginalRestore = (
   return suiteCovers(saved.suitePath, hookSuitePath);
 };
 
-export const invalidateRestoresForMutation = (
+const invalidateRestoresForMutation = (
   resets: Array<ScopedResetHit>,
   kind: GlobalOrMockMutationKind,
   target: string | null,
@@ -369,4 +373,10 @@ export const invalidateRestoresForMutation = (
       resets.splice(i, 1);
     }
   }
+};
+
+export const savedOps = {
+  collectSavedOriginals,
+  invalidateRestoresForMutation,
+  isSavedOriginalRestore,
 };

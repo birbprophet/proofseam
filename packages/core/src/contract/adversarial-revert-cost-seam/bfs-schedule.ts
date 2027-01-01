@@ -2,18 +2,15 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 
 import {
-  applyAdmit,
-  applyRollover,
   type BfsNode,
   type BfsResult,
   type BreachInfo,
-  buildWitnessFromNodes,
   canonicalStateKey,
   type ConcreteAction,
   initialMachineState,
   type MachineState,
-  makeWitnessStep,
   type ModelConfig,
+  modelOps,
   type ScheduleResult,
 } from "./model.ts";
 import type {
@@ -23,6 +20,13 @@ import type {
   RevertCostScheduleEvent,
   RevertCostWitnessStep,
 } from "./schema.ts";
+
+const {
+  applyAdmit,
+  applyRollover,
+  buildWitnessFromNodes,
+  makeWitnessStep,
+} = modelOps;
 
 export interface BfsCandidate {
   readonly act: ConcreteAction;
@@ -35,7 +39,7 @@ export interface ObservedStats {
   maxObservedInFlight: number;
 }
 
-export const observeMachineState = (
+const observeMachineState = (
   st: MachineState,
   stats: ObservedStats
 ): void => {
@@ -52,7 +56,7 @@ export const observeMachineState = (
   }
 };
 
-export const collectBfsCandidates = (
+const collectBfsCandidates = (
   cfg: ModelConfig,
   st: MachineState,
   allowSuccess: boolean,
@@ -153,7 +157,7 @@ export const collectBfsCandidates = (
   return candidates;
 };
 
-export const makePlainBfsResult = (
+const makePlainBfsResult = (
   exploredStates: number,
   exploredTransitions: number,
   stats: ObservedStats,
@@ -172,7 +176,7 @@ export const makePlainBfsResult = (
   limitCode,
 });
 
-export const emptyScheduleResult = (
+const emptyScheduleResult = (
   stepsExecuted: number,
   stats: ObservedStats
 ): ScheduleResult => ({
@@ -185,7 +189,7 @@ export const emptyScheduleResult = (
   witnessTruncated: false,
 });
 
-export const stepScheduleRollover = (
+const stepScheduleRollover = (
   cfg: ModelConfig,
   state: MachineState,
   schedule: RevertCostFaultSchedule,
@@ -246,7 +250,7 @@ interface SettleStepResult {
   readonly advanced: boolean;
 }
 
-export const stepScheduleSettle = (
+const stepScheduleSettle = (
   cfg: ModelConfig,
   state: MachineState,
   schedule: RevertCostFaultSchedule,
@@ -333,7 +337,7 @@ export interface BfsHooks {
   ) => boolean;
 }
 
-export const runBfsLoop = (
+const runBfsLoop = (
   cfg: ModelConfig,
   allowSuccess: boolean,
   maxDepthCap: number | undefined,
@@ -469,7 +473,7 @@ export interface ScheduleHooks {
   ) => boolean;
 }
 
-export const runScheduleLoop = (
+const runScheduleLoop = (
   cfg: ModelConfig,
   schedule: RevertCostFaultSchedule,
   idIndexMap: ReadonlyMap<string, number>,
@@ -595,4 +599,15 @@ export const runScheduleLoop = (
     }
   }
   return emptyScheduleResult(stepsExecuted, stats);
+};
+
+export const bfsOps = {
+  collectBfsCandidates,
+  emptyScheduleResult,
+  makePlainBfsResult,
+  observeMachineState,
+  runBfsLoop,
+  runScheduleLoop,
+  stepScheduleRollover,
+  stepScheduleSettle,
 };

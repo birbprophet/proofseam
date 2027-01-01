@@ -48,16 +48,16 @@ export const StrictNat = Nat.check(
 export const sortStrings = (xs: ReadonlyArray<string>): ReadonlyArray<string> =>
   Arr.sort(xs, Order.String);
 
-export const sCode = (s: string, idx: number): number =>
+const sCode = (s: string, idx: number): number =>
   Option.getOrElse(Str.charCodeAt(idx)(s), () => -1);
-export const sSlice = (s: string, start: number, end?: number): string =>
+const sSlice = (s: string, start: number, end?: number): string =>
   Str.slice(start, end)(s);
-export const sStarts = (s: string, prefix: string): boolean =>
+const sStarts = (s: string, prefix: string): boolean =>
   Str.startsWith(prefix)(s);
-export const sEnds = (s: string, suffix: string): boolean =>
+const sEnds = (s: string, suffix: string): boolean =>
   Str.endsWith(suffix)(s);
-export const sInc = (s: string, sub: string): boolean => Str.includes(sub)(s);
-export const sIdx = (s: string, sub: string, from?: number): number => {
+const sInc = (s: string, sub: string): boolean => Str.includes(sub)(s);
+const sIdx = (s: string, sub: string, from?: number): number => {
   const slice = from === undefined ? s : Str.slice(from)(s);
   const found = Str.indexOf(sub)(slice);
   if (Option.isNone(found)) return -1;
@@ -409,3 +409,12 @@ export interface ExtractedBinding {
   readonly value: ParityValue;
   readonly named?: boolean;
 }
+
+export const schOps = {
+  sCode,
+  sEnds,
+  sIdx,
+  sInc,
+  sSlice,
+  sStarts,
+};

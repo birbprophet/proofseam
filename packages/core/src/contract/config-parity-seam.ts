@@ -3,30 +3,32 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-import * as Cmp from "./config-parity-seam/compare.ts";
-import * as Ev from "./config-parity-seam/eval-helpers.ts";
 import {
-  extractJsonPath,
+  cmpOps as Cmp,
+  type CompareResult,
+} from "./config-parity-seam/compare.ts";
+import {
+  evalOps as Ev,
+  type ExtractedItem,
+} from "./config-parity-seam/eval-helpers.ts";
+import {
+  jsonOps,
   type PathSegment,
 } from "./config-parity-seam/json-extract.ts";
-import { extractLeanConst } from "./config-parity-seam/lean-extract.ts";
+import { leanOps } from "./config-parity-seam/lean-extract.ts";
 import {
-  extFail,
   type ExtractionError,
+  lexOps,
 } from "./config-parity-seam/lex-common.ts";
-import {
-  extractRustConst,
-  extractRustEnum,
-} from "./config-parity-seam/rust-extract.ts";
+import { rustOps } from "./config-parity-seam/rust-extract.ts";
 import * as Sch from "./config-parity-seam/schema.ts";
-import { extractTsExport } from "./config-parity-seam/ts-extract.ts";
+import { tsOps } from "./config-parity-seam/ts-extract.ts";
 import { isWireConst, wireFailure } from "./config-parity-seam/ts-values.ts";
-import {
-  computeConfigParityInputDigestWith,
-  decodeConfigParityInputWith,
-} from "./config-parity-seam/value-canon.ts";
+import { canonOps } from "./config-parity-seam/value-canon.ts";
 import { canonicalJson } from "./receipt.ts";
 import { type Sha256Digest as H, kit } from "./text.ts";
+
+const { extFail } = lexOps;
 
 export {
   CONFIG_PARITY_SCHEMA_VERSION,
@@ -125,7 +127,11 @@ const formatSchemaPath = (path: ReadonlyArray<PropertyKey>): string =>
   );
 
 export const decodeConfigParityInput = (raw: unknown) =>
-  decodeConfigParityInputWith(raw, findForbiddenKeys, formatSchemaPath);
+  canonOps.decodeConfigParityInputWith(
+    raw,
+    findForbiddenKeys,
+    formatSchemaPath
+  );
 
 const canonicalSymbol = (sym: Sch.ConfigParitySymbol) => ({
   symbolId: sym.symbolId,
@@ -141,7 +147,7 @@ const canonicalSymbol = (sym: Sch.ConfigParitySymbol) => ({
 
 export const computeConfigParityInputDigest = (
   input: Sch.ConfigParityInput
-): H => computeConfigParityInputDigestWith(input, canonicalSymbol);
+): H => canonOps.computeConfigParityInputDigestWith(input, canonicalSymbol);
 
 const stringEnum = (
   resolvedDeclId: string,
@@ -391,7 +397,7 @@ const extractBindingValue = (
     return wireFailure("Unsupported wire enum extractor");
   switch (extractor) {
     case "lean:Const":
-      return extractLeanConst(source, selector, ordered, {
+      return leanOps.extractLeanConst(source, selector, ordered, {
         isNestedBlockOpen: (src, i) => {
           if (sCode(src, i) === 0x2f && sCode(src, i + 1) === 0x2d) {
             return true;
@@ -406,17 +412,17 @@ const extractBindingValue = (
         checkAmbiguous: checkLeanAmbiguous,
       });
     case "rust:const":
-      return extractRustConst(source, selector, {
+      return rustOps.extractRustConst(source, selector, {
         isBlockCommentStart: isRustBlockOpen,
         checkAmbiguous: (matches) => checkRustAmbiguous(matches, selector),
       });
     case "rust:enum":
-      return extractRustEnum(source, selector, {
+      return rustOps.extractRustEnum(source, selector, {
         isBlockCommentStart: isRustBlockOpen,
         isPayloadTok: isRustPayloadTok,
       });
     case "ts:export":
-      return extractTsExport(source, selector, ordered, wireEnum, {
+      return tsOps.extractTsExport(source, selector, ordered, wireEnum, {
         tsWireEnum,
         isNonConstDecl: (decl) => {
           if (decl["kind"] !== "const") {
@@ -439,7 +445,7 @@ const extractBindingValue = (
           );
         return Result.succeed(undefined);
       };
-      return extractJsonPath(source, selector, ordered, wireEnum, {
+      return jsonOps.extractJsonPath(source, selector, ordered, wireEnum, {
         isDepthExceeded: (depth) => depth > MAX_CONFIG_PARITY_VALUE_DEPTH,
         checkDupJsonKey,
         handleSelectorKey: handleJsonSelectorKey,
@@ -452,7 +458,7 @@ const extractBindingValue = (
 const typeMismatchResult = (
   expected: Sch.ParityValue,
   actual: Sch.ParityValue
-): Cmp.CompareResult => {
+): CompareResult => {
   return {
     ok: false,
     code: "type-mismatch",
@@ -486,7 +492,7 @@ const compareParityValues = (
   outerExpected: Sch.ParityValue,
   outerActual: Sch.ParityValue,
   outerOrdered: boolean
-): Cmp.CompareResult =>
+): CompareResult =>
   Cmp.compareParityValues(
     outerExpected,
     outerActual,
@@ -615,7 +621,7 @@ const evaluateDecoded = (
     const namedCount = Arr.filter(extracted, (item) => item.named).length;
     const status =
       namedCount > 1 ? ("compared" as const) : ("not-compared" as const);
-    const previous: Array<Ev.ExtractedItem> = [];
+    const previous: Array<ExtractedItem> = [];
     for (const item of extracted) {
       const peers = first.wireEnum ? previous : [undefined];
       for (const peer of peers) {

@@ -3,26 +3,22 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import {
-  decodeCommonEscape,
-  extFail,
   type ExtractionError,
   isAsciiDigit,
   isDecimalLike,
   isIdentCont,
   isIdentStart,
   isWs,
+  lexOps,
   validateDecodedString,
   validateExactFloatDecimal,
 } from "./lex-common.ts";
-import {
-  type ParityScalarValue,
-  sCode,
-  sEnds,
-  sIdx,
-  sSlice,
-  sStarts,
-} from "./schema.ts";
-import { parseExactDecimalValue, parseExactIntValue } from "./value-canon.ts";
+import { type ParityScalarValue, schOps } from "./schema.ts";
+import { canonOps, parseExactDecimalValue } from "./value-canon.ts";
+
+const { decodeCommonEscape, extFail } = lexOps;
+const { sCode, sEnds, sIdx, sSlice, sStarts } = schOps;
+const { parseExactIntValue } = canonOps;
 
 export interface RustToken {
   readonly kind:
@@ -52,7 +48,7 @@ export const RUST_INT_SUFFIXES = [
   "i8",
 ] as const;
 
-export const tokenizeRust = (
+const tokenizeRust = (
   src: string,
   isBlockCommentStart: (c: number, src: string, i: number) => boolean
 ): Result.Result<ReadonlyArray<RustToken>, ExtractionError> => {
@@ -329,7 +325,7 @@ export const validateExactF32Decimal = (
   return Result.succeed(canonicalDecimal);
 };
 
-export const parseRustNumericDetailed = (
+const parseRustNumericDetailed = (
   raw: string,
   signPrefix: string
 ): Result.Result<ParsedRustScalar, ExtractionError> => {
@@ -506,7 +502,7 @@ export const parseRustConstType = (
   );
 };
 
-export const validateRustScalarAgainstType = (
+const validateRustScalarAgainstType = (
   parsed: ParsedRustScalar,
   typeName: string
 ): Result.Result<ParityScalarValue, ExtractionError> => {
@@ -570,4 +566,10 @@ export const validateRustScalarAgainstType = (
     "unparseable-expression",
     `Unsupported Rust const type annotation: ${typeName}`
   );
+};
+
+export const rustLexOps = {
+  parseRustNumericDetailed,
+  tokenizeRust,
+  validateRustScalarAgainstType,
 };

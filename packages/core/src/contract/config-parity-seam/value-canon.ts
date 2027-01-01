@@ -33,16 +33,15 @@ import {
   type ParityScalarValue,
   type ParityStringValue,
   type ParityValue,
-  sEnds,
-  sInc,
+  schOps,
   sortStrings,
-  sSlice,
-  sStarts,
 } from "./schema.ts";
+
+const { sEnds, sInc, sSlice, sStarts } = schOps;
 
 const formatSchemaIssue = SchemaIssue.makeFormatterDefault();
 
-export const collectSchemaIssues = (
+const collectSchemaIssues = (
   issue: SchemaIssue.Issue,
   path: ReadonlyArray<PropertyKey>,
   out: Array<string>,
@@ -93,7 +92,7 @@ type ForbiddenKeysScan = {
 
 type DecodeErr = { readonly message: string };
 
-export const canonicalSchemaFailureMessage = (
+const canonicalSchemaFailureMessage = (
   issue: SchemaIssue.Issue,
   formatSchemaPath: (p: ReadonlyArray<PropertyKey>) => string
 ): string => {
@@ -109,7 +108,7 @@ export const rawDecodeStrict = (raw: unknown) =>
     errors: "all",
   });
 
-export const decodeConfigParityInputWith = (
+const decodeConfigParityInputWith = (
   raw: unknown,
   findForbiddenKeys: (root: unknown) => ForbiddenKeysScan,
   formatSchemaPath: (p: ReadonlyArray<PropertyKey>) => string
@@ -164,7 +163,7 @@ export const stripUnderscores = (
   return Result.succeed(Str.replaceAll("_", "")(raw));
 };
 
-export const parseExactIntBigInt = (
+const parseExactIntBigInt = (
   rawInput: string,
   allowLeadingZeroDecimal: boolean
 ): Result.Result<bigint, string> => {
@@ -219,7 +218,7 @@ export const parseExactIntBigInt = (
 export const formatBigInt = (n: bigint): string =>
   n === 0n ? "0" : n.toString(10);
 
-export const parseExactIntValue = (
+const parseExactIntValue = (
   rawInput: string,
   allowLeadingZeroDecimal = false
 ): Result.Result<ParityIntValue, string> =>
@@ -357,7 +356,7 @@ export const normalizeEnumVariantValue = (
   return { kind: "string", value: value.value };
 };
 
-export const canonicalParityValue = (
+const canonicalParityValue = (
   val: ParityValue,
   orderedTable = false
 ): ParityValue => {
@@ -395,7 +394,7 @@ export const canonicalParityValue = (
   }
 };
 
-export const computeConfigParityInputDigestWith = (
+const computeConfigParityInputDigestWith = (
   input: ConfigParityInput,
   canonicalSymbol: (sym: ConfigParitySymbol) => unknown
 ): H => {
@@ -512,7 +511,7 @@ export const buildVerdict = (params: {
   };
 };
 
-export const refuseWithSeamId = (
+const refuseWithSeamId = (
   message: string,
   seamId: string,
   code: ConfigParityViolationCode = "invalid-input"
@@ -552,3 +551,14 @@ export const extractSeamId = (raw: unknown): string =>
   raw["seamId"].length <= MAX_CONFIG_PARITY_SYMBOL_LENGTH
     ? raw["seamId"]
     : "<input>";
+
+export const canonOps = {
+  canonicalParityValue,
+  canonicalSchemaFailureMessage,
+  collectSchemaIssues,
+  computeConfigParityInputDigestWith,
+  decodeConfigParityInputWith,
+  parseExactIntBigInt,
+  parseExactIntValue,
+  refuseWithSeamId,
+};

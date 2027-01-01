@@ -5,9 +5,9 @@ import * as Str from "effect/String";
 
 import { isNonBlankWellFormed } from "../seam-value.ts";
 import {
-  extFail,
   type ExtractionError,
   isDecimalLike,
+  lexOps,
   validateDecodedString,
   validateExactFloatDecimal,
 } from "./lex-common.ts";
@@ -21,17 +21,23 @@ import {
   type ParityScalarValue,
   type ParityTableEntry,
   type ParityValue,
-  sEnds,
-  sSlice,
+  schOps,
 } from "./schema.ts";
-import { type AstNode, isRecordNode, unwrapTsExpr } from "./ts-safety.ts";
+import { type AstNode, isRecordNode, tsSafetyOps } from "./ts-safety.ts";
 import {
-  canonicalParityValue,
+  canonOps,
   formatBigInt,
   parseExactDecimalValue,
+} from "./value-canon.ts";
+
+const { extFail } = lexOps;
+const { sEnds, sSlice } = schOps;
+const { unwrapTsExpr } = tsSafetyOps;
+const {
+  canonicalParityValue,
   parseExactIntBigInt,
   parseExactIntValue,
-} from "./value-canon.ts";
+} = canonOps;
 
 export type IsUnsafeTsIntFn = (
   signedNum: number,
@@ -43,7 +49,7 @@ export interface TsValueHooks {
   readonly isComputedProp: (prop: AstNode) => boolean;
 }
 
-export const parseTsNumericNode = (
+const parseTsNumericNode = (
   node: AstNode,
   signPrefix: string,
   isUnsafeTsInt: IsUnsafeTsIntFn
@@ -131,7 +137,7 @@ export const parseTsNumericNode = (
   return extFail("unparseable-expression", "Expected TS numeric literal");
 };
 
-export const parseTsScalar = (
+const parseTsScalar = (
   rawNode: unknown,
   allowObjectFreeze: boolean,
   isUnsafeTsInt: IsUnsafeTsIntFn
@@ -209,7 +215,7 @@ export const parseTsScalar = (
   );
 };
 
-export const parseTsValue = (
+const parseTsValue = (
   rawNode: unknown,
   ordered: boolean,
   allowObjectFreeze: boolean,
@@ -288,7 +294,7 @@ export const parseTsValue = (
 export const TS_MIN_SAFE_BIGINT = -9007199254740991n;
 export const TS_MAX_SAFE_BIGINT = 9007199254740991n;
 
-export const parseTsEnumNode = (
+const parseTsEnumNode = (
   enumNode: AstNode,
   selector: string,
   allowObjectFreeze: boolean,
@@ -405,3 +411,10 @@ export const isWireConst = (ta: unknown) =>
   isRecordNode(ta["typeName"]) &&
   ta["typeName"]["type"] === "Identifier" &&
   ta["typeName"]["name"] === "const";
+
+export const tsValuesOps = {
+  parseTsEnumNode,
+  parseTsNumericNode,
+  parseTsScalar,
+  parseTsValue,
+};

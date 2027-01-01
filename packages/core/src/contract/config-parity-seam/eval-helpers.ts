@@ -25,13 +25,14 @@ import {
   bindingKeyOf,
   buildVerdict,
   canonicalBindingSortKey,
-  canonicalParityValue,
   canonicalSourceSortKey,
+  canonOps,
   computeConfigParitySourcesDigest,
   extractSeamId,
   refuseConfigParitySeam,
-  refuseWithSeamId,
 } from "./value-canon.ts";
+
+const { canonicalParityValue, refuseWithSeamId } = canonOps;
 
 type ProgramNode = ReturnType<typeof parse>["program"];
 type MemberPair = readonly [string | undefined, string | undefined];
@@ -66,7 +67,7 @@ type DecodeErr = { readonly message: string };
 type ConfigParityDecodeRes = Result.Result<ConfigParityInput, DecodeErr>;
 type DecodeConfigParityFn = (raw: unknown) => ConfigParityDecodeRes;
 
-export const extractTsEnumMemberPairs = (
+const extractTsEnumMemberPairs = (
   members: ReadonlyArray<TsEnumMemberNode>
 ): ReadonlyArray<MemberPair> =>
   Arr.map(
@@ -80,7 +81,7 @@ export const extractTsEnumMemberPairs = (
       ] as const
   );
 
-export const extractTsUnionMemberPairs = (
+const extractTsUnionMemberPairs = (
   type: TsUnionTypeNode
 ): ReadonlyArray<MemberPair> => {
   const parts =
@@ -101,7 +102,7 @@ export const extractTsUnionMemberPairs = (
   });
 };
 
-export const extractTsObjectMemberPairs = (
+const extractTsObjectMemberPairs = (
   props: ReadonlyArray<unknown>
 ): ReadonlyArray<MemberPair> =>
   Arr.map(props, (rawProp) => {
@@ -130,7 +131,7 @@ export const extractTsObjectMemberPairs = (
     ] as const;
   });
 
-export const extractTsArrayMemberPairs = (
+const extractTsArrayMemberPairs = (
   elements: ReadonlyArray<unknown>
 ): ReadonlyArray<MemberPair> =>
   Arr.map(elements, (item) => {
@@ -141,7 +142,7 @@ export const extractTsArrayMemberPairs = (
     ] as const;
   });
 
-export const getCompanionQuery = (program: ProgramNode, selector: string) => {
+const getCompanionQuery = (program: ProgramNode, selector: string) => {
   const tail = program.body[2];
   const alias =
     tail?.type === "ExportNamedDeclaration" ? tail.declaration : undefined;
@@ -153,7 +154,7 @@ export const getCompanionQuery = (program: ProgramNode, selector: string) => {
     : undefined;
 };
 
-export const groupSortedSymbols = (
+const groupSortedSymbols = (
   parityTable: ReadonlyArray<ConfigParitySymbol>,
   canonicalSymbol: (sym: ConfigParitySymbol) => unknown
 ): Map<string, Array<ConfigParitySymbol>> => {
@@ -176,7 +177,7 @@ export interface ExtractedItem {
   readonly value: ParityValue;
 }
 
-export const extractUniqueBindings = (
+const extractUniqueBindings = (
   symbolId: string,
   first: ConfigParitySymbol,
   ordered: boolean,
@@ -315,7 +316,7 @@ export const extractUniqueBindings = (
   return { extracted, resolvedCount };
 };
 
-export const pushBindingResults = (
+const pushBindingResults = (
   symbolId: string,
   first: ConfigParitySymbol,
   extracted: ReadonlyArray<ExtractedItem>,
@@ -341,7 +342,7 @@ export const pushBindingResults = (
   }
 };
 
-export const sortSources = (
+const sortSources = (
   input: ConfigParityInput,
   externalSources?: ReadonlyArray<ConfigParitySource>
 ): ReadonlyArray<ConfigParitySource> => {
@@ -351,7 +352,7 @@ export const sortSources = (
   return kit.sortBy(rawSourceList, canonicalSourceSortKey);
 };
 
-export const finishVerdict = (
+const finishVerdict = (
   input: ConfigParityInput,
   inputDigest: H,
   sourceList: ReadonlyArray<ConfigParitySource>,
@@ -378,7 +379,7 @@ export const finishVerdict = (
     violations,
   });
 
-export const createConfigParityEntries = (
+const createConfigParityEntries = (
   decode: DecodeConfigParityFn,
   evalDecoded: (
     input: ConfigParityInput,
@@ -430,7 +431,7 @@ export const createConfigParityEntries = (
   return { decodeJson, evaluate, evaluateWithSources, evaluateJson };
 };
 
-export const walkForForbiddenKeys = (
+const walkForForbiddenKeys = (
   root: unknown,
   maxNodes: number,
   targetCount: number,
@@ -460,7 +461,7 @@ export const walkForForbiddenKeys = (
   return { keys: sortStrings(Arr.fromIterable(found)), truncated: false };
 };
 
-export const pushDupSource = (
+const pushDupSource = (
   violations: Array<ConfigParityFinding>,
   sourcePath: string
 ): void => {
@@ -472,7 +473,7 @@ export const pushDupSource = (
   });
 };
 
-export const pushOversizedSource = (
+const pushOversizedSource = (
   violations: Array<ConfigParityFinding>,
   sourcePath: string,
   cap: number
@@ -485,7 +486,7 @@ export const pushOversizedSource = (
   });
 };
 
-export const pushEmptyTable = (
+const pushEmptyTable = (
   violations: Array<ConfigParityFinding>
 ): void => {
   violations.push({
@@ -495,7 +496,7 @@ export const pushEmptyTable = (
   });
 };
 
-export const pushWireExpectedErr = (
+const pushWireExpectedErr = (
   violations: Array<ConfigParityFinding>,
   symbolId: string
 ): void => {
@@ -506,7 +507,7 @@ export const pushWireExpectedErr = (
   });
 };
 
-export const pushDupBinding = (
+const pushDupBinding = (
   violations: Array<ConfigParityFinding>,
   symbolId: string,
   b: ConfigParityBinding,
@@ -523,7 +524,7 @@ export const pushDupBinding = (
   });
 };
 
-export const pushInsufficientBindings = (
+const pushInsufficientBindings = (
   violations: Array<ConfigParityFinding>,
   symbolId: string
 ): void => {
@@ -534,7 +535,7 @@ export const pushInsufficientBindings = (
   });
 };
 
-export const pushCompareViolation = (
+const pushCompareViolation = (
   violations: Array<ConfigParityFinding>,
   symbolId: string,
   item: ExtractedItem,
@@ -555,12 +556,32 @@ export const pushCompareViolation = (
   });
 };
 
-export {
+export type { CompareResult };
+
+export const evalOps = {
   bindingKeyOf,
   canonicalBindingSortKey,
   canonicalParityValue,
-  type CompareResult,
+  createConfigParityEntries,
+  extractTsArrayMemberPairs,
+  extractTsEnumMemberPairs,
+  extractTsObjectMemberPairs,
+  extractTsUnionMemberPairs,
+  extractUniqueBindings,
+  finishVerdict,
+  getCompanionQuery,
+  groupSortedSymbols,
+  pushBindingResults,
+  pushCompareViolation,
+  pushDupBinding,
+  pushDupSource,
+  pushEmptyTable,
+  pushInsufficientBindings,
+  pushOversizedSource,
+  pushWireExpectedErr,
   refuseWithSeamId,
+  sortSources,
+  walkForForbiddenKeys,
   wireDiagnostic,
   wireValues,
 };

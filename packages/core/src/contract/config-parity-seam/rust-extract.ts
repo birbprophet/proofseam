@@ -2,20 +2,18 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-import { extFail, type ExtractionError } from "./lex-common.ts";
+import { type ExtractionError, lexOps } from "./lex-common.ts";
 import {
   parseRustConstType,
   parseRustValue,
   parseRustValueDetailed,
+  rustLexOps,
   type RustToken,
-  tokenizeRust,
-  validateRustScalarAgainstType,
 } from "./rust-lex.ts";
 import {
   analyzeRustScopes,
-  isRustCfgAttr,
   isRustSelectorValid,
-  skipRustAttr,
+  rustScopeOps,
 } from "./rust-scope.ts";
 import {
   ConfigParityIdent,
@@ -25,7 +23,12 @@ import {
   MAX_CONFIG_PARITY_EXPRESSION_LENGTH,
   type ParityEnumVariant,
 } from "./schema.ts";
-import { canonicalParityValue, formatBigInt } from "./value-canon.ts";
+import { canonOps, formatBigInt } from "./value-canon.ts";
+
+const { extFail } = lexOps;
+const { tokenizeRust, validateRustScalarAgainstType } = rustLexOps;
+const { isRustCfgAttr, skipRustAttr } = rustScopeOps;
+const { canonicalParityValue } = canonOps;
 
 export interface RustConstMatch {
   readonly rhs: ReadonlyArray<RustToken>;
@@ -34,7 +37,7 @@ export interface RustConstMatch {
   readonly tokenIndex: number;
 }
 
-export const extractRustConst = (
+const extractRustConst = (
   source: string,
   selector: string,
   hooks: {
@@ -208,7 +211,7 @@ export interface RustEnumMatch {
   readonly tokenIndex: number;
 }
 
-export const extractRustEnum = (
+const extractRustEnum = (
   source: string,
   selector: string,
   hooks: {
@@ -408,4 +411,9 @@ export const extractRustEnum = (
     value: canonicalParityValue({ kind: "enum", variants }),
     resolvedDeclId,
   });
+};
+
+export const rustOps = {
+  extractRustConst,
+  extractRustEnum,
 };

@@ -4,18 +4,22 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { canonicalJson } from "../receipt.ts";
-import { parseJsonPathSelector, type PathSegment } from "./json-extract.ts";
-import { type ExtractionError, inRange } from "./lex-common.ts";
+import { jsonOps, type PathSegment } from "./json-extract.ts";
+import { type ExtractionError, lexOps } from "./lex-common.ts";
 import {
   type ConfigParityExtractorKind,
   type ParityValue,
   sortStrings,
 } from "./schema.ts";
 import {
+  canonOps,
   normalizeEnumVariantValue,
   parseExactDecimalValue,
-  parseExactIntBigInt,
 } from "./value-canon.ts";
+
+const { parseJsonPathSelector } = jsonOps;
+const { inRange } = lexOps;
+const { parseExactIntBigInt } = canonOps;
 
 export type CompareResult =
   | { readonly ok: true }
@@ -65,7 +69,7 @@ export interface CompareHooks {
   ) => CompareResult;
 }
 
-export const compareParityValues = (
+const compareParityValues = (
   expected: ParityValue,
   actual: ParityValue,
   ordered: boolean,
@@ -241,7 +245,7 @@ export const compareParityValues = (
   return hooks.typeMismatchResult(expected, actual);
 };
 
-export const canonicalSelectorIdentity = (
+const canonicalSelectorIdentity = (
   extractor: ConfigParityExtractorKind,
   selector: string,
   handleSelectorKey: (
@@ -277,4 +281,11 @@ export const canonicalSelectorIdentity = (
     case "ts:export":
       return Str.trim(selector);
   }
+};
+
+export const cmpOps = {
+  canonicalSelectorIdentity,
+  compareParityValues,
+  wireDiagnostic,
+  wireValues,
 };

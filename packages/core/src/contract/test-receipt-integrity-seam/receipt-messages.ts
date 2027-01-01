@@ -11,7 +11,7 @@ import type {
   TestReceiptIntegrityVerdict,
 } from "./schema.ts";
 
-export const pushWeakPolicy = (
+const pushWeakPolicy = (
   violations: Array<TestReceiptIntegrityFinding>
 ): void => {
   violations.push({
@@ -22,7 +22,7 @@ export const pushWeakPolicy = (
   });
 };
 
-export const pushDupReq = (
+const pushDupReq = (
   violations: Array<TestReceiptIntegrityFinding>,
   req: string
 ): void => {
@@ -33,7 +33,7 @@ export const pushDupReq = (
   });
 };
 
-export const pushEmptyReceipt = (
+const pushEmptyReceipt = (
   violations: Array<TestReceiptIntegrityFinding>
 ): void => {
   violations.push({
@@ -43,7 +43,7 @@ export const pushEmptyReceipt = (
   });
 };
 
-export const pushDupFile = (
+const pushDupFile = (
   violations: Array<TestReceiptIntegrityFinding>,
   filePath: string
 ): void => {
@@ -54,7 +54,7 @@ export const pushDupFile = (
   });
 };
 
-export const pushDupHygiene = (
+const pushDupHygiene = (
   violations: Array<TestReceiptIntegrityFinding>,
   filePath: string
 ): void => {
@@ -65,7 +65,7 @@ export const pushDupHygiene = (
   });
 };
 
-export const pushCountMismatch = (
+const pushCountMismatch = (
   violations: Array<TestReceiptIntegrityFinding>,
   file: TestReceiptFileEntry,
   sumCounts: number
@@ -77,7 +77,7 @@ export const pushCountMismatch = (
   });
 };
 
-export const pushAssertionMismatch = (
+const pushAssertionMismatch = (
   violations: Array<TestReceiptIntegrityFinding>,
   file: TestReceiptFileEntry
 ): void => {
@@ -88,7 +88,7 @@ export const pushAssertionMismatch = (
   });
 };
 
-export const pushFailedMarkedPassed = (
+const pushFailedMarkedPassed = (
   violations: Array<TestReceiptIntegrityFinding>,
   file: TestReceiptFileEntry
 ): void => {
@@ -99,7 +99,7 @@ export const pushFailedMarkedPassed = (
   });
 };
 
-export const pushFileFailed = (
+const pushFileFailed = (
   violations: Array<TestReceiptIntegrityFinding>,
   file: TestReceiptFileEntry
 ): void => {
@@ -110,7 +110,7 @@ export const pushFileFailed = (
   });
 };
 
-export const pushSkippedInconsistent = (
+const pushSkippedInconsistent = (
   violations: Array<TestReceiptIntegrityFinding>,
   file: TestReceiptFileEntry
 ): void => {
@@ -121,7 +121,7 @@ export const pushSkippedInconsistent = (
   });
 };
 
-export const pushPassedUnderMin = (
+const pushPassedUnderMin = (
   violations: Array<TestReceiptIntegrityFinding>,
   kind: "skipped" | "todo" | "zero",
   file: TestReceiptFileEntry,
@@ -150,7 +150,7 @@ export const pushPassedUnderMin = (
   });
 };
 
-export const pushLowAssertions = (
+const pushLowAssertions = (
   violations: Array<TestReceiptIntegrityFinding>,
   file: TestReceiptFileEntry,
   minAssertions: number
@@ -162,7 +162,7 @@ export const pushLowAssertions = (
   });
 };
 
-export const pushMissingRequired = (
+const pushMissingRequired = (
   violations: Array<TestReceiptIntegrityFinding>,
   req: string
 ): void => {
@@ -173,7 +173,7 @@ export const pushMissingRequired = (
   });
 };
 
-export const pushVacuousReceipt = (
+const pushVacuousReceipt = (
   violations: Array<TestReceiptIntegrityFinding>,
   validPassedTests: number,
   validExecutedAssertions: number
@@ -185,7 +185,7 @@ export const pushVacuousReceipt = (
   });
 };
 
-export const primHygiene = (
+const primHygiene = (
   rec: TestFileHygieneRecord,
   lookupPath: string,
   shared: boolean,
@@ -207,7 +207,7 @@ export const primHygiene = (
   violations: input.violations,
 });
 
-export const actHygiene = (
+const actHygiene = (
   filePath: string,
   shared: boolean,
   input: {
@@ -227,7 +227,7 @@ export const actHygiene = (
   violations: input.violations,
 });
 
-export const makeTotals = (
+const makeTotals = (
   files: number,
   requiredFiles: number,
   passedTests: number,
@@ -261,7 +261,7 @@ export interface SumsAcc {
   assertions: number;
 }
 
-export const newSums = (): SumsAcc => ({
+const newSums = (): SumsAcc => ({
   passed: 0,
   failed: 0,
   skipped: 0,
@@ -270,7 +270,7 @@ export const newSums = (): SumsAcc => ({
   assertions: 0,
 });
 
-export const setSums = (
+const setSums = (
   s: SumsAcc,
   passed: number,
   failed: number,
@@ -296,7 +296,7 @@ type EvalValFn = (
   sources: SourcesList | undefined
 ) => TestReceiptIntegrityVerdict;
 
-export const createEntries = (
+const createEntries = (
   decode: (u: unknown) => InputResult,
   decodeJson: (s: string) => JsonResult,
   checkSrcBounds: (sources: SourcesList) => string | undefined,
@@ -314,7 +314,7 @@ export const createEntries = (
     evaluateSeamWithSourcesEntry(args, decode, checkSrcBounds, refuse, evalVal),
 });
 
-export const pushHoisted = (
+const pushHoisted = (
   hoistedLines: ReadonlyArray<number>,
   mutations: Array<ScopedMutationHit>
 ): void => {
@@ -328,7 +328,7 @@ export const pushHoisted = (
   }
 };
 
-export const trackOversized = (
+const trackOversized = (
   oversized: Map<string, number>,
   path: string,
   len: number
@@ -337,15 +337,15 @@ export const trackOversized = (
   if (len > prev) oversized.set(path, len);
 };
 
-export const sumFileCounts = (f: TestReceiptFileEntry): number =>
+const sumFileCounts = (f: TestReceiptFileEntry): number =>
   f.passedTests + f.failedTests + f.skippedTests + f.todoTests + f.pendingTests;
 
-export const isSafeFileSum = (f: TestReceiptFileEntry, sumCounts: number) =>
+const isSafeFileSum = (f: TestReceiptFileEntry, sumCounts: number) =>
   Number.isSafeInteger(f.passedTests + f.failedTests) &&
   Number.isSafeInteger(f.skippedTests + f.todoTests) &&
   Number.isSafeInteger(sumCounts);
 
-export const evaluateSeamEntry = (
+const evaluateSeamEntry = (
   raw: unknown,
   decode: (u: unknown) => InputResult,
   refuse: (msg: string) => TestReceiptIntegrityVerdict,
@@ -356,7 +356,7 @@ export const evaluateSeamEntry = (
   return evalVal(decoded.success, undefined);
 };
 
-export const evaluateSeamJsonEntry = (
+const evaluateSeamJsonEntry = (
   raw: string,
   decodeJson: (s: string) => JsonResult,
   refuse: (msg: string) => TestReceiptIntegrityVerdict,
@@ -367,7 +367,7 @@ export const evaluateSeamJsonEntry = (
   return evalVal(decoded.success, undefined);
 };
 
-export const evaluateSeamWithSourcesEntry = (
+const evaluateSeamWithSourcesEntry = (
   args: {
     readonly input: TestReceiptIntegrityInput;
     readonly sources: SourcesList;
@@ -383,4 +383,34 @@ export const evaluateSeamWithSourcesEntry = (
   if (sourceBoundsErr !== undefined)
     return refuse(`Invalid test-receipt-integrity sources: ${sourceBoundsErr}`);
   return evalVal(decoded.success, args.sources);
+};
+
+export const msgOps = {
+  actHygiene,
+  createEntries,
+  evaluateSeamEntry,
+  evaluateSeamJsonEntry,
+  evaluateSeamWithSourcesEntry,
+  isSafeFileSum,
+  makeTotals,
+  newSums,
+  primHygiene,
+  pushAssertionMismatch,
+  pushCountMismatch,
+  pushDupFile,
+  pushDupHygiene,
+  pushDupReq,
+  pushEmptyReceipt,
+  pushFailedMarkedPassed,
+  pushFileFailed,
+  pushHoisted,
+  pushLowAssertions,
+  pushMissingRequired,
+  pushPassedUnderMin,
+  pushSkippedInconsistent,
+  pushVacuousReceipt,
+  pushWeakPolicy,
+  setSums,
+  sumFileCounts,
+  trackOversized,
 };

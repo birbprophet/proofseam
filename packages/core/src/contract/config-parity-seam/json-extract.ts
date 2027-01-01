@@ -5,10 +5,10 @@ import * as Str from "effect/String";
 import { canonicalJson } from "../receipt.ts";
 import { isNonBlankWellFormed } from "../seam-value.ts";
 import {
-  extFail,
   type ExtractionError,
   isAsciiDigit,
   isWs,
+  lexOps,
   validateDecodedString,
 } from "./lex-common.ts";
 import {
@@ -19,18 +19,15 @@ import {
   MAX_CONFIG_PARITY_TABLE_ENTRIES,
   type ParityScalarValue,
   type ParityTableEntry,
-  sCode,
-  sIdx,
+  schOps,
   sortStrings,
-  sSlice,
-  sStarts,
 } from "./schema.ts";
 import { wireFailure } from "./ts-values.ts";
-import {
-  canonicalParityValue,
-  parseExactDecimalValue,
-  parseExactIntValue,
-} from "./value-canon.ts";
+import { canonOps, parseExactDecimalValue } from "./value-canon.ts";
+
+const { extFail } = lexOps;
+const { sCode, sIdx, sSlice, sStarts } = schOps;
+const { canonicalParityValue, parseExactIntValue } = canonOps;
 
 export type ExactJsonNode =
   | { readonly kind: "null" }
@@ -44,7 +41,7 @@ export type ExactJsonNode =
       readonly entries: ReadonlyArray<readonly [string, ExactJsonNode]>;
     };
 
-export const parseExactJsonDocument = (
+const parseExactJsonDocument = (
   raw: string,
   hooks: {
     readonly isDepthExceeded: (depth: number) => boolean;
@@ -309,7 +306,7 @@ type SelectorKeyStep = {
   readonly bracket: boolean;
 };
 
-export const parseJsonPathSelector = (
+const parseJsonPathSelector = (
   selector: string,
   handleSelectorKey: (
     key: string,
@@ -486,7 +483,7 @@ export const jsonNodeToScalar = (
   }
 };
 
-export const extractJsonPath = (
+const extractJsonPath = (
   source: string,
   selector: string,
   ordered: boolean,
@@ -604,4 +601,10 @@ export const extractJsonPath = (
   const scalarRes = jsonNodeToScalar(cur);
   if (Result.isFailure(scalarRes)) return Result.fail(scalarRes.failure);
   return Result.succeed({ value: scalarRes.success, resolvedDeclId });
+};
+
+export const jsonOps = {
+  extractJsonPath,
+  parseExactJsonDocument,
+  parseJsonPathSelector,
 };

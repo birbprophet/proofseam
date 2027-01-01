@@ -9,18 +9,17 @@ import {
   kit,
 } from "../text.ts";
 import {
+  astOps,
   type InternalHygieneScan,
   type ScopedResetHit,
-  suiteCovers,
 } from "./ast-helpers.ts";
 import {
-  canonicalHygieneRecord,
-  computeSourcesDigestHelper,
   EMPTY_TOTALS,
   type GlobalOrMockMutationKind,
   MAX_TEST_RECEIPT_REQUIRED_FILES,
   MAX_TEST_RECEIPT_SOURCE_CHARS,
   MAX_TEST_RECEIPT_SOURCES,
+  schOps,
   sortStrings,
   type TeardownHookKind,
   type TeardownResetKind,
@@ -32,6 +31,9 @@ import {
   type TestSourceHygieneScan,
   type VerdictBody,
 } from "./schema.ts";
+
+const { suiteCovers } = astOps;
+const { canonicalHygieneRecord, computeSourcesDigestHelper } = schOps;
 
 export interface MutationHitInfo {
   readonly kind: GlobalOrMockMutationKind;
@@ -71,16 +73,16 @@ export interface HygieneSummary {
   readonly hasUnstubAllEnvs: boolean;
 }
 
-export const isGlobalMutation = (k: GlobalOrMockMutationKind): boolean =>
+const isGlobalMutation = (k: GlobalOrMockMutationKind): boolean =>
   k === "global-assign" || k === "global-define";
 
-export const isEnvMutation = (k: GlobalOrMockMutationKind): boolean =>
+const isEnvMutation = (k: GlobalOrMockMutationKind): boolean =>
   k === "process-env-assign";
 
-export const isMockMutation = (k: GlobalOrMockMutationKind): boolean =>
+const isMockMutation = (k: GlobalOrMockMutationKind): boolean =>
   k === "vi-mock" || k === "vi-do-mock" || k === "vi-hoisted-mock";
 
-export const resetKindCoversSuite = (
+const resetKindCoversSuite = (
   activeResets: ReadonlyArray<ScopedResetHit>,
   kind: TeardownResetKind,
   suitePath: string
@@ -90,9 +92,9 @@ export const resetKindCoversSuite = (
     (r) => r.kind === kind && suiteCovers(r.suitePath, suitePath)
   );
 
-export const decodeRawInput = decodeStrict(TestReceiptIntegrityInput);
+const decodeRawInput = decodeStrict(TestReceiptIntegrityInput);
 
-export const checkRawRestBounds = (
+const checkRawRestBounds = (
   raw: unknown,
   checkInline: (inline: string) => boolean
 ): string | undefined => {
@@ -120,7 +122,7 @@ export const checkRawRestBounds = (
   return undefined;
 };
 
-export const formatSourceBoundsErr = (
+const formatSourceBoundsErr = (
   duplicates: ReadonlySet<string>,
   oversized: ReadonlyMap<string, number>
 ): string | undefined => {
@@ -138,7 +140,7 @@ export const formatSourceBoundsErr = (
   return undefined;
 };
 
-export const digestInputWithFiles = (
+const digestInputWithFiles = (
   input: TestReceiptIntegrityInput,
   sortedFiles: ReadonlyArray<ReturnType<typeof canonicalJson> | unknown>,
   digestSourceContent: (c: string) => H
@@ -173,7 +175,7 @@ export const digestInputWithFiles = (
     }),
   ]);
 
-export const toPublicHygieneScan = (
+const toPublicHygieneScan = (
   internal: InternalHygieneScan
 ): TestSourceHygieneScan => ({
   parseErrors: internal.parseErrors,
@@ -202,7 +204,7 @@ export const toPublicHygieneScan = (
   })),
 });
 
-export const summarizeHygiene = (
+const summarizeHygiene = (
   input: HygieneSourceInput,
   scanned: InternalHygieneScan | undefined
 ): HygieneSummary => {
@@ -313,7 +315,7 @@ export const summarizeHygiene = (
   };
 };
 
-export const checkDirectRestoreUncovered = (
+const checkDirectRestoreUncovered = (
   m: MutationHitInfo,
   scanned: InternalHygieneScan | undefined,
   activeSourceResets: ReadonlyArray<ScopedResetHit>,
@@ -332,7 +334,7 @@ export const checkDirectRestoreUncovered = (
   return !explicitRestoreCovers(activeSourceResets, m.target, m.suitePath);
 };
 
-export const checkMockUncovered = (
+const checkMockUncovered = (
   mockMutations: ReadonlyArray<MutationHitInfo>,
   scanned: InternalHygieneScan | undefined,
   activeSourceResets: ReadonlyArray<ScopedResetHit>,
@@ -355,7 +357,7 @@ export const checkMockUncovered = (
     return !unmockCovers(activeSourceResets, m.target, m.suitePath);
   });
 
-export const pushHygieneMsg = (
+const pushHygieneMsg = (
   violations: Array<TestReceiptIntegrityFinding>,
   kind:
     | "mismatch"
@@ -463,7 +465,7 @@ export const pushHygieneMsg = (
   });
 };
 
-export const checkNonSkippedStatusConsistency = (
+const checkNonSkippedStatusConsistency = (
   file: TestReceiptFileEntry,
   violations: Array<TestReceiptIntegrityFinding>
 ): void => {
@@ -494,7 +496,7 @@ export const checkNonSkippedStatusConsistency = (
   }
 };
 
-export const checkNonPassedFile = (
+const checkNonPassedFile = (
   file: TestReceiptFileEntry,
   isRequired: boolean,
   minAssertions: number,
@@ -515,7 +517,7 @@ export const checkNonPassedFile = (
   }
 };
 
-export const buildAllHygieneRecords = (
+const buildAllHygieneRecords = (
   input: TestReceiptIntegrityInput,
   seenFiles: ReadonlySet<string>
 ): ReadonlyArray<TestFileHygieneRecord> => {
@@ -530,7 +532,7 @@ export const buildAllHygieneRecords = (
   return [...baseHygiene, ...extraHygiene];
 };
 
-export const makeRefuseBody = (message: string): VerdictBody => ({
+const makeRefuseBody = (message: string): VerdictBody => ({
   receiptId: "<input>",
   inputDigest: null,
   sourcesDigest: null,
@@ -548,4 +550,25 @@ export const makeRefuseBody = (message: string): VerdictBody => ({
   ],
 });
 
-export { computeSourcesDigestHelper, type TestReceiptWorkerPool };
+export type { TestReceiptWorkerPool };
+
+export const evalOps = {
+  buildAllHygieneRecords,
+  checkDirectRestoreUncovered,
+  checkMockUncovered,
+  checkNonPassedFile,
+  checkNonSkippedStatusConsistency,
+  checkRawRestBounds,
+  computeSourcesDigestHelper,
+  decodeRawInput,
+  digestInputWithFiles,
+  formatSourceBoundsErr,
+  isEnvMutation,
+  isGlobalMutation,
+  isMockMutation,
+  makeRefuseBody,
+  pushHygieneMsg,
+  resetKindCoversSuite,
+  summarizeHygiene,
+  toPublicHygieneScan,
+};

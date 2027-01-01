@@ -3,9 +3,8 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 
 import {
-  branchExecCtx,
+  astOps,
   collectVitestAliases,
-  downgrade,
   evalConstBool,
   type ExecCtx,
   type InternalHygieneScan,
@@ -17,31 +16,32 @@ import {
   parserOptionsFor,
   type ScopedMutationHit,
   type ScopedResetHit,
-  strProp,
   targetOfGlobalMember,
 } from "./ast-helpers.ts";
-import {
-  collectSavedOriginals,
-  invalidateRestoresForMutation,
-} from "./saved-originals.ts";
-import { type ScanHooks, scanMutationOrCallNode } from "./scanner-calls.ts";
+import { savedOps } from "./saved-originals.ts";
+import { scanCallsOps, type ScanHooks } from "./scanner-calls.ts";
 import type {
   GlobalOrMockMutationKind,
   TeardownHookKind,
   TeardownResetKind,
 } from "./schema.ts";
-import {
+import { shadowOps } from "./shadow-tracker.ts";
+
+const { branchExecCtx, downgrade, strProp } = astOps;
+const { collectSavedOriginals, invalidateRestoresForMutation } = savedOps;
+const { scanMutationOrCallNode } = scanCallsOps;
+const {
   collectDirectShadows,
   collectHoistedShadows,
   collectPatternNames,
   exitsBeyond,
   mergeShadows,
   scanPatternTargets,
-} from "./shadow-tracker.ts";
+} = shadowOps;
 
 const EMPTY_LABELS: ReadonlySet<string> = new Set();
 
-export const scanTestSourceHygieneWithHooks = (
+const scanTestSourceHygieneWithHooks = (
   args: {
     readonly source: string;
     readonly filePath?: string | undefined;
@@ -569,4 +569,8 @@ export const scanTestSourceHygieneWithHooks = (
     deadBranchResets,
     outsideTeardownResets,
   };
+};
+
+export const scanCoreOps = {
+  scanTestSourceHygieneWithHooks,
 };

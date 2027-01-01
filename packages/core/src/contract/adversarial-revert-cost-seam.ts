@@ -4,10 +4,13 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import * as Ev from "./adversarial-revert-cost-seam/evaluate-helpers.ts";
+import { evalOps } from "./adversarial-revert-cost-seam/evaluate-helpers.ts";
 import * as Lex from "./adversarial-revert-cost-seam/lexer.ts";
 import * as Mod from "./adversarial-revert-cost-seam/model.ts";
-import * as Rt from "./adversarial-revert-cost-seam/runtime.ts";
+import {
+  runtimeOps as Rt,
+  type VerdictBody,
+} from "./adversarial-revert-cost-seam/runtime.ts";
 import * as Sch from "./adversarial-revert-cost-seam/schema.ts";
 import {
   isNonBlankWellFormed,
@@ -108,7 +111,10 @@ export const {
   AdversarialRevertCostInput,
   AdversarialRevertCostFinding,
   AdversarialRevertCostVerdict,
-} = Sch.createAnchoredSchemas(RevertCostUnsignedAmount, RevertCostRepoPath);
+} = Sch.schemaOps.createAnchoredSchemas(
+  RevertCostUnsignedAmount,
+  RevertCostRepoPath
+);
 export type AdversarialRevertCostSourceSpec =
   typeof AdversarialRevertCostSourceSpec.Type;
 export type RevertCostPricing = typeof RevertCostPricing.Type;
@@ -126,7 +132,7 @@ export const decodeAdversarialRevertCostInput = decodeStrict(
 export const computeAdversarialRevertCostInputDigest = (
   input: AdversarialRevertCostInput
 ): H =>
-  Sch.buildInputDigestPayload(
+  Sch.schemaOps.buildInputDigestPayload(
     input,
     {
       schemaVersion: input.schemaVersion,
@@ -172,7 +178,7 @@ const digestSourceContent = (content: string): H => {
   return digestOf("adversarial-revert-cost-malformed-utf16/1", units);
 };
 
-const buildVerdict = (body: Rt.VerdictBody) => {
+const buildVerdict = (body: VerdictBody) => {
   const sortedViolations = kit.sortBy(body.violations, Sch.findingSortKey);
   const violations =
     sortedViolations.length > MAX_REVERT_COST_TOTAL_DIAGNOSTICS
@@ -453,7 +459,7 @@ const checkDupIds = (
   violations: Array<Fnd>
 ) => {
   if (uniqueIds.length !== sortedRawIds.length) {
-    Ev.pushDuplicateIdentityViolations(sortedRawIds, violations);
+    evalOps.pushDuplicateIdentityViolations(sortedRawIds, violations);
   }
 };
 

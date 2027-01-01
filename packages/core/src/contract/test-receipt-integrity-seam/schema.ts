@@ -251,7 +251,7 @@ export const canonicalFileEntry = (f: TestReceiptFileEntry) => ({
   ...(f.required === undefined ? {} : { required: f.required }),
 });
 
-export const canonicalHygieneRecord = (
+const canonicalHygieneRecord = (
   h: TestFileHygieneRecord,
   digestSourceContent: (content: string) => H
 ) => ({
@@ -271,7 +271,7 @@ export const canonicalHygieneRecord = (
     : { inlineSourceDigest: digestSourceContent(h.inlineSource) }),
 });
 
-export const computeSourcesDigestHelper = (
+const computeSourcesDigestHelper = (
   sources: ReadonlyArray<TestReceiptIntegritySource>,
   digestSourceContent: (content: string) => H
 ): H =>
@@ -332,7 +332,7 @@ export interface VerdictBody {
   readonly violations: ReadonlyArray<TestReceiptIntegrityFinding>;
 }
 
-export const sealReceiptVerdict = (
+const sealReceiptVerdict = (
   body: VerdictBody,
   accepted: boolean,
   capped: ReadonlyArray<TestReceiptIntegrityFinding>
@@ -363,4 +363,10 @@ export const sealReceiptVerdict = (
       }),
     ]),
   };
+};
+
+export const schOps = {
+  canonicalHygieneRecord,
+  computeSourcesDigestHelper,
+  sealReceiptVerdict,
 };

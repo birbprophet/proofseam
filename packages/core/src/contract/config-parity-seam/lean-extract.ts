@@ -5,20 +5,26 @@ import * as Str from "effect/String";
 import {
   LEAN_DECL_KEYWORDS,
   LEAN_MODIFIERS,
+  leanParseOps,
   type LeanToken,
   parseLeanTypeAnnotation,
-  parseLeanValue,
-  readLeanDottedIdent,
-  tokenizeLean,
-  validateLeanScalarAgainstType,
 } from "./lean-parse.ts";
-import { extFail, type ExtractionError } from "./lex-common.ts";
+import { type ExtractionError, lexOps } from "./lex-common.ts";
 import {
   type ExtractedBinding,
   MAX_CONFIG_PARITY_EXPRESSION_LENGTH,
   type ParityTableEntry,
 } from "./schema.ts";
-import { canonicalParityValue } from "./value-canon.ts";
+import { canonOps } from "./value-canon.ts";
+
+const {
+  parseLeanValue,
+  readLeanDottedIdent,
+  tokenizeLean,
+  validateLeanScalarAgainstType,
+} = leanParseOps;
+const { extFail } = lexOps;
+const { canonicalParityValue } = canonOps;
 
 export interface LeanMatch {
   readonly rhs: ReadonlyArray<LeanToken>;
@@ -27,7 +33,7 @@ export interface LeanMatch {
   readonly tokenIndex: number;
 }
 
-export const extractLeanConst = (
+const extractLeanConst = (
   source: string,
   selector: string,
   ordered: boolean,
@@ -318,4 +324,8 @@ export const extractLeanConst = (
     ),
     resolvedDeclId,
   });
+};
+
+export const leanOps = {
+  extractLeanConst,
 };

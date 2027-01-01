@@ -2,25 +2,27 @@ import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
-import { extFail, type ExtractionError } from "./lex-common.ts";
+import { type ExtractionError, lexOps } from "./lex-common.ts";
 import { type ExtractedBinding, FORBIDDEN_KEYS } from "./schema.ts";
 import {
   type AstNode,
   hasDynamicEvaluation,
   hasTopLevelObjectBinding,
-  hasUnsafeIdentifierReference,
-  isDeeplyFrozenTsTableExpr,
   isRecordNode,
   TS_PARSER_OPTIONS,
+  tsSafetyOps,
 } from "./ts-safety.ts";
 import {
   nodeStartOffset,
-  parseTsEnumNode,
-  parseTsValue,
   type TsValueHooks,
+  tsValuesOps,
 } from "./ts-values.ts";
 
-export const extractTsExport = (
+const { extFail } = lexOps;
+const { hasUnsafeIdentifierReference, isDeeplyFrozenTsTableExpr } = tsSafetyOps;
+const { parseTsEnumNode, parseTsValue } = tsValuesOps;
+
+const extractTsExport = (
   source: string,
   selector: string,
   ordered: boolean,
@@ -208,4 +210,8 @@ export const extractTsExport = (
   if (firstHit === undefined)
     return extFail("unresolved-symbol", `TS export not found: ${selector}`);
   return firstHit();
+};
+
+export const tsOps = {
+  extractTsExport,
 };

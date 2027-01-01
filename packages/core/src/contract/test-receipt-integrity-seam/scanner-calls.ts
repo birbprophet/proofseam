@@ -1,25 +1,19 @@
 import * as Arr from "effect/Array";
 
 import {
+  astOps,
   type AstVal,
   type ExecCtx,
-  formatStaticPath,
-  hookKindOf,
-  isDescribeCall,
   isFunctionNode,
   isGlobalObjectExpr,
-  isGlobalOrEnvObjectCall,
   isProcessEnvExpr,
   isRec,
   lineOf,
-  propKeyName,
   resetKindOfViMethod,
   type ScopedMutationHit,
   type ScopedResetHit,
-  strProp,
   targetOfGlobalMember,
   unwrapExpr,
-  viMethodOf,
   type VitestAliases,
 } from "./ast-helpers.ts";
 import type {
@@ -27,13 +21,23 @@ import type {
   TeardownHookKind,
   TeardownResetKind,
 } from "./schema.ts";
-import {
-  type BindingTracker,
+import { type BindingTracker, shadowOps } from "./shadow-tracker.ts";
+
+const {
+  formatStaticPath,
+  hookKindOf,
+  isDescribeCall,
+  isGlobalOrEnvObjectCall,
+  propKeyName,
+  strProp,
+  viMethodOf,
+} = astOps;
+const {
   collectHoistedShadows,
   collectPatternNames,
   mergeShadows,
   scanPatternTargets,
-} from "./shadow-tracker.ts";
+} = shadowOps;
 
 export type ScanNodeFn = (
   node: unknown,
@@ -60,7 +64,10 @@ export interface ScanHooks {
   readonly checkSavedRestore: (
     bindings: BindingTracker,
     node: Record<string, AstVal>,
-    hit: { readonly kind: GlobalOrMockMutationKind; readonly target: string },
+    hit: {
+      readonly kind: GlobalOrMockMutationKind;
+      readonly target: string | null;
+    },
     suitePath: string
   ) => boolean;
   readonly resolveHookCtx: (insideDeferredFn: boolean, ctx: ExecCtx) => ExecCtx;
@@ -108,7 +115,7 @@ export interface ScanCtx {
   readonly scanNode: ScanNodeFn;
 }
 
-export const scanMutationOrCallNode = (
+const scanMutationOrCallNode = (
   s: ScanCtx,
   node: Record<string, AstVal>,
   t: AstVal,
@@ -554,4 +561,8 @@ export const scanMutationOrCallNode = (
     return true;
   }
   return false;
+};
+
+export const scanCallsOps = {
+  scanMutationOrCallNode,
 };

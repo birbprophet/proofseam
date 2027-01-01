@@ -2,18 +2,19 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 
 import {
+  astOps,
   evalConstBool,
   isFunctionNode,
   isMetaKey,
   isRec,
-  pathsOverlap,
-  strProp,
 } from "./ast-helpers.ts";
 import type { GlobalOrMockMutationKind } from "./schema.ts";
 
+const { pathsOverlap, strProp } = astOps;
+
 export type ExitKind = "always" | "may" | "none";
 
-export const exitsBeyond = (
+const exitsBeyond = (
   node: unknown,
   caughtLabels: ReadonlySet<string>,
   catchesUnlabeled: boolean
@@ -116,7 +117,7 @@ export const exitsBeyond = (
   return "none";
 };
 
-export const collectPatternNames = (
+const collectPatternNames = (
   pattern: unknown,
   out: Set<string>
 ): void => {
@@ -158,7 +159,7 @@ export const collectPatternNames = (
   }
 };
 
-export const scanPatternTargets = (
+const scanPatternTargets = (
   pattern: unknown,
   onTarget: (target: unknown) => void,
   onExpr: (expr: unknown) => void
@@ -212,7 +213,7 @@ export const scanPatternTargets = (
   }
 };
 
-export const collectHoistedShadows = (
+const collectHoistedShadows = (
   node: unknown,
   out: Set<string>
 ): void => {
@@ -246,7 +247,7 @@ export const collectHoistedShadows = (
   }
 };
 
-export const collectDirectShadows = (
+const collectDirectShadows = (
   stmts: ReadonlyArray<unknown>,
   isProgram: boolean
 ): Set<string> => {
@@ -302,7 +303,7 @@ export const collectDirectShadows = (
   return out;
 };
 
-export const mergeShadows = (
+const mergeShadows = (
   base: ReadonlySet<string>,
   extra: ReadonlySet<string>
 ): ReadonlySet<string> => {
@@ -328,7 +329,7 @@ export interface BindingTracker {
   wildEnvMutatedAt: number | undefined;
 }
 
-export const recordMutationAt = (
+const recordMutationAt = (
   tracker: BindingTracker,
   kind: GlobalOrMockMutationKind,
   target: string | null,
@@ -367,7 +368,7 @@ export const recordMutationAt = (
   }
 };
 
-export const isMutatedBeforeOrAt = (
+const isMutatedBeforeOrAt = (
   tracker: BindingTracker,
   kind: "global-assign" | "process-env-assign",
   target: string,
@@ -384,12 +385,12 @@ export const isMutatedBeforeOrAt = (
   return false;
 };
 
-export const poisonBinding = (tracker: BindingTracker, name: string): void => {
+const poisonBinding = (tracker: BindingTracker, name: string): void => {
   tracker.savedOriginals.delete(name);
   tracker.poisoned.add(name);
 };
 
-export const poisonPattern = (
+const poisonPattern = (
   tracker: BindingTracker,
   pattern: unknown
 ): void => {
@@ -398,7 +399,7 @@ export const poisonPattern = (
   for (const name of names) poisonBinding(tracker, name);
 };
 
-export const recordBindingCandidate = (
+const recordBindingCandidate = (
   tracker: BindingTracker,
   name: string,
   hit: {
@@ -421,4 +422,18 @@ export const recordBindingCandidate = (
     return;
   }
   tracker.savedOriginals.set(name, { target: hit.target, pos, suitePath });
+};
+
+export const shadowOps = {
+  collectDirectShadows,
+  collectHoistedShadows,
+  collectPatternNames,
+  exitsBeyond,
+  isMutatedBeforeOrAt,
+  mergeShadows,
+  poisonBinding,
+  poisonPattern,
+  recordBindingCandidate,
+  recordMutationAt,
+  scanPatternTargets,
 };

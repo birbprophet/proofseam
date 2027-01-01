@@ -133,7 +133,7 @@ const blank = (out: Array<string>, ch: string | undefined): void => {
   out.push(ch === "\n" ? "\n" : " ");
 };
 
-export const stepTemplateLiteral = (
+const stepTemplateLiteral = (
   content: string,
   n: number,
   st: LexCursor
@@ -177,7 +177,7 @@ export const stepTemplateLiteral = (
   st.i += 1;
 };
 
-export const stepTemplateBrace = (
+const stepTemplateBrace = (
   ch: string | undefined,
   st: LexCursor
 ): boolean => {
@@ -215,7 +215,7 @@ export const stepTemplateBrace = (
   return false;
 };
 
-export const scanTsRegexLiteral = (
+const scanTsRegexLiteral = (
   content: string,
   n: number,
   st: LexCursor
@@ -271,7 +271,7 @@ export const scanTsRegexLiteral = (
   st.sawLineTerminator = false;
 };
 
-export const scanWasmBlockComment = (
+const scanWasmBlockComment = (
   content: string,
   n: number,
   st: LexCursor
@@ -298,7 +298,7 @@ export const scanWasmBlockComment = (
   }
 };
 
-export const tryScanRustRawString = (
+const tryScanRustRawString = (
   content: string,
   n: number,
   st: LexCursor
@@ -333,7 +333,7 @@ export const tryScanRustRawString = (
   return true;
 };
 
-export const tryScanSingleQuote = (
+const tryScanSingleQuote = (
   content: string,
   n: number,
   isRustLike: boolean,
@@ -409,7 +409,7 @@ export const tryScanSingleQuote = (
   return true;
 };
 
-export const stepTsToken = (
+const stepTsToken = (
   content: string,
   n: number,
   st: LexCursor
@@ -514,7 +514,7 @@ export const stepTsToken = (
   st.lastKeyword = "";
 };
 
-export const containsSymbolInStripped = (
+const containsSymbolInStripped = (
   stripped: string,
   symbol: string,
   hasTrailingUnicodeEscape: (s: string, pos: number) => boolean
@@ -577,7 +577,7 @@ export interface StripHooks {
   ) => number;
 }
 
-export const runStripCommentsAndStrings = (
+const runStripCommentsAndStrings = (
   content: string,
   target: AdversarialRevertCostTargetKind,
   hooks: StripHooks
@@ -687,4 +687,16 @@ export const runStripCommentsAndStrings = (
     st.i += 1;
   }
   return Arr.join("")(st.out);
+};
+
+export const lexerOps = {
+  containsSymbolInStripped,
+  runStripCommentsAndStrings,
+  scanTsRegexLiteral,
+  scanWasmBlockComment,
+  stepTemplateBrace,
+  stepTemplateLiteral,
+  stepTsToken,
+  tryScanRustRawString,
+  tryScanSingleQuote,
 };

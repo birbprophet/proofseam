@@ -4,14 +4,13 @@ import * as Str from "effect/String";
 
 import { isNonBlankWellFormed } from "../seam-value.ts";
 import {
-  decodeCommonEscape,
-  extFail,
   type ExtractionError,
   isAsciiDigit,
   isDecimalLike,
   isIdentCont,
   isIdentStart,
   isWs,
+  lexOps,
   validateDecodedString,
   validateExactFloatDecimal,
 } from "./lex-common.ts";
@@ -22,14 +21,13 @@ import {
   type ParityScalarValue,
   type ParityTableEntry,
   type ParityValue,
-  sCode,
-  sSlice,
+  schOps,
 } from "./schema.ts";
-import {
-  canonicalParityValue,
-  parseExactDecimalValue,
-  parseExactIntValue,
-} from "./value-canon.ts";
+import { canonOps, parseExactDecimalValue } from "./value-canon.ts";
+
+const { decodeCommonEscape, extFail } = lexOps;
+const { sCode, sSlice } = schOps;
+const { canonicalParityValue, parseExactIntValue } = canonOps;
 
 export interface LeanToken {
   readonly kind: "ident" | "number" | "string" | "char" | "symbol";
@@ -80,7 +78,7 @@ export const LEAN_MODIFIERS: ReadonlySet<string> = new Set([
   "unsafe",
 ]);
 
-export const tokenizeLean = (
+const tokenizeLean = (
   src: string,
   isNestedBlockOpen: (src: string, i: number) => boolean
 ): Result.Result<ReadonlyArray<LeanToken>, ExtractionError> => {
@@ -252,7 +250,7 @@ export const tokenizeLean = (
   return Result.succeed(tokens);
 };
 
-export const readLeanDottedIdent = (
+const readLeanDottedIdent = (
   tokens: ReadonlyArray<LeanToken>,
   start: number
 ): readonly [string, number] | undefined => {
@@ -367,7 +365,7 @@ export const parseLeanScalar = (
   );
 };
 
-export const parseLeanValue = (
+const parseLeanValue = (
   rawTokens: ReadonlyArray<LeanToken>,
   ordered: boolean
 ): Result.Result<ParityValue, ExtractionError> => {
@@ -486,7 +484,7 @@ export const LEAN_INT_BOUNDS: ReadonlyMap<
   ["Int64", [-9223372036854775808n, 9223372036854775807n]],
 ]);
 
-export const validateLeanScalarAgainstType = (
+const validateLeanScalarAgainstType = (
   value: ParityScalarValue,
   typeName: string
 ): Result.Result<ParityScalarValue, ExtractionError> => {
@@ -604,4 +602,11 @@ export const parseLeanTypeAnnotation = (
       " "
     )}`
   );
+};
+
+export const leanParseOps = {
+  parseLeanValue,
+  readLeanDottedIdent,
+  tokenizeLean,
+  validateLeanScalarAgainstType,
 };

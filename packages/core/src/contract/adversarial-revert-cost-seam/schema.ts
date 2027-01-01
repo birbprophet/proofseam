@@ -265,7 +265,7 @@ export const AdversarialRevertCostTotals = St({
 export type AdversarialRevertCostTotals =
   typeof AdversarialRevertCostTotals.Type;
 
-export const createAnchoredSchemas = (
+const createAnchoredSchemas = (
   unsignedAmount: typeof NB,
   repoPath: typeof NB
 ) => {
@@ -514,7 +514,7 @@ export const extractSeamId = (raw: unknown): string =>
     ? raw["seamId"]
     : "<input>";
 
-export const buildInputDigestPayload = (
+const buildInputDigestPayload = (
   input: InputShape,
   identities: ReadonlyArray<string>
 ): H => {
@@ -585,3 +585,8 @@ export const sealVerdict = (sealed: {
     }),
   ]),
 });
+
+export const schemaOps = {
+  buildInputDigestPayload,
+  createAnchoredSchemas,
+};

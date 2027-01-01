@@ -3,8 +3,10 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 
-import { extFail, type ExtractionError } from "./lex-common.ts";
+import { type ExtractionError, lexOps } from "./lex-common.ts";
 import { MAX_FORBIDDEN_KEY_SCAN_NODES } from "./schema.ts";
+
+const { extFail } = lexOps;
 
 export const TS_PARSER_OPTIONS: ParserOptions = {
   sourceType: "module",
@@ -28,7 +30,7 @@ export type AstNode = Record<string, AstVal>;
 export const isRecordNode = (v: unknown): v is AstNode =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
-export const patternBindsIdentifier = (
+const patternBindsIdentifier = (
   pattern: unknown,
   target: string
 ): boolean => {
@@ -189,7 +191,7 @@ export const isObjectFreezeCall = (node: AstNode): boolean =>
   Arr.isArray(node["arguments"]) &&
   node["arguments"].length === 1;
 
-export const isDeeplyFrozenTsTableExpr = (
+const isDeeplyFrozenTsTableExpr = (
   node: unknown,
   allowObjectFreeze: boolean
 ): boolean => {
@@ -389,7 +391,7 @@ export const hasDynamicEvaluation = (program: AstNode): boolean => {
   return false;
 };
 
-export const hasUnsafeIdentifierReference = (
+const hasUnsafeIdentifierReference = (
   program: AstNode,
   targetName: string,
   declarationNode: AstNode
@@ -450,7 +452,7 @@ export const hasUnsafeIdentifierReference = (
   return false;
 };
 
-export const unwrapTsExpr = (
+const unwrapTsExpr = (
   node: unknown,
   allowObjectFreeze: boolean
 ): Result.Result<unknown, ExtractionError> => {
@@ -490,4 +492,11 @@ export const unwrapTsExpr = (
     break;
   }
   return Result.succeed(cur);
+};
+
+export const tsSafetyOps = {
+  hasUnsafeIdentifierReference,
+  isDeeplyFrozenTsTableExpr,
+  patternBindsIdentifier,
+  unwrapTsExpr,
 };

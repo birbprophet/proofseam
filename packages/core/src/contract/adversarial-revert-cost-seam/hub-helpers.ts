@@ -5,30 +5,17 @@ import { canonicalJson } from "../receipt.ts";
 import { isNonBlankWellFormed } from "../seam-value.ts";
 import { parseStrictJson } from "../strict-json.ts";
 import { digestOf, type Sha256Digest as H, kit } from "../text.ts";
-import {
-  buildModelConfig,
-  checkLimitViolations,
-  collectScheduleAndSpecDuplicates,
-  type EvalRunTotals,
-  makePolicyFinding,
-  pushDuplicateSourcePathViolations,
-  pushMalformedSourceViolations,
-  recordBfsResult,
-  replayAllSchedules,
-} from "./evaluate-helpers.ts";
+import { evalOps, type EvalRunTotals } from "./evaluate-helpers.ts";
 import {
   type BfsResult,
   type BreachInfo,
-  canRetry,
   type EffectiveLimits,
-  effectiveTrackedOnAdmit,
   type IdentityState,
   type MachineState,
-  makeBreach,
   type ModelConfig,
+  modelOps,
   resolveLimits,
   type ScheduleResult,
-  subClamp,
 } from "./model.ts";
 import {
   type AdversarialRevertCostSource,
@@ -49,6 +36,18 @@ import {
   type VerdictShape,
 } from "./schema.ts";
 
+const {
+  buildModelConfig,
+  checkLimitViolations,
+  collectScheduleAndSpecDuplicates,
+  makePolicyFinding,
+  pushDuplicateSourcePathViolations,
+  pushMalformedSourceViolations,
+  recordBfsResult,
+  replayAllSchedules,
+} = evalOps;
+const { canRetry, effectiveTrackedOnAdmit, makeBreach, subClamp } = modelOps;
+
 type DecodeErr = { readonly message: string };
 type DecodeInputFn = (u: unknown) => Result.Result<InputShape, DecodeErr>;
 type AdmitPreludeOk = {
@@ -57,7 +56,7 @@ type AdmitPreludeOk = {
 };
 type CounterexampleSteps = ReadonlyArray<RevertCostWitnessStep> | null;
 
-export const decodeInputJsonHelper = (
+const decodeInputJsonHelper = (
   raw: string,
   decodeInput: DecodeInputFn
 ): Result.Result<InputShape, string> => {
@@ -72,7 +71,7 @@ export const decodeInputJsonHelper = (
   );
 };
 
-export const computeSourcesDigestHelper = (
+const computeSourcesDigestHelper = (
   sources: ReadonlyArray<AdversarialRevertCostSource>,
   digestSourceContent: (content: string) => H
 ): H =>
@@ -97,7 +96,7 @@ export const sourcePathsHelper = (input: InputShape): ReadonlyArray<string> =>
     ? []
     : sortStrings(Arr.dedupe(Arr.map(input.sources, (s) => s.path)));
 
-export const makeRefuseBody = (message: string, seamId: string) => ({
+const makeRefuseBody = (message: string, seamId: string) => ({
   seamId,
   inputDigest: null,
   sourcesDigest: null,
@@ -117,7 +116,7 @@ export const makeRefuseBody = (message: string, seamId: string) => ({
   ],
 });
 
-export const canAdmitPrelude = (
+const canAdmitPrelude = (
   cfg: ModelConfig,
   state: MachineState,
   idIdx: number,
@@ -142,7 +141,7 @@ export const canAdmitPrelude = (
   };
 };
 
-export const canAdmitNonReserveCheck = (
+const canAdmitNonReserveCheck = (
   mode: ModelConfig["settlement"]["reservationMode"],
   tracked: bigint,
   cost: bigint,
@@ -152,7 +151,7 @@ export const canAdmitNonReserveCheck = (
   return tracked < cap;
 };
 
-export const finishSettleState = (
+const finishSettleState = (
   state: MachineState,
   txIdx: number,
   txReserved: bigint,
@@ -171,7 +170,7 @@ export const finishSettleState = (
   inFlightTxs: Arr.remove(state.inFlightTxs, txIdx),
 });
 
-export const makeOverflowSumBreach = (
+const makeOverflowSumBreach = (
   name: string,
   epoch: number,
   sum: bigint
@@ -185,7 +184,7 @@ export const makeOverflowSumBreach = (
     `Identity ${name} tracked spend plus reservation ${String(sum)} overflowed u128 maximum in epoch ${String(epoch)}`
   );
 
-export const makeCapBreach = (
+const makeCapBreach = (
   code:
     | "per-identity-daily-cost-exceeded"
     | "global-daily-budget-exceeded"
@@ -206,7 +205,7 @@ export const makeCapBreach = (
   return makeBreach(code, identity, epoch, observed, limit, message);
 };
 
-export const pushPolicyFinding = (
+const pushPolicyFinding = (
   violations: Array<FindingShape>,
   kind:
     | "vacuous"
@@ -323,7 +322,7 @@ export interface VerifySourceItemHooks {
   readonly contains: (stripped: string, symbol: string) => boolean;
 }
 
-export const verifySingleSourceSpec = (
+const verifySingleSourceSpec = (
   spec: SourceSpecShape,
   sourceMap: ReadonlyMap<string, string | null>,
   strippedCache: Map<string, string>,
@@ -408,7 +407,7 @@ export interface EvaluateDecodedHooks {
   }) => VerdictShape;
 }
 
-export const runEvaluateDecoded = (
+const runEvaluateDecoded = (
   input: InputShape,
   sources: ReadonlyArray<AdversarialRevertCostSource> | undefined,
   hooks: EvaluateDecodedHooks
@@ -519,7 +518,7 @@ export const runEvaluateDecoded = (
   });
 };
 
-export const evaluateSeamHelper = (
+const evaluateSeamHelper = (
   raw: unknown,
   decodeInput: DecodeInputFn,
   refuse: (msg: string, seamId: string) => VerdictShape,
@@ -540,7 +539,7 @@ export const evaluateSeamHelper = (
   return evalDecoded(decoded.success);
 };
 
-export const evaluateSeamWithSourcesHelper = (
+const evaluateSeamWithSourcesHelper = (
   input: {
     readonly input: unknown;
     readonly sources: ReadonlyArray<AdversarialRevertCostSource>;
@@ -599,8 +598,22 @@ export type PolicyKind =
   | "rollover"
   | "cross-epoch";
 
-export {
-  canonicalSourceSpecKey,
+export { canonicalSourceSpecKey };
+
+export const hubOps = {
+  canAdmitNonReserveCheck,
+  canAdmitPrelude,
+  computeSourcesDigestHelper,
+  decodeInputJsonHelper,
+  evaluateSeamHelper,
+  evaluateSeamWithSourcesHelper,
+  finishSettleState,
+  makeCapBreach,
+  makeOverflowSumBreach,
+  makeRefuseBody,
   pushDuplicateSourcePathViolations,
   pushMalformedSourceViolations,
+  pushPolicyFinding,
+  runEvaluateDecoded,
+  verifySingleSourceSpec,
 };

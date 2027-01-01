@@ -2,49 +2,23 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
 import { isNonBlankWellFormed, type SeamRec } from "../seam-value.ts";
+import { type BfsHooks, bfsOps, type ScheduleHooks } from "./bfs-schedule.ts";
 import {
-  type BfsHooks,
-  runBfsLoop,
-  runScheduleLoop,
-  type ScheduleHooks,
-} from "./bfs-schedule.ts";
-import {
-  canAdmitNonReserveCheck,
-  canAdmitPrelude,
-  computeSourcesDigestHelper,
-  decodeInputJsonHelper,
-  evaluateSeamHelper,
-  evaluateSeamWithSourcesHelper,
-  finishSettleState,
-  makeCapBreach,
-  makeOverflowSumBreach,
-  makeRefuseBody,
+  hubOps,
   type PolicyKind,
-  pushDuplicateSourcePathViolations,
-  pushMalformedSourceViolations,
-  pushPolicyFinding,
-  runEvaluateDecoded,
   sourcePathsHelper,
   type VerdictBody,
-  verifySingleSourceSpec,
 } from "./hub-helpers.ts";
-import {
-  containsSymbolInStripped,
-  runStripCommentsAndStrings,
-  type StripHooks,
-} from "./lexer.ts";
+import { lexerOps, type StripHooks } from "./lexer.ts";
 import {
   type BfsResult,
-  bigMax,
   type BreachInfo,
   checkGlobalOverflows,
-  checkIdentityBaseOverflows,
   type ConcreteAction,
   type MachineState,
   type ModelConfig,
-  replayWitnessActions,
+  modelOps,
   type ScheduleResult,
-  subClamp,
 } from "./model.ts";
 import {
   type AdversarialRevertCostSource,
@@ -59,6 +33,32 @@ import {
   type SourceSpecShape,
   type VerdictShape,
 } from "./schema.ts";
+
+const { runBfsLoop, runScheduleLoop } = bfsOps;
+const {
+  canAdmitNonReserveCheck,
+  canAdmitPrelude,
+  computeSourcesDigestHelper,
+  decodeInputJsonHelper,
+  evaluateSeamHelper,
+  evaluateSeamWithSourcesHelper,
+  finishSettleState,
+  makeCapBreach,
+  makeOverflowSumBreach,
+  makeRefuseBody,
+  pushDuplicateSourcePathViolations,
+  pushMalformedSourceViolations,
+  pushPolicyFinding,
+  runEvaluateDecoded,
+  verifySingleSourceSpec,
+} = hubOps;
+const { containsSymbolInStripped, runStripCommentsAndStrings } = lexerOps;
+const {
+  bigMax,
+  checkIdentityBaseOverflows,
+  replayWitnessActions,
+  subClamp,
+} = modelOps;
 
 type DecodeErr = { readonly message: string };
 
@@ -130,7 +130,7 @@ export interface HubHooks {
   ) => void;
 }
 
-export const createSeamRuntime = (h: HubHooks) => {
+const createSeamRuntime = (h: HubHooks) => {
   const stripCommentsAndStrings = (
     content: string,
     target: AdversarialRevertCostTargetKind
@@ -229,7 +229,7 @@ type SrcBoundKind =
   | "contentType"
   | "contentLen";
 
-export const srcBoundErr = (
+const srcBoundErr = (
   kind: SrcBoundKind,
   val: number,
   cap?: number
@@ -247,7 +247,7 @@ export const srcBoundErr = (
   return `Source entry ${String(val)} content length ${String(cap)} exceeds cap 1048576`;
 };
 
-export const schedRetryErr = (
+const schedRetryErr = (
   scheduleId: string,
   i: number,
   identity: string | undefined
@@ -258,7 +258,7 @@ export const schedRetryErr = (
   message: `Retry event ${String(i)} in schedule ${scheduleId} for ${identity ?? ""} requires prior spend and available retry budget`,
 });
 
-export const isUnicode4Escape = (
+const isUnicode4Escape = (
   s: string,
   pos: number,
   isHex: (ch: string | undefined) => boolean
@@ -274,14 +274,14 @@ export const isUnicode4Escape = (
 export const REFUND_POLICY_MSG =
   "settle(ok: false) refunds per-identity daily cap spend, erasing previously accumulated spend";
 
-export const schedUnknownIdErr = (
+const schedUnknownIdErr = (
   scheduleId: string,
   i: number,
   identity: string | undefined
 ): string =>
   `Event ${String(i)} in schedule ${scheduleId} references unknown identity ${identity ?? ""}`;
 
-export const scanLineCommentLoop = (
+const scanLineCommentLoop = (
   content: string,
   n: number,
   isFfi: boolean,
@@ -331,7 +331,7 @@ export interface SourceValidationAcc {
   readonly duplicatePaths: Set<string>;
 }
 
-export const newSourceValidationAcc = (): SourceValidationAcc => ({
+const newSourceValidationAcc = (): SourceValidationAcc => ({
   ok: true,
   malformedPathCount: 0,
   malformedContentPaths: new Set(),
@@ -340,7 +340,7 @@ export const newSourceValidationAcc = (): SourceValidationAcc => ({
   duplicatePaths: new Set(),
 });
 
-export const settleIdentities = (
+const settleIdentities = (
   state: MachineState,
   txIdIdx: number,
   txReserved: bigint,
@@ -360,7 +360,7 @@ export const settleIdentities = (
     };
   });
 
-export const checkSrcItemPrelude = (s: unknown, i: number): string | null => {
+const checkSrcItemPrelude = (s: unknown, i: number): string | null => {
   if (typeof s !== "object" || s === null || Array.isArray(s))
     return srcBoundErr("obj", i);
   const rec = s as { readonly path?: unknown; readonly content?: unknown };
@@ -370,7 +370,7 @@ export const checkSrcItemPrelude = (s: unknown, i: number): string | null => {
   return null;
 };
 
-export const breachRestMatch = (
+const breachRestMatch = (
   actual: BreachInfo,
   expected: BreachInfo
 ): boolean =>
@@ -379,7 +379,7 @@ export const breachRestMatch = (
   actual.limitCost === expected.limitCost &&
   actual.epoch === expected.epoch;
 
-export const idCapBreach = (
+const idCapBreach = (
   name: string,
   actualCost: bigint,
   cfg: ModelConfig,
@@ -393,7 +393,7 @@ export const idCapBreach = (
     cfg.caps.maxDailyCostPerIdentity
   );
 
-export const globalBudgetBreach = (
+const globalBudgetBreach = (
   cfg: ModelConfig,
   state: MachineState
 ): BreachInfo =>
@@ -405,7 +405,7 @@ export const globalBudgetBreach = (
     cfg.caps.globalDailyBudget
   );
 
-export const globalDrainBreach = (
+const globalDrainBreach = (
   cfg: ModelConfig,
   state: MachineState
 ): BreachInfo =>
@@ -417,12 +417,12 @@ export const globalDrainBreach = (
     cfg.caps.maxGlobalDailyDrain
   );
 
-export const recordValidPath = (acc: SourceValidationAcc, p: string): void => {
+const recordValidPath = (acc: SourceValidationAcc, p: string): void => {
   if (acc.seenPaths.has(p)) acc.duplicatePaths.add(p);
   acc.seenPaths.add(p);
 };
 
-export const recordMalformedContent = (
+const recordMalformedContent = (
   acc: SourceValidationAcc,
   p: string,
   pathWellFormed: boolean
@@ -432,7 +432,7 @@ export const recordMalformedContent = (
   else acc.malformedContentAnonCount += 1;
 };
 
-export const sealFromBody = (
+const sealFromBody = (
   body: VerdictBody,
   schemaVersion: VerdictShape["schemaVersion"],
   accepted: boolean,
@@ -452,7 +452,7 @@ export const sealFromBody = (
     violations,
   });
 
-export const makePolicyPusher = (
+const makePolicyPusher = (
   cfg: ModelConfig,
   violations: Array<FindingShape>
 ) => {
@@ -470,7 +470,7 @@ export const makePolicyPusher = (
   return { maxWorkerCost, revLimit, push };
 };
 
-export const isBraceUnicodeTail = (
+const isBraceUnicodeTail = (
   s: string,
   j: number,
   hexCount: number
@@ -481,7 +481,7 @@ export const isBraceUnicodeTail = (
   s[j - 1] === "u" &&
   s[j - 2] === "\\";
 
-export const scanSourcesBounds = (
+const scanSourcesBounds = (
   sources: ReadonlyArray<AdversarialRevertCostSource>,
   checkItem: (s: SeamRec, i: number) => string | null
 ): string | null => {
@@ -497,7 +497,7 @@ export const scanSourcesBounds = (
   return null;
 };
 
-export const runCheckInvariant = (
+const runCheckInvariant = (
   cfg: ModelConfig,
   state: MachineState,
   checkIdSum: (
@@ -531,7 +531,7 @@ export const runCheckInvariant = (
   return checkGlobal();
 };
 
-export const verifySourceSpecList = (
+const verifySourceSpecList = (
   specs: ReadonlyArray<SourceSpecShape>,
   sources: ReadonlyArray<AdversarialRevertCostSource>,
   violations: Array<FindingShape>,
@@ -552,14 +552,14 @@ export const verifySourceSpecList = (
   }
 };
 
-export const refundRest = (limitCost: string) => ({
+const refundRest = (limitCost: string) => ({
   schedule: "<policy>" as const,
   observedCost: "0",
   limitCost,
   message: REFUND_POLICY_MSG,
 });
 
-export const finishSettleWithId = (
+const finishSettleWithId = (
   state: MachineState,
   txIdx: number,
   tx: MachineState["inFlightTxs"][number],
@@ -586,7 +586,7 @@ export const finishSettleWithId = (
     )
   );
 
-export const finishValidateSources = (
+const finishValidateSources = (
   acc: SourceValidationAcc,
   violations: Array<FindingShape>
 ): void => {
@@ -598,33 +598,35 @@ export const finishValidateSources = (
   );
 };
 
-export {
-  breachRestMatch as breachEq,
-  canAdmitNonReserveCheck as nonRes,
-  canAdmitPrelude as admitPre,
-  canonicalSourceSpecKey as specKey,
-  finishSettleWithId as endSettle,
-  finishValidateSources as endValSrc,
-  globalBudgetBreach as gBud,
-  globalDrainBreach as gDrain,
-  idCapBreach as idCap,
-  isBraceUnicodeTail as isUTail,
-  isUnicode4Escape as isU4,
-  makeOverflowSumBreach as ovBreach,
-  makePolicyPusher as polPush,
-  newSourceValidationAcc as srcAcc,
-  type PolicyKind,
-  pushDuplicateSourcePathViolations as dupSrcs,
-  recordMalformedContent as recBad,
-  recordValidPath as recPath,
-  replayWitnessActions as replayActs,
-  runCheckInvariant as runInv,
-  scanLineCommentLoop as lineLoop,
-  scanSourcesBounds as scanSrcs,
-  schedRetryErr as retryErr,
-  schedUnknownIdErr as unkIdMsg,
-  sealFromBody as seal,
-  srcBoundErr as sErr,
-  type VerdictBody,
-  verifySourceSpecList as verifySpecs,
+export type { PolicyKind, VerdictBody };
+
+export const runtimeOps = {
+  admitPre: canAdmitPrelude,
+  breachEq: breachRestMatch,
+  createSeamRuntime,
+  dupSrcs: pushDuplicateSourcePathViolations,
+  endSettle: finishSettleWithId,
+  endValSrc: finishValidateSources,
+  gBud: globalBudgetBreach,
+  gDrain: globalDrainBreach,
+  idCap: idCapBreach,
+  isU4: isUnicode4Escape,
+  isUTail: isBraceUnicodeTail,
+  lineLoop: scanLineCommentLoop,
+  nonRes: canAdmitNonReserveCheck,
+  ovBreach: makeOverflowSumBreach,
+  polPush: makePolicyPusher,
+  recBad: recordMalformedContent,
+  recPath: recordValidPath,
+  refundRest,
+  replayActs: replayWitnessActions,
+  retryErr: schedRetryErr,
+  runInv: runCheckInvariant,
+  scanSrcs: scanSourcesBounds,
+  seal: sealFromBody,
+  sErr: srcBoundErr,
+  specKey: canonicalSourceSpecKey,
+  srcAcc: newSourceValidationAcc,
+  unkIdMsg: schedUnknownIdErr,
+  verifySpecs: verifySourceSpecList,
 };

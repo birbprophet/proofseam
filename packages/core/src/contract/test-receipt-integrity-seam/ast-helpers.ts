@@ -26,7 +26,7 @@ export type AstVal =
 export const isRec = (v: unknown): v is Record<string, AstVal> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
-export const strProp = (v: unknown, k: string): string | null => {
+const strProp = (v: unknown, k: string): string | null => {
   if (!isRec(v)) return null;
   const x = v[k];
   return typeof x === "string" ? x : null;
@@ -60,7 +60,7 @@ export const unwrapExpr = (node: unknown): unknown => {
   return cur;
 };
 
-export const propKeyName = (
+const propKeyName = (
   node: unknown,
   computed: boolean
 ): string | null => {
@@ -123,7 +123,7 @@ export const IDENT_SEG = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 export const formatSegment = (part: string): string =>
   IDENT_SEG.test(part) ? `.${part}` : `[${canonicalJson(part)}]`;
 
-export const formatStaticPath = (
+const formatStaticPath = (
   prefix: string,
   rest: ReadonlyArray<string>
 ): string | null => {
@@ -136,14 +136,14 @@ export const formatStaticPath = (
   return out;
 };
 
-export const pathsOverlap = (a: string, b: string): boolean =>
+const pathsOverlap = (a: string, b: string): boolean =>
   a === b ||
   Str.startsWith(`${b}.`)(a) ||
   Str.startsWith(`${b}[`)(a) ||
   Str.startsWith(`${a}.`)(b) ||
   Str.startsWith(`${a}[`)(b);
 
-export const suiteCovers = (
+const suiteCovers = (
   hookSuite: string,
   mutationSuite: string
 ): boolean =>
@@ -311,7 +311,7 @@ export const collectVitestAliases = (
 
 export const EMPTY_STRINGS: ReadonlySet<string> = new Set();
 
-export const viMethodOf = (
+const viMethodOf = (
   callee: unknown,
   aliases: VitestAliases,
   shadowed: ReadonlySet<string> = EMPTY_STRINGS
@@ -328,7 +328,7 @@ export const viMethodOf = (
   return null;
 };
 
-export const hookKindOf = (
+const hookKindOf = (
   callee: unknown,
   aliases: VitestAliases,
   shadowed: ReadonlySet<string> = EMPTY_STRINGS
@@ -348,7 +348,7 @@ export const hookKindOf = (
   return null;
 };
 
-export const isDescribeCall = (
+const isDescribeCall = (
   callee: unknown,
   aliases: VitestAliases,
   shadowed: ReadonlySet<string> = EMPTY_STRINGS
@@ -379,7 +379,7 @@ export const isFunctionNode = (v: unknown): boolean =>
 export const isMetaKey = (k: string): boolean =>
   k === "loc" || k === "start" || k === "end" || k === "extra" || k === "raw";
 
-export const isGlobalOrEnvObjectCall = (
+const isGlobalOrEnvObjectCall = (
   callee: unknown,
   args: ReadonlyArray<unknown>
 ): {
@@ -475,13 +475,13 @@ export const resetKindOfViMethod = (
 
 export type ExecCtx = "active" | "conditional" | "dead";
 
-export const downgrade = (current: ExecCtx, next: ExecCtx): ExecCtx => {
+const downgrade = (current: ExecCtx, next: ExecCtx): ExecCtx => {
   if (current === "dead" || next === "dead") return "dead";
   if (current === "conditional" || next === "conditional") return "conditional";
   return "active";
 };
 
-export const branchExecCtx = (
+const branchExecCtx = (
   cond: boolean | undefined,
   ctx: ExecCtx,
   whenValue: boolean
@@ -506,3 +506,17 @@ export interface InternalHygieneScan {
   readonly deadBranchResets: ReadonlyArray<ScopedResetHit>;
   readonly outsideTeardownResets: ReadonlyArray<ScopedResetHit>;
 }
+
+export const astOps = {
+  branchExecCtx,
+  downgrade,
+  formatStaticPath,
+  hookKindOf,
+  isDescribeCall,
+  isGlobalOrEnvObjectCall,
+  pathsOverlap,
+  propKeyName,
+  strProp,
+  suiteCovers,
+  viMethodOf,
+};
