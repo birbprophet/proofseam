@@ -432,6 +432,96 @@ it.effect(
               [CORE_BARREL, "cannot read barrel"],
             ],
             [
+              "subBarrelClean",
+              () => {
+                fs.writeFileSync(
+                  path.join(path.dirname(coreP), "index-a.ts"),
+                  'export { alpha } from "./alpha.ts";\n'
+                );
+                fs.writeFileSync(
+                  path.join(path.dirname(coreP), "index-b.ts"),
+                  'export { type Beta } from "./beta.ts";\n'
+                );
+                fs.writeFileSync(
+                  coreP,
+                  'export * from "./index-a.ts";\nexport * from "./index-b.ts";\n'
+                );
+                fs.writeFileSync(
+                  path.join(path.dirname(cliP), "contract-a.ts"),
+                  'export { alpha } from "@proofseam/core/contract";\n'
+                );
+                fs.writeFileSync(
+                  cliP,
+                  'export * from "./contract-a.ts";\nexport { type Beta } from "@proofseam/core/contract";\n'
+                );
+              },
+              0,
+              [CLI_BARREL, CORE_BARREL],
+            ],
+            [
+              "subBarrelDup",
+              () => {
+                fs.writeFileSync(
+                  path.join(path.dirname(coreP), "index-a.ts"),
+                  okCore
+                );
+                fs.writeFileSync(
+                  coreP,
+                  'export * from "./index-a.ts";\nexport { alpha } from "./alpha.ts";\n'
+                );
+                fs.writeFileSync(cliP, okCli);
+              },
+              1,
+              ["duplicate export 'alpha'", CORE_BARREL],
+            ],
+            [
+              "subBarrelCycle",
+              () => {
+                fs.writeFileSync(
+                  path.join(path.dirname(coreP), "index-a.ts"),
+                  'export * from "./index.ts";\n'
+                );
+                fs.writeFileSync(coreP, 'export * from "./index-a.ts";\n');
+                fs.writeFileSync(cliP, okCli);
+              },
+              1,
+              ["cyclic sub-barrel re-export", CORE_BARREL],
+            ],
+            [
+              "subBarrelSymlink",
+              () => {
+                fs.symlinkSync(
+                  decoy,
+                  path.join(path.dirname(coreP), "index-a.ts")
+                );
+                fs.writeFileSync(coreP, 'export * from "./index-a.ts";\n');
+                fs.writeFileSync(cliP, okCli);
+              },
+              1,
+              ["cannot read barrel", "index-a.ts"],
+            ],
+            [
+              "subBarrelDisallowed",
+              () => {
+                fs.writeFileSync(coreP, okCore);
+                fs.writeFileSync(
+                  cliP,
+                  'export * from "@proofseam/core/contract";\n'
+                );
+              },
+              1,
+              ["disallowed wildcard re-export", CLI_BARREL],
+            ],
+            [
+              "subBarrelParentEscape",
+              () => {
+                fs.writeFileSync(coreP, 'export * from "../decoy.ts";\n');
+                fs.writeFileSync(cliP, okCli);
+              },
+              1,
+              ["disallowed wildcard re-export", CORE_BARREL],
+            ],
+            [
               "drift",
               () => {
                 fs.writeFileSync(coreP, okCore);
