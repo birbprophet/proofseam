@@ -53,12 +53,8 @@ const {
   verifySingleSourceSpec,
 } = hubOps;
 const { containsSymbolInStripped, runStripCommentsAndStrings } = lexerOps;
-const {
-  bigMax,
-  checkIdentityBaseOverflows,
-  replayWitnessActions,
-  subClamp,
-} = modelOps;
+const { bigMax, checkIdentityBaseOverflows, replayWitnessActions, subClamp } =
+  modelOps;
 
 type DecodeErr = { readonly message: string };
 

@@ -33,11 +33,8 @@ import {
 const { extFail } = lexOps;
 const { sEnds, sSlice } = schOps;
 const { unwrapTsExpr } = tsSafetyOps;
-const {
-  canonicalParityValue,
-  parseExactIntBigInt,
-  parseExactIntValue,
-} = canonOps;
+const { canonicalParityValue, parseExactIntBigInt, parseExactIntValue } =
+  canonOps;
 
 export type IsUnsafeTsIntFn = (
   signedNum: number,

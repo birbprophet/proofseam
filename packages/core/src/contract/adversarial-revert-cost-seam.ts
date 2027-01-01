@@ -80,7 +80,7 @@ const {
   sortStrings,
 } = Sch;
 const { isAsciiHex, isTsLineTerminator } = Lex;
-const { bigMax, canRetry, subClamp } = Mod;
+const { bigMax, canRetry, subClamp } = Mod.modelOps;
 
 export const RevertCostUnsignedAmount = NB.check(
   S.makeFilter((s: string) => {

@@ -21,12 +21,8 @@ import type {
   RevertCostWitnessStep,
 } from "./schema.ts";
 
-const {
-  applyAdmit,
-  applyRollover,
-  buildWitnessFromNodes,
-  makeWitnessStep,
-} = modelOps;
+const { applyAdmit, applyRollover, buildWitnessFromNodes, makeWitnessStep } =
+  modelOps;
 
 export interface BfsCandidate {
   readonly act: ConcreteAction;
