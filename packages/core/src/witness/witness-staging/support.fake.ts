@@ -46,7 +46,7 @@ const setup = (root: string) =>
     return { bin, rt, stage };
   });
 
-export type Setup = Effect.Success<ReturnType<typeof setup>>;
+type Setup = Effect.Success<ReturnType<typeof setup>>;
 
 const withHome = <A, E, R>(use: (root: string) => Effect.Effect<A, E, R>) =>
   withRoot((root) =>

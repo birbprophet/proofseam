@@ -8,9 +8,9 @@ import * as S from "effect/Schema";
 import type { Tape } from "../../tape-replay.fake.ts";
 
 export type Input = C.NonInterferenceSeamInput;
-export type Run = C.NonInterferenceRun;
+type Run = C.NonInterferenceRun;
 export type PublicOut = C.PublicExecutionOutput;
-export type Policy = C.NonInterferencePolicy;
+type Policy = C.NonInterferencePolicy;
 export type Code = C.NonInterferenceViolationCode;
 
 export interface AdversarialCase {
@@ -49,7 +49,7 @@ export const evaluateChecked = (input: Input): C.NonInterferenceVerdict => {
 export const codesOf = (v: C.NonInterferenceVerdict): ReadonlyArray<Code> =>
   Arr.sort(Arr.dedupe(Arr.map(v.witnesses, (w) => w.code)), Order.String);
 
-export const basePolicy = (overrides?: Partial<Policy>): Policy => ({
+const basePolicy = (overrides?: Partial<Policy>): Policy => ({
   declaredChannels: ["returnData"],
   requiredPublicStateFields: ["poolStateHash", "strikeE6", "impliedSpot"],
   allowedPublicStateFields: [

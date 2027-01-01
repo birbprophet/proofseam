@@ -4,14 +4,14 @@ import * as S from "effect/Schema";
 
 import type * as C from "../adversarial-seam-harness.ts";
 
-export type LedgerGrant = {
+type LedgerGrant = {
   readonly client: string;
   readonly externalId: string;
   readonly pool: string;
   readonly amount: number;
 };
 
-export type LedgerEvent = {
+type LedgerEvent = {
   readonly eventId: string;
   readonly stream: string;
   readonly nonce: number;
@@ -39,12 +39,12 @@ export class LedgerDown extends S.TaggedError<
   { readonly brand: unique symbol }
 >()("LedgerDown", { reason: S.String }) {}
 
-export interface Plan {
+interface Plan {
   readonly writes: ReadonlyArray<readonly [string, S.Json]>;
   readonly undo?: Readonly<Record<string, S.Json>>;
 }
 
-export const FAULTS = [
+const FAULTS = [
   "none",
   "acceptsStale",
   "checksLast",
