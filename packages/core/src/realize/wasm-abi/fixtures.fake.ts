@@ -437,6 +437,6 @@ export const ABIS = {
       { module: "env", ...MEMORY },
     ],
   },
-} satisfies Readonly<Record<string, S.Json>>;
+} satisfies Readonly<Record<string, S.Json | undefined>>;
 
 export const wasmAbiOps = { assemble };

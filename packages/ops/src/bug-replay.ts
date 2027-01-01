@@ -1177,7 +1177,10 @@ export const publicReplayVerdict = ({
         expected: options.compareRecorded
           ? recordedOutcomes
           : new Map(
-              Arr.map(prepared.projected.mutations, (e) => [e.id, e] as const)
+              Arr.map(
+                prepared.projected.mutations,
+                (e) => [e.id, e.expectedOutcome] as const
+              )
             ),
       }) &&
       Arr.every(

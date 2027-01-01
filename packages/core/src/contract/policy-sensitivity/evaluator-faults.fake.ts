@@ -272,7 +272,10 @@ export const registerEvaluatorFaultTests = () => {
                 for (let i = 0; i < 70; i += 1) node = { n: node };
                 return node;
               };
-              const cyclic: { self?: unknown } = {};
+              interface CyclicObj {
+                self?: unknown;
+              }
+              const cyclic: CyclicObj = {};
               cyclic.self = cyclic;
               const edgeJsonReport = callUntyped({
                 declaredFields: ["alpha"],

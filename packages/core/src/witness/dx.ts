@@ -7,7 +7,6 @@ import * as Def from "effect/Deferred";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
 import * as Order from "effect/Order";
-import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
@@ -1111,7 +1110,7 @@ export const resolveAnalyzeOperation = (o: {
   const fail = (code: AnalyzeErrorCode, message: string) =>
     E.fail(AnalyzeError.make({ code, message }));
   const shown = (x: unknown) => (typeof x === "string" ? x : typeof x);
-  const keys: ReadonlyArray<string> = Rec.keys(o);
+  const keys: ReadonlyArray<string> = Object.keys(o);
   for (const key of keys)
     if (key === "__proto__" || key === "constructor" || key === "prototype")
       return fail("invalid-key", `Invalid analyze key: ${key}`);

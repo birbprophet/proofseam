@@ -233,7 +233,7 @@ it.live(
 it.live("trace tolerances match scalar and rotation boundary models", () =>
   cases(["x", "y", "q"], (field) => {
     for (const delta of [0, 0.125 - 1e-10, 0.125 + 1e-10]) {
-      const v = new Map<string, unknown>([
+      const v = new Map<string, RowVal>([
         ["x", delta],
         ["y", 1 - delta],
         ["q", [-Math.cos(delta / 2), Math.sin(delta / 2), 0, 0]],

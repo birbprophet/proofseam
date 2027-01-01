@@ -79,7 +79,10 @@ export const registerCacheAndAliasingTests = () => {
           return forgedJson(cycle);
         }
         if (bad === "cyclic-object") {
-          const cycle: { self?: unknown } = {};
+          interface CyclicObj {
+            self?: unknown;
+          }
+          const cycle: CyclicObj = {};
           cycle.self = cycle;
           return forgedJson(cycle);
         }

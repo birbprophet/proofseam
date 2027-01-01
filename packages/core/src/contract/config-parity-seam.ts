@@ -3829,9 +3829,10 @@ const parseTsScalar = (
       "Unary operator on non-literal TS expression"
     );
   }
+  const typeText = typeof t === "string" ? t : typeof t;
   return extFail(
     "unparseable-expression",
-    `Unsupported TS constant expression type: ${String(t)}`
+    `Unsupported TS constant expression type: ${typeText}`
   );
 };
 
@@ -4287,10 +4288,13 @@ const extractTsExport = (
           )
             continue;
           if (decl["kind"] !== "const") {
+            const declKind = decl["kind"];
+            const kindText =
+              typeof declKind === "string" ? declKind : typeof declKind;
             hits.push(() =>
               extFail(
                 "unparseable-expression",
-                `TS export ${selector} must be 'const', not '${String(decl["kind"])}'`
+                `TS export ${selector} must be 'const', not '${kindText}'`
               )
             );
             continue;

@@ -80,20 +80,20 @@ export const signatureOf = (inputs: number) => ({
   inputs: inputs === 0 ? [] : Arr.makeBy(inputs, () => TYPE),
   output: TYPE,
 });
-type ItemVal =
-  | undefined
-  | null
-  | boolean
-  | number
-  | string
-  | ReadonlyArray<ItemVal>
-  | { readonly [key: string]: ItemVal };
+interface CrateItems {
+  readonly type_decls?: ReadonlyArray<unknown>;
+  readonly fun_decls?: ReadonlyArray<unknown>;
+  readonly global_decls?: ReadonlyArray<unknown>;
+  readonly trait_decls?: ReadonlyArray<unknown>;
+  readonly trait_impls?: ReadonlyArray<unknown>;
+  readonly target_information?: ReadonlyArray<unknown>;
+}
 
 interface CrateParts {
   readonly names: ReadonlyArray<unknown>;
   readonly functions: ReadonlyArray<unknown>;
   readonly prelude?: ReadonlyArray<Definition>;
-  readonly items?: Readonly<Record<string, ItemVal>>;
+  readonly items?: CrateItems;
   readonly crate?: string;
   readonly hasErrors?: boolean;
 }

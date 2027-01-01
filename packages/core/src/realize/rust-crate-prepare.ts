@@ -347,7 +347,8 @@ const validateVecs = (
     const obj: Record<string, S.Json> = {};
     for (let k = 0; k < sig.params.length; k += 1) {
       const p = sig.params[k];
-      if (p) obj[p.name] = v.args[k];
+      const arg = v.args[k];
+      if (p && arg !== undefined) obj[p.name] = arg;
     }
     const vr = valVec({
       signature: sig,

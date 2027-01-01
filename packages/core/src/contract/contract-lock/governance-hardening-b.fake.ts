@@ -10,7 +10,10 @@ import type { GovernanceEvalContext } from "./fixtures.fake.ts";
 export const assertGovernanceHardeningB = (ctx: GovernanceEvalContext) =>
   Effect.gen(function* () {
     const { agentsSha, wfPath, wfYaml, wfRule, m1 } = ctx;
-    const circular: { self?: unknown } = {};
+    interface CyclicObj {
+      self?: unknown;
+    }
+    const circular: CyclicObj = {};
     circular.self = circular;
     const circularManifest = {
       ...m1,

@@ -183,7 +183,7 @@ const outcomeOf = (kind: OutcomeKind, sha: string, at: number): unknown => {
     leancheckerModules: ["Spec"],
     toolchainProvenance: provenance,
   };
-  const claim = (change: Fields) => ({
+  const claim = <T extends object>(change: T) => ({
     ...verified,
     toolchainProvenance: { ...provenance, ...change },
   });

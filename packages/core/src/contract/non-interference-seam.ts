@@ -910,8 +910,8 @@ const collectPrivateDeltaPaths = (
 };
 
 const privateDeltaFieldsOf = (
-  basePrivate: Readonly<SeamRec>,
-  perturbedPrivate: Readonly<SeamRec>
+  basePrivate: unknown,
+  perturbedPrivate: unknown
 ): ReadonlyArray<string> => {
   const out: Array<string> = [];
   collectPrivateDeltaPaths(
@@ -1336,8 +1336,8 @@ const compareRunsBitIdentical = (args: {
     });
 
   const checkPresence = (
-    left: Readonly<SeamRec> | undefined,
-    right: Readonly<SeamRec> | undefined,
+    left: unknown,
+    right: unknown,
     channel: string,
     fieldPath: string,
     divergence: NonInterferenceViolationCode

@@ -17,6 +17,7 @@ import * as Predicate from "effect/Predicate";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as CPS from "effect/process/ChildProcessSpawner";
 import * as R from "effect/Record";
+import type * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
@@ -92,7 +93,9 @@ export const leanCompile = ({
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
-  readonly env: Readonly<Record<string, string | undefined>> | undefined;
+  readonly env:
+    | Readonly<Record<string, string | Redacted.Redacted<string> | undefined>>
+    | undefined;
   readonly extendEnv: boolean | undefined;
 }): LeanCompile | undefined => {
   const words = [command, ...args];

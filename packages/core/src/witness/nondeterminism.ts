@@ -293,7 +293,7 @@ const variablesBindLoader = (v: unknown, hoisted: boolean): boolean =>
   A.some(list(v["declarations"]), (d) => isNode(d) && bindsLoader(d["id"]));
 const statementBindsLoader = (v: unknown): boolean => {
   if (!isNode(v) || v["declare"] === true) return false;
-  switch (v["type"]) {
+  switch (typeof v["type"] === "string" ? v["type"] : "") {
     case "ExportNamedDeclaration":
     case "ExportDefaultDeclaration":
       return statementBindsLoader(v["declaration"]);
@@ -318,7 +318,7 @@ const statementBindsLoader = (v: unknown): boolean => {
   }
 };
 const bindsLoaderInScope = (node: Node): boolean => {
-  switch (node["type"]) {
+  switch (typeof node["type"] === "string" ? node["type"] : "") {
     case "Program":
     case "BlockStatement":
     case "StaticBlock":
@@ -470,7 +470,7 @@ const bindingsOf = (
   const keyOf = makeKeyOf(consts);
   const moduleChains = makeModuleChains(consts);
   const held = (v: unknown): Chains => withoutSources(resolve(v));
-  switch (node["type"]) {
+  switch (typeof node["type"] === "string" ? node["type"] : "") {
     case "VariableDeclarator":
       return [{ pattern: node["id"], chains: held(node["init"]) }];
     case "AssignmentExpression":

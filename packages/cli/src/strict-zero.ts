@@ -642,10 +642,18 @@ const verifyAnalysis = (
     }
     if (value["appliedFixes"] !== 0) refusals.push("Invalid applied fixes");
   }
+  const showVal = (v: unknown): string =>
+    typeof v === "string" ||
+    typeof v === "number" ||
+    typeof v === "boolean" ||
+    v === null ||
+    v === undefined
+      ? String(v)
+      : typeof v;
   if (tool === "proofseam" || tool === "proofseam-witness") {
     if (value["mode"] !== "check")
       refusals.push(
-        `Analysis mode "${String(value["mode"])}" is forbidden under --strict-zero`
+        `Analysis mode "${showVal(value["mode"])}" is forbidden under --strict-zero`
       );
     if (value["preview"] !== false)
       refusals.push("Analysis preview mode is forbidden under --strict-zero");
@@ -680,7 +688,7 @@ const verifyAnalysis = (
       }
       if (baseline["action"] !== "none")
         refusals.push(
-          `Analysis baseline action "${String(baseline["action"])}" is forbidden under --strict-zero`
+          `Analysis baseline action "${showVal(baseline["action"])}" is forbidden under --strict-zero`
         );
       if (baseline["existed"] !== false)
         refusals.push(
@@ -697,7 +705,7 @@ const verifyAnalysis = (
     scanned < 1
   )
     refusals.push(
-      `Analysis scanned no files (${String(scanned)}) under --strict-zero. Add supported sources such as .ts or .rs`
+      `Analysis scanned no files (${showVal(scanned)}) under --strict-zero. Add supported sources such as .ts or .rs`
     );
 
   const findings = value["findings"];

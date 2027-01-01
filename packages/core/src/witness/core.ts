@@ -231,22 +231,24 @@ export type TomlRec = Record<string, TomlVal>;
 export const isRec = (v: unknown): v is TomlRec =>
   typeof v === "object" && v !== null && !A.isArray(v);
 
+const parseTomlRaw = (raw: string) => Toml.parse(raw);
+
 export const parseToml = (
   raw: string
-): Result.Result<ReturnType<typeof Toml.parse>, string> =>
+): Result.Result<ReturnType<typeof parseTomlRaw>, string> =>
   Result.try({
-    try: () => Toml.parse(raw),
+    try: () => parseTomlRaw(raw),
     catch: (e) => (e instanceof Error ? e.message : String(e)),
   });
 
 export const parseLakeToml = (
   raw: string
 ): {
-  readonly doc?: ReturnType<typeof Toml.parse>;
+  readonly doc?: ReturnType<typeof parseTomlRaw>;
   readonly valid: boolean;
 } => {
   const full = Result.try({
-    try: () => Toml.parse(raw),
+    try: () => parseTomlRaw(raw),
     catch: (e) => (e instanceof Toml.TomlError ? e.line : 0),
   });
   if (Result.isSuccess(full)) return { doc: full.success, valid: true };

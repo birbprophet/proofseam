@@ -62,7 +62,11 @@ const reply = (request: HttpClientRequest, status: number, body: string) =>
     })
   );
 
-const envelope = (result: unknown, extra: Wire = {}) =>
+interface EnvelopeExtra {
+  readonly result_info?: unknown;
+}
+
+const envelope = (result: unknown, extra: EnvelopeExtra = {}) =>
   JSON.stringify({
     success: true,
     errors: [],

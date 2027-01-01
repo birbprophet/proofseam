@@ -2310,6 +2310,7 @@ const runParity = async (args: ReadonlyArray<string>): Promise<void> => {
       | boolean
       | number
       | string
+      | ParityCaseDiff
       | ReadonlyArray<ReportVal>
       | { readonly [key: string]: ReportVal };
     const jsonReports: Array<Readonly<Record<string, ReportVal>>> = [];

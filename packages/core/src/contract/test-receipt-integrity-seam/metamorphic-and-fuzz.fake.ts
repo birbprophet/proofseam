@@ -127,7 +127,10 @@ it.effect(
       assert.isFalse(tooLargeInline.accepted);
       assert.sameMembers(violationCodes(tooLargeInline), ["invalid-input"]);
 
-      const protoObj: { constructor?: Record<string, never> } = {};
+      interface NullProtoObj {
+        constructor?: object;
+      }
+      const protoObj: NullProtoObj = {};
       Object.setPrototypeOf(protoObj, null);
       protoObj.constructor = {};
       assert.isTrue(
