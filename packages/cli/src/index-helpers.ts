@@ -223,7 +223,7 @@ const emitStrictZeroRefusal = (
   command: string,
   json: boolean,
   refusals: ReadonlyArray<string>,
-  baseline: typeof Sz.StrictBaseline.Type,
+  baseline: Sz.StrictBaseline,
   identity: typeof Sz.ConfigIdentity.Type,
   analysis?: W.AnalysisReport
 ): number => {
