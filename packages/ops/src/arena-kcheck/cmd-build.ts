@@ -186,8 +186,9 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     const trainStarted = runtimeOps.readMonotonicNanos();
     let trainInit: TrainerResult;
     let trainStd: TrainerResult;
+    let trainJobs: TrainerResult;
     if (parallelTrain) {
-      [trainInit, trainStd] = await Promise.all([
+      [trainInit, trainStd, trainJobs] = await Promise.all([
         buildHelperOps.runTrainer({
           label: "init",
           trainer,
@@ -203,6 +204,14 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
           inputPath: stdReal,
           rawDir,
           prefix: "std-",
+        }),
+        buildHelperOps.runTrainer({
+          label: "parallel",
+          trainer,
+          trainArgs,
+          inputPath: stdReal,
+          rawDir,
+          prefix: "parallel-",
         }),
       ]);
     } else {
@@ -222,17 +231,28 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
         rawDir,
         prefix: "std-",
       });
+      trainJobs = await buildHelperOps.runTrainer({
+        label: "parallel",
+        trainer,
+        trainArgs,
+        inputPath: stdReal,
+        rawDir,
+        prefix: "parallel-",
+      });
     }
     const trainFinished = runtimeOps.readMonotonicNanos();
     const trainTotalMs = runtimeOps.elapsedMs(trainStarted, trainFinished);
 
     buildHelperOps.emitTrainerOutput(trainInit);
     buildHelperOps.emitTrainerOutput(trainStd);
+    buildHelperOps.emitTrainerOutput(trainJobs);
 
     if (trainInit.status !== 0 || trainInit.errorMessage !== "")
       return runtimeOps.fail("INIT PGO training run failed");
     if (trainStd.status !== 0 || trainStd.errorMessage !== "")
       return runtimeOps.fail("STD PGO training run failed");
+    if (trainJobs.status !== 0 || trainJobs.errorMessage !== "")
+      return runtimeOps.fail("parallel STD PGO training run failed");
 
     const initRaw = buildHelperOps.collectProfrawFiles(rawDir, "init-");
     if (initRaw.length === 0)
@@ -241,6 +261,10 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     const stdRaw = buildHelperOps.collectProfrawFiles(rawDir, "std-");
     if (stdRaw.length === 0)
       return runtimeOps.fail("no non-empty STD profile data generated");
+
+    const jobsRaw = buildHelperOps.collectProfrawFiles(rawDir, "parallel-");
+    if (jobsRaw.length === 0)
+      return runtimeOps.fail("no non-empty parallel profile data generated");
 
     const allRaw = Arr.map(
       Arr.sort(
@@ -304,10 +328,12 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       `train_mode=${parallelTrain ? "parallel" : "serial"}`,
       `train_init_ms=${String(trainInit.durationMs)}`,
       `train_std_ms=${String(trainStd.durationMs)}`,
+      `train_parallel_ms=${String(trainJobs.durationMs)}`,
       `train_total_ms=${String(trainTotalMs)}`,
       `train_args=${Arr.join(trainArgs, " ")}`,
       `profraw_init_count=${String(initRaw.length)}`,
       `profraw_std_count=${String(stdRaw.length)}`,
+      `profraw_parallel_count=${String(jobsRaw.length)}`,
       "profile_panic=abort",
       "profile_overflow_checks=false",
       "profile_lto=fat",

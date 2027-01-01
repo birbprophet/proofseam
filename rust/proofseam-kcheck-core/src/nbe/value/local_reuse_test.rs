@@ -377,16 +377,19 @@ fn reused_slots_never_raise_a_budget_cliff() -> Made<()> {
 }
 
 #[test]
-fn a_replay_core_keeps_every_switch_except_reused_slots() -> Result<(), Code> {
+fn each_replay_core_drops_the_next_removable_switch() -> Result<(), Code> {
     let tables = Tables::new(Limits::DEFAULT, 1);
     let library = Library::new(Vec::new());
     for switches in MODES {
         let core = Core::new(&tables, &library, Limits::DEFAULT, switches, true, None);
         let mut again = core.afresh();
-        for bit in 0..11 {
-            assert_eq!(again.caches.enabled(bit), switches.has(bit), "{bit}");
+        let first = [12, 11].into_iter().find(|&bit| switches.has(bit));
+        for bit in 0..13 {
+            let left = switches.has(bit) && Some(bit) != first;
+            assert_eq!(again.caches.enabled(bit), left, "{bit}");
         }
-        assert!(!again.caches.enabled(11));
+        again = again.afresh();
+        assert!(!again.caches.enabled(11) && !again.caches.enabled(12));
         for core in [&mut again, &mut core.afresh().afresh()] {
             let ty = core.sort(core.levels.zero())?;
             let local = core.open_with(&[], ty)?;

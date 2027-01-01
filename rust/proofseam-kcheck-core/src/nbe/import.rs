@@ -181,8 +181,9 @@ impl Worker<'_> {
 
 impl Inspector<'_> {
     pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
-        let modes = [10, 11].map(|bit| self.core.caches.enabled(bit));
-        for _ in modes.into_iter().take_while(|&on| on) {
+        let [copies, slots, wide] = [10, 11, 12].map(|bit| self.core.caches.enabled(bit));
+        let retries = [wide, copies, copies && slots];
+        for _ in retries.into_iter().filter(|&on| on) {
             match self.attempt(batch.clone(), Kept::Every) {
                 Err((
                     _,

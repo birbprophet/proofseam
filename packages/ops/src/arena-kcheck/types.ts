@@ -128,7 +128,7 @@ export interface ParityCorpusSpec {
 }
 
 export interface TrainerResult {
-  readonly label: "init" | "std";
+  readonly label: "init" | "std" | "parallel";
   readonly status: number;
   readonly stdout: string;
   readonly stderr: string;
