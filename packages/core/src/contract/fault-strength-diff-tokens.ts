@@ -164,7 +164,16 @@ const BINARY_BARRIERS = new Set([
   ";",
 ]);
 
-export const SPAN_DELIMITERS = new Set([";", "{", "}", ",", "=>", "?", ":", "="]);
+export const SPAN_DELIMITERS = new Set([
+  ";",
+  "{",
+  "}",
+  ",",
+  "=>",
+  "?",
+  ":",
+  "=",
+]);
 
 const LEADING_SPAN_KEYWORDS = new Set([
   "if",

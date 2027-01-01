@@ -482,7 +482,10 @@ const evaluateSpecsJsonWith = <M>(args: {
         readonly _tag: "Success";
         readonly success: ReadonlyArray<FaultStrengthWaiver>;
       }
-    | { readonly _tag: "Failure"; readonly failure: { readonly message: string } };
+    | {
+        readonly _tag: "Failure";
+        readonly failure: { readonly message: string };
+      };
   readonly evaluate: (input: {
     readonly schemaVersion: typeof FAULT_STRENGTH_DIFF_SCHEMA_VERSION;
     readonly baseSpecs: M;

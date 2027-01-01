@@ -186,7 +186,10 @@ const parseReferenceTraces = (args: {
   ) => ObservationMismatch | undefined;
 }):
   | { readonly ok: false; readonly verdict: SeekEquivalenceVerdict }
-  | { readonly ok: true; readonly refTrace: ReadonlyArray<SeekObservation> } => {
+  | {
+      readonly ok: true;
+      readonly refTrace: ReadonlyArray<SeekObservation>;
+    } => {
   const {
     record,
     seamId,

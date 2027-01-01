@@ -166,7 +166,9 @@ const analyzeTransitions = (
     (severitySet.has("surplus") && severitySet.has("deficit")) ||
     (severitySet.has("positive") && severitySet.has("negative"));
   const explicitSigns = Arr.dedupe(
-    Arr.flatMap(sortedTransitions, (t) => (t.sign === undefined ? [] : [t.sign]))
+    Arr.flatMap(sortedTransitions, (t) =>
+      t.sign === undefined ? [] : [t.sign]
+    )
   );
   const hasMixedSignPresence =
     Arr.some(sortedTransitions, (t) => t.sign !== undefined) &&

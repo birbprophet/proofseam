@@ -616,7 +616,8 @@ const msg = {
     `Entry ${id} omits required discriminator ${dim} for scope ${scopeId}`,
   hardcodedDim: (id: string, dim: string) =>
     `Entry ${id} hardcodes required discriminator ${dim} to a constant literal`,
-  emptyCache: (id: string) => `Cache key entry ${id} declares no key components`,
+  emptyCache: (id: string) =>
+    `Cache key entry ${id} declares no key components`,
   emptyTrans: (id: string) =>
     `Alert dedup entry ${id} declares an empty stateTransitions array`,
   unresolvedSrc: (path: string, id: string) =>

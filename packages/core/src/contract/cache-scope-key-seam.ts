@@ -412,9 +412,13 @@ const evaluateEntry = (
     const allConstant = Arr.every(bindings, (b) => b.binding === "constant");
     const anyConstant = Arr.some(bindings, (b) => b.binding === "constant");
     if (allConstant || anyConstant) {
-      add("hardcoded-discriminator", lexOps.msg.hardcodedDim(entry.id, dimName), {
-        dimension: dimName,
-      });
+      add(
+        "hardcoded-discriminator",
+        lexOps.msg.hardcodedDim(entry.id, dimName),
+        {
+          dimension: dimName,
+        }
+      );
       continue;
     }
     evalOps.checkSingleOmittedTemplate({

@@ -93,7 +93,8 @@ const parseScheduleEntry = (
   const kind: SeekStepKind = kindRaw ?? "seek";
   const faultIdRaw = Rec.has(rawOp, "faultId") ? rawOp["faultId"] : undefined;
   const reasonRaw = Rec.has(rawOp, "reason") ? rawOp["reason"] : undefined;
-  const hasPayload = Rec.has(rawOp, "payload") && rawOp["payload"] !== undefined;
+  const hasPayload =
+    Rec.has(rawOp, "payload") && rawOp["payload"] !== undefined;
   if (kind === "seek") {
     if (faultIdRaw !== undefined || reasonRaw !== undefined || hasPayload) {
       violations.push({
