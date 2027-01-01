@@ -284,7 +284,13 @@ const runLeanRoot = (
           results,
           allAssayReports
         );
-        return out("verifier", ok, ok ? 0 : 2, formatted.text, formatted.report);
+        return out(
+          "verifier",
+          ok,
+          ok ? 0 : 2,
+          formatted.text,
+          formatted.report
+        );
       }
     );
   }
@@ -580,7 +586,10 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
           traceDiffArgs,
           checkTraceAuditEntrypoints,
         });
-  if (pre !== undefined && checks.length !== cliCheckLeanOps.declaredCheckCount(cfg))
+  if (
+    pre !== undefined &&
+    checks.length !== cliCheckLeanOps.declaredCheckCount(cfg)
+  )
     return yield* cf(
       "config",
       "Incomplete declared checks under --strict-zero"

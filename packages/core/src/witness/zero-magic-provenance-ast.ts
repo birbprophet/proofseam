@@ -425,7 +425,9 @@ export const provOps = {
     const { scope } = current;
     const name = nameOf(node) ?? "";
     if (node.type === "mod_item") {
-      contexts.push(provOps.makeContext(scope.children.get(name) ?? scope, NO_ENV));
+      contexts.push(
+        provOps.makeContext(scope.children.get(name) ?? scope, NO_ENV)
+      );
       return;
     }
     const owner =

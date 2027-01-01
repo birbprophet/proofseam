@@ -288,11 +288,14 @@ export const cliCheckSupportOps = {
     }),
   runMultiRootProjects: (
     projects: ReadonlyArray<LeanProject>,
-    runOne: (project: LeanProject) => E.Effect<Sh.TierOutcome, never, Sh.CliServices>
+    runOne: (
+      project: LeanProject
+    ) => E.Effect<Sh.TierOutcome, never, Sh.CliServices>
   ) =>
     E.forEach(
       projects,
-      (project) => E.map(runOne(project), (o) => ({ ...o, root: project.root })),
+      (project) =>
+        E.map(runOne(project), (o) => ({ ...o, root: project.root })),
       { concurrency: 1 }
     ),
   readRealizeRequest: E.fnUntraced(function* (

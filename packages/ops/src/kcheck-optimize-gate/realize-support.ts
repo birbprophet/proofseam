@@ -243,7 +243,10 @@ export const realizeSupportOps = {
     const scan: ModuleScan = {
       ...input.scanItems(input.module, stripped),
       impure: sorted(
-        Arr.map(Arr.fromIterable(Str.matchAll(IMPURE_RE)(code)), (hit) => hit[0])
+        Arr.map(
+          Arr.fromIterable(Str.matchAll(IMPURE_RE)(code)),
+          (hit) => hit[0]
+        )
       ),
       refs: crateRefs(code),
       present: Str.trim(code) !== "",
@@ -279,7 +282,10 @@ export const realizeSupportOps = {
     );
     const generated = Arr.flatMap(pureModuleScans, (scan) => scan.generated);
     const pureFiles = new Set(
-      Arr.map(PURE_MODULES, (module) => `proofseam-kcheck-core/src/${module}.rs`)
+      Arr.map(
+        PURE_MODULES,
+        (module) => `proofseam-kcheck-core/src/${module}.rs`
+      )
     );
     const locate = (decl: FunDecl) => {
       const span = realizeSupportOps.declSpan(decl, files);
@@ -399,7 +405,9 @@ export const realizeSupportOps = {
     },
     scopeAt: (position: number) => string
   ): ReadonlyArray<LeanDeclaration> =>
-    Arr.map(Arr.fromIterable(Str.matchAll(LEAN_DECL_RE)(masked.code)), (hit) => {
+    Arr.map(
+      Arr.fromIterable(Str.matchAll(LEAN_DECL_RE)(masked.code)),
+      (hit) => {
       const start = hit.index ?? 0;
       const near = Arr.findLast(masked.docs, (doc) => doc.end <= start);
       const doc =

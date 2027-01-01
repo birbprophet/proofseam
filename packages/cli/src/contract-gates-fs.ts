@@ -67,7 +67,8 @@ export const contractGatesFsOps = {
     maxBytes?: number
   ): string | undefined => {
     if (st === undefined) return `Workflow file missing: ${relPath}`;
-    if (st.isSymbolicLink()) return `Workflow path traverses symlink: ${relPath}`;
+    if (st.isSymbolicLink())
+      return `Workflow path traverses symlink: ${relPath}`;
     if (i === len - 1 && !st.isFile())
       return `Workflow path is not a regular file: ${relPath}`;
     if (i < len - 1 && !st.isDirectory())
@@ -254,7 +255,10 @@ export const contractGatesFsOps = {
   loadLocalFiles: (input: {
     readonly cwd: string;
     readonly workflows: ReadonlyArray<string>;
-    readonly listActionFiles: (cwd: string, dir: string) => ReadonlyArray<string>;
+    readonly listActionFiles: (
+      cwd: string,
+      dir: string
+    ) => ReadonlyArray<string>;
     readonly readConfinedBuffer: (
       cwd: string,
       relPath: string

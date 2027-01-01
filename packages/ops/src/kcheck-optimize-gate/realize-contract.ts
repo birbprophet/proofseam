@@ -7,7 +7,10 @@ export const STEP_TIMEOUT_MS = 90_000;
 
 export const PURE_MODULES = ["level", "policy", "nat"] as const;
 export const SUPPORT_MODULES = ["limits", "table"] as const;
-export const MODULES: ReadonlyArray<string> = [...PURE_MODULES, ...SUPPORT_MODULES];
+export const MODULES: ReadonlyArray<string> = [
+  ...PURE_MODULES,
+  ...SUPPORT_MODULES,
+];
 
 export interface RealizeContract {
   readonly translated: ReadonlyArray<string>;

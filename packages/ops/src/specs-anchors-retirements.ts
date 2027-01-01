@@ -440,4 +440,3 @@ export const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
       "sha256:58857c37ef5b2c7064ac3aa25fdbe0f353be32c0daa8d52c59070efe844b02d3",
   },
 ];
-
