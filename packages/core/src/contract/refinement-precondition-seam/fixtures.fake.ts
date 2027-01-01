@@ -249,7 +249,7 @@ const withDischargeAt = (
   };
 };
 
-export const withFirstDischarge = (
+const withFirstDischarge = (
   mutate: (
     d: C.RuntimePreconditionDischarge
   ) => C.RuntimePreconditionDischarge | undefined,
@@ -257,7 +257,7 @@ export const withFirstDischarge = (
 ): C.RefinementPreconditionInput =>
   withDischargeAt(targetEntrypointIndex, 0, mutate);
 
-export const makePairwiseThreeAccountInput = (
+const makePairwiseThreeAccountInput = (
   verifiedDisjointPairs?: ReadonlyArray<C.DisjointAccountPair>,
   disjointPairs?: readonly [
     C.DisjointAccountPair,
@@ -308,7 +308,9 @@ export const makePairwiseThreeAccountInput = (
 
 export const refinementOps = {
   flipPair,
+  makePairwiseThreeAccountInput,
   maybeReverse,
   maybeReverseNonEmpty,
   withDischargeAt,
+  withFirstDischarge,
 };

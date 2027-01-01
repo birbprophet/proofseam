@@ -13,14 +13,16 @@ import {
   EPOCH_OBLIGATION,
   makeValidInput,
   PDA_OBLIGATION,
+  refinementOps,
   SETTLE_ENTRYPOINT,
   SETTLE_TRANSITION,
   SIGNER_OBLIGATION,
   STATE_OBLIGATION,
   WITHDRAW_ENTRYPOINT,
   WITHDRAW_TRANSITION,
-  withFirstDischarge,
 } from "./fixtures.fake.ts";
+
+const { withFirstDischarge } = refinementOps;
 
 export const registerVacuousAndMalformedTests = (): void => {
   it.effect(

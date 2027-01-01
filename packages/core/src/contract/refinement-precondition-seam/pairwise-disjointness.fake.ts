@@ -9,9 +9,9 @@ import * as Str from "effect/String";
 import {
   ALIAS_OBLIGATION,
   BATCH_ENTRYPOINT,
-  makePairwiseThreeAccountInput,
   makeValidInput,
   PDA_OBLIGATION,
+  refinementOps,
   SETTLE_ENTRYPOINT,
   SETTLE_TRANSITION,
   STATE_OBLIGATION,
@@ -19,6 +19,8 @@ import {
   WITHDRAW_PDA_DISCHARGE,
   WITHDRAW_TRANSITION,
 } from "./fixtures.fake.ts";
+
+const { makePairwiseThreeAccountInput } = refinementOps;
 
 export const registerPairwiseDisjointnessTests = (): void => {
   it.effect(

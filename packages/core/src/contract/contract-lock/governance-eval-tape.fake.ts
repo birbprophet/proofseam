@@ -22,7 +22,6 @@ export const assertGovernanceEvalTape = (ctx: GovernanceEvalContext) =>
       driftedSha,
       wfPath,
       wfYaml,
-      wfRule,
       baseManifest,
     } = ctx;
     const seen = new Set<GovernanceEvalFault>();

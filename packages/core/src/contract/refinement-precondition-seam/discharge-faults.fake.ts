@@ -9,10 +9,9 @@ import {
   makeValidInput,
   refinementOps,
   WITHDRAW_PDA_DISCHARGE,
-  withFirstDischarge,
 } from "./fixtures.fake.ts";
 
-const { withDischargeAt } = refinementOps;
+const { withDischargeAt, withFirstDischarge } = refinementOps;
 
 export const registerDischargeFaultTests = (): void => {
   it.effect(
