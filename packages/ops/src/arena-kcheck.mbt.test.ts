@@ -7,6 +7,7 @@ import {
   testNormalizeAndDiffPerfSamples,
   testParseDiffAndLimitsArgs,
 } from "./arena-kcheck/args-and-perf-diff.fake.ts";
+import { testBuildAndRunCli } from "./arena-kcheck/build-run-cli.fake.ts";
 import { testLimitsAndDiffCli } from "./arena-kcheck/cli-limits-and-diff.fake.ts";
 import { testLimitsCliStreaming } from "./arena-kcheck/cli-streaming-hygiene.fake.ts";
 import { testLimitsSolver } from "./arena-kcheck/limits-solver.fake.ts";
@@ -42,6 +43,12 @@ it.effect(
 it.effect(
   "resolveBuildPaths, parseSha256Sums, countProfileWarnings, and pinned Arena constants hold",
   () => Effect.sync(testBuildPathsAndConstants)
+);
+
+it.effect(
+  "build CLI applies one checked PGO recipe to both stages and run CLI enables huge pages only on request",
+  () => testBuildAndRunCli(SCRIPT),
+  { timeout: 60_000 }
 );
 
 it.effect(

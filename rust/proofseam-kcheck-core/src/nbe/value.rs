@@ -371,13 +371,13 @@ pub struct Heap<'a> {
 }
 
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1448);
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1424);
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5456);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5432);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 760);
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 744);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2904);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2888);
 
 #[inline]
 const fn is_deep(range: u32) -> bool {

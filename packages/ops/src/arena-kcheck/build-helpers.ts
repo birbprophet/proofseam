@@ -26,7 +26,7 @@ const parseTargetCpu = (raw: string): TargetCpu => {
 };
 
 const runUsage = (): string =>
-  "usage: arena-kcheck run [--repo <dir>] [--out-dir <dir>] [--] [kcheck-args...]\n";
+  "usage: arena-kcheck run [--repo <dir>] [--out-dir <dir>] [--hugetlb] [--] [kcheck-args...]\n";
 
 const resolveProfdata = (
   host: string,
@@ -93,6 +93,25 @@ const collectProfrawFiles = (
 
 const joinFlags = (base: string, extra: string): string =>
   base === "" ? extra : `${base} ${extra}`;
+
+const PGO_SELECT_FLAG = "-C llvm-args=-pgo-instr-select=false";
+
+const pgoCodegenFlags = (targetCpu: TargetCpu): string =>
+  joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG);
+
+const HUGETLB_TUNABLE = "glibc.malloc.hugetlb";
+
+const hugetlbTunables = (current: string): string =>
+  Arr.join(
+    [
+      ...Arr.filter(
+        Str.split(":")(current),
+        (entry) => entry !== "" && !Str.startsWith(`${HUGETLB_TUNABLE}=`)(entry)
+      ),
+      `${HUGETLB_TUNABLE}=1`,
+    ],
+    ":"
+  );
 
 const readGitHead = (repoDir: string): string => {
   const res = spawnSync("git", ["-C", repoDir, "rev-parse", "HEAD"], {
@@ -201,6 +220,7 @@ const emitTrainerOutput = (res: TrainerResult): void => {
 const runArena = (args: ReadonlyArray<string>): void => {
   let repoFlag = "";
   let outDirFlag = "";
+  let hugetlb = false;
   const kcheckArgs: Array<string> = [];
   let sawSeparator = false;
 
@@ -212,6 +232,8 @@ const runArena = (args: ReadonlyArray<string>): void => {
     } else if (!sawSeparator && arg === "--out-dir") {
       outDirFlag = runtimeOps.requireValue(args, i, arg);
       i += 1;
+    } else if (!sawSeparator && arg === "--hugetlb") {
+      hugetlb = true;
     } else if (!sawSeparator && (arg === "-h" || arg === "--help")) {
       process.stdout.write(runUsage());
       return;
@@ -227,13 +249,24 @@ const runArena = (args: ReadonlyArray<string>): void => {
   const bin = join(paths.outDir, host, "release", "proofseam-kcheck");
   if (!runtimeOps.isExecutable(bin))
     return runtimeOps.fail(`missing executable arena binary: ${bin}`);
+  if (hugetlb && !Str.endsWith("-linux-gnu")(host))
+    return runtimeOps.fail(
+      `--hugetlb requires a Linux glibc host, found ${host}`,
+      2
+    );
 
   const hasJobs = Arr.some(
     kcheckArgs,
     (arg) => arg === "--jobs" || Str.startsWith("--jobs=")(arg)
   );
   const finalArgs = hasJobs ? kcheckArgs : ["--jobs", "1", ...kcheckArgs];
-  const res = spawnSync(bin, finalArgs, { stdio: "inherit" });
+  const env = hugetlb
+    ? {
+        ...process.env,
+        GLIBC_TUNABLES: hugetlbTunables(runtimeOps.readEnv("GLIBC_TUNABLES")),
+      }
+    : process.env;
+  const res = spawnSync(bin, finalArgs, { env, stdio: "inherit" });
   if (res.error)
     return runtimeOps.fail(`failed to execute ${bin}: ${res.error.message}`);
   process.exit(res.status ?? 1);
@@ -241,7 +274,7 @@ const runArena = (args: ReadonlyArray<string>): void => {
 
 export const buildHelperOps = {
   defaultTargetCpu,
-  targetCpuFlags,
+  pgoCodegenFlags,
   parseTargetCpu,
   resolveProfdata,
   collectProfrawFiles,
