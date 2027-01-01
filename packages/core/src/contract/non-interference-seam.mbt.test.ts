@@ -5,11 +5,7 @@ import {
   testNativeHazardsAndRawJson,
   testValidScenarios,
 } from "./non-interference-seam/core-and-adversarial.fake.ts";
-import {
-  testJsonNumberLexemes,
-  testMalformedJsonPayloads,
-  testVerifyEquityNonInterference,
-} from "./non-interference-seam/live-and-json-lexemes.fake.ts";
+import { registerLiveAndJsonLexemeTests } from "./non-interference-seam/live-and-json-lexemes.fake.ts";
 
 describe("non-interference-seam contract (equity_non_interference MBT)", () => {
   it.effect(
@@ -30,21 +26,5 @@ describe("non-interference-seam contract (equity_non_interference MBT)", () => {
     30_000
   );
 
-  it.effect(
-    "verifies live evaluators via verifyEquityNonInterference including shared-output aliasing, input mutation, and thrown errors",
-    testVerifyEquityNonInterference,
-    30_000
-  );
-
-  it.effect(
-    "refuses JSON number lexemes that collide after conversion and keeps exact lexemes",
-    testJsonNumberLexemes,
-    30_000
-  );
-
-  it.effect(
-    "refuses malformed, duplicate-key, wrong-law, and excess-property JSON payloads",
-    testMalformedJsonPayloads,
-    30_000
-  );
+  registerLiveAndJsonLexemeTests();
 });
