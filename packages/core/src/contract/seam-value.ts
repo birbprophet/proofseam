@@ -83,8 +83,9 @@ export const isPlainRecord = (v: unknown): v is SeamRec => {
   return proto === Object.prototype || proto === null;
 };
 
-export const ownKeysSorted = (obj: object): ReadonlyArray<string> =>
-  Arr.sort(Object.keys(obj), Order.String);
+export const ownKeysSorted = <K extends string, V>(
+  obj: Readonly<Record<K, V>>
+): ReadonlyArray<string> => Arr.sort(Rec.keys(obj), Order.String);
 
 const WILDCARD_FIELD_RE = /[*?[\]{}]/u;
 

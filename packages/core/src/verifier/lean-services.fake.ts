@@ -94,7 +94,7 @@ export const leanCompile = ({
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
   readonly env:
-    | Readonly<Record<string, string | Redacted.Redacted<string> | undefined>>
+    | Readonly<Record<string, string | Redacted.Redacted | undefined>>
     | undefined;
   readonly extendEnv: boolean | undefined;
 }): LeanCompile | undefined => {
