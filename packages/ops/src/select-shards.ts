@@ -2563,7 +2563,9 @@ const routeFiles = (
     if (
       f === "packages/ops/src/arena-kcheck.ts" ||
       f === "packages/ops/src/kcheck-bench.ts" ||
+      (below(f, "packages/ops/src/kcheck-bench") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/bug-replay.ts" ||
+      (below(f, "packages/ops/src/bug-replay") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/bug-replay.manifest.json"
     ) {
       add("packages");
