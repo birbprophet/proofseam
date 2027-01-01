@@ -22,13 +22,8 @@ const {
   SORT_METHODS,
 } = rustStdConst;
 
-const {
-  findMatchingClose,
-  hasWildcard,
-  isFloatVar,
-  isKw,
-  skipAngleGenerics,
-} = rustStdScopeUtils;
+const { findMatchingClose, hasWildcard, isFloatVar, isKw, skipAngleGenerics } =
+  rustStdScopeUtils;
 const { hasTopLevelOperator, readPathAt, resolvePath, unwrapParens } =
   rustStdExprOps;
 
@@ -275,7 +270,6 @@ const isCollectedIntoSortedVar = (
   }
   return false;
 };
-
 
 const findCallFnNameIdx = (slice: ReadonlyArray<RustToken>): number => {
   const last = slice[slice.length - 1];

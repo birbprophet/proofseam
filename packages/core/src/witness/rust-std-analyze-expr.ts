@@ -85,7 +85,6 @@ const resolvePath = (
   return mapped === undefined ? segments : [...mapped, ...rest];
 };
 
-
 const isHashTypePath = (
   resolved: ReadonlyArray<string>,
   ctx: UseContext
@@ -237,7 +236,6 @@ const hasTopLevelOperator = (
   return parts;
 };
 
-
 const isExplicitNonFloatInit = (
   rawSlice: ReadonlyArray<RustToken>
 ): boolean => {
@@ -359,7 +357,6 @@ const splitTopLevelCommas = (
   if (start < slice.length) parts.push(slice.slice(start));
   return parts;
 };
-
 
 const extractLhsOperand = (
   tokens: ReadonlyArray<RustToken>,
@@ -528,7 +525,6 @@ const isDirectHashAnnotatedLet = (
   return check(tp, ctx, new Set(), 0) ? nmTok.text : undefined;
 };
 
-
 const statementEnd = (
   tokens: ReadonlyArray<RustToken>,
   from: number
@@ -546,7 +542,6 @@ const statementEnd = (
   }
   return tokens.length;
 };
-
 
 export const rustStdExprOps = {
   extractLhsOperand,

@@ -39,7 +39,6 @@ const isIdentStart = (ch: string): boolean =>
 const isIdentCont = (ch: string): boolean =>
   ch.length > 0 && IDENT_CONT_RE.test(ch);
 
-
 export interface LexCursor {
   readonly source: string;
   readonly n: number;

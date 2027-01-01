@@ -12,13 +12,8 @@ import {
 } from "./rust-std-analyze-types.ts";
 
 const { FLOAT_HAZARD_CONSTS, SERIALIZE_FNS } = rustStdConst;
-const {
-  findMatchingClose,
-  hasHashField,
-  hasWildcard,
-  isHashVar,
-  scopeCtx,
-} = rustStdScopeUtils;
+const { findMatchingClose, hasHashField, hasWildcard, isHashVar, scopeCtx } =
+  rustStdScopeUtils;
 const {
   isDefiniteNonFloatExpr,
   isDirectHashAnnotatedLet,

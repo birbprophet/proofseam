@@ -574,16 +574,15 @@ export const analyzeRustStdSource = (input: {
         record
       );
 
-      const { isWallClock, isOsRng } =
-        rustStdPassOps.classifyWallClockAndOsRng(
-          resolved,
-          last,
-          prevSeg,
-          prev,
-          nextTok,
-          isCallOrPath,
-          ctx
-        );
+      const { isWallClock, isOsRng } = rustStdPassOps.classifyWallClockAndOsRng(
+        resolved,
+        last,
+        prevSeg,
+        prev,
+        nextTok,
+        isCallOrPath,
+        ctx
+      );
 
       if (isWallClock || isOsRng) {
         rustStdFindingOps.recordWallClockOrOsRng(

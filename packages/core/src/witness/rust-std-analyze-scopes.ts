@@ -2,13 +2,16 @@ import * as A from "effect/Array";
 
 import { rustStdExprOps } from "./rust-std-analyze-expr.ts";
 import { rustStdScopeUtils } from "./rust-std-analyze-scope-utils.ts";
-import type {
-  RustToken,
-  ScopeNode,
-  ScopeTable,
-  UseContext,
-  VarKind,
+import {
+  rustStdConst,
+  type RustToken,
+  type ScopeNode,
+  type ScopeTable,
+  type UseContext,
+  type VarKind,
 } from "./rust-std-analyze-types.ts";
+
+const { FLOAT_NON_FLOAT_CAST_TYPES, MAX_TYPE_ALIAS_DEPTH } = rustStdConst;
 
 const {
   inRanges,
@@ -25,6 +28,7 @@ const {
   hasVarBindingAt,
   isItemOrStmtStart,
   isKw,
+  lookupTypeAlias,
   makeScopeNode,
   skipAngleGenerics,
 } = rustStdScopeUtils;
@@ -518,7 +522,6 @@ const buildScopeTable = (
 
   return scopes;
 };
-
 
 export const rustStdScopeOps = {
   buildScopeTable,

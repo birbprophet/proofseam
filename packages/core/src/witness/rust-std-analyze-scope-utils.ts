@@ -225,7 +225,6 @@ const skipAngleGenerics = (
   return -1;
 };
 
-
 export const rustStdScopeUtils = {
   addVarBinding,
   findMatchingClose,

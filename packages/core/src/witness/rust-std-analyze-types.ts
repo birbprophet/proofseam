@@ -71,7 +71,6 @@ const TS_SKIP_RE = /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist)(?:[\\/]|$)/u;
 const RUST_SKIP_RE =
   /(?:^|[\\/])(?:\.git|\.lake|node_modules|dist|target)(?:[\\/]|$)/u;
 
-
 export interface TypeAliasDef {
   readonly rhs: ReadonlyArray<RustToken>;
   readonly scopeId: number;
@@ -250,7 +249,6 @@ const FLOAT_NON_FLOAT_CAST_TYPES = new Set([
 
 const FLOAT_HAZARD_CONSTS = new Set(["NAN", "INFINITY", "NEG_INFINITY"]);
 
-
 const ARITH_OPS = new Set(["+", "-", "*", "/", "%"]);
 
 const INT_SUFFIX_RE = /(?:[iu](?:8|16|32|64|128|size))$/u;
@@ -280,7 +278,6 @@ const CMP_BOUNDARY_KEYWORDS = new Set([
   "where",
 ]);
 
-
 const SORT_FLOW_KEYWORDS = new Set([
   "if",
   "else",
@@ -292,7 +289,6 @@ const SORT_FLOW_KEYWORDS = new Set([
   "break",
   "continue",
 ]);
-
 
 const SAFE_SORT_ITER_METHODS = new Set([
   "keys",
@@ -315,7 +311,6 @@ const SAFE_COLLECT_ADAPTERS = new Set([
 const FORMAT_IDENT_DOLLAR_RE =
   /(?<![A-Za-z0-9_])(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\$/gu;
 
-
 const byCanonicalFinding = Order.combine(
   Order.mapInput(Order.Number, (f: RustStdFinding) => f.line),
   Order.combine(
@@ -326,7 +321,6 @@ const byCanonicalFinding = Order.combine(
     )
   )
 );
-
 
 export const rustStdConst = {
   ARITH_OPS,
