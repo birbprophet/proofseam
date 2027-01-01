@@ -26,7 +26,7 @@ export const MAX_CONFIG_PARITY_EXPRESSION_LENGTH = 8192;
 export const MAX_FORBIDDEN_KEY_SCAN_NODES = 100_000;
 export const MAX_DECIMAL_EXPONENT = 200;
 
-export const {
+const {
   Struct: St,
   Array: A,
   Literal: L,
