@@ -23,7 +23,6 @@ import {
 
 export const equivalentIds = ["pr590-fit-bvar-ignore-none"];
 
-export const TIMEOUT = 60_000;
 export const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 
 export const sha256Hex = (data: string | Uint8Array): string =>

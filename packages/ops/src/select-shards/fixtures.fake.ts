@@ -28,7 +28,6 @@ export const BREAKS = Arr.makeBy(40, () => ({
   find: "a",
   replace: "b",
 }));
-export const TEST_TIMEOUT_MS = 60_000;
 export const EXTRACTED_SUITES = {
   "packages/core/src/witness/obligation-tautology.mbt.test.ts": {
     helper: "packages/core/src/witness/obligation-controls.fake.ts",

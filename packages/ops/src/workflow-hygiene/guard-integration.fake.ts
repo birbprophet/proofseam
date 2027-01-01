@@ -15,7 +15,6 @@ import { auditWorkflow } from "../workflow-hygiene-guard/audit.ts";
 import { checkWorkflowHygiene } from "../workflow-hygiene-guard/check.ts";
 import { makeWorkflow } from "./support.fake.ts";
 
-export const TIMEOUT = 60_000;
 const SCRIPT = "packages/ops/src/workflow-hygiene-guard.ts";
 
 const Manifest = Schema.fromJsonString(

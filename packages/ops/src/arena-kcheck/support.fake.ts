@@ -10,7 +10,6 @@ import * as Str from "effect/String";
 
 import type { ParityExpected, ParityOutcome } from "../arena-kcheck.ts";
 
-export const TIMEOUT = 60_000;
 export const EXPECTED_AXES: ReadonlyArray<ParityExpected> = [
   "accept",
   "reject",
@@ -88,7 +87,7 @@ export const isPidAlive = (pid: number): boolean => {
   }
 };
 const WAIT_CLOCK = Clock.Clock.defaultValue();
-export const waitUntil = (
+const waitUntil = (
   predicate: () => boolean,
   timeoutMs: number
 ): Promise<boolean> =>
@@ -104,4 +103,4 @@ export const waitUntil = (
     })
   );
 
-export const arenaSupportOps = { makeStub };
+export const arenaSupportOps = { makeStub, waitUntil };

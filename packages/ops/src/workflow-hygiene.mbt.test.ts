@@ -9,7 +9,6 @@ import {
 } from "./workflow-hygiene/grep-and-macos.fake.ts";
 import {
   testGuardIntegration,
-  TIMEOUT,
 } from "./workflow-hygiene/guard-integration.fake.ts";
 import {
   testKcheckException,
@@ -52,5 +51,5 @@ it.effect(
 it.effect(
   "wires into toolchain guard, passes real workflows including kcheck-release.yml, and fails closed on mutant and unreadable inputs",
   () => testGuardIntegration(ROOT),
-  TIMEOUT
+  { timeout: 60_000 }
 );

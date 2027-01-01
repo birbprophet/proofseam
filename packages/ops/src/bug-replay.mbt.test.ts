@@ -27,72 +27,71 @@ import {
   testParseBugReplayArgs,
   testSchemaAndSplits,
 } from "./bug-replay/schema-and-args.fake.ts";
-import { TIMEOUT } from "./bug-replay/support.fake.ts";
 
 it.effect(
   "schema exports round-trip and assignEvalSplits enforces exact deterministic 80/20 partitions",
   testSchemaAndSplits,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "parseBugReplayManifest fails closed on tampering, split skew, legacy split, survived soundness fixtures, and bad paths",
   testManifestTampering,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "CLI help and usage errors list every command and flag on the expected stream",
   testCliHelpAndUsage,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "parseBugReplayArgs validates all subcommands and fails closed on invalid or legacy flags",
   testParseBugReplayArgs,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "committed bug-replay.manifest.json enforces 80/20 dev/eval split, ladder coverage, PR #590 provenance, and 25/25 exact repo matches",
   testCommittedManifest,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder",
   testReplayIsolationAndLadder,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests",
   testHoldoutPin,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus",
   testHoldoutOverlap,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests",
   testHoldoutRefusals,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
   "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte",
   testHoldoutRedaction,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.live(
   "requires baseline success and matching stage and oracle across process lifecycles",
   testProcessLifecycles,
-  TIMEOUT
+  { timeout: 60_000 }
 );
 
 it.effect(
@@ -123,5 +122,5 @@ it.effect(
 it.effect(
   "equivalent edits require reviewed evidence and exact membership before baseline",
   testEquivalenceReview,
-  TIMEOUT
+  { timeout: 60_000 }
 );

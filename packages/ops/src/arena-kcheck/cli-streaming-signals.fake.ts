@@ -7,9 +7,9 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
 import { DEFAULT_SAMPLE_FILE_TIMEOUT_MS } from "../arena-kcheck.ts";
-import { arenaSupportOps, isPidAlive, waitUntil } from "./support.fake.ts";
+import { arenaSupportOps, isPidAlive } from "./support.fake.ts";
 
-const { makeStub } = arenaSupportOps;
+const { makeStub, waitUntil } = arenaSupportOps;
 
 const readUtf8 = (filePath: string): string =>
   new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
