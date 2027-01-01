@@ -4,122 +4,62 @@ import * as Str from "effect/String";
 
 import {
   asJsNode,
-  classifyWithPreset,
   jsKind,
   type JsNode,
   TS_JS_WALKER_PRESET,
   walkAst,
 } from "./ast-walker.ts";
 import { parseJsSync } from "./js-parse.ts";
+import {
+  CLASSIFICATION,
+  EMPTY,
+  INERT,
+  MAX_DEPTH,
+  MAX_STEPS,
+  NONE,
+  policyFieldReadOps,
+  UNDEFINED,
+} from "./policy-field-read-domain.ts";
+import type {
+  Deps,
+  EvalHelpersCtx,
+  Fn,
+  Obj,
+  PolicyFieldReadCode,
+  PolicyFieldReadDiagnostic,
+  PolicyFieldReadInput,
+  PolicyFieldReadReport,
+  Ref,
+  Scope,
+  Val,
+  Write,
+} from "./policy-field-read-domain.ts";
 
-export type PolicyFieldReadCode =
-  | "analysis-budget-exceeded"
-  | "dead-policy-field"
-  | "dynamic-policy-key"
-  | "evaluator-not-found"
-  | "invalid-declared-fields"
-  | "parse-error"
-  | "policy-escape"
-  | "policy-mutation"
-  | "undeclared-policy-field"
-  | "unhandled-syntax"
-  | "unread-policy-field";
-export interface PolicyFieldReadDiagnostic {
-  readonly code: PolicyFieldReadCode;
-  readonly line: number;
-  readonly subject: string;
-}
-export interface PolicyFieldReadInput {
-  readonly declaredFields: ReadonlyArray<string>;
-  readonly evaluator: string;
-  readonly filename: string;
-  readonly parameter: number;
-  readonly policyPath: ReadonlyArray<string>;
-  readonly source: string;
-}
-export interface PolicyFieldReadReport {
-  readonly accepted: boolean;
-  readonly deadFields: ReadonlyArray<string>;
-  readonly diagnostics: ReadonlyArray<PolicyFieldReadDiagnostic>;
-}
-
-type Deps = ReadonlySet<string>;
-type Fn = { readonly _tag: "Fn"; readonly node: JsNode; readonly scope: Scope };
-interface Obj {
-  readonly _tag: "Obj";
-  readonly props: Map<string, Val>;
-  readonly rest: Array<Val>;
-  readonly scope: Scope;
-}
-type Ref = { readonly _tag: "Policy"; readonly depth: number } | Fn | Obj;
-interface Val {
-  readonly deps: Deps;
-  readonly key?: string | undefined;
-  readonly refs: ReadonlyArray<Ref>;
-}
-interface Scope {
-  readonly cells: Map<string, Val>;
-  readonly parent?: Scope | undefined;
-}
-type Write = (name: string, val: Val) => void;
-
-const MAX_STEPS = 1_000_000;
-const MAX_DEPTH = 1_000;
-const NONE: Deps = new Set();
-const EMPTY: Val = { deps: NONE, refs: [] };
-const UNDEFINED: Val = { ...EMPTY, key: "undefined" };
-const words = (raw: string): ReadonlySet<string> =>
-  new Set(Str.split(" ")(raw));
-const FALSY = words(
-  "undefined object:null boolean:false number:0 string: bigint:0"
-);
-const MUTATORS = words("push unshift add clear delete pop set shift splice");
-const TRANSPARENT = words(
-  "ChainExpression ParenthesizedExpression TSAsExpression TSNonNullExpression TSSatisfiesExpression"
-);
-const INERT = words(
-  "<none> ClassDeclaration EmptyStatement FunctionDeclaration ImportDeclaration TSInterfaceDeclaration TSTypeAliasDeclaration"
-);
-const CLASSIFICATION = classifyWithPreset({
-  extraProvenInert: ["Import"],
-  preset: TS_JS_WALKER_PRESET,
-});
-
-const strip = (value: unknown): JsNode => {
-  if (typeof value !== "object" || value === null) return { type: "<none>" };
-  const node: JsNode = { ...value };
-  return TRANSPARENT.has(jsKind(node)) ? strip(node["expression"]) : node;
+export type {
+  PolicyFieldReadCode,
+  PolicyFieldReadDiagnostic,
+  PolicyFieldReadInput,
+  PolicyFieldReadReport,
 };
-const at = (node: JsNode, key: string): JsNode => strip(node[key]);
-const list = (node: JsNode, key: string): ReadonlyArray<JsNode> => {
-  const value = node[key];
-  return A.isArray(value) ? A.map(value, strip) : [];
-};
-const partsOf = (node: JsNode) =>
-  [...list(node, "elements"), ...list(node, "properties")].entries();
-const lineOf = (node: JsNode): number =>
-  TS_JS_WALKER_PRESET.adapter.locationOf(node).line ?? 1;
-const union = (...sets: ReadonlyArray<Deps>): Deps =>
-  new Set(A.flatMap(sets, (set) => [...set]));
-const opaque = (deps: Deps): Val => ({ deps, refs: [] });
-const refer = (ref: Ref): Val => ({ deps: NONE, refs: [ref] });
-const taint = (val: Val, deps: Deps): Val => ({
-  ...val,
-  deps: union(val.deps, deps),
-});
-const joinAll = (vals: ReadonlyArray<Val>): Val => ({
-  deps: union(...A.map(vals, (val) => val.deps)),
-  key: A.every(vals, (val) => val.key === vals[0]?.key)
-    ? vals[0]?.key
-    : undefined,
-  refs: [...new Set(A.flatMap(vals, (val) => val.refs))],
-});
-const literal = (value: unknown): Val => ({
-  ...EMPTY,
-  key: `${typeof value}:${String(value)}`,
-});
-const truthOf = (val: Val): boolean | undefined =>
-  val.key === undefined ? undefined : !FALSY.has(val.key);
+
+const {
+  at,
+  list,
+  partsOf,
+  lineOf,
+  union,
+  opaque,
+  refer,
+  taint,
+  joinAll,
+  literal,
+  truthOf,
+  evaluateCall,
+  evaluateBinary,
+  evaluateAssignment,
+  evaluateObject,
+} = policyFieldReadOps;
+
 const settle = (vals: ReadonlyArray<Val>): Val => {
   const all = joinAll(vals);
   return all.key === undefined ? all : { ...EMPTY, key: all.key };
@@ -294,48 +234,12 @@ const interpret = (
     active.delete(id);
     return settle(exits);
   };
-  const external = (node: JsNode, given: Val): Val => {
-    const fns: Array<Fn> = [];
-    const deps = flatten(given, node, fns);
-    const pick = () => opaque(deps);
-    const results = branch(deps, () =>
-      A.map(fns, (fn) => flatten(invoke(fn, pick), node))
-    );
-    return { deps: union(deps, ...results), refs: [makeObj()] };
-  };
   const evaluateMember = (node: JsNode) => {
     const receiver = evaluate(at(node, "object"));
     const key = keyOf(node, "property");
     const isIndexed = node["computed"] === true;
     const index = isIndexed ? evaluate(at(node, "property")).deps : NONE;
     return { key, receiver, val: taint(member(receiver, key, node), index) };
-  };
-  const evaluateCall = (node: JsNode): Val => {
-    const callee = at(node, "callee");
-    const isMember = jsKind(callee) === "MemberExpression";
-    const plain = isMember ? EMPTY : evaluate(callee);
-    const {
-      key,
-      receiver,
-      val: target,
-    } = isMember
-      ? evaluateMember(callee)
-      : { key: undefined, receiver: plain, val: plain };
-    const nodes = list(node, "arguments");
-    const args = A.map(nodes, evaluate);
-    const fns = A.filter(target.refs, (ref) => ref._tag === "Fn");
-    if (fns.length > 0 && jsKind(node) === "CallExpression") {
-      const isSpread = A.some(nodes, (arg) => jsKind(arg) === "SpreadElement");
-      if (isSpread) report("unhandled-syntax", node, "SpreadElement");
-      const pick = (index: number): Val => args[index] ?? UNDEFINED;
-      return branch(target.deps, () =>
-        taint(joinAll(A.map(fns, (fn) => invoke(fn, pick))), target.deps)
-      );
-    }
-    const targets = MUTATORS.has(key ?? "") ? receiver.refs : [];
-    for (const ref of targets)
-      if (ref._tag === "Obj") ref.rest.push(taint(joinAll(args), pcOf()));
-    return external(node, joinAll([receiver, ...args]));
   };
   const evaluateLogical = (node: JsNode): Val => {
     const left = evaluate(at(node, "left"));
@@ -347,38 +251,6 @@ const interpret = (
     const other = branch(left.deps, right);
     const isFixed = other.key === `boolean:${String(isOr)}`;
     return isFixed ? other : joinAll([left, other]);
-  };
-  const evaluateBinary = (node: JsNode): Val => {
-    const sides = A.map(["left", "right"], (side) => evaluate(at(node, side)));
-    const [left, right] = A.map(sides, (side) => side.key);
-    const operator = node["operator"];
-    const isEquality = operator === "===" || operator === "!==";
-    if (isEquality && left !== undefined && right !== undefined)
-      return literal((left === right) === (operator === "==="));
-    return opaque(
-      operator === "+"
-        ? flatten(joinAll(sides), node)
-        : union(...A.map(sides, (side) => side.deps))
-    );
-  };
-  const evaluateAssignment = (node: JsNode): Val => {
-    const right = evaluate(at(node, "right"));
-    const next =
-      node["operator"] === "="
-        ? right
-        : opaque(flatten(joinAll([evaluate(at(node, "left")), right]), node));
-    bind(at(node, "left"), next, assign);
-    return next;
-  };
-  const evaluateObject = (node: JsNode): Val => {
-    const obj = makeObj();
-    for (const [index, part] of partsOf(node)) {
-      const isSpread = jsKind(part) === "SpreadElement";
-      const value = jsKind(part) === "Property" ? at(part, "value") : part;
-      const key = isSpread ? undefined : partKey(part, index);
-      setProp(obj, key, evaluate(value));
-    }
-    return refer(obj);
   };
   const evaluateChoice = (node: JsNode): Val => {
     const test = evaluate(at(node, "test"));
@@ -436,12 +308,12 @@ const interpret = (
         return EMPTY;
       case "ArrayExpression":
       case "ObjectExpression":
-        return evaluateObject(node);
+        return evaluateObject(evalCtx, node);
       case "MemberExpression":
         return evaluateMember(node).val;
       case "CallExpression":
       case "NewExpression":
-        return evaluateCall(node);
+        return evaluateCall(evalCtx, node);
       case "SpreadElement":
         return opaque(flatten(evaluate(operand), node));
       case "UnaryExpression": {
@@ -453,14 +325,14 @@ const interpret = (
         return opaque(val.deps);
       }
       case "BinaryExpression":
-        return evaluateBinary(node);
+        return evaluateBinary(evalCtx, node);
       case "LogicalExpression":
         return evaluateLogical(node);
       case "ConditionalExpression":
       case "IfStatement":
         return evaluateChoice(node);
       case "AssignmentExpression":
-        return evaluateAssignment(node);
+        return evaluateAssignment(evalCtx, node);
       default:
         report("unhandled-syntax", node, jsKind(node));
         return EMPTY;
@@ -477,6 +349,20 @@ const interpret = (
     const val = evaluateKind(node);
     depth -= 1;
     return val;
+  };
+  const evalCtx: EvalHelpersCtx = {
+    evaluate,
+    evaluateMember,
+    flatten,
+    branch,
+    invoke,
+    makeObj,
+    pcOf,
+    bind,
+    assign,
+    partKey,
+    setProp,
+    report,
   };
 
   const runBlock = (statements: ReadonlyArray<JsNode>): Val => {
