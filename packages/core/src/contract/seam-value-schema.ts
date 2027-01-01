@@ -483,8 +483,7 @@ const encodeNonRecordValue = (
   if (typeof v === "number") return encodeNumberCanonical(v);
   if (typeof v === "bigint") return `["i","${v.toString()}"]`;
   if (typeof v === "string") return `["s",${escapeStringCanonical(v)}]`;
-  if (typeof v !== "object")
-    return `["x",${escapeStringCanonical(typeof v)}]`;
+  if (typeof v !== "object") return `["x",${escapeStringCanonical(typeof v)}]`;
   if (seen.has(v)) return '["err","cycle"]';
   if (Arr.isArray(v)) {
     seen.add(v);
@@ -525,7 +524,9 @@ export const DEFAULT_FIELD_EXACT_POLICY: SeamFieldFloatPolicy = {
 
 const ALLOWED_IEEE754_KEYS = new Set<string>(["kind", "bits", "display"]);
 
-const parseIeee754Envelope = (raw: unknown): Result.Result<
+const parseIeee754Envelope = (
+  raw: unknown
+): Result.Result<
   {
     readonly kind: unknown;
     readonly bits: unknown;

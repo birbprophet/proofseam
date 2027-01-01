@@ -32,7 +32,10 @@ const ALLOWED_FIELD_POLICY_KEYS = new Set<string>([
   "reason",
 ]);
 
-const parseFieldPolicyEdge = (raw: unknown, label: string): Result.Result<
+const parseFieldPolicyEdge = (
+  raw: unknown,
+  label: string
+): Result.Result<
   {
     readonly raw: Record<string, unknown>;
     readonly sz: SeamSignedZeroPolicy | undefined;
