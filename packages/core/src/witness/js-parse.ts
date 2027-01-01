@@ -58,7 +58,7 @@ const EMPTY_MODULE: JsModuleRecord = {
 };
 const EMPTY_PROGRAM: JsProgram = { type: "Program", body: [] };
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
+const isRec = (v: unknown): v is JsNode =>
   typeof v === "object" && v !== null && !A.isArray(v);
 const strProp = (v: unknown, k: string): string | null => {
   if (!isRec(v)) return null;

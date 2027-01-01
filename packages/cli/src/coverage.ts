@@ -136,7 +136,7 @@ const decodeCoverageConfigFromRaw = (
   const polluted = findForbiddenKey(parsed.success);
   if (polluted !== undefined)
     return R.fail(fail("config", `Invalid config ${fileLabel}: ${polluted}`));
-  const asRec = (v: unknown): Record<string, unknown> | undefined =>
+  const asRec = (v: unknown): Sh.AnyRec | undefined =>
     Sh.isRec(v) ? v : undefined;
   const root = asRec(parsed.success);
   if (root === undefined)
@@ -151,7 +151,7 @@ const decodeCoverageConfigFromRaw = (
           `Config ${fileLabel} does not declare a coverage section`
         )
       );
-    const rest: Record<string, unknown> = {};
+    const rest: Sh.AnyRec = {};
     for (const key of Rec.keys(root)) {
       if (key === "coverage") continue;
       rest[key] = root[key];

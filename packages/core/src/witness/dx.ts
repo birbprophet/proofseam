@@ -549,7 +549,18 @@ const scanLeanInterp = (src: string): LeanScanResult => {
   return { tokens, closed, unclosedLine };
 };
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+
+const isRec = (v: unknown): v is Record<string, AstVal> =>
   typeof v === "object" && v !== null;
 const strProp = (v: unknown, k: string): string | null =>
   isRec(v) && typeof v[k] === "string" ? v[k] : null;
@@ -1100,8 +1111,8 @@ export const resolveAnalyzeOperation = (o: {
   const fail = (code: AnalyzeErrorCode, message: string) =>
     E.fail(AnalyzeError.make({ code, message }));
   const shown = (x: unknown) => (typeof x === "string" ? x : typeof x);
-  const rec: Record<string, unknown> = o;
-  for (const key of Rec.keys(rec))
+  const keys: ReadonlyArray<string> = Rec.keys(o);
+  for (const key of keys)
     if (key === "__proto__" || key === "constructor" || key === "prototype")
       return fail("invalid-key", `Invalid analyze key: ${key}`);
   if (o.preview !== undefined && typeof o.preview !== "boolean")

@@ -92,7 +92,7 @@ export const leanCompile = ({
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly cwd: string;
-  readonly env: Readonly<Record<string, unknown>> | undefined;
+  readonly env: Readonly<Record<string, string | undefined>> | undefined;
   readonly extendEnv: boolean | undefined;
 }): LeanCompile | undefined => {
   const words = [command, ...args];

@@ -2304,7 +2304,15 @@ const runParity = async (args: ReadonlyArray<string>): Promise<void> => {
       process.stdout.write(`round_2026_12=absent\n`);
     }
 
-    const jsonReports: Array<Record<string, unknown>> = [];
+    type ReportVal =
+      | undefined
+      | null
+      | boolean
+      | number
+      | string
+      | ReadonlyArray<ReportVal>
+      | { readonly [key: string]: ReportVal };
+    const jsonReports: Array<Readonly<Record<string, ReportVal>>> = [];
     let overallOk = true;
 
     for (const corpus of corpora) {

@@ -3201,7 +3201,19 @@ const TS_PARSER_OPTIONS: ParserOptions = {
   errorRecovery: false,
 };
 
-const isRecordNode = (v: unknown): v is Record<string, unknown> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+type AstNode = Record<string, AstVal>;
+
+const isRecordNode = (v: unknown): v is AstNode =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
 const patternBindsIdentifier = (pattern: unknown, target: string): boolean => {
@@ -3346,7 +3358,7 @@ const hasTopLevelObjectBinding = (body: ReadonlyArray<unknown>): boolean => {
   return false;
 };
 
-const isObjectFreezeCall = (node: Record<string, unknown>): boolean =>
+const isObjectFreezeCall = (node: AstNode): boolean =>
   node["type"] === "CallExpression" &&
   isRecordNode(node["callee"]) &&
   node["callee"]["type"] === "MemberExpression" &&
@@ -3431,9 +3443,7 @@ const TS_TYPE_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "ImportNamespaceSpecifier",
 ]);
 
-const getStaticMemberPropertyName = (
-  node: Record<string, unknown>
-): string | undefined => {
+const getStaticMemberPropertyName = (node: AstNode): string | undefined => {
   const prop = node["property"];
   if (!isRecordNode(prop)) return undefined;
   if (node["computed"] !== true) {
@@ -3486,7 +3496,7 @@ const unwrapDynamicCallee = (node: unknown): unknown => {
   return cur;
 };
 
-const hasDynamicEvaluation = (program: Record<string, unknown>): boolean => {
+const hasDynamicEvaluation = (program: AstNode): boolean => {
   const stack: Array<unknown> = [program];
   let visited = 0;
   while (stack.length > 0) {
@@ -3561,9 +3571,9 @@ const hasDynamicEvaluation = (program: Record<string, unknown>): boolean => {
 };
 
 const hasUnsafeIdentifierReference = (
-  program: Record<string, unknown>,
+  program: AstNode,
   targetName: string,
-  declarationNode: Record<string, unknown>
+  declarationNode: AstNode
 ): boolean => {
   const stack: Array<unknown> = [program];
   let visited = 0;
@@ -3664,7 +3674,7 @@ const unwrapTsExpr = (
 };
 
 const parseTsNumericNode = (
-  node: Record<string, unknown>,
+  node: AstNode,
   signPrefix: string
 ): Result.Result<ParityScalarValue, ExtractionError> => {
   const nodeType = node["type"];
@@ -3900,7 +3910,7 @@ const TS_MIN_SAFE_BIGINT = -9007199254740991n;
 const TS_MAX_SAFE_BIGINT = 9007199254740991n;
 
 const parseTsEnumNode = (
-  enumNode: Record<string, unknown>,
+  enumNode: AstNode,
   selector: string,
   allowObjectFreeze: boolean
 ): Result.Result<ParityValue, ExtractionError> => {
@@ -4002,7 +4012,7 @@ const parseTsEnumNode = (
   return Result.succeed(canonicalParityValue({ kind: "enum", variants }));
 };
 
-const nodeStartOffset = (node: Record<string, unknown>): string =>
+const nodeStartOffset = (node: AstNode): string =>
   typeof node["start"] === "number" ? String(node["start"]) : "0";
 
 const wireFailure = (reason: string) =>

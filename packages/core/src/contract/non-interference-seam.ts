@@ -22,6 +22,7 @@ import {
   NonBlankWellFormedString as NB,
   ownKeysSorted,
   safeErrorText,
+  type SeamRec,
 } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import {
@@ -182,13 +183,13 @@ export type NonInterferenceVerdict = typeof NonInterferenceVerdict.Type;
 export interface VerifyEquityNonInterferenceInput {
   readonly seamId: string;
   readonly assetId: string;
-  readonly publicInput: Record<string, unknown>;
-  readonly baselinePrivateInput: Record<string, unknown>;
-  readonly perturbedPrivateInputs: ReadonlyArray<Record<string, unknown>>;
+  readonly publicInput: Readonly<SeamRec>;
+  readonly baselinePrivateInput: Readonly<SeamRec>;
+  readonly perturbedPrivateInputs: ReadonlyArray<Readonly<SeamRec>>;
   readonly policy?: NonInterferencePolicy;
   readonly evaluate: (args: {
-    readonly publicInput: Record<string, unknown>;
-    readonly privateInput: Record<string, unknown>;
+    readonly publicInput: SeamRec;
+    readonly privateInput: SeamRec;
   }) => PublicExecutionOutput;
 }
 
@@ -909,8 +910,8 @@ const collectPrivateDeltaPaths = (
 };
 
 const privateDeltaFieldsOf = (
-  basePrivate: Record<string, unknown>,
-  perturbedPrivate: Record<string, unknown>
+  basePrivate: Readonly<SeamRec>,
+  perturbedPrivate: Readonly<SeamRec>
 ): ReadonlyArray<string> => {
   const out: Array<string> = [];
   collectPrivateDeltaPaths(
@@ -1335,8 +1336,8 @@ const compareRunsBitIdentical = (args: {
     });
 
   const checkPresence = (
-    left: Record<string, unknown> | undefined,
-    right: Record<string, unknown> | undefined,
+    left: Readonly<SeamRec> | undefined,
+    right: Readonly<SeamRec> | undefined,
     channel: string,
     fieldPath: string,
     divergence: NonInterferenceViolationCode
@@ -1896,7 +1897,7 @@ export const verifyEquityNonInterference = (
     : "<input>";
   const allPrivateInputs: ReadonlyArray<{
     readonly runId: string;
-    readonly privateInput: Record<string, unknown>;
+    readonly privateInput: Readonly<SeamRec>;
   }> = [
     { runId: "baseline", privateInput: input.baselinePrivateInput },
     ...Arr.map(input.perturbedPrivateInputs, (priv, i) => ({
@@ -1905,7 +1906,12 @@ export const verifyEquityNonInterference = (
     })),
   ];
 
-  const runs: Array<Record<string, unknown>> = [];
+  const runs: Array<{
+    readonly runId: string;
+    readonly publicInput: Readonly<SeamRec>;
+    readonly privateInput: Readonly<SeamRec>;
+    readonly publicOutput: unknown;
+  }> = [];
   const runtimeWitnesses: Array<NonInterferenceWitness> = [];
   const expectedPublicEncoded = encodeSeamValue(input.publicInput);
 

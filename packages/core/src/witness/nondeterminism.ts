@@ -10,7 +10,7 @@ import {
   walkAst,
 } from "./ast-walker.ts";
 
-type Node = Record<string, unknown>;
+type Node = JsNode;
 type Chain = ReadonlyArray<string>;
 type Chains = ReadonlyArray<Chain>;
 

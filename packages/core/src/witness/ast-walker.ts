@@ -5,7 +5,17 @@ import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 import type { Node as RustNode } from "web-tree-sitter";
 
-export type JsNode = Record<string, unknown>;
+export type JsVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<JsVal>
+  | { readonly [key: string]: JsVal };
+export type JsNode = Record<string, JsVal>;
 export type NodeRole = "inert" | "structural" | "unhandled" | "value";
 export type RustGenericRole = "constant" | "inert" | "type" | "unhandled";
 

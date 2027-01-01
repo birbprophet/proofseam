@@ -36,7 +36,7 @@ interface Ledger {
     readonly atMs: number;
   };
 }
-const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+const isPlainRecord = (v: unknown): v is Readonly<Record<string, S.Json>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 const isJsonRecord = (v: unknown): v is Readonly<Record<string, S.Json>> =>
   isPlainRecord(v);

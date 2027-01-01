@@ -447,7 +447,7 @@ const ABIS = {
       { module: "env", ...MEMORY },
     ],
   },
-} satisfies Readonly<Record<string, unknown>>;
+} satisfies Readonly<Record<string, S.Json>>;
 
 it.effect(
   "malformed, unsupported, and out-of-bounds binaries fail closed like the engine",

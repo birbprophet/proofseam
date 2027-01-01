@@ -61,15 +61,30 @@ export const SeamSeed = U([
 ]);
 export type SeamSeed = typeof SeamSeed.Type;
 
-export const isPlainRecord = (v: unknown): v is Record<string, unknown> => {
+export type SeamRecValue =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | symbol
+  | Date
+  | RegExp
+  | Error
+  | ((...args: ReadonlyArray<never>) => unknown)
+  | ReadonlyArray<SeamRecValue>
+  | { readonly [key: string]: SeamRecValue };
+export type SeamRec = Record<string, SeamRecValue>;
+
+export const isPlainRecord = (v: unknown): v is SeamRec => {
   if (typeof v !== "object" || v === null || Arr.isArray(v)) return false;
   const proto: unknown = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;
 };
 
-export const ownKeysSorted = (
-  obj: Record<string, unknown>
-): ReadonlyArray<string> => Arr.sort(Rec.keys(obj), Order.String);
+export const ownKeysSorted = (obj: Readonly<SeamRec>): ReadonlyArray<string> =>
+  Arr.sort(Rec.keys(obj), Order.String);
 
 const WILDCARD_FIELD_RE = /[*?[\]{}]/u;
 
@@ -511,7 +526,7 @@ export const validateSeamFloatPolicy = (
     return Result.fail(
       "tolerance.nanPolicy cannot be relaxed globally; configure per-field in fieldPolicies with a mandatory reason"
     );
-  const baseCopy: Record<string, unknown> = {};
+  const baseCopy: SeamRec = {};
   for (const key of Rec.keys(raw)) {
     if (key !== "fieldPolicies") {
       Object.defineProperty(baseCopy, key, {
@@ -1439,7 +1454,7 @@ const cloneInternal = (
   }
   if (!isPlainRecord(v)) return v;
   seen.add(v);
-  const out: Record<string, unknown> = {};
+  const out: SeamRec = {};
   for (const key of Rec.keys(v)) {
     Object.defineProperty(out, key, {
       value: cloneInternal(v[key], depth + 1, seen),

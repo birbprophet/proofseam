@@ -143,10 +143,10 @@ const OUTCOME_KINDS = [
 
 type OutcomeKind = (typeof OUTCOME_KINDS)[number];
 
-type Fields = Readonly<Record<string, unknown>>;
-
-const withoutKey = (key: string) => (record: Fields) =>
-  Rec.filter(record, (_, name) => name !== key);
+const withoutKey =
+  (key: string) =>
+  <T extends Readonly<Record<string, unknown>>>(record: T) =>
+    Rec.filter(record, (_, name) => name !== key);
 
 const outcomeOf = (kind: OutcomeKind, sha: string, at: number): unknown => {
   const probe = (expected: string) =>

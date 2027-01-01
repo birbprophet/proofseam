@@ -384,7 +384,17 @@ const floatTag = (n: number) => {
   if (!Number.isFinite(n)) return n > 0 ? "Infinity" : "-Infinity";
   return Object.is(n, -0) ? "-0" : undefined;
 };
-const isRec = (v: unknown): v is Record<string, unknown> =>
+type TraceVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | ReadonlyArray<TraceVal>
+  | { readonly [key: string]: TraceVal };
+type TraceRec = Record<string, TraceVal>;
+const isRec = (v: unknown): v is TraceRec =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 const js = S.encodeSync(S.fromJsonString(S.String));
 export const encodeTraceJson = (v: unknown): string => {
@@ -436,7 +446,7 @@ const bitsToFloat = (hex: string, wide: boolean): number => {
   view.setUint32(0, Number.parseInt(hex, 16));
   return view.getFloat32(0);
 };
-const reviveTag = (o: Record<string, unknown>): Option.Option<unknown> => {
+const reviveTag = (o: TraceRec): Option.Option<unknown> => {
   const ks = Rec.keys(o);
   if (ks.length !== 1) return Option.none();
   const tag = ks[0] ?? "";

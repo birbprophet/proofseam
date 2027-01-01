@@ -12,6 +12,7 @@ import * as S from "effect/Schema";
 import * as T from "effect/String";
 
 import {
+  type AnyRec,
   decJson,
   insideCwd,
   isRec,
@@ -115,7 +116,7 @@ const externalPolicies = new Map([
   ["contractLocks[].manifest", "Workflow locks can permit exceptions"],
   ["traceChecks.audits[].manifest", "Trace audit manifests can set tolerances"],
 ]);
-const configRefusals = (raw: Record<string, unknown>, command: Command) => {
+const configRefusals = (raw: Readonly<AnyRec>, command: Command) => {
   const refusals: Array<string> = [];
   if (raw["mode"] !== "gate")
     refusals.push('Set mode to "gate" explicitly under --strict-zero');
@@ -144,7 +145,7 @@ const configRefusals = (raw: Record<string, unknown>, command: Command) => {
   visit(raw, "", "");
   return refusals;
 };
-export const strictConfigRefusals = (raw: Record<string, unknown>) =>
+export const strictConfigRefusals = (raw: Readonly<AnyRec>) =>
   configRefusals(raw, "check");
 export const ConfigIdentity = S.Struct({
   configDigest: S.NullOr(C.Sha256Digest),
@@ -345,7 +346,7 @@ const stripBom = (raw: string): string =>
 const readSpecsJsonObject = (
   abs: string,
   label: string
-): R.Result<Record<string, unknown>, string> => {
+): R.Result<AnyRec, string> => {
   const raw = R.try(() => readUtf8Strict(abs));
   if (R.isFailure(raw))
     return R.fail(
@@ -380,7 +381,7 @@ const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
   const checkManifestFile = (
     abs: string,
     label: string
-  ): Record<string, unknown> | undefined => {
+  ): AnyRec | undefined => {
     const checked = inspectUnlinkedPath({
       targetPath: abs,
       kind: "file",

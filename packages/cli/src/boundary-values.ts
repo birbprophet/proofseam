@@ -4,7 +4,7 @@ import * as T from "effect/String";
 
 import * as Sh from "./cli-shared.ts";
 
-type Node = Record<string, unknown>;
+type Node = Sh.AnyRec;
 type Value = () => ReadonlyArray<string>;
 interface Scope {
   readonly outer?: Scope;
