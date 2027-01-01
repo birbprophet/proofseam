@@ -12,7 +12,7 @@ import {
   refinementSchemaOps,
   type RefinementTargetKind,
 } from "./refinement-precondition-schema.ts";
-import { digestOf, type Sha256Digest as H, kit } from "./text.ts";
+import { digestOf, kit, type Sha256Digest as H } from "./text.ts";
 
 const { sortStrings, canonicalPairs } = refinementSchemaOps;
 
@@ -106,9 +106,8 @@ const computeInputDigest = (args: {
         Arr.map(args.transitions, (t) => canonicalTransition(t, args.canonOb)),
         (t) => canonicalJson([t.transition, canonicalJson(t)])
       ),
-      entrypoints: kit.sortBy(
-        Arr.map(args.entrypoints, args.canonEp),
-        (ep) => canonicalJson([ep.entrypoint, canonicalJson(ep)])
+      entrypoints: kit.sortBy(Arr.map(args.entrypoints, args.canonEp), (ep) =>
+        canonicalJson([ep.entrypoint, canonicalJson(ep)])
       ),
     }),
   ]);

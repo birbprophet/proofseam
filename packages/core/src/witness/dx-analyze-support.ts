@@ -140,9 +140,9 @@ const makeFinding = (
 });
 
 const sortFindings = (out: ReadonlyArray<C.DiagnosticFinding>) =>
-  A.sort(
-    Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0)
-  )(out);
+  A.sort(Order.mapInput(Order.Number, (f: C.DiagnosticFinding) => f.line ?? 0))(
+    out
+  );
 
 const AnalyzeErrorCode = S.Literals([
   "invalid-key",
