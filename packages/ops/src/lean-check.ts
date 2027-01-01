@@ -454,7 +454,7 @@ const runCheckers = async (
 
 const kcheckOracles = [
   {
-    golden: "conformance.ndjson",
+    golden: "conformance",
     moduleName: "proofseam.kcheck.conformance",
     vectors: "Proofseam.KCheck.Conformance.vectors 61",
   },
@@ -465,13 +465,27 @@ const kcheckOracles = [
   },
 ] as const;
 
+const readGoldenVectors = (fullPath: string): string => {
+  if (!statSync(fullPath).isDirectory()) return readFileSync(fullPath, "utf8");
+  const entries = Arr.sort(readdirSync(fullPath), Order.String);
+  if (
+    entries.length === 0 ||
+    Arr.some(entries, (name) => !/^part-\d+\.ndjson$/u.test(name))
+  )
+    fail(`lean:check: invalid golden vector directory: ${fullPath}`);
+  return Arr.join(
+    Arr.map(entries, (name) => readFileSync(join(fullPath, name), "utf8")),
+    ""
+  );
+};
+
 const checkKCheckOracle = async ({
   golden,
   moduleName,
   vectors,
 }: (typeof kcheckOracles)[number]): Promise<void> => {
   const path = `rust/proofseam-kcheck/vectors/${golden}`;
-  const expected = readFileSync(join(root, path), "utf8");
+  const expected = readGoldenVectors(join(root, path));
   const actual = await capture(
     "lake",
     ["env", "lean", "--stdin"],

@@ -1816,7 +1816,8 @@
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
-        "packages/core/src/verifier/lean-ts-conformance.jsonl"
+        "packages/core/src/verifier/lean-ts-conformance/part-01.jsonl",
+        "packages/core/src/verifier/lean-ts-conformance/part-02.jsonl"
       ],
       "breaks": [
         {
@@ -3310,7 +3311,7 @@
         },
         {
           "file": "packages/ops/src/select-shards.ts",
-          "find": "if (f === \"rust/proofseam-kcheck/vectors/conformance.ndjson\") add(\"lean\");",
+          "find": "if (below(f, \"rust/proofseam-kcheck/vectors/conformance\")) add(\"lean\");",
           "replace": "if (false) add(\"lean\");",
           "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
         },
@@ -4853,7 +4854,9 @@
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -4888,7 +4891,9 @@
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -4924,7 +4929,9 @@
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -4966,7 +4973,9 @@
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -5002,7 +5011,9 @@
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -5044,7 +5055,9 @@
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -5080,7 +5093,9 @@
         "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -5128,7 +5143,9 @@
         "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -25912,7 +25929,9 @@
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -26249,7 +26268,9 @@
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -26285,7 +26306,9 @@
         "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {
@@ -30181,7 +30204,9 @@
         "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
         "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
         "rust/proofseam-kcheck/tests/conformance.rs",
-        "rust/proofseam-kcheck/vectors/conformance.ndjson"
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
       ],
       "breaks": [
         {

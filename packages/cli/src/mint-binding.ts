@@ -22,7 +22,7 @@ export const MINT_BINDINGS: ReadonlyArray<MintBinding> = [
     theorem: "Proofseam.TSConformance.replay_sound",
     entry: "Proofseam.TSConformance.vectors",
     seed: 61,
-    artifactPath: "packages/core/src/verifier/lean-ts-conformance.jsonl",
+    artifactPath: "packages/core/src/verifier/lean-ts-conformance",
   },
   {
     moduleName: "proofseam.kcheck.conformance",
@@ -30,7 +30,7 @@ export const MINT_BINDINGS: ReadonlyArray<MintBinding> = [
     theorem: "Proofseam.KCheck.Conformance.permits_iff",
     entry: "Proofseam.KCheck.Conformance.vectors",
     seed: 61,
-    artifactPath: "rust/proofseam-kcheck/vectors/conformance.ndjson",
+    artifactPath: "rust/proofseam-kcheck/vectors/conformance",
   },
 ];
 

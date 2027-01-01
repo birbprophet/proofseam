@@ -264,10 +264,10 @@ const routeFiles = (
     )
       return true;
     if (f === "rust/proofseam-core/examples/arith_eval.rs") add("lean");
-    if (f === "rust/proofseam-kcheck/vectors/conformance.ndjson") add("lean");
+    if (below(f, "rust/proofseam-kcheck/vectors/conformance")) add("lean");
     if (f === "rust/proofseam-kcheck/vectors/whnf-boundary.ndjson") add("lean");
     for (const [artifact, mod] of DOGFOOD_MINT_ARTIFACTS)
-      if (f === artifact) dogfoodRoots.add(mod);
+      if (under(f, artifact)) dogfoodRoots.add(mod);
     if (
       under(f, "packages/cli") ||
       CLI_TOOLING.test(f) ||

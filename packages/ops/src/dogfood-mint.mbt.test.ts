@@ -27,7 +27,10 @@ const fixture = (pick: number, salt: number) => {
     allowAxioms: [],
     vacuityMode: "refute-vacuous",
   });
-  assert.match(artifactPath, /\.(?:jsonl|ndjson)$/u);
+  assert.match(
+    artifactPath,
+    /(?:\/(?:lean-ts-conformance|conformance)|\.(?:jsonl|ndjson))$/u
+  );
   const minted: MintedAntiTheaterReceipt = {
     schemaVersion: "anti-theater-mint/1",
     ...named,
