@@ -58,6 +58,7 @@ import type {
   EphemeralStagedFile,
   ProcInput,
   ProcResult,
+  RecVal,
 } from "./proc-fs.ts";
 import {
   LIVE_CLOCK,
@@ -85,7 +86,7 @@ export {
   writeAtomicFile,
   writeStagedFile,
 };
-export type { EphemeralStagedFile, ProcInput, ProcResult };
+export type { EphemeralStagedFile, ProcInput, ProcResult, RecVal };
 
 const { fmtSpawn, groupAlive, stopProcessGroup, procEnv, readRecord } =
   procFsOps;

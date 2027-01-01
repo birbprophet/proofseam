@@ -30,7 +30,17 @@ type PDep = {
   readonly relPath: string;
   readonly features: SArr;
 };
-type TomlRec = Record<string, unknown>;
+type TomlVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | Date
+  | ReadonlyArray<TomlVal>
+  | { readonly [key: string]: TomlVal };
+type TomlRec = Record<string, TomlVal>;
 export type TT = {
   readonly s: Record<string, TomlRec>;
   readonly d: Record<string, RecS>;
@@ -191,7 +201,7 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
           if (e !== undefined) return e;
         } else if (wk === "lints") {
           if (!okLints(wv)) return "Toml";
-          s["workspace.lints"] = wv;
+          s[`workspace.${wk}`] = wv;
         } else if (isTomlObj(wv)) return `workspace.${wk}`;
         else wSc[wk] = wv;
       }

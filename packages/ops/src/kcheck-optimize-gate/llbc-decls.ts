@@ -22,10 +22,19 @@ export interface Scope {
 export type Shape = (value: unknown, scope: Scope) => boolean;
 export type Fields = Readonly<Record<string, Shape>>;
 
+export type JsonVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonVal>
+  | { readonly [key: string]: JsonVal };
+
 interface CrateShapeDeps {
   readonly isObject: (
     value: unknown
-  ) => value is Readonly<Record<string, unknown>>;
+  ) => value is Readonly<Record<string, JsonVal>>;
   readonly isIndex: (value: unknown) => value is number;
   readonly index: Shape;
   readonly text: Shape;

@@ -16,10 +16,24 @@ interface Fragment {
   readonly text: string;
 }
 
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | symbol
+  | RegExp
+  | ((...args: ReadonlyArray<never>) => unknown)
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+export type ComposedRecord = Readonly<Record<string, AstVal>>;
+
+const isRecord = (value: unknown): value is ComposedRecord =>
   typeof value === "object" && value !== null;
 
-const startLine = (node: Readonly<Record<string, unknown>>): number => {
+const startLine = (node: ComposedRecord): number => {
   const loc = node["loc"];
   const start = isRecord(loc) ? loc["start"] : undefined;
   const line = isRecord(start) ? start["line"] : undefined;
@@ -32,9 +46,7 @@ const cookedText = (quasi: unknown): string | undefined => {
   return typeof cooked === "string" ? cooked : undefined;
 };
 
-const templateText = (
-  node: Readonly<Record<string, unknown>>
-): string | undefined => {
+const templateText = (node: ComposedRecord): string | undefined => {
   const quasis = node["quasis"];
   if (!Arr.isArray(quasis)) return undefined;
   const texts = Arr.map(quasis, cookedText);
@@ -125,7 +137,7 @@ const isProgram = (text: unknown): boolean =>
 
 export const auditDriver = (input: {
   readonly source: string;
-  readonly composed: Readonly<Record<string, unknown>>;
+  readonly composed: ComposedRecord;
 }): ReadonlyArray<string> => {
   const fragments = parseFragments(input.source);
   return [

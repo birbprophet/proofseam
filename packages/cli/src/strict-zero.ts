@@ -10,6 +10,7 @@ import * as R from "effect/Result";
 import * as T from "effect/String";
 
 import {
+  type AnyRec,
   decJson,
   insideCwd,
   isRec,
@@ -46,6 +47,7 @@ const {
   listTrackedFiles,
   walkSpockFiles,
   hasGitMarker,
+  showVal,
   verifyAnalysisHeader,
   verifyAnalysisBaseline,
 } = strictZeroHelpersOps;
@@ -89,7 +91,7 @@ const externalPolicies = new Map([
   ["contractLocks[].manifest", "Workflow locks can permit exceptions"],
   ["traceChecks.audits[].manifest", "Trace audit manifests can set tolerances"],
 ]);
-const configRefusals = (raw: Record<string, unknown>, command: Command) => {
+const configRefusals = (raw: Readonly<AnyRec>, command: Command) => {
   const refusals: Array<string> = [];
   if (raw["mode"] !== "gate")
     refusals.push('Set mode to "gate" explicitly under --strict-zero');
@@ -118,7 +120,7 @@ const configRefusals = (raw: Record<string, unknown>, command: Command) => {
   visit(raw, "", "");
   return refusals;
 };
-export const strictConfigRefusals = (raw: Record<string, unknown>) =>
+export const strictConfigRefusals = (raw: Readonly<AnyRec>) =>
   configRefusals(raw, "check");
 
 export const finishBaseline = ({
@@ -180,7 +182,7 @@ const stripBom = (raw: string): string =>
 const readSpecsJsonObject = (
   abs: string,
   label: string
-): R.Result<Record<string, unknown>, string> => {
+): R.Result<AnyRec, string> => {
   const raw = R.try(() => readUtf8Strict(abs));
   if (R.isFailure(raw))
     return R.fail(
@@ -215,7 +217,7 @@ const strictSpecsRefusals = (root: string): ReadonlyArray<string> => {
   const checkManifestFile = (
     abs: string,
     label: string
-  ): Record<string, unknown> | undefined => {
+  ): AnyRec | undefined => {
     const checked = inspectUnlinkedPath({
       targetPath: abs,
       kind: "file",
@@ -425,7 +427,7 @@ const verifyAnalysis = (
     scanned < 1
   )
     refusals.push(
-      `Analysis scanned no files (${String(scanned)}) under --strict-zero. Add supported sources such as .ts or .rs`
+      `Analysis scanned no files (${showVal(scanned)}) under --strict-zero. Add supported sources such as .ts or .rs`
     );
 
   const findings = value["findings"];

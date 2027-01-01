@@ -7,11 +7,12 @@ import {
   type BodyStatus,
   type Category,
   type Fields,
+  type JsonVal,
   type Scope,
   type Shape,
 } from "./llbc-decls.ts";
 
-const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+const isObject = (value: unknown): value is Readonly<Record<string, JsonVal>> =>
   typeof value === "object" && value !== null && !Arr.isArray(value);
 const isIndex = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;

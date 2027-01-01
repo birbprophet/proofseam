@@ -24,7 +24,18 @@ import * as Str from "effect/String";
 
 import { parseStrictJson } from "../contract/index.ts";
 
-export const isRec = (v: unknown): v is Record<string, unknown> =>
+export type RecVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | Date
+  | ReadonlyArray<RecVal>
+  | { readonly [key: string]: RecVal };
+
+export const isRec = (v: unknown): v is Record<string, RecVal> =>
   typeof v === "object" && v !== null && !A.isArray(v);
 export const errMsg = (e: unknown): string =>
   e instanceof Error ? e.message : String(e);
@@ -86,9 +97,8 @@ export const sanitizedEnv = (
   const home = out["HOME"] ?? homedir();
   const elan = join(out["ELAN_HOME"] ?? join(home, ".elan"), "bin");
   const cargo = join(out["CARGO_HOME"] ?? join(home, ".cargo"), "bin");
-  out["HOME"] = home;
-  out["PATH"] =
-    `${elan}${delimiter}${cargo}${delimiter}${src["PATH"] ?? "/usr/bin:/bin"}`;
+  out.HOME = home;
+  out.PATH = `${elan}${delimiter}${cargo}${delimiter}${src["PATH"] ?? "/usr/bin:/bin"}`;
   return { ...out, ...extra };
 };
 

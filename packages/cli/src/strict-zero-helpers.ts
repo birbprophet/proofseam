@@ -10,7 +10,12 @@ import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import { insideCwd, inspectUnlinkedPath, isRec } from "./cli-shared.ts";
+import {
+  type AnyRec,
+  insideCwd,
+  inspectUnlinkedPath,
+  isRec,
+} from "./cli-shared.ts";
 
 export const DEFAULT_BASELINE_FILE = "proofseam-baseline.json";
 
@@ -236,8 +241,17 @@ const commonFields = new Set([
 ]);
 const commonBaseline = new Set(["action", "path", "existed", "read", "wrote"]);
 
+const showVal = (v: unknown): string =>
+  typeof v === "string" ||
+  typeof v === "number" ||
+  typeof v === "boolean" ||
+  v === null ||
+  v === undefined
+    ? String(v)
+    : typeof v;
+
 const verifyAnalysisHeader = (
-  value: Record<string, unknown>,
+  value: Readonly<AnyRec>,
   refusals: Array<string>,
   expected?: "proofseam" | "proofseam-witness"
 ): unknown => {
@@ -288,13 +302,13 @@ const verifyAnalysisHeader = (
 };
 
 const verifyAnalysisBaseline = (
-  value: Record<string, unknown>,
+  value: Readonly<AnyRec>,
   tool: "proofseam" | "proofseam-witness",
   refusals: Array<string>
 ): void => {
   if (value["mode"] !== "check")
     refusals.push(
-      `Analysis mode "${String(value["mode"])}" is forbidden under --strict-zero`
+      `Analysis mode "${showVal(value["mode"])}" is forbidden under --strict-zero`
     );
   if (value["preview"] !== false)
     refusals.push("Analysis preview mode is forbidden under --strict-zero");
@@ -326,7 +340,7 @@ const verifyAnalysisBaseline = (
   }
   if (baseline["action"] !== "none")
     refusals.push(
-      `Analysis baseline action "${String(baseline["action"])}" is forbidden under --strict-zero`
+      `Analysis baseline action "${showVal(baseline["action"])}" is forbidden under --strict-zero`
     );
   if (baseline["existed"] !== false)
     refusals.push("Analysis reported an existing baseline under --strict-zero");
@@ -340,6 +354,7 @@ export const strictZeroHelpersOps = {
   listTrackedFiles,
   walkSpockFiles,
   hasGitMarker,
+  showVal,
   verifyAnalysisHeader,
   verifyAnalysisBaseline,
 };

@@ -25,7 +25,19 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+type AstRec = Record<string, AstVal>;
+
+const isRec = (v: unknown): v is AstRec =>
   typeof v === "object" && v !== null && !A.isArray(v);
 
 const hasForbiddenKey = (value: unknown): string | undefined => {
@@ -492,7 +504,7 @@ const tsOptionsFor = (
 const parseBabelProgram = (
   filename: string,
   source: string
-): R.Result<Record<string, unknown>, string> => {
+): R.Result<AstRec, string> => {
   const tryParse = (decorators: ParserPlugin) =>
     R.try({
       try: (): unknown => parse(source, tsOptionsFor(filename, decorators)),
@@ -541,10 +553,7 @@ export const extractTsExports = (input: {
   };
   const localTypeNames = new Set<string>();
   const localValueNames = new Set<string>();
-  const recordDeclBindings = (
-    decl: Record<string, unknown>,
-    isAmbientOrType: boolean
-  ): void => {
+  const recordDeclBindings = (decl: AstRec, isAmbientOrType: boolean): void => {
     const dType = strField(decl, "type");
     const target = (ambient: boolean) =>
       ambient ? localTypeNames : localValueNames;

@@ -3,6 +3,7 @@ import * as Order from "effect/Order";
 import * as Str from "effect/String";
 
 import {
+  asJsNode,
   jsKind,
   type JsNode,
   TS_JS_WALKER_PRESET,
@@ -157,7 +158,8 @@ const interpret = (
     rest: [],
     scope: frame.scope,
   });
-  const nameOf = (node: JsNode): string => String(node["name"]);
+  const nameOf = (node: JsNode): string =>
+    typeof node["name"] === "string" ? node["name"] : "";
   const keyOf = (node: JsNode, slot: string): string | undefined => {
     const key = at(node, slot);
     if (node["computed"] !== true && jsKind(key) === "Identifier")
@@ -436,7 +438,7 @@ export const analyzePolicyFieldReads = (
     const before = Str.slice(0, pos)(source);
     push("parse-error", Str.split("\n")(before).length, message);
   }
-  const program: JsNode = { ...parsed.program };
+  const program: JsNode = asJsNode({ ...parsed.program });
   const { unhandled } = walkAst({
     adapter: TS_JS_WALKER_PRESET.adapter,
     classification: CLASSIFICATION,

@@ -13,6 +13,7 @@ import {
   isNonBlankWellFormed,
   isPlainRecord,
   NonBlankWellFormedString as NB,
+  type SeamRec,
 } from "./seam-value.ts";
 import { isConfinedPath } from "./source-glob.ts";
 import { parseStrictJson } from "./strict-json.ts";
@@ -416,10 +417,15 @@ const canonicalizeObjectKeys = (value: unknown, depth = 0): unknown => {
   if (Arr.isArray(value))
     return Arr.map(value, (item) => canonicalizeObjectKeys(item, depth + 1));
   if (!isPlainRecord(value)) return value;
-  const out: Record<string, unknown> = {};
+  const out: SeamRec = {};
   const keys = Arr.sort(Rec.keys(value), Order.String);
   for (const key of keys) {
-    out[key] = canonicalizeObjectKeys(value[key], depth + 1);
+    Object.defineProperty(out, key, {
+      value: canonicalizeObjectKeys(value[key], depth + 1),
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
   }
   return out;
 };
@@ -727,11 +733,22 @@ const jsParserOptions = (
   };
 };
 
+type JsAstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<JsAstVal>
+  | { readonly [key: string]: JsAstVal };
+
 interface JsAstNode {
   readonly type: string;
   readonly start?: number | null;
   readonly end?: number | null;
-  readonly [key: string]: unknown;
+  readonly [key: string]: JsAstVal;
 }
 
 const bySpanStart = Order.mapInput(
