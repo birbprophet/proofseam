@@ -161,7 +161,7 @@ export const EXACT_ROUTES = [
   ["rust/proofseam-kcheck/tests/suite.rs", ["rust"]],
   ["rust/proofseam-kcheck/tests/conformance/rules.rs", ["rust"]],
   [
-    "rust/proofseam-kcheck/vectors/conformance.ndjson",
+    "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
     ["lean", "rust", "core-mbt"],
   ],
   [

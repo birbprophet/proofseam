@@ -246,9 +246,17 @@ const compare = (v: Vector) =>
 describe("Lean differential conformance", () => {
   it.live("replays every generated tape", () =>
     Effect.gen(function* () {
-      const raw = fs.readFileSync(
-        new URL("./lean-ts-conformance.jsonl", import.meta.url),
-        "utf8"
+      const dir = new URL("./lean-ts-conformance/", import.meta.url);
+      const parts = Arr.sort(
+        Arr.filter(fs.readdirSync(dir), (name) =>
+          /^part-\d+\.jsonl$/u.test(name)
+        ),
+        Order.String
+      );
+      assert.isNotEmpty(parts);
+      const raw = Arr.join(
+        Arr.map(parts, (name) => fs.readFileSync(new URL(name, dir), "utf8")),
+        ""
       );
       const vectors = Arr.map(Str.split("\n")(Str.trim(raw)), (line) =>
         decode(line)

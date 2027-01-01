@@ -41,14 +41,8 @@ export const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
 type MintArtifact = readonly [string, string];
 
 export const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<MintArtifact> = [
-  [
-    "packages/core/src/verifier/lean-ts-conformance.jsonl",
-    "proofseam.tsconformance",
-  ],
-  [
-    "rust/proofseam-kcheck/vectors/conformance.ndjson",
-    "proofseam.kcheck.conformance",
-  ],
+  ["packages/core/src/verifier/lean-ts-conformance", "proofseam.tsconformance"],
+  ["rust/proofseam-kcheck/vectors/conformance", "proofseam.kcheck.conformance"],
 ];
 
 export const DOGFOOD_WEIGHTS: ReadonlyMap<string, number> = new Map([

@@ -1,17 +1,23 @@
 import { Buffer } from "node:buffer";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { resolve } from "node:path";
+import { lstatSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
-import { decodeStrictUtf8, readUnlinkedBytes } from "../strict-utf8.ts";
+import {
+  decodeStrictUtf8,
+  readUnlinkedBytes,
+  unlinkedPath,
+} from "../strict-utf8.ts";
 import {
   type AntiTheaterCandidate,
   assembleAntiTheaterCandidate,
@@ -97,8 +103,22 @@ const withHostServices = <A, E>(
     })
   );
 
-const artifactDigest = (path: string): C.Sha256Digest => {
-  const bytes = readUnlinkedBytes(path);
+const readArtifactBytes = (path: string): Uint8Array => {
+  const absolute = unlinkedPath(path);
+  if (!lstatSync(absolute).isDirectory()) return readUnlinkedBytes(absolute);
+  const parts = Arr.sort(readdirSync(absolute), Order.String);
+  if (
+    parts.length === 0 ||
+    Arr.some(parts, (name) => !/^part-\d+\.(?:jsonl|ndjson)$/u.test(name))
+  )
+    fail({ msg: `Invalid artifact directory: ${path}` });
+  return Buffer.concat(
+    Arr.map(parts, (name) => readUnlinkedBytes(join(absolute, name)))
+  );
+};
+
+export const readArtifactDigest = (path: string): C.Sha256Digest => {
+  const bytes = readArtifactBytes(path);
   if (
     bytes.length === 0 ||
     Result.isFailure(Result.try(() => decodeStrictUtf8(bytes)))
@@ -125,7 +145,7 @@ export const mintAntiTheaterReceipt = (
           for (const name of [target, theorem, entry])
             if (!CONST_RE.test(name))
               fail({ msg: `Invalid declaration name: ${name}` });
-          return artifactDigest(resolve(input.artifactPath));
+          return readArtifactDigest(resolve(input.artifactPath));
         },
         catch: toErr(moduleName),
       });

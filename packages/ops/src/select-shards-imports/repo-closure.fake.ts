@@ -162,7 +162,7 @@ export const testMixedSpecsAndUndeclared = (repoRoot: string) =>
         file: [
           "packages/cli/src/index.ts",
           "rust/proofseam-kcheck/tests/arena_boundary.rs",
-          "packages/core/src/verifier/lean-ts-conformance.jsonl",
+          "packages/core/src/verifier/lean-ts-conformance/part-01.jsonl",
           "lean/proofseam/sdf.lean",
           "rust/proofseam-core/examples/sdf_eval.rs",
           "packages/core/src/verifier/lean-driver.ts",

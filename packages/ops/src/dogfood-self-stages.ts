@@ -12,7 +12,10 @@ import { fileURLToPath } from "node:url";
 import { writeFileAtomic } from "@milkenjoyer/lint/fs-atomic";
 import { runCli } from "@proofseam/cli";
 import * as C from "@proofseam/core/contract";
-import { mintAntiTheaterReceipt } from "@proofseam/core/verifier/anti-theater-mint";
+import {
+  mintAntiTheaterReceipt,
+  readArtifactDigest,
+} from "@proofseam/core/verifier/anti-theater-mint";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -516,8 +519,8 @@ const attributeMints =
             );
             const attributed = attributeMint({
               binding,
-              artifactDigest: C.sha256Digest(
-                readFileSync(join(ROOT, binding.artifactPath))
+              artifactDigest: readArtifactDigest(
+                join(ROOT, binding.artifactPath)
               ),
               kernel,
               minted: result.minted,
