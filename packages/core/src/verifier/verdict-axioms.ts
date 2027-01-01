@@ -220,7 +220,7 @@ const decodeApprovals = Schema.decodeUnknownResult(
   strictOpts
 );
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+const isRecord = (value: unknown): value is Record<string, Schema.Json> =>
   typeof value === "object" && value !== null && !Arr.isArray(value);
 
 const classifyLedgerObject = (

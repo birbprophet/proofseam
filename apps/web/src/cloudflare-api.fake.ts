@@ -9,10 +9,19 @@ export const ACCOUNT = "0123456789abcdef0123456789abcdef";
 export const TOKEN = "test-token-never-printed";
 export const EMAIL = "author@example.invalid";
 
-export type Wire = Readonly<Record<string, unknown>>;
+type WireValue =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<WireValue>
+  | { readonly [key: string]: WireValue };
+
+export type Wire = Readonly<Record<string, WireValue>>;
 
 interface LiveDomain {
-  readonly [key: string]: unknown;
+  readonly [key: string]: WireValue;
   readonly hostname: string;
 }
 
@@ -53,7 +62,11 @@ const reply = (request: HttpClientRequest, status: number, body: string) =>
     })
   );
 
-const envelope = (result: unknown, extra: Wire = {}) =>
+interface EnvelopeExtra {
+  readonly result_info?: unknown;
+}
+
+const envelope = (result: unknown, extra: EnvelopeExtra = {}) =>
   JSON.stringify({
     success: true,
     errors: [],

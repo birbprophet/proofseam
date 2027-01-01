@@ -21,7 +21,19 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+export type AstRec = Record<string, AstVal>;
+
+const isRec = (v: unknown): v is AstRec =>
   typeof v === "object" && v !== null && !A.isArray(v);
 
 const hasForbiddenKey = (value: unknown): string | undefined => {

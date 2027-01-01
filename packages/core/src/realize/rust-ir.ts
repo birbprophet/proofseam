@@ -44,7 +44,15 @@ export type RustType =
   | { readonly kind: "slice"; readonly element: RustType }
   | { readonly kind: "option"; readonly inner: RustType }
   | { readonly kind: "result"; readonly ok: RustType; readonly err: RustType };
-const isObj = (v: unknown): v is Record<string, unknown> =>
+type JsonVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonVal>
+  | { readonly [key: string]: JsonVal };
+const isObj = (v: unknown): v is Record<string, JsonVal> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 export const MAX_RUST_SEQUENCE_LENGTH = 1024;
 export const MAX_KERNEL_SEQUENCE_LENGTH = 64;

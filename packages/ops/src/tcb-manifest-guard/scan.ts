@@ -422,7 +422,19 @@ const AST_SKIP_KEYS: ReadonlySet<string> = new Set([
   "comments",
 ]);
 
-const isAstNode = (value: unknown): value is Record<string, unknown> =>
+type AstVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstVal>
+  | { readonly [key: string]: AstVal };
+type AstNode = Record<string, AstVal>;
+
+const isAstNode = (value: unknown): value is AstNode =>
   typeof value === "object" && value !== null && !Arr.isArray(value);
 
 const isWordMarker = (
@@ -477,9 +489,7 @@ const readTemplateQuasi = (elem: unknown, useRaw: boolean): string => {
   return elem.value.cooked;
 };
 
-const readMemberPropertyName = (
-  member: Record<string, unknown>
-): string | undefined => {
+const readMemberPropertyName = (member: AstNode): string | undefined => {
   if (member.computed === true) {
     return isAstNode(member.property) &&
       member.property.type === "StringLiteral" &&
@@ -669,7 +679,7 @@ const isUndefinedExpr = (rawNode: unknown): boolean => {
 };
 
 const isDynamicStringCall = (
-  node: Record<string, unknown>,
+  node: AstNode,
   effectNsImports: ReadonlyMap<string, string>
 ): string | undefined => {
   if (node.type === "NewExpression") {
@@ -765,7 +775,7 @@ const isDynamicStringCall = (
 };
 
 const evalStaticArrayJoin = (
-  arrayNode: Record<string, unknown>,
+  arrayNode: AstNode,
   sepNode: unknown,
   effectNsImports: ReadonlyMap<string, string>
 ): string | undefined => {
@@ -889,7 +899,7 @@ const evalStaticString = (
 };
 
 const evalTemplateStatic = (
-  node: Record<string, unknown>,
+  node: AstNode,
   useRaw: boolean,
   effectNsImports: ReadonlyMap<string, string>
 ): string | undefined => {
@@ -927,10 +937,7 @@ const extractEmbeddedLeanChunks = (program: unknown): ReadonlyArray<string> => {
   const chunks: Array<string> = [];
   const effectNsImports = collectEffectNamespaceImports(program);
 
-  const emitTemplate = (
-    node: Record<string, unknown>,
-    useRaw: boolean
-  ): void => {
+  const emitTemplate = (node: AstNode, useRaw: boolean): void => {
     const quasis = Arr.isArray(node.quasis) ? node.quasis : [];
     const expressions = Arr.isArray(node.expressions) ? node.expressions : [];
     let buf = "";

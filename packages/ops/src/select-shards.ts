@@ -658,7 +658,17 @@ const parseStrictJson = (input: string): JsonValue => {
   return result;
 };
 
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+type JsonVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonVal>
+  | { readonly [key: string]: JsonVal };
+type JsonRec = Readonly<Record<string, JsonVal>>;
+
+const isRecord = (v: unknown): v is JsonRec =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
 export const isUnsafePath = (f: unknown): boolean =>
@@ -666,10 +676,7 @@ export const isUnsafePath = (f: unknown): boolean =>
   /[\\\p{Cc}]/u.test(f) ||
   f.split("/").some((part) => part === "" || part === "." || part === "..");
 
-const checkKeys = (
-  obj: Readonly<Record<string, unknown>>,
-  allowed: ReadonlyArray<string>
-): void => {
+const checkKeys = (obj: JsonRec, allowed: ReadonlyArray<string>): void => {
   for (const key of Object.keys(obj)) {
     if (!allowed.includes(key)) throw new Error(`unexpected key: ${key}`);
   }
@@ -1653,7 +1660,7 @@ const canonicalJsonValue = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value))
     return `[${value.map(canonicalJsonValue).join(",")}]`;
-  const rec: Readonly<Record<string, unknown>> = isRecord(value) ? value : {};
+  const rec: JsonRec = isRecord(value) ? value : {};
   const entries = Object.keys(rec)
     .sort()
     .map((key) => `${JSON.stringify(key)}:${canonicalJsonValue(rec[key])}`);

@@ -255,7 +255,16 @@ const safeStringify = (raw: unknown): string => {
   );
 };
 
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+type JsonVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonVal>
+  | { readonly [key: string]: JsonVal };
+
+const isPlainObject = (v: unknown): v is Record<string, JsonVal> =>
   typeof v === "object" && v !== null && !A.isArray(v);
 
 const parseStatusField = (

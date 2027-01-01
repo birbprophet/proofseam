@@ -63,7 +63,7 @@ const inspect = async (
 };
 if (!existsSync(expected)) errors.push(`missing runner: ${expected}`);
 await inspect(resolve("."), undefined, twins, true);
-env["FORMAL_MUTANT_PLAN"] = "collect";
+env.FORMAL_MUTANT_PLAN = "collect";
 const groups = new Map<
   string,
   { root: string; config: string | undefined; paths: Array<string> }

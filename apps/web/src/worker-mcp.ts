@@ -90,7 +90,7 @@ export const CORS_HEADERS = {
 } as const;
 
 const decodeUnknownJson = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
 );
 const encodePrettyJson = Schema.encodeSync(
   Schema.fromJsonString(Schema.Unknown, { space: 2 })
@@ -126,7 +126,7 @@ const jsonResponse = (
     },
   });
 
-const parseRecordResult = (raw: string): Record<string, unknown> =>
+const parseRecordResult = (raw: string): Schema.JsonObject =>
   Option.getOrElse(decodeUnknownJson(raw), () => ({}));
 
 export const listExamplesData = () =>

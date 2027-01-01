@@ -4,6 +4,7 @@ import * as R from "effect/Result";
 import * as Str from "effect/String";
 
 import {
+  type AstRec,
   type CoverageDiscoveredExport,
   type CoverageExportKind,
   coverageSchemaOps,
@@ -111,7 +112,7 @@ const tsOptionsFor = (
 const parseBabelProgram = (
   filename: string,
   source: string
-): R.Result<Record<string, unknown>, string> => {
+): R.Result<AstRec, string> => {
   const tryParse = (decorators: ParserPlugin) =>
     R.try({
       try: (): unknown => parse(source, tsOptionsFor(filename, decorators)),
@@ -160,10 +161,7 @@ const extractTsExports = (input: {
   };
   const localTypeNames = new Set<string>();
   const localValueNames = new Set<string>();
-  const recordDeclBindings = (
-    decl: Record<string, unknown>,
-    isAmbientOrType: boolean
-  ): void => {
+  const recordDeclBindings = (decl: AstRec, isAmbientOrType: boolean): void => {
     const dType = strField(decl, "type");
     const target = (ambient: boolean) =>
       ambient ? localTypeNames : localValueNames;

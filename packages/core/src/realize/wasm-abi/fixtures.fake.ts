@@ -2,6 +2,7 @@ import * as C from "@proofseam/core/contract";
 import { checkWasmAbi } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
+import type * as S from "effect/Schema";
 
 import type { Tape } from "../../tape-replay.fake.ts";
 
@@ -436,6 +437,6 @@ export const ABIS = {
       { module: "env", ...MEMORY },
     ],
   },
-} satisfies Readonly<Record<string, unknown>>;
+} satisfies Readonly<Record<string, S.Json | undefined>>;
 
 export const wasmAbiOps = { assemble };

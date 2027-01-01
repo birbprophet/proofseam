@@ -101,7 +101,7 @@
       "mode": "gate",
       "covers": ["packages/core/src/contract/adversarial-seam-harness.ts"],
       "synced": {
-        "packages/core/src/contract/adversarial-seam-harness.ts": "fc77f97a7ea453198697d8b9b6de8ba7bc516c899559507596019a01a1e73124"
+        "packages/core/src/contract/adversarial-seam-harness.ts": "52a95b78b9f7f5f037f34bb03c1b6b9c7e7e0e466f170f8bd8017a2362972f3a"
       },
       "timeoutSeconds": 6,
       "minStates": 44,
@@ -21457,24 +21457,6 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "exercised[\"id-collision\"] += 1;",
-          "replace": "exercised[\"id-collision\"] += 0;",
-          "killedBy": "adversarial seam harness accepts a journaled ledger under every standard scenario with each fault exercised"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "exercised[\"stale-epoch\"] += 1;",
-          "replace": "exercised[\"stale-epoch\"] += 0;",
-          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "exercised[\"clock-skew\"] += 1;",
-          "replace": "exercised[\"clock-skew\"] += 0;",
-          "killedBy": "adversarial seam harness accepts a journaled ledger under every standard scenario with each fault exercised"
-        },
-        {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
           "find": "exercised.crash += 1;",
           "replace": "exercised.crash += 0;",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
@@ -21544,6 +21526,24 @@
           "find": "if (states < queue.length)\n",
           "replace": "if (false)\n",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "bump(\"id-collision\", 1);",
+          "replace": "bump(\"id-collision\", 0);",
+          "killedBy": "adversarial seam harness accepts a journaled ledger under every standard scenario with each fault exercised"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "bump(\"stale-epoch\", 1);",
+          "replace": "bump(\"stale-epoch\", 0);",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "bump(\"clock-skew\", 1);",
+          "replace": "bump(\"clock-skew\", 0);",
+          "killedBy": "adversarial seam harness accepts a journaled ledger under every standard scenario with each fault exercised"
         }
       ],
       "timeoutSeconds": 120
@@ -29622,12 +29622,6 @@
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
-          "find": "  const out: Record<string, unknown> = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
-          "replace": "  const out: Record<string, unknown> = {};\n  const keys = Rec.keys(value);",
-          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
-        },
-        {
-          "file": "packages/core/src/contract/targeted-mutation.ts",
           "find": "if (duplicateMutantIds.has(entry.id)) continue;",
           "replace": "if (false && duplicateMutantIds.has(entry.id)) continue;",
           "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
@@ -29721,6 +29715,12 @@
           "find": "    if (!invMatched) return false;",
           "replace": "    if (false && !invMatched) return false;",
           "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const out: SeamRec = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
+          "replace": "  const out: SeamRec = {};\n  const keys = Rec.keys(value);",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
         }
       ]
     },
