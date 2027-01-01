@@ -131,6 +131,7 @@ export const computeAdversarialRevertCostInputDigest = (
   Sch.buildInputDigestPayload(
     input,
     {
+      schemaVersion: input.schemaVersion,
       identities: sortStrings(input.identities),
     }.identities
   );
@@ -182,8 +183,9 @@ const buildVerdict = (body: Rt.VerdictBody) => {
   const accepted = violations.length === 0;
   const sealed = {
     schemaVersion: ADVERSARIAL_REVERT_COST_SCHEMA_VERSION,
+    accepted,
   };
-  return Rt.seal(body, sealed.schemaVersion, accepted, violations);
+  return Rt.seal(body, sealed.schemaVersion, sealed.accepted, violations);
 };
 
 const hasTrailingUnicodeEscape = (s: string, pos: number) => {
