@@ -8,8 +8,8 @@ use super::super::super::state::{Core, Switches};
 use super::super::super::tables::Tables;
 use super::super::super::term::TermId;
 use super::{
-    LimitSetter, TOP, assert_clean, base_tables, build_lam_body_quad, build_let_fork, build_pi_fork,
-    min_limit, push_node, run_check, snap, term_of,
+    LimitSetter, TOP, assert_clean, base_tables, build_lam_body_quad, build_let_fork,
+    build_pi_fork, min_limit, push_node, run_check, snap, term_of,
 };
 use crate::expr::ExportNode;
 use crate::limits::Limits;

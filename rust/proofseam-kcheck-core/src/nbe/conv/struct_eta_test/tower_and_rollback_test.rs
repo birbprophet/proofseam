@@ -342,10 +342,11 @@ fn tight_max_nodes_bounds_nested_seen_storage_and_restores_counters() -> Made<()
             let max_nodes = usize::try_from(c.limits.max_nodes).map_err(|_| Fail::Invalid)?;
             let held = max_nodes.saturating_sub(remaining);
             c.outer_eval_frames = held;
-            let (res, stats) =
-                super::super::seen_probe::with(Some(max_nodes), Some(held.saturating_add(25)), || {
-                    c.conv(a, b)
-                });
+            let (res, stats) = super::super::seen_probe::with(
+                Some(max_nodes),
+                Some(held.saturating_add(25)),
+                || c.conv(a, b),
+            );
             let expected = if succeeds {
                 Ok(!bad)
             } else {

@@ -336,7 +336,10 @@ fn local_cache_packs_bounds_grows_and_falls_back_on_oom() -> Res<()> {
 
     far.local_insert(TermId(super::super::TAG.wrapping_sub(1)), false);
     assert!(far.local.is_none());
-    assert_eq!(far.local_get(TermId(super::super::TAG.wrapping_sub(1))), None);
+    assert_eq!(
+        far.local_get(TermId(super::super::TAG.wrapping_sub(1))),
+        None
+    );
 
     far.local_insert(TermId(2), false);
     assert!(far.local.is_some());
@@ -349,7 +352,10 @@ fn local_cache_packs_bounds_grows_and_falls_back_on_oom() -> Res<()> {
     assert_eq!(far.size(), expected_init);
 
     far.local_insert(TermId(super::super::TAG.wrapping_sub(1)), false);
-    assert_eq!(far.local_get(TermId(super::super::TAG.wrapping_sub(1))), None);
+    assert_eq!(
+        far.local_get(TermId(super::super::TAG.wrapping_sub(1))),
+        None
+    );
 
     let [cache] = far.local.as_deref_mut().ok_or(Fail::Invalid)?;
     for id in 3..32_u32 {

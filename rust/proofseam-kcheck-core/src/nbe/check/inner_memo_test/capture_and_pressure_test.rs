@@ -116,13 +116,8 @@ fn dense_captures_survive_pressure_and_discard_speculation() -> Res<()> {
             .ok_or(Fail::Invalid)?;
         let key = extra.key(&far.deep.words).ok_or(Fail::Invalid)?;
         let hash = u32::try_from(at).map_err(|_| Fail::Invalid)?;
-        assert!(matches!(
-            far.deep.locate(heap, key, hash, true),
-            Slot::Hit
-        ));
-        assert!(
-            matches!(far.deep.locate(heap, key, hash, false), Slot::Vacant(pos) if pos == at)
-        );
+        assert!(matches!(far.deep.locate(heap, key, hash, true), Slot::Hit));
+        assert!(matches!(far.deep.locate(heap, key, hash, false), Slot::Vacant(pos) if pos == at));
         let first = far
             .deep
             .slots()

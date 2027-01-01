@@ -27,8 +27,7 @@ fn assert_overlap_capacity(
                 walk_meta.max_nodes,
                 root,
             )?;
-            let (Resolved::Owned(actual_vec), Resolved::Owned(expected_vec)) =
-                (actual, expected)
+            let (Resolved::Owned(actual_vec), Resolved::Owned(expected_vec)) = (actual, expected)
             else {
                 return Err(Fail::Invalid.into());
             };

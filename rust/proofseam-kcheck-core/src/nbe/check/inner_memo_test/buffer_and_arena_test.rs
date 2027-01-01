@@ -228,7 +228,9 @@ fn full_buffer_hits_cached_entries_and_skips_misses_without_growth() -> Res<()> 
         assert_eq!(far.deep.buf.len(), super::super::MAX_BUFFER);
         assert_eq!(far.deep.buf.capacity(), full_cap);
 
-        far.deep.buf.truncate(super::super::MAX_BUFFER.saturating_sub(pad));
+        far.deep
+            .buf
+            .truncate(super::super::MAX_BUFFER.saturating_sub(pad));
         far.deep.live = far.deep.buf.len();
         Ok(())
     })?;

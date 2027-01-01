@@ -211,7 +211,10 @@ fn cleared_wide_prefix_preserves_shared_suffix_at_exact_limits() -> Res<()> {
             let empty = (0, 0);
             run(exact, empty)?;
             if switches == Switches::ALL {
-                run(exact, (WARM_WORDS.saturating_sub(super::super::WARM_RUN), 0))?;
+                run(
+                    exact,
+                    (WARM_WORDS.saturating_sub(super::super::WARM_RUN), 0),
+                )?;
                 run(exact, (0, super::super::WARM_SLOTS))?;
             }
             let mut low = exact;
@@ -264,7 +267,9 @@ fn shifted_wide_domains_match_shadowing_model_and_visit_limit() -> Res<()> {
                 .eq(32..31_u32.saturating_add(count))
         );
         let mut limited = FvWork::new();
-        limited.visits = super::super::FV_VISIT_CAP.saturating_sub(visits).saturating_add(1);
+        limited.visits = super::super::FV_VISIT_CAP
+            .saturating_sub(visits)
+            .saturating_add(1);
         assert!(!limited.collect(&core.heap.terms, root, 31));
         assert_eq!(limited.visits, super::super::FV_VISIT_CAP);
         assert!(limited.dom_spans.is_empty());
