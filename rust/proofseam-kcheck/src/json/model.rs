@@ -2,7 +2,7 @@ mod properties;
 
 use std::borrow::Cow;
 
-use super::{JsonObject, JsonValue};
+use super::{JsonBuffers, JsonError, JsonObject, JsonValue, parse_json};
 
 type Parsed<T> = Result<T, &'static str>;
 const fn check(ok: bool, err: &'static str) -> Parsed<()> {
@@ -299,4 +299,61 @@ fn rand_id(g: &mut Generator, most: usize) -> usize {
     (1..digits).fold(g.below(10), |id, _| {
         id.saturating_mul(10).saturating_add(g.below(10))
     })
+}
+
+#[test]
+fn pooled_nested_objects_and_arrays_never_leak_across_errors_or_reuse() {
+    let mut rng = Generator(101);
+    let lines: Vec<String> = (0..8_000_usize)
+        .map(|round| match round % 6 {
+            0 => rng.value(6),
+            1 => {
+                let v = rng.value(5);
+                format!(
+                    "{}\"bad",
+                    v.get(..v.floor_char_boundary(v.len() >> 1)).unwrap_or("")
+                )
+            }
+            2 => format!(
+                r#"{{"a":1,"b":{v},"c":[{v},{{"k":1,"k":2}}],"d":2}}"#,
+                v = rng.value(4)
+            ),
+            3 => format!(
+                r#"{{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"i":{},"a":9}}"#,
+                rng.value(4)
+            ),
+            4 => format!("{} trailing", rng.value(5)),
+            _ => {
+                let d = 62_usize.saturating_add(rng.below(5));
+                let (o, c) = if round % 12 == 5 {
+                    ("{\"k\":", "}")
+                } else {
+                    ("[", "]")
+                };
+                format!("{}0{}", o.repeat(d), c.repeat(d))
+            }
+        })
+        .collect();
+    let (mut buffers, mut accepted, mut rejected) = (JsonBuffers::default(), 0_usize, 0_usize);
+    for (round, line) in lines.iter().enumerate() {
+        let actual = parse_json(line, &mut buffers);
+        assert_eq!(
+            actual,
+            model(line).map_err(JsonError::new),
+            "{round}: {line}"
+        );
+        if let Ok(value) = actual {
+            accepted = accepted.saturating_add(1);
+            buffers.recycle(value);
+        } else {
+            rejected = rejected.saturating_add(1);
+        }
+        assert!(buffers.objects.iter().all(|o| o.0.is_empty()));
+        assert!(buffers.arrays.iter().all(Vec::is_empty));
+        assert_eq!((buffers.outer.len(), buffers.inner.len()), (0, 0));
+    }
+    assert!(
+        accepted > 1_000 && rejected > 4_000,
+        "{accepted} {rejected}"
+    );
 }
