@@ -1,0 +1,543 @@
+import * as A from "effect/Array";
+
+import * as X from "./obligation-syntax.ts";
+import {
+  type AstNode,
+  type Effects,
+  type FnVal,
+  Marks,
+  type State,
+  type Val,
+} from "./obligation-values.ts";
+
+interface EffectApiContext {
+  readonly active: () => number;
+  readonly quiet: () => number;
+  readonly live: () => number;
+  readonly setLive: (next: number) => void;
+  readonly inlined: () => number;
+  readonly setInlined: (next: number) => void;
+  readonly maxInline: number;
+  readonly stack: ReadonlyArray<AstNode>;
+  readonly undef: Val;
+  readonly effRan: Map<string, readonly [Val, Effects]>;
+  readonly eff: (v: Val) => Val;
+  readonly unknownCall: (st: State, parts: ReadonlyArray<Val>) => Val;
+  readonly applyEffects: (st: State, effects: Effects) => void;
+  readonly deferredState: (st: State, fnNode: AstNode) => State;
+  readonly runFunction: (
+    st: State,
+    fn: FnVal,
+    args: null | ReadonlyArray<Val>,
+    predicate: boolean,
+    self?: Val
+  ) => ReadonlyArray<{ readonly value: Val; readonly state: State }>;
+  readonly scoped: <T>(run: () => T) => readonly [T, Effects];
+  readonly merged: (
+    exits: ReadonlyArray<{ readonly value: Val; readonly state: State }>,
+    deep: boolean
+  ) => { readonly value: Val; readonly state: State } | undefined;
+}
+
+const runEffect = (
+  ctx: EffectApiContext,
+  st: State,
+  fn: FnVal,
+  self?: Val
+): Val => {
+  if (ctx.stack.includes(fn.node) || ctx.inlined() >= ctx.maxInline)
+    return ctx.unknownCall(st, self === undefined ? [fn] : [self, fn]);
+  const key = `${String(fn.id)}:${String(ctx.active() > 0)}:${String(ctx.quiet() > 0)}:${String(self?.id ?? 0)}`;
+  const hit = ctx.effRan.get(key);
+  if (hit !== undefined) {
+    ctx.applyEffects(st, hit[1]);
+    return ctx.eff(hit[0]);
+  }
+  const savedLive = ctx.live();
+  const outerInlined = ctx.inlined();
+  ctx.setInlined(0);
+  const [exits, mine] = ctx.scoped(() =>
+    ctx.runFunction(ctx.deferredState(st, fn.node), fn, [], false, self)
+  );
+  ctx.setInlined(outerInlined);
+  ctx.setLive(savedLive);
+  ctx.applyEffects(st, mine);
+  const out = ctx.merged(exits, false);
+  const value = out === undefined ? ctx.undef : out.value;
+  ctx.effRan.set(key, [value, mine]);
+  return ctx.eff(value);
+};
+
+export const applyEffectApi = (input: {
+  readonly ctx: EffectApiContext;
+  readonly st: State;
+  readonly path: string;
+  readonly vals: ReadonlyArray<Val>;
+  readonly first: Val;
+}): Val | undefined => {
+  const { ctx, first, path, st, vals } = input;
+  if (path === "Effect.succeed" && vals.length >= 1) return ctx.eff(first);
+  if (path === "Effect.sync" && first.tag === "fn")
+    return runEffect(ctx, st, first);
+  if (path === "Effect.gen") {
+    const hasSelf = vals.length >= 2 && vals[1]?.tag === "fn";
+    const genFn = hasSelf ? vals[1] : first;
+    const self = hasSelf ? first : undefined;
+    if (genFn !== undefined && genFn.tag === "fn")
+      return runEffect(ctx, st, genFn, self);
+    return ctx.unknownCall(st, vals);
+  }
+  return undefined;
+};
+
+export const evalYieldValue = (input: {
+  readonly delegate: boolean;
+  readonly arg: Val;
+  readonly st: State;
+  readonly optionsOf: (v: Val) => ReadonlyArray<Val>;
+  readonly either: (vals: ReadonlyArray<Val>) => Val;
+  readonly fresh: () => Val;
+  readonly unknownCall: (st: State, parts: ReadonlyArray<Val>) => Val;
+  readonly invalidate: (st: State, lost: boolean) => void;
+}): Val => {
+  const {
+    arg,
+    delegate,
+    either,
+    fresh,
+    invalidate,
+    optionsOf,
+    st,
+    unknownCall,
+  } = input;
+  if (!delegate) return unknownCall(st, [arg]);
+  const opts = optionsOf(arg);
+  if (!A.some(opts, (o) => o.tag === "eff")) return unknownCall(st, [arg]);
+  const unwrapped = A.map(opts, (o) => (o.tag === "eff" ? o.value : fresh()));
+  if (A.some(opts, (o) => o.tag !== "eff")) unknownCall(st, [arg]);
+  else invalidate(st, false);
+  return either(unwrapped);
+};
+
+export const spreadChoiceObject = (input: {
+  readonly st: State;
+  readonly from: Val;
+  readonly out: Val;
+  readonly maxVariants: number;
+  readonly baseFields: ReadonlyArray<readonly [string, Val]>;
+  readonly baseComplete: boolean;
+  readonly baseClean: boolean;
+  readonly cloneState: (st: State) => State;
+  readonly newObject: (
+    st: State,
+    fields: ReadonlyArray<readonly [string, Val]>,
+    complete: boolean
+  ) => Val;
+  readonly copyFields: (st: State, into: Val, from: Val) => void;
+  readonly evalRest: (st: State, copy: Val) => Val;
+  readonly joinStates: (a: State, b: State) => readonly [State, Val];
+  readonly adopt: (st: State, from: State) => void;
+  readonly either: (vals: ReadonlyArray<Val>) => Val;
+}): Val | undefined => {
+  const { from, st } = input;
+  if (
+    !input.baseClean ||
+    from.tag !== "choice" ||
+    from.options.length > input.maxVariants ||
+    !A.every(
+      from.options,
+      (o) => o.tag === "obj" && st.heap.get(o) !== undefined
+    )
+  )
+    return undefined;
+  const variants: Array<Val> = [];
+  const states: Array<State> = [];
+  for (const option of from.options) {
+    const s = input.cloneState(st);
+    const copy = input.newObject(s, input.baseFields, input.baseComplete);
+    input.copyFields(s, copy, option);
+    variants.push(input.evalRest(s, copy));
+    states.push(s);
+  }
+  const [firstState, ...restStates] = states;
+  if (firstState !== undefined) {
+    let acc = firstState;
+    for (const next of restStates) [acc] = input.joinStates(acc, next);
+    input.adopt(st, acc);
+  }
+  return input.either(variants);
+};
+
+export const hasTapeArgIn = (input: {
+  readonly active: number;
+  readonly args: ReadonlyArray<Val> | null;
+  readonly isTapeSpec: (v: Val) => boolean;
+}): boolean =>
+  input.active === 0 &&
+  input.args !== null &&
+  A.some(input.args, input.isTapeSpec);
+
+const CONSOLE_LOG_METHODS = new Set([
+  "log",
+  "warn",
+  "info",
+  "debug",
+  "error",
+  "trace",
+  "dir",
+  "table",
+  "group",
+  "groupCollapsed",
+  "groupEnd",
+  "time",
+  "timeLog",
+  "timeEnd",
+  "count",
+  "countReset",
+  "clear",
+]);
+
+const GLOBAL_ROOTS = new Set(["globalThis", "window", "self"]);
+
+export const consoleLogRoot = (input: {
+  readonly call: AstNode;
+  readonly key: string;
+}): string | null => {
+  if (!CONSOLE_LOG_METHODS.has(input.key)) return null;
+  const callee = X.unwrap(input.call["callee"]);
+  if (!X.isNode(callee) || X.typeOf(callee) !== "MemberExpression") return null;
+  const obj = X.unwrap(callee["object"]);
+  if (!X.isNode(obj)) return null;
+  if (X.typeOf(obj) === "Identifier" && X.textOf(obj, "name") === "console")
+    return "console";
+  if (X.typeOf(obj) === "MemberExpression" && X.staticKey(obj) === "console") {
+    const root = X.unwrap(obj["object"]);
+    if (X.isNode(root) && X.typeOf(root) === "Identifier") {
+      const name = X.textOf(root, "name");
+      if (GLOBAL_ROOTS.has(name)) return name;
+    }
+  }
+  return null;
+};
+
+type ConvertAction = "skip" | "keep-live" | "coerce-state" | "hook";
+
+export const convertAction = (input: {
+  readonly st: State;
+  readonly vals: ReadonlyArray<Val>;
+  readonly shaped: ReadonlySet<Val>;
+  readonly mayCoerce: boolean;
+  readonly mayHook?: boolean | undefined;
+  readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
+  readonly isRoaming: (v: Val) => boolean;
+  readonly charge: (work: number) => void;
+}): ConvertAction => {
+  let coerceState = false;
+  for (const val of input.vals) {
+    const kind = coercionKind({
+      st: input.st,
+      val,
+      shaped: input.shaped,
+      sourcesOf: input.sourcesOf,
+      charge: input.charge,
+      isRoaming: input.isRoaming,
+      mayCoerce: input.mayCoerce,
+      mayHook: input.mayHook,
+    });
+    if (kind === "hook") return "hook";
+    if (kind === "coerce-state") coerceState = true;
+  }
+  if (coerceState) return "coerce-state";
+  if (!input.mayCoerce && A.every(input.vals, input.isRoaming)) return "skip";
+  return "keep-live";
+};
+
+const coercionKind = (input: {
+  readonly st: State;
+  readonly val: Val;
+  readonly shaped: ReadonlySet<Val>;
+  readonly sourcesOf: (v: Val) => ReadonlyArray<Val>;
+  readonly charge: (work: number) => void;
+  readonly isRoaming?: ((v: Val) => boolean) | undefined;
+  readonly mayCoerce?: boolean | undefined;
+  readonly mayHook?: boolean | undefined;
+}): "none" | "coerce-state" | "hook" => {
+  const seen = new Set<Val>();
+  const visit = (v: Val, depth: number): "none" | "coerce-state" | "hook" => {
+    if (depth > 8 || seen.has(v)) return "none";
+    seen.add(v);
+    input.charge(1);
+    if (v.tag === "obj") {
+      const cell = input.st.heap.get(v);
+      if (
+        cell === undefined ||
+        !cell.complete ||
+        input.shaped.has(v) ||
+        cell.fields.has("toString") ||
+        cell.fields.has("valueOf") ||
+        (v.isArray && cell.fields.has("join"))
+      )
+        return "hook";
+      if (!v.isArray) return "none";
+      let out: "none" | "coerce-state" = "none";
+      for (const item of cell.fields.values()) {
+        const res = visit(item, depth + 1);
+        if (res === "hook") return "hook";
+        if (res === "coerce-state") out = "coerce-state";
+      }
+      return out;
+    }
+    if (v.tag === "fn") {
+      const cell = input.st.heap.get(v);
+      if (cell === undefined)
+        return input.mayCoerce === true ? "coerce-state" : "none";
+      return !cell.complete ||
+        input.shaped.has(v) ||
+        cell.fields.has("toString") ||
+        cell.fields.has("valueOf")
+        ? "hook"
+        : "none";
+    }
+    let out: "none" | "coerce-state" =
+      input.mayCoerce === true &&
+      (v.tag === "opaque" || input.isRoaming?.(v) === true)
+        ? "coerce-state"
+        : "none";
+    if (v.tag === "opaque" && input.mayHook === true) return "hook";
+    for (const part of input.sourcesOf(v)) {
+      const res = visit(part, depth + 1);
+      if (res === "hook") return "hook";
+      if (res === "coerce-state") out = "coerce-state";
+    }
+    return out;
+  };
+  return visit(input.val, 0);
+};
+
+const FORBIDDEN_FORWARDED_KEYS = new Set(["gen", "prop", "__proto__"]);
+const COERCION_KEYS = [
+  "valueOf",
+  "toString",
+  "toPrimitive",
+  "join",
+  "__proto__",
+  "__defineGetter__",
+  "__defineSetter__",
+] as const;
+
+export const hasAnyCoercionKey = (index: {
+  readonly mayHold: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHold(k));
+
+export const hasCallableCoercionHook = (index: {
+  readonly mayHookKey: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  index.hasAccessor(null) || A.some(COERCION_KEYS, (k) => index.mayHookKey(k));
+
+const isForwardedTapeSpec = (input: {
+  readonly arg: unknown;
+  readonly fnNode: AstNode;
+  readonly forwardedParams: ReadonlyMap<Val, AstNode>;
+  readonly outcomes: ReadonlyMap<AstNode, Val>;
+}): boolean => {
+  if (input.forwardedParams.size === 0) return false;
+  const spec = X.unwrap(input.arg);
+  if (!X.isNode(spec) || X.typeOf(spec) !== "ObjectExpression") return false;
+  let spreadCount = 0;
+  for (const p of X.nodesOf(spec, "properties")) {
+    if (!X.isNode(p)) return false;
+    const type = X.typeOf(p);
+    if (type === "SpreadElement") {
+      const inner = X.unwrap(p["argument"]);
+      const val = X.isNode(inner) ? input.outcomes.get(inner) : undefined;
+      if (val === undefined || input.forwardedParams.get(val) !== input.fnNode)
+        return false;
+      spreadCount += 1;
+      continue;
+    }
+    if (type !== "Property" || p["computed"] === true) return false;
+    const key = X.staticKey(p);
+    if (key === null || FORBIDDEN_FORWARDED_KEYS.has(key)) return false;
+  }
+  return spreadCount > 0;
+};
+
+export const applyImport = (input: {
+  readonly st: State;
+  readonly node: AstNode;
+  readonly resolveApi: (source: string, name: string) => string | null;
+  readonly bindApi: (local: string, path: string | null) => void;
+}): void => {
+  const from = X.textOf(input.node["source"], "value");
+  for (const s of X.nodesOf(input.node, "specifiers")) {
+    if (!X.isNode(s)) continue;
+    const type = X.typeOf(s);
+    let name = X.textOf(s["imported"], "name");
+    if (type === "ImportNamespaceSpecifier") name = "*";
+    else if (type === "ImportDefaultSpecifier") name = "default";
+    else if (name === "") name = X.textOf(s["imported"], "value");
+    const path = input.resolveApi(from, name);
+    for (const local of X.patternNames(s["local"])) input.bindApi(local, path);
+  }
+};
+
+export const runHoist = (input: {
+  readonly st: State;
+  readonly statements: ReadonlyArray<unknown>;
+  readonly declareName: (name: string) => void;
+  readonly declareFn: (name: string, node: AstNode) => void;
+}): void => {
+  for (const name of X.declaredNames(input.statements)) input.declareName(name);
+  for (const raw of input.statements) {
+    const s =
+      X.isNode(raw) && X.isNode(raw["declaration"]) ? raw["declaration"] : raw;
+    if (!X.isNode(s) || X.typeOf(s) !== "FunctionDeclaration") continue;
+    for (const name of X.patternNames(s["id"])) input.declareFn(name, s);
+  }
+};
+
+export const runBlock = (input: {
+  readonly st: State;
+  readonly statements: ReadonlyArray<unknown>;
+  readonly hoist: () => void;
+  readonly deadBranch: (node: unknown) => void;
+  readonly exec: (node: unknown) => void;
+}): void => {
+  input.hoist();
+  for (const s of input.statements) {
+    if (input.st.dead) {
+      if (X.typeOf(s) !== "FunctionDeclaration") input.deadBranch(s);
+      continue;
+    }
+    input.exec(s);
+  }
+};
+
+export const runSwitch = (input: {
+  readonly st: State;
+  readonly node: AstNode;
+  readonly evaluate: (s: State, expr: unknown) => void;
+  readonly hoist: (statements: ReadonlyArray<unknown>) => void;
+  readonly cloneState: (s: State) => State;
+  readonly scoped: <T>(run: () => T) => readonly [T, Effects];
+  readonly joinStates: (a: State, b: State) => readonly [State, Val];
+  readonly exec: (s: State, stmt: unknown) => void;
+  readonly havoc: (s: State, node: AstNode, mine: Effects) => void;
+}): void => {
+  const {
+    cloneState,
+    evaluate,
+    exec,
+    havoc,
+    hoist,
+    joinStates,
+    node,
+    scoped,
+    st,
+  } = input;
+  const cases = A.filter(X.nodesOf(node, "cases"), X.isNode);
+  hoist(A.flatMap(cases, (c) => X.nodesOf(c, "consequent")));
+  const entry = cloneState(st);
+  let through: State = { ...cloneState(st), dead: true };
+  let open = !A.some(cases, (c) => !X.isNode(c["test"]));
+  const [, mine] = scoped(() => {
+    for (const c of cases) {
+      const from = cloneState(entry);
+      if (X.isNode(c["test"])) evaluate(from, c["test"]);
+      const [start] = joinStates(from, through);
+      through = cloneState(start);
+      for (const s of X.nodesOf(c, "consequent"))
+        if (!through.dead) exec(through, s);
+      open ||= X.breaksOut(c);
+    }
+  });
+  havoc(st, node, mine);
+  st.dead = !open && through.dead;
+};
+
+export const joinEffects = (input: {
+  readonly a: Effects;
+  readonly b: Effects;
+}): Effects => {
+  const cells = new Marks(input.a.cells);
+  cells.addAll(input.b.cells);
+  return {
+    cells,
+    roams: input.a.roams || input.b.roams,
+    wandered: input.a.wandered === true || input.b.wandered === true,
+  };
+};
+
+export const isPlainRoam = (input: {
+  readonly effects: Effects;
+  readonly st: State;
+}): boolean => {
+  if (input.effects.wandered === true) input.st.wandered = true;
+  return (
+    input.effects.roams &&
+    input.effects.wandered !== true &&
+    input.st.wandered !== true
+  );
+};
+
+export const isRegexOverridePossible = (input: {
+  readonly strange: boolean;
+  readonly shapedSize: number;
+  readonly mayWriteMember: (key: string) => boolean;
+  readonly mayAccessProto: boolean;
+  readonly mayHold: (key: string) => boolean;
+  readonly hasAccessor: (key: string | null) => boolean;
+}): boolean =>
+  input.strange ||
+  input.shapedSize > 0 ||
+  input.hasAccessor("exec") ||
+  input.hasAccessor("test") ||
+  input.mayWriteMember("exec") ||
+  input.mayWriteMember("test") ||
+  (input.mayAccessProto && (input.mayHold("exec") || input.mayHold("test")));
+
+export const tryRegexLiteralExec = (input: {
+  readonly call: AstNode;
+  readonly key: string;
+  readonly spread: boolean;
+  readonly mayOverride: boolean;
+  readonly onCoerce: () => void;
+  readonly result: () => Val;
+}): Val | undefined => {
+  if (input.spread || input.mayOverride) return undefined;
+  const callee = X.unwrap(input.call["callee"]);
+  if (!X.isNode(callee) || X.typeOf(callee) !== "MemberExpression")
+    return undefined;
+  const obj = X.unwrap(callee["object"]);
+  if (
+    !X.isNode(obj) ||
+    X.typeOf(obj) !== "Literal" ||
+    obj["regex"] === undefined
+  )
+    return undefined;
+  input.onCoerce();
+  return input.result();
+};
+
+export const isActiveForwardedTape = (input: {
+  readonly isTape: boolean;
+  readonly itemCount: number;
+  readonly arg: unknown;
+  readonly activeExportedFn: AstNode | null;
+  readonly topFn: AstNode | undefined;
+  readonly forwardedParams: ReadonlyMap<Val, AstNode>;
+  readonly outcomes: ReadonlyMap<AstNode, Val>;
+}): boolean =>
+  input.isTape &&
+  input.itemCount === 1 &&
+  input.activeExportedFn !== null &&
+  input.topFn === input.activeExportedFn &&
+  isForwardedTapeSpec({
+    arg: input.arg,
+    fnNode: input.activeExportedFn,
+    forwardedParams: input.forwardedParams,
+    outcomes: input.outcomes,
+  });
