@@ -2423,6 +2423,7 @@
         "rust/proofseam-kcheck-core/src/nbe/check/inner_memo_test.rs",
         "rust/proofseam-kcheck-core/src/nbe/infer/projected_type_test.rs",
         "rust/proofseam-kcheck-core/src/nbe/value/keys_test.rs",
+        "rust/proofseam-kcheck-core/src/nbe/value/local_reuse_test.rs",
         "rust/proofseam-kcheck-core/src/nbe/value.rs",
         "rust/Cargo.toml",
         "rust/Cargo.lock",
@@ -2447,6 +2448,12 @@
           "file": "rust/proofseam-kcheck-core/src/nbe/value.rs",
           "find": "let level = self.level(head).max(self.level(arg));",
           "replace": "let level = self.level(head);",
+          "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nbe/value.rs",
+          "find": "let free = !self.0 & Self::APART.wrapping_sub(1);",
+          "replace": "let free = Self::APART.wrapping_sub(1);",
           "killedBy": "kernel replay checks binder freshness, warm rejection and stored arguments"
         }
       ]

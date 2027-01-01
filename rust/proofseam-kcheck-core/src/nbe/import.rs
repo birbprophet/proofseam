@@ -181,26 +181,24 @@ impl Worker<'_> {
 
 impl Inspector<'_> {
     pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
-        if !self.core.caches.enabled(10) {
-            return self.attempt(batch, Kept::Latest);
-        }
-        match self.attempt(batch.clone(), Kept::Every) {
-            Ok(()) => Ok(()),
-            Err((
-                _,
-                KernelError::StepLimitExceeded
-                | KernelError::DepthLimitExceeded
-                | KernelError::ArenaExhausted,
-            )) => {
-                #[cfg(test)]
-                {
-                    self.replays = self.replays.saturating_add(1);
-                }
-                self.core = self.core.afresh();
-                self.attempt(batch, Kept::Latest)
+        let modes = [10, 11].map(|bit| self.core.caches.enabled(bit));
+        for _ in modes.into_iter().take_while(|&on| on) {
+            match self.attempt(batch.clone(), Kept::Every) {
+                Err((
+                    _,
+                    KernelError::StepLimitExceeded
+                    | KernelError::DepthLimitExceeded
+                    | KernelError::ArenaExhausted,
+                )) => {}
+                found => return found,
             }
-            Err(err) => Err(err),
+            #[cfg(test)]
+            {
+                self.replays = self.replays.saturating_add(1);
+            }
+            self.core = self.core.afresh();
         }
+        self.attempt(batch, Kept::Latest)
     }
 
     fn attempt(&mut self, mut batch: Range<usize>, kept: Kept) -> Result<(), (usize, KernelError)> {
@@ -505,7 +503,7 @@ impl Checker {
             let spare = self.spare.take();
             let mut core = self.inspector_over(tables, spare)?.core;
             core.look_back(self.library.constants.len());
-            begin(&mut core);
+            begin(&mut core, false);
             if core.heap.has_erased() {
                 core.reset();
             }

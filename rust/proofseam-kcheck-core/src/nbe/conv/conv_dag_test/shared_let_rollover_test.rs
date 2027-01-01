@@ -56,6 +56,9 @@ fn displace_local(
     let home = key.hash & mask;
     for level in 1..=1 << 16 {
         let other = core.heap.local(level, ty)?;
+        if other == local {
+            continue;
+        }
         let scope = core.heap.bind(&Scope::empty(), other)?;
         core.heap.key(term, &scope, &mut key)?;
         if key.hash & mask != home {
@@ -102,7 +105,7 @@ fn shared_let_trace(limits: Limits, trace: LetTrace) -> Res<(u64, u64)> {
         core.caches.begin_pending();
     }
     let first = compare_tail(&mut core, u, prop_val, prop_val, 2)?;
-    let local = core.heap.local(0, type_val)?;
+    let local = core.open_with(&[], type_val)?;
     assert_eq!(recalled_local(&mut core, d, local)?, local);
     if matches!(trace, LetTrace::Rollback) {
         core.caches.end_pending();
@@ -121,7 +124,7 @@ fn shared_let_trace(limits: Limits, trace: LetTrace) -> Res<(u64, u64)> {
         prop_val
     };
     let second = compare_tail(&mut core, v, dom, prop_val, 2)?;
-    let target = core.heap.local(core.heap.level(dom), type_val)?;
+    let target = core.open_with(&[dom], type_val)?;
     assert_eq!(recalled_local(&mut core, d, target)?, target);
     let scope = core.heap.bind(&Scope::empty(), target)?;
     let mut nested = |term| {

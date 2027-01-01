@@ -6,14 +6,14 @@ use super::super::super::fail::{Code, Fail};
 use super::super::super::model::script::{Made, Script, Setup};
 use super::super::super::state::Switches;
 use super::super::super::term::Node;
-use super::super::super::value::Shape;
+use super::super::super::value::{Reach, Shape};
 use super::harness_test::{lookup_const, open_and_run, pure_let_deep_script};
 
 fn run_astra_r1_same_heap(
     script: &Script,
     switches: Switches,
     copies: usize,
-) -> Made<Result<u32, Code>> {
+) -> Made<Result<Reach, Code>> {
     let tight = crate::limits::Limits {
         max_depth: 1 << 14,
         max_steps: 20_000_000,
@@ -27,7 +27,7 @@ fn run_astra_r1_same_heap(
             ..Setup::PLAIN
         },
     )?;
-    let mut outcome: Option<Result<u32, Code>> = None;
+    let mut outcome: Option<Result<Reach, Code>> = None;
     let mut check_err: Option<String> = None;
     session
         .checker
@@ -280,7 +280,7 @@ fn reach_and_capture_chain_upper_bound_and_budget() -> Made<()> {
             };
             assert_eq!(reach_chain, core.heap.level(hi));
             assert_eq!(reach_ref, core.heap.level(lo));
-            assert!(reach_chain > reach_ref);
+            assert!(!reach_chain.within(reach_ref));
             assert!(core.heap.capture_chain(&chain_scope, 129).is_some());
             assert!(core.heap.capture_chain(&ref_scope, 129).is_none());
             let Ok(lam_chain) = core.heap.close(Shape::Lam, bvar_128, &chain_scope) else {

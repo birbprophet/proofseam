@@ -28,6 +28,7 @@ const ANCHOR_CONTEXT_CAP: usize = 1 << 20;
 const ANCHOR_BIT: u32 = 1 << 31;
 const SHARE_LOCALS_BIT: u32 = 1 << 31;
 const _: () = assert!(ID_LIMIT & SHARE_LOCALS_BIT == 0);
+const SLOTTED: u64 = 1 << 63;
 const ROOT_MOST_KEPT: usize = 1 << 14;
 const APP1_L1_CAP: usize = 1 << 13;
 const CELL_L1_CAP: usize = 1 << 12;
@@ -77,13 +78,13 @@ const _: () = assert!(core::mem::size_of::<Slot>() <= 24);
 #[derive(Clone, Copy, Debug)]
 pub struct Slot {
     pub cell: Cell,
-    pub level: u32,
+    pub level: Reach,
     pub head: Val,
 }
 
 const VOID: Slot = Slot {
     cell: Cell::Void,
-    level: u32::MAX,
+    level: Reach::VOID,
     head: Val::NONE,
 };
 
@@ -92,6 +93,125 @@ pub enum Shape {
     Lam,
     Pi,
     Thunk,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Reach(u32);
+
+impl Reach {
+    const SLOTS: u32 = 30;
+    const APART: u32 = 1 << Self::SLOTS;
+    pub const EMPTY: Self = Self(0);
+    pub const UNIQUE: Self = Self(Self::APART);
+    pub const VOID: Self = Self(u32::MAX);
+
+    #[must_use]
+    #[inline]
+    pub const fn word(self) -> u32 {
+        self.0
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[cfg(test)]
+    pub const fn position(level: u32) -> u32 {
+        level & !Self::APART
+    }
+
+    #[inline]
+    const fn slotted(self) -> bool {
+        self.0 < Self::APART
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn is_unique(self) -> bool {
+        !self.slotted()
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn max(self, other: Self) -> Self {
+        let both = Self(self.0 | other.0);
+        if both.slotted() {
+            both
+        } else if self.0 > other.0 {
+            self
+        } else {
+            other
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn within(self, outer: Self) -> bool {
+        if outer.slotted() {
+            self.0 & !outer.0 == 0
+        } else {
+            self.0 <= outer.0
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn either(self, other: Self) -> Self {
+        if self.is_empty() || other.is_empty() {
+            Self::EMPTY
+        } else if self.slotted() && other.slotted() {
+            Self(self.0 | other.0)
+        } else if self.0 < other.0 {
+            self
+        } else {
+            other
+        }
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn misses(self, wanted: Self) -> bool {
+        if wanted.slotted() {
+            !wanted.is_empty() && self.slotted() && self.0 & wanted.0 == 0
+        } else {
+            self.0 < wanted.0
+        }
+    }
+
+    #[inline]
+    const fn at(level: u32) -> Option<Self> {
+        if level < Self::SLOTS {
+            Some(Self(1_u32.wrapping_shl(level)))
+        } else if level < Self::APART {
+            None
+        } else {
+            match level.checked_add(1) {
+                Some(next) => Some(Self(next)),
+                None => None,
+            }
+        }
+    }
+
+    #[inline]
+    const fn vacant(self, ty: Val) -> u32 {
+        if !self.slotted() {
+            return self.0;
+        }
+        let free = !self.0 & Self::APART.wrapping_sub(1);
+        if free == 0 {
+            return Self::APART;
+        }
+        let mixed = ty.0.wrapping_mul(0x9e37_79b1).wrapping_shr(16);
+        let start = mixed.wrapping_mul(Self::SLOTS).wrapping_shr(16);
+        let high = free.wrapping_shr(start).wrapping_shl(start);
+        if high == 0 {
+            free.trailing_zeros()
+        } else {
+            high.trailing_zeros()
+        }
+    }
 }
 
 impl Shape {
@@ -184,8 +304,8 @@ enum LinkPlan {
 
 impl Context {
     #[inline]
-    const fn level(self) -> u32 {
-        self.level & !ANCHOR_BIT
+    const fn level(self) -> Reach {
+        Reach(self.level & !ANCHOR_BIT)
     }
 
     #[inline]
@@ -494,7 +614,7 @@ fn reserve_joined(joined: &mut Vec<Val>, need: usize) -> Result<(), Code> {
 }
 
 #[inline]
-const fn make_slot(id: u32, cell: Cell, level: u32, head: Val) -> Slot {
+const fn make_slot(id: u32, cell: Cell, level: Reach, head: Val) -> Slot {
     let head = if head.0 == Val::NONE.0 { Val(id) } else { head };
     Slot { cell, level, head }
 }
@@ -573,19 +693,19 @@ impl<'a> Heap<'a> {
     #[cfg(test)]
     #[must_use]
     pub fn new(source: &'a Source, max_nodes: u32, caches: bool, share_locals: bool) -> Self {
-        Self::over(source, max_nodes, caches, share_locals, Spare::default())
+        let modes = [caches, share_locals, true];
+        Self::over(source, max_nodes, modes, Spare::default())
     }
 
     #[must_use]
     pub fn over(
         source: &'a Source,
         max_nodes: u32,
-        caches: bool,
-        share_locals: bool,
+        [caches, share_locals, slotted]: [bool; 3],
         spare: Spare,
     ) -> Self {
         let mut heap = Self {
-            epoch: UNOPENED,
+            epoch: if slotted { SLOTTED } else { UNOPENED },
             terms: Terms::new(source, max_nodes, caches, spare.terms),
             slots: spare.slots,
             known: spare.known,
@@ -665,7 +785,7 @@ impl<'a> Heap<'a> {
     }
 
     pub fn clear(&mut self) {
-        self.epoch = EPOCHS.fetch_add(1, Relaxed);
+        self.epoch = self.epoch & SLOTTED | EPOCHS.fetch_add(1, Relaxed);
         self.spines = Spines::default();
         self.terms.clear_scratch();
         self.warm_binders = WarmBinders::default();
@@ -741,7 +861,7 @@ impl<'a> Heap<'a> {
 
     #[must_use]
     #[inline]
-    pub fn level(&self, at: Val) -> u32 {
+    pub fn level(&self, at: Val) -> Reach {
         self.slot(at).level
     }
 
@@ -808,15 +928,15 @@ impl<'a> Heap<'a> {
     }
 
     #[inline]
-    fn can_push_slot(&self, level: u32) -> Result<u32, Code> {
-        if self.slots.is_empty() || self.slots.len() >= self.max_nodes() || level >= ID_LIMIT {
+    fn can_push_slot(&self, level: Reach) -> Result<u32, Code> {
+        if self.slots.is_empty() || self.slots.len() >= self.max_nodes() || level.0 >= ID_LIMIT {
             return Err(Self::refused(level));
         }
         u32::try_from(self.slots.len()).map_err(|_| Fail::Nodes.into())
     }
 
     #[inline]
-    fn push_slot(&mut self, cell: Cell, level: u32, head: Val) -> Result<u32, Code> {
+    fn push_slot(&mut self, cell: Cell, level: Reach, head: Val) -> Result<u32, Code> {
         let id = self.can_push_slot(level)?;
         push_one(
             &mut self.slots,
@@ -829,7 +949,7 @@ impl<'a> Heap<'a> {
 
     #[cold]
     #[inline(never)]
-    fn refused(level: u32) -> Code {
+    fn refused(level: Reach) -> Code {
         if level == VOID.level {
             Fail::Invalid.into()
         } else {
@@ -1463,7 +1583,10 @@ impl<'a> Heap<'a> {
 
     pub fn make(&mut self, cell: Cell) -> Result<Val, Code> {
         let (kind, a, b, level) = match cell {
-            Cell::Local { level, ty } => return self.local(level, ty),
+            Cell::Local { level, ty } => {
+                self.held(ty)?;
+                return self.local_at(level, ty, self.level(ty));
+            }
             Cell::Proj { name, idx, value } => {
                 let level = self.level(value);
                 let hash = hash_triple(name.0, idx, value.0);
@@ -1482,29 +1605,29 @@ impl<'a> Heap<'a> {
                 if !self.terms.has_levels(levels) {
                     return Err(Fail::Invalid.into());
                 }
-                (KIND_CONST, name.0, levels, 0)
+                (KIND_CONST, name.0, levels, Reach::EMPTY)
             }
-            Cell::Sort(level) => (KIND_SORT, level.0, 0, 0),
+            Cell::Sort(level) => (KIND_SORT, level.0, 0, Reach::EMPTY),
             Cell::Nat(id) => {
                 if self.terms.nat_value(id).is_none() {
                     return Err(Fail::Invalid.into());
                 }
-                (KIND_NAT, id, 0, 0)
+                (KIND_NAT, id, 0, Reach::EMPTY)
             }
             Cell::Str(id) => {
                 if self.terms.text(id).is_none() {
                     return Err(Fail::Invalid.into());
                 }
-                (KIND_STR, id, 0, 0)
+                (KIND_STR, id, 0, Reach::EMPTY)
             }
             Cell::Bytes(id) => {
                 if self.terms.text(id).is_none() {
                     return Err(Fail::Invalid.into());
                 }
-                (KIND_BYTES, id, 0, 0)
+                (KIND_BYTES, id, 0, Reach::EMPTY)
             }
             Cell::PiOf(value) => (KIND_PI_OF, value.0, 0, self.level(value)),
-            Cell::Erased => (KIND_ERASED, 0, 0, 0),
+            Cell::Erased => (KIND_ERASED, 0, 0, Reach::EMPTY),
             Cell::Void
             | Cell::App { .. }
             | Cell::AppStep { .. }
@@ -1553,10 +1676,84 @@ impl<'a> Heap<'a> {
                 .is_ok()
     }
 
+    #[cfg(test)]
     pub fn local(&mut self, level: u32, ty: Val) -> Result<Val, Code> {
         self.held(ty)?;
+        let own = if ty == Val::NONE {
+            Reach::EMPTY
+        } else {
+            self.level(ty)
+        };
+        self.local_at(self.position(level), ty, own)
+    }
+
+    #[cfg(test)]
+    pub(super) const fn position(&self, level: u32) -> u32 {
+        if level >= Reach::APART || self.slotted() && level < Reach::SLOTS {
+            level
+        } else {
+            Reach::APART.wrapping_add(level)
+        }
+    }
+
+    pub const fn scatter(&mut self, on: bool) {
+        self.epoch = if on {
+            self.epoch | SLOTTED
+        } else {
+            self.epoch & !SLOTTED
+        };
+    }
+
+    #[inline]
+    const fn slotted(&self) -> bool {
+        self.epoch & SLOTTED != 0
+    }
+
+    #[inline]
+    const fn vacant(&self, used: Reach, ty: Val) -> u32 {
+        if self.slotted() {
+            used.vacant(ty)
+        } else {
+            used.max(Reach::UNIQUE).vacant(ty)
+        }
+    }
+
+    #[inline]
+    pub fn fresh(&mut self, used: Reach, ty: Val) -> Result<Val, Code> {
+        let own = self.level(ty);
+        if !own.within(used) {
+            return Err(Fail::Invalid.into());
+        }
+        self.local_at(self.vacant(used, ty), ty, own)
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn bound_level(&self, local: Val) -> Reach {
+        if local == Val::NONE {
+            Reach::EMPTY
+        } else {
+            self.level(local)
+        }
+    }
+
+    #[must_use]
+    pub fn sought(&self, vars: &[TermId]) -> Option<Reach> {
+        let levels = vars.iter().map(|&var| self.terms.level(var));
+        levels.reduce(Reach::either)
+    }
+
+    #[must_use]
+    pub fn mark(&self, local: Val) -> Reach {
+        match self.cell(local) {
+            Cell::Local { level, .. } => Reach::at(level).unwrap_or(Reach::EMPTY),
+            _ => Reach::EMPTY,
+        }
+    }
+
+    fn local_at(&mut self, level: u32, ty: Val, own: Reach) -> Result<Val, Code> {
         let cell = Cell::Local { level, ty };
-        let next = level.checked_add(1).ok_or(Fail::Nodes)?;
+        let next = own.max(Reach::at(level).ok_or(Fail::Nodes)?);
         if !self.share_locals() {
             let id = self.push_slot(cell, next, Val::NONE)?;
             return Ok(Val(id));
@@ -2006,12 +2203,8 @@ impl<'a> Heap<'a> {
                     .ok_or(Fail::Invalid)?;
                 let depth = parent_ctx.depth.checked_add(1).ok_or(Fail::Nodes)?;
                 let jump = self.context_jump(parent, parent_ctx)?;
-                let own = if value == Val::NONE {
-                    0
-                } else {
-                    self.level(value)
-                };
-                let level = parent_ctx.level().max(own);
+                let own = self.bound_level(value);
+                let level = parent_ctx.level().max(own).word();
                 Ok(LinkPlan::New {
                     at,
                     ctx: Context {
@@ -2129,12 +2322,8 @@ impl<'a> Heap<'a> {
                     .ok_or(Fail::Invalid)?;
                 let depth = parent_ctx.depth.checked_add(1).ok_or(Fail::Nodes)?;
                 let jump = self.context_jump(parent, parent_ctx)?;
-                let own = if value == Val::NONE {
-                    0
-                } else {
-                    self.level(value)
-                };
-                let level = parent_ctx.level().max(own);
+                let own = self.bound_level(value);
+                let level = parent_ctx.level().max(own).word();
                 let next_ctx = Context {
                     parent,
                     jump,
@@ -2208,15 +2397,11 @@ impl<'a> Heap<'a> {
                     return Ok(None);
                 };
                 let jump = self.context_jump(parent, parent_ctx)?;
-                let own = if value == Val::NONE {
-                    0
-                } else {
-                    self.level(value)
-                };
-                if own >= ID_LIMIT {
+                let own = self.bound_level(value);
+                if own.word() >= ID_LIMIT {
                     return Ok(None);
                 }
-                let level = parent_ctx.level().max(own);
+                let level = parent_ctx.level().max(own).word();
                 if self.contexts.len() == self.contexts.capacity() {
                     let remaining = anchor_cap.saturating_sub(index(self.anchor_contexts));
                     let id_room = index(ID_LIMIT).saturating_sub(self.contexts.len());
@@ -2350,10 +2535,10 @@ impl<'a> Heap<'a> {
         Ok(at)
     }
 
-    fn context_level(&self, at: u32) -> u32 {
+    fn context_level(&self, at: u32) -> Reach {
         self.contexts
             .get(index(at))
-            .map_or(u32::MAX, |context| context.level())
+            .map_or(Reach::VOID, |context| context.level())
     }
 
     fn closure(&self, at: Val) -> Option<(TermId, u32)> {
@@ -2939,7 +3124,7 @@ impl<'a> Heap<'a> {
         shape: Shape,
         term: TermId,
         root: u32,
-        level: u32,
+        level: Reach,
     ) -> Result<Val, Code> {
         let kind = shape.close0_kind();
         let l1_hash = hash_tagged_pair(kind, term.0, root);
@@ -3004,7 +3189,7 @@ impl<'a> Heap<'a> {
         term: TermId,
         wanted: &[u32],
         state: u64,
-        base_level: u32,
+        base_level: Reach,
         deep: bool,
     ) -> Result<Val, Code> {
         let hash = hash2(pair(shape.tag(), term.0), state);
@@ -3030,7 +3215,11 @@ impl<'a> Heap<'a> {
         };
         let mut level = base_level;
         if deep {
-            level = level.max(wanted.get(1).map_or(u32::MAX, |&at| self.context_level(at)));
+            level = level.max(
+                wanted
+                    .get(1)
+                    .map_or(Reach::VOID, |&at| self.context_level(at)),
+            );
         } else {
             for &value in wanted.iter().skip(1) {
                 if value != 0 {
@@ -3229,7 +3418,7 @@ impl<'a> Heap<'a> {
         wanted == 0
     }
 
-    pub fn reach(&self, term: TermId, scope: &Scope) -> Result<u32, Code> {
+    pub fn reach(&self, term: TermId, scope: &Scope) -> Result<Reach, Code> {
         let info = self.usable(term, scope)?;
         let mut level = self.terms.level(term);
         let range = self.terms.range(term, &info);
@@ -3515,7 +3704,7 @@ fn peel_pi_run<'a, E: EtaEnv<'a>>(
 }
 
 struct EtaSpine {
-    level: u32,
+    level: Reach,
     locals: Vec<Val>,
 }
 
@@ -3539,9 +3728,8 @@ impl EtaSpine {
             heap_reserve_probe::Target::EtaLocals,
         )?;
         let current = self.level.max(heap.level(domain)).max(heap.level(expected));
-        let next = current.checked_add(1).ok_or(Fail::Nodes)?;
-        let local = heap.local(current, domain)?;
-        self.level = next;
+        let local = heap.fresh(current, domain)?;
+        self.level = current.max(heap.level(local));
         self.locals.push(local);
         Ok(local)
     }
@@ -3567,7 +3755,7 @@ mod tests {
     use super::super::table::{hash1, index, pair, split};
     use super::super::term::{Node, TermId};
     use super::{
-        Cell, DEEP, FLAT_APP_LIMIT, Heap, ID_LIMIT, NEAR, SHORT_APP, Scope, Shape, UNKNOWN,
+        Cell, DEEP, FLAT_APP_LIMIT, Heap, ID_LIMIT, NEAR, Reach, SHORT_APP, Scope, Shape, UNKNOWN,
         UNOPENED, Val, hash_app_n,
     };
     use crate::level::{LevelArena, LevelId, NameId};
@@ -3862,12 +4050,12 @@ mod tests {
             let term = applied(&mut heap, &levels, &uses)?;
             let (scope, _) = filled(&mut heap, count, 0)?;
             let wanted = heap.close(Shape::Thunk, term, &scope)?;
-            assert!(heap.reach(term, &scope)? <= heap.level(wanted));
+            assert!(heap.reach(term, &scope)?.within(heap.level(wanted)));
             for way in 0..64 {
                 let (scope, values) = filled(&mut heap, count, way)?;
                 let at = heap.close(Shape::Thunk, term, &scope)?;
                 assert_eq!(at, wanted, "{count} {way}");
-                assert!(heap.reach(term, &scope)? <= heap.level(at));
+                assert!(heap.reach(term, &scope)?.within(heap.level(at)));
                 check_reads(&mut heap, &uses, at, &values)?;
             }
         }
@@ -3999,7 +4187,7 @@ mod tests {
         }
         assert_eq!(sizes(heap), before);
         for (id, context) in (0_u32..).zip(&heap.contexts).skip(1) {
-            assert!(context.parent < id && context.level() < ID_LIMIT);
+            assert!(context.parent < id && context.level().word() < ID_LIMIT);
         }
     }
 
@@ -4210,7 +4398,10 @@ mod tests {
                         idx: 0,
                         value: at,
                     },
-                    Cell::Local { level: 160, ty: at },
+                    Cell::Local {
+                        level: Reach::UNIQUE.word(),
+                        ty: at,
+                    },
                     Cell::Const {
                         name: NameId(0),
                         levels: 0,
@@ -4241,8 +4432,10 @@ mod tests {
             for order in 0..8_u32 {
                 let source = Source::new(NODES);
                 let mut heap = Heap::new(&source, NODES, true, share);
-                for level in [0, 1, 5, 127, 128, ID_LIMIT - 2] {
+                for level in [0, 1, 5, 29, 127, 128, ID_LIMIT - 2] {
                     let ty = heap.make(Cell::Sort(LevelId(level)))?;
+                    let level = heap.position(level);
+                    let alone = Reach::at(level).ok_or(Fail::Nodes)?;
                     let mut made = Vec::new();
                     for step in 0..3 {
                         made.push(if order.wrapping_shr(step) & 1 == 0 {
@@ -4253,10 +4446,10 @@ mod tests {
                     }
                     for &at in &made {
                         assert_eq!(heap.cell(at), Cell::Local { level, ty });
-                        assert_eq!(heap.level(at), level + 1);
+                        assert_eq!((heap.level(at), heap.mark(at)), (alone, alone));
                         assert_eq!(heap.head(at), at);
                         let applied = heap.app(ty, at)?;
-                        assert_eq!(heap.level(applied), level + 1);
+                        assert_eq!(heap.level(applied), alone);
                         for cell in [
                             Cell::PiOf(at),
                             Cell::Proj {
@@ -4266,14 +4459,14 @@ mod tests {
                             },
                         ] {
                             let outer = heap.make(cell)?;
-                            assert_eq!(heap.level(outer), level + 1);
+                            assert_eq!(heap.level(outer), alone);
                         }
                     }
                     made.dedup();
                     assert_eq!(made.len(), if share { 1 } else { 3 });
                 }
                 for level in [ID_LIMIT - 1, ID_LIMIT, u32::MAX] {
-                    let ty = Val::NONE;
+                    let ty = heap.make(Cell::Sort(LevelId(0)))?;
                     let failed = Err(Fail::Nodes.into());
                     assert_eq!(heap.make(Cell::Local { level, ty }), failed);
                     assert_eq!(heap.local(level, ty), failed);
@@ -4315,7 +4508,7 @@ mod tests {
                 Cell::Bytes(id),
             ] {
                 let at = heap.make(cell)?;
-                assert_eq!((heap.cell(at), heap.level(at)), (cell, 0));
+                assert_eq!((heap.cell(at), heap.level(at)), (cell, Reach::EMPTY));
                 assert_eq!(heap.make(cell), Ok(at));
             }
             let size = heap.size();
@@ -4339,7 +4532,7 @@ mod tests {
         Ok(())
     }
 
-    fn max_used_level(heap: &Heap<'_>, view: &[Val], uses: &[u32]) -> u32 {
+    fn joined_level(heap: &Heap<'_>, view: &[Val], uses: &[u32]) -> Reach {
         uses.iter()
             .filter_map(|&idx| {
                 view.get(usize::try_from(idx).unwrap_or(usize::MAX))
@@ -4347,8 +4540,7 @@ mod tests {
             })
             .filter(|&v| v != Val::NONE)
             .map(|v| heap.level(v))
-            .max()
-            .unwrap_or(0)
+            .fold(Reach::EMPTY, Reach::max)
     }
 
     #[test]
@@ -4402,21 +4594,16 @@ mod tests {
                         if matches!(step, 0 | 30 | 31 | 32 | 127 | 128 | 129 | 144) {
                             let uses = [0_u32, step];
                             let term = applied(&mut heap, &levels, &uses)?;
-                            assert!(
-                                heap.reach(term, &frame)?
-                                    >= max_used_level(&heap, &frame_view, &uses)
-                            );
-                            assert!(
-                                heap.reach(term, &scope)?
-                                    >= max_used_level(&heap, &scope_view, &uses)
-                            );
+                            for (own, view) in [(&frame, &frame_view), (&scope, &scope_view)] {
+                                let least = joined_level(&heap, view, &uses);
+                                assert!(least.within(heap.reach(term, own)?));
+                            }
                             if step >= DEEP && closed_env {
                                 let all_frame = frame_view
                                     .iter()
                                     .filter(|&&v| v != Val::NONE)
                                     .map(|&v| heap.level(v))
-                                    .max()
-                                    .unwrap_or(0);
+                                    .fold(Reach::EMPTY, Reach::max);
                                 assert_eq!(heap.reach(term, &frame)?, all_frame);
                             }
                             let closed_frame = heap.close(Shape::Thunk, term, &frame)?;
@@ -4976,10 +5163,10 @@ mod tests {
         use super::heap_reserve_probe::Target;
 
         let mut spine = super::EtaSpine::new(heap, h, a, h);
-        assert_eq!(spine.level, 2);
+        assert_eq!(spine.level, heap.level(a));
         fill_to_capacity(&mut heap.slots, || super::Slot {
             cell: Cell::Sort(LevelId(0)),
-            level: 0,
+            level: Reach::EMPTY,
             head: Val::NONE,
         });
         let slots_before = heap.slots.len();
@@ -4987,10 +5174,13 @@ mod tests {
         assert_eq!(spine.push(heap, b, h), Err(Fail::Nodes.into()));
         assert!(!super::heap_reserve_probe::take(Target::Slots));
         assert_eq!(heap.slots.len(), slots_before);
-        assert_eq!(spine.level, 2);
+        assert_eq!(spine.level, heap.level(a));
         assert_eq!(spine.locals.len(), 0);
         assert!(spine.push(heap, b, h).is_ok());
-        assert_eq!(spine.level, 4);
+        let made = spine.locals.last().map_or(Reach::VOID, |&v| heap.mark(v));
+        let used = heap.level(a).max(heap.level(b));
+        assert!(used.misses(made));
+        assert_eq!(spine.level, used.max(made));
         assert_eq!(spine.locals.len(), 1);
     }
 

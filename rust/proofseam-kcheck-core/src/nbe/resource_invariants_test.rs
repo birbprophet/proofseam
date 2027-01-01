@@ -15,7 +15,7 @@ use super::model::script::{Made, Script, Session, Setup};
 use super::state::{Core, Switches};
 use super::tables::Tables;
 use super::term::TermId;
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Reach, Scope, Val};
 use crate::env::{Declaration, InductiveFlags};
 use crate::expr::{ExportId, ExportNode};
 use crate::level::{Level, NameId};
@@ -183,7 +183,7 @@ fn val_tree_eq(left: &Core<'_>, a: Val, right: &Core<'_>, b: Val) -> bool {
                 }
             }
             (Cell::Local { level: l1, ty: t1 }, Cell::Local { level: l2, ty: t2 }) => {
-                if l1 != l2 {
+                if Reach::position(l1) != Reach::position(l2) {
                     return false;
                 }
                 stack.push((t1, t2));

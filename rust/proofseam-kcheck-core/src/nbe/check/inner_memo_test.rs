@@ -157,16 +157,16 @@ fn replay_invariant_used_binder_is_fresh_for_its_evaluated_domain() -> Res<()> {
                 resolve(inner)?,
             )?;
             let local = core.heap.lookup(&entered, 0)?;
-            let super::Cell::Local { level, ty } = core.heap.cell(local) else {
+            let super::Cell::Local { ty, .. } = core.heap.cell(local) else {
                 return Err(Fail::Invalid.into());
             };
-            let captured = core.heap.level(ty);
+            let (captured, mark) = (core.heap.level(ty), core.heap.mark(local));
             assert_eq!(newest, local);
-            farther += usize::from(reach > captured);
-            wider += usize::from(captured > reach);
+            farther += usize::from(!reach.within(captured));
+            wider += usize::from(!captured.within(reach));
             assert!(
-                level >= reach && level >= captured,
-                "depth {depth}, local {level}, reach {reach}, domain {captured}"
+                reach.misses(mark) && captured.misses(mark),
+                "depth {depth}, local {mark:?}, reach {reach:?}, domain {captured:?}"
             );
             if binder == pair {
                 let next = resolve(nested)?;
@@ -180,10 +180,12 @@ fn replay_invariant_used_binder_is_fresh_for_its_evaluated_domain() -> Res<()> {
                     resolve(both)?,
                 )?;
                 assert_eq!(core.heap.lookup(&deeper, 0)?, newest);
-                let super::Cell::Local { level, ty } = core.heap.cell(newest) else {
+                let super::Cell::Local { ty, .. } = core.heap.cell(newest) else {
                     return Err(Fail::Invalid.into());
                 };
-                assert_eq!(level, exact.max(core.heap.level(ty)));
+                let used = exact.max(core.heap.level(ty));
+                assert!(used.misses(core.heap.mark(newest)));
+                assert_eq!(newest, core.heap.fresh(used, ty)?);
             }
         }
     }

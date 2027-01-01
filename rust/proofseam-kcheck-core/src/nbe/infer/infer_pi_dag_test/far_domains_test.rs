@@ -5,7 +5,7 @@ use super::super::super::library::Library;
 use super::super::super::state::{Core, Side, Switches};
 use super::super::super::tables::Tables;
 use super::super::super::term::Node;
-use super::super::super::value::{Shape, Val};
+use super::super::super::value::{Reach, Shape, Val};
 use super::{BIG_LIMITS, format_sort, sparse_scope};
 use crate::level::NameId;
 use crate::limits::Limits;
@@ -163,15 +163,16 @@ fn warmed_domain(max_depth: u32, application: bool) -> Res<Val> {
             core.heap.level(function_local),
         )
     } else {
-        (core.make(Node::Pi(bound, sort_term))?, 0)
+        (core.make(Node::Pi(bound, sort_term))?, Reach::EMPTY)
     };
     let far = core.make(Node::BVar(130))?;
     let inner = core.make(Node::Pi(x, far))?;
     let outer = core.make(Node::Pi(sort_term, inner))?;
     let nested = core.make(Node::Pi(if application { bound } else { x }, sort_term))?;
     let final_term = core.make(Node::Pi(nested, sort_term))?;
-    let l0 = core.heap.local(base, prop)?;
-    let l1 = core.heap.local(base.saturating_add(1), prop)?;
+    let l0 = core.heap.fresh(base, prop)?;
+    let used = base.max(core.heap.level(l0));
+    let l1 = core.heap.fresh(used, prop)?;
     let first = core.heap.deepen(&empty, l0)?;
     let x0 = core.eval(x, &first)?;
     let x_type = core.infer(x0)?;
@@ -180,7 +181,7 @@ fn warmed_domain(max_depth: u32, application: bool) -> Res<Val> {
     for _ in 0..128 {
         prefix = core.heap.deepen(&prefix, prop)?;
     }
-    for (last, level) in [(prop, base), (l0, base.saturating_add(1))] {
+    for (last, level) in [(prop, base), (l0, used)] {
         let scope = core.heap.deepen(&prefix, last)?;
         let pi = core.eval(outer, &scope)?;
         assert_eq!(core.heap.level(pi), level);

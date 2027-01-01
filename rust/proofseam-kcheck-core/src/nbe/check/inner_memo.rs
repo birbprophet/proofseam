@@ -6,7 +6,7 @@ use super::super::recall::{Key, WIDE};
 use super::super::table::{Memo, hash1, index, pair, try_box};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
-use super::super::value::{Cell, Heap, Scope, Val};
+use super::super::value::{Cell, Heap, Reach, Scope, Val};
 use crate::level::{LevelArena, LevelId};
 
 const NEAR: u32 = 31;
@@ -1250,14 +1250,15 @@ pub(super) fn pair_reach(
     heap: &Heap<'_>,
     (term, scope, own): (TermId, &Scope, Val),
     (goal, frame, other): (TermId, &Scope, Val),
-) -> Res<u32> {
+) -> Res<Reach> {
     Ok(reach_from(heap, term, scope, own)?.max(reach_from(heap, goal, frame, other)?))
 }
 
 #[inline]
-pub(super) fn reach_from(heap: &Heap<'_>, term: TermId, scope: &Scope, newest: Val) -> Res<u32> {
-    if newest != Val::NONE && near(heap, term) {
-        Ok(heap.level(newest))
+pub(super) fn reach_from(heap: &Heap<'_>, term: TermId, scope: &Scope, newest: Val) -> Res<Reach> {
+    let level = heap.bound_level(newest);
+    if level.is_unique() && near(heap, term) {
+        Ok(level)
     } else {
         heap.reach(term, scope)
     }
@@ -1282,7 +1283,7 @@ fn enter_binder<'a>(
     let (heap, _) = host.parts();
     let local = if used {
         let depth = reach_from(heap, term, scope, *newest)?.max(heap.level(domain));
-        heap.local(depth, domain)?
+        heap.fresh(depth, domain)?
     } else {
         Val::NONE
     };
@@ -1737,7 +1738,7 @@ fn check_against_inner<'a>(
             }
             let (heap, _) = host.parts();
             let level = heap.reach(term, &scope)?.max(heap.level(own));
-            let local = heap.local(level.max(heap.level(expected)), own)?;
+            let local = heap.fresh(level.max(heap.level(expected)), own)?;
             expected = host.op(Op::Codomain(expected, local))?.0;
             scope = host.parts().0.deepen(&scope, local)?;
             term = body;
@@ -1770,7 +1771,7 @@ fn check_against_inner<'a>(
             let (heap, _) = host.parts();
             let local = if used {
                 let level = pair_reach(heap, (term, &scope, own_top), (goal, &frame, goal_top))?;
-                heap.local(level.max(heap.level(own)), own)?
+                heap.fresh(level.max(heap.level(own)), own)?
             } else {
                 Val::NONE
             };

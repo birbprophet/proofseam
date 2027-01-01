@@ -238,7 +238,12 @@ fn replay_gates_on_switch_and_resource_limits() -> Made<()> {
         },
     ];
     for limits in resource_cases {
-        for (switches, expected_replays) in [(Switches::NONE, 0_u32), (Switches::ALL, 1_u32)] {
+        let plain = Switches(Switches::ALL.0 ^ (1 << 11));
+        for (switches, expected_replays) in [
+            (Switches::NONE, 0_u32),
+            (plain, 1_u32),
+            (Switches::ALL, 2_u32),
+        ] {
             let (replays, found) = verify_with(
                 &step_script,
                 Setup {

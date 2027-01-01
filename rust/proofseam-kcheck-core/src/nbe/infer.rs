@@ -11,7 +11,7 @@ use super::recall::{Key, Recall};
 use super::state::{Core, Mode, Side};
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
-use super::value::{Cell, Heap, Scope, Val};
+use super::value::{Cell, Heap, Reach, Scope, Val};
 use super::words::Word;
 use crate::level::{LevelArena, LevelId, NameId};
 
@@ -164,12 +164,11 @@ impl Core<'_> {
     }
 
     pub(super) fn open_with(&mut self, near: &[Val], ty: Val) -> Res<Val> {
-        let lvl = near
+        let used = near
             .iter()
             .map(|&at| self.heap.level(at))
-            .max()
-            .unwrap_or(0);
-        self.heap.local(lvl.max(self.heap.level(ty)), ty)
+            .fold(self.heap.level(ty), Reach::max);
+        self.heap.fresh(used, ty)
     }
 
     pub(super) fn sort_of(&mut self, at: Val) -> Res<LevelId> {

@@ -688,7 +688,7 @@ impl Core<'_> {
             return Ok(Step::Decided(true));
         }
         for (value, goal) in [(a, b), (b, a)] {
-            if self.is_true(goal) && self.heap.level(value) == 0 {
+            if self.is_true(goal) && self.heap.level(value).is_empty() {
                 let value = self.whnf(value, Mode::Full)?;
                 if self.is_true(value) {
                     return Ok(Step::Decided(true));
@@ -937,7 +937,7 @@ impl Core<'_> {
             if self.is(look.name, Word::Add)
                 && let &[right, left] = self.heap.args(next)
             {
-                if self.heap.level(right) != 0 {
+                if !self.heap.level(right).is_empty() {
                     break;
                 }
                 let Some(value) = self.eval_nat(right)? else {

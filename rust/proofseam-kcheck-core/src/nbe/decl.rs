@@ -6,7 +6,7 @@ use super::fail::{Fail, Res};
 use super::library::Draft;
 use super::state::Core;
 use super::term::{Node, TermId};
-use super::value::Scope;
+use super::value::{Reach, Scope};
 use super::words::Word;
 use crate::env::{QuotKind, ReducibilityHint};
 use crate::level::{LevelId, NameId};
@@ -67,13 +67,13 @@ fn rank(hint: ReducibilityHint) -> u64 {
     }
 }
 
-pub(super) fn begin(core: &mut Core<'_>) {
+pub(super) fn begin(core: &mut Core<'_>, slots: bool) {
     core.steps = 0;
     core.ceiling = core.limits.max_steps;
     core.wasted = 0;
-    core.depth = 0;
-    core.retreats = 0;
-    core.fresh_level = 0;
+    (core.depth, core.retreats) = (0, 0);
+    core.fresh_level = Reach::EMPTY;
+    core.heap.scatter(slots && core.caches.enabled(11));
     core.levels.refuel(core.limits.max_steps);
     core.begin();
 }
@@ -90,7 +90,7 @@ pub(super) fn check_header(core: &mut Core<'_>, header: &Header) -> Res<LevelId>
 pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) -> Res<()> {
     charge_params(core, header)?;
     let closed = core.heap.terms.get(term).closed();
-    if !closed || core.heap.terms.level(term) != 0 {
+    if !closed || !core.heap.terms.level(term).is_empty() {
         return Err(Fail::Loose.into());
     }
     if !core.heap.terms.params_declared(term, &header.params) {
@@ -100,7 +100,7 @@ pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) ->
 }
 
 pub(super) fn admit(core: &mut Core<'_>, header: &Header, body: Body) -> Res<()> {
-    begin(core);
+    begin(core, !matches!(body, Body::Quot(_)));
     let prev = core.erase();
     core.set_erase(true);
     let result = (|| {

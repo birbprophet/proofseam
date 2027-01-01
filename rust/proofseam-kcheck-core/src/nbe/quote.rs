@@ -5,7 +5,7 @@ use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
 use super::table::{hash1, index};
 use super::term::{Node, SCRATCH, TermId};
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Reach, Scope, Val};
 use super::words::Word;
 use crate::level::{LevelId, NameId};
 
@@ -133,13 +133,13 @@ fn find_in(locals: &[u32], lookup: Option<&LocalIndex>, id: u32) -> Res<Option<u
 #[derive(Clone, Copy)]
 pub(super) struct BinderView<'a> {
     pub(super) locals: &'a [u32],
-    pub(super) min_level: u32,
+    pub(super) min_level: Reach,
     pub(super) lookup: Option<&'a LocalIndex>,
     pub(super) outer: Option<(&'a [u32], Option<&'a LocalIndex>)>,
 }
 
 impl<'a> BinderView<'a> {
-    const fn local(locals: &'a [u32], min_level: u32, lookup: Option<&'a LocalIndex>) -> Self {
+    const fn local(locals: &'a [u32], min_level: Reach, lookup: Option<&'a LocalIndex>) -> Self {
         Self {
             locals,
             min_level,
@@ -248,7 +248,7 @@ impl TelescopeMemo {
 
     fn note_abstraction(&mut self, core: &mut Core<'_>, term: TermId, next: u32, result: TermId) {
         let fully_abstracted =
-            self.bound.is_some() && result != term && core.heap.terms.level(result) == 0;
+            self.bound.is_some() && result != term && core.heap.terms.level(result).is_empty();
         self.note(core, term, next, result, fully_abstracted);
     }
 }
@@ -445,7 +445,7 @@ impl Core<'_> {
         }
         let mut binders = vec![(first_lam, first_domain)];
         let mut locals = vec![first_local.0];
-        let mut min_levels = vec![self.heap.level(first_local).max(1)];
+        let mut min_levels = vec![self.heap.mark(first_local)];
         loop {
             if binders.len() >= max_binders {
                 return Err(Fail::Nodes.into());
@@ -455,12 +455,10 @@ impl Core<'_> {
             let domain = self.domain(cur)?;
             let local = self.open_with(&[cur], domain)?;
             let next = self.codomain(cur, local)?;
-            let local_level = self.heap.level(local).max(1);
+            let local_level = self.heap.mark(local);
             let next_min = min_levels
                 .last()
-                .copied()
-                .unwrap_or(local_level)
-                .min(local_level);
+                .map_or(local_level, |&prev| local_level.either(prev));
             binders.push((is_lam, domain));
             locals.push(local.0);
             min_levels.push(next_min);
@@ -476,7 +474,7 @@ impl Core<'_> {
         }
         let body = self.quote(cur)?;
         let mut lookup = LocalIndex::build(&locals)?;
-        let min_level = min_levels.last().copied().unwrap_or(1);
+        let min_level = min_levels.last().copied().unwrap_or(Reach::EMPTY);
         let mut body =
             self.abstracted_with(body, BinderView::local(&locals, min_level, lookup.as_ref()))?;
         while let Some((is_lam, domain)) = binders.pop() {
@@ -504,11 +502,10 @@ impl Core<'_> {
     pub(super) fn abstracted(&mut self, term: TermId, locals: &[u32]) -> Res<TermId> {
         let min_level = locals
             .iter()
-            .map(|&id| self.heap.level(Val(id)))
-            .min()
-            .unwrap_or(0)
-            .max(1);
-        if self.heap.terms.level(term) < min_level || locals.is_empty() {
+            .map(|&id| self.heap.mark(Val(id)))
+            .reduce(Reach::either)
+            .unwrap_or(Reach::EMPTY);
+        if self.heap.terms.level(term).misses(min_level) || locals.is_empty() {
             return Ok(term);
         }
         let lookup = LocalIndex::build(locals)?;
@@ -518,7 +515,7 @@ impl Core<'_> {
     pub(super) fn abstracted_with(&mut self, term: TermId, view: BinderView<'_>) -> Res<TermId> {
         let level = self.heap.terms.level(term);
         let empty = view.locals.is_empty() && view.outer.is_none_or(|(outer, _)| outer.is_empty());
-        if level == 0 || empty || level < view.min_level {
+        if level.is_empty() || empty || level.misses(view.min_level) {
             return Ok(term);
         }
         self.quote_map.begin();
@@ -536,7 +533,7 @@ impl Core<'_> {
         start_depth: u32,
         memo: &mut TelescopeMemo,
     ) -> Res<TermId> {
-        if self.heap.terms.level(root) < view.min_level {
+        if self.heap.terms.level(root).misses(view.min_level) {
             return Ok(root);
         }
         let next = start_depth.checked_add(1).ok_or(Fail::Nodes)?;
@@ -620,7 +617,7 @@ impl Core<'_> {
         };
         loop {
             let (term, depth) = cur;
-            let mut result = if self.heap.terms.level(term) < view.min_level {
+            let mut result = if self.heap.terms.level(term).misses(view.min_level) {
                 term
             } else {
                 let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
@@ -917,9 +914,10 @@ impl Core<'_> {
 
     pub(super) fn var_val(&mut self, written: TermId, ty: Val) -> Res<TermId> {
         let level = self.heap.level(ty).max(self.fresh_level);
-        let local = self.heap.local(level, ty)?;
+        let level = level.max(Reach::UNIQUE);
+        let local = self.heap.fresh(level, ty)?;
         self.var_types.insert(local.0, written);
-        self.fresh_level = level.checked_add(1).ok_or(Fail::Nodes)?;
+        self.fresh_level = level.max(self.heap.level(local));
         self.local_term(local)
     }
 
@@ -940,8 +938,8 @@ impl Core<'_> {
             let Node::FVar { id, .. } = self.node(var) else {
                 return Err(Fail::Invalid.into());
             };
-            let level = self.heap.level(Val(id)).max(1);
-            min_levels.push(min_levels.last().copied().unwrap_or(level).min(level));
+            let level = self.heap.mark(Val(id));
+            min_levels.push(min_levels.last().map_or(level, |&prev| level.either(prev)));
             ids.push(id);
         }
         let mut lookup = LocalIndex::build(&ids)?;
@@ -1015,7 +1013,7 @@ mod tests {
     use alloc::vec::Vec;
 
     use super::super::recall::QuoteMap;
-    use super::{BinderView, LocalIndex};
+    use super::{BinderView, LocalIndex, Reach};
     use crate::nbe::term::TermId;
 
     #[test]
@@ -1115,7 +1113,7 @@ mod tests {
                 assert!(built.is_ok(), "len={len} mask={mask}");
                 let mut lookup = built.ok().flatten();
                 loop {
-                    let view = BinderView::local(&locals, 1, lookup.as_ref());
+                    let view = BinderView::local(&locals, Reach::EMPTY, lookup.as_ref());
                     for &id in &queries {
                         let expected = locals
                             .iter()

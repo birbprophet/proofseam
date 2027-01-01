@@ -16,7 +16,7 @@ use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
 use super::table::{Kept, Memo, Paged, hash1, index, stacked, try_box};
 use super::tables::Tables;
 use super::term::{Node, TermId};
-use super::value::{self, Cell, EPOCH, Heap, Val};
+use super::value::{self, Cell, EPOCH, Heap, Reach, Val};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
@@ -782,7 +782,7 @@ pub struct Core<'a> {
     pub(super) elided_depth: u32,
     pub(super) outer_eval_frames: usize,
     pub(super) retreats: u32,
-    pub(super) fresh_level: u32,
+    pub(super) fresh_level: Reach,
     flags: u8,
     pub(super) list_buffer: Vec<LevelId>,
     pub(super) quote_map: QuoteMap,
@@ -819,7 +819,7 @@ impl<'a> Core<'a> {
         );
         let mut core = Self {
             wear: Wear::Fresh,
-            heap: Heap::over(terms, nodes, on.has(5), on.has(8), spare.heap),
+            heap: Heap::over(terms, nodes, [5, 8, 11].map(|bit| on.has(bit)), spare.heap),
             levels,
             caches: spare.caches,
             fixed: spare.fixed,
@@ -844,7 +844,7 @@ impl<'a> Core<'a> {
             elided_depth: 0,
             outer_eval_frames: 0,
             retreats: 0,
-            fresh_level: 0,
+            fresh_level: Reach::EMPTY,
             flags: if on.has(9) { FLAG_PERSIST } else { 0 },
             list_buffer: spare.list_buffer,
             quote_map: spare.quote_map,
@@ -857,7 +857,7 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn afresh(&self) -> Self {
-        let on = self.caches.switches;
+        let on = Switches(self.caches.switches.0 & !(1 << 11));
         Self::new(self.tables, self.library, self.limits, on, self.v320, None)
     }
 

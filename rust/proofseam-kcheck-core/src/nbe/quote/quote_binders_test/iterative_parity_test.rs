@@ -6,7 +6,7 @@ use super::super::super::fail::{Code, Fail, Res};
 use super::super::super::model::script::Made;
 use super::super::super::state::{Core, Side, Switches};
 use super::super::super::term::{Node, TermId};
-use super::super::super::value::{Cell, Val};
+use super::super::super::value::{Cell, Reach, Val};
 use super::super::super::words::Word;
 use super::super::{BinderView, LocalIndex};
 use super::reference_model_test::{abstract_at_ref, abstracted_with_ref};
@@ -22,20 +22,20 @@ fn build_deep_abstract_dag(
     core: &mut Core<'_>,
     vec_name: NameId,
     depth: usize,
-) -> Made<(TermId, Vec<u32>, u32)> {
+) -> Made<(TermId, Vec<u32>, Reach)> {
     let nat = core
         .word_app(Word::Nat, &[])
         .map_err(|e| format!("{e:?}"))?;
     let vec_const = core.con(vec_name, &[]).map_err(|e| format!("{e:?}"))?;
     let mut locals = Vec::with_capacity(4);
-    let mut min_level = u32::MAX;
+    let mut min_level = Reach::VOID;
     for _ in 0..4_usize {
         let var = core.var(nat).map_err(|e| format!("{e:?}"))?;
         let Node::FVar { id, level } = core.node(var) else {
             return Err(String::from("expected fvar"));
         };
         locals.push(id);
-        min_level = min_level.min(level.max(1));
+        min_level = min_level.either(level);
     }
     let fvar0 = core
         .local_term(Val(*locals.first().ok_or("missing local")?))
@@ -270,7 +270,7 @@ fn iterative_abstract_matches_reference_with_outer_view_and_overflow() -> Made<(
         };
         let outer = [aid];
         let locals = [bid, cid];
-        let min_level = al.min(bl).min(cl).max(1);
+        let min_level = al.either(bl).either(cl);
         let pair_ab = core.app(a, b).map_err(|e| format!("{e:?}"))?;
         let dag = core.app(pair_ab, pair_ab).map_err(|e| format!("{e:?}"))?;
         let with_proj = core
@@ -341,7 +341,7 @@ fn tampered_abstraction_shift_is_rejected_against_reference() -> Made<()> {
             .make(Node::Pi(nat, body))
             .map_err(|e| format!("{e:?}"))?;
         let ids = [id];
-        let view = BinderView::local(&ids, level.max(1), None);
+        let view = BinderView::local(&ids, level, None);
         let expected = abstracted_with_ref(core, wrapped, view).map_err(|e| format!("{e:?}"))?;
         let actual = core
             .abstracted_with(wrapped, view)

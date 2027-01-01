@@ -7,7 +7,7 @@ use super::super::super::fail::{Code, Fail};
 use super::super::super::model::script::{Made, Random, Script, Setup};
 use super::super::super::state::Core;
 use super::super::super::term::{Node, TermId};
-use super::super::super::value::{Cell, Shape, Val};
+use super::super::super::value::{Cell, Reach, Shape, Val};
 use super::harness_test::{lookup_const, open_and_run};
 
 fn sample_indices(kept: usize, len: usize, rewind: usize) -> Vec<usize> {
@@ -104,14 +104,14 @@ fn check_scope_ranges_and_close(
             .copied()
             .filter(|&v| v != Val::NONE)
             .map(|v| core.heap.level(v))
-            .fold(0_u32, u32::max);
+            .fold(Reach::EMPTY, Reach::max);
         assert_eq!(
             reach_chain, max_all,
             "chain_scope reach should equal chain max level len={len} rewind={rewind}"
         );
         assert!(
-            reach_chain >= reach_ref,
-            "reach_chain < reach_ref len={len} rewind={rewind}: {reach_chain} < {reach_ref}"
+            reach_ref.within(reach_chain),
+            "reach_chain < reach_ref len={len} rewind={rewind}: {reach_chain:?} < {reach_ref:?}"
         );
         assert!(
             core.heap.capture_chain(chain_scope, 129).is_some(),

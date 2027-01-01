@@ -948,7 +948,7 @@ fn walk_inner<'a>(
                     first_term,
                     &info,
                     frame.scope(),
-                    max_level,
+                    max_level.word(),
                     missed,
                 ) {
                     Probe::Hit(level) => return Ok(Step::Hit(level)),
@@ -984,14 +984,13 @@ fn walk_inner<'a>(
             heap.reach(body, frame.scope())?
         };
         first = false;
-        let fresh = base.max(heap.level(domain));
-        let next_level = fresh.checked_add(1).ok_or(Fail::Nodes)?;
+        let used = base.max(heap.level(domain));
         let local = if heap.terms.get(inner).uses_bound() {
-            heap.local(fresh, domain)?
+            heap.fresh(used, domain)?
         } else {
             Val::NONE
         };
-        max_level = max_level.max(next_level);
+        max_level = max_level.max(used).max(heap.bound_level(local));
         heap.grow(&mut frame, local)?;
         body = inner;
         let next_node = heap.terms.node(body);
@@ -1223,7 +1222,7 @@ mod tests {
                         term,
                         &info,
                         &frame,
-                        core.heap.level(target),
+                        core.heap.level(target).word(),
                         &mut missed,
                     );
                     match model.get(&values) {

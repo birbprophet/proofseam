@@ -1,6 +1,7 @@
 use alloc::collections::BTreeMap;
 use alloc::{format, vec};
 
+use super::super::super::decl::begin;
 use super::super::super::fail::Res;
 use super::super::super::model::script::{Made, Script, Session, Setup};
 use super::super::super::state::Switches;
@@ -318,6 +319,15 @@ fn valid_nested_and_mutual_inductives_with_deep_box_fields_succeed() -> Made<()>
             core.own.clear();
             let tree_res = admit_family(core, &tree);
             assert_eq!(core.heap.vars_len(), before_vars);
+            for (slots, unique) in [(None, true), (Some(true), false), (Some(false), true)] {
+                if let Some(slots) = slots {
+                    begin(core, slots);
+                }
+                let prop = core.levels.zero();
+                let local = core.sort(prop).and_then(|ty| core.open_with(&[], ty));
+                let level = local.map(|at| core.heap.level(at).is_unique());
+                assert_eq!(level, Ok(unique), "{slots:?}");
+            }
             core.own.clear();
             let mut_res = admit_family(core, &mutual);
             assert_eq!(core.heap.vars_len(), before_vars);

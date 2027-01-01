@@ -14,7 +14,7 @@ use super::recall::QuoteMap;
 use super::state::{Core, Mode};
 use super::table::index;
 use super::term::{Node, TermId};
-use super::value::{Cell, Scope, Val};
+use super::value::{Cell, Reach, Scope, Val};
 use super::words::Word;
 use crate::env::InductiveFlags;
 use crate::level::{LevelId, NameId};
@@ -225,7 +225,7 @@ impl CtorDecl {
 }
 
 pub(super) fn admit_family(core: &mut Core<'_>, block: &Block) -> Res<Option<Word>> {
-    begin(core);
+    begin(core, false);
     if core.heap.has_erased() {
         core.reset();
     }
@@ -1238,7 +1238,7 @@ const PREFIX_INDEX_THRESHOLD: usize = 16;
 
 struct BoundPrefix {
     ids: Vec<u32>,
-    min_level: u32,
+    min_level: Reach,
     domains: Vec<TermId>,
     lookup: Option<LocalIndex>,
 }
@@ -1252,8 +1252,8 @@ impl BoundPrefix {
             let Node::FVar { id, .. } = core.node(var) else {
                 return Err(Fail::Invalid.into());
             };
-            let level = core.heap.level(Val(id)).max(1);
-            min_levels.push(min_levels.last().copied().unwrap_or(level).min(level));
+            let level = core.heap.mark(Val(id));
+            min_levels.push(min_levels.last().map_or(level, |&prev| level.either(prev)));
             ordered &= ids.last().is_none_or(|&prev| prev < id);
             ids.push(id);
         }
@@ -1291,7 +1291,7 @@ impl BoundPrefix {
         }
         Ok(Self {
             ids,
-            min_level: min_levels.last().copied().unwrap_or(u32::MAX),
+            min_level: min_levels.last().copied().unwrap_or(Reach::VOID),
             domains,
             lookup,
         })
@@ -1310,12 +1310,8 @@ impl BoundPrefix {
             let Node::FVar { id, .. } = core.node(var) else {
                 return Err(Fail::Invalid.into());
             };
-            let level = core.heap.level(Val(id)).max(1);
-            let next_min = min_levels
-                .last()
-                .copied()
-                .unwrap_or(self.min_level)
-                .min(level);
+            let level = core.heap.mark(Val(id));
+            let next_min = level.either(min_levels.last().copied().unwrap_or(self.min_level));
             ids.push(id);
             min_levels.push(next_min);
         }
@@ -1676,7 +1672,7 @@ impl Family<'_> {
         )?;
         let closed = core.bound(&self.params, base, true)?;
         require(
-            core.heap.terms.level(closed) == 0,
+            core.heap.terms.level(closed).is_empty(),
             Reason::NestedParameterCapturesALocalField,
         )?;
         let (head, params) = core.unwind(base);

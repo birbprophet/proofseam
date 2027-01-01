@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use super::super::fail::{Fail, Res};
+use super::super::fail::Res;
 use super::super::recall::{Fixed, WarmBinders};
 use super::super::table::{Memo, hash1, index, pair, split};
 use super::super::tally::{Event, hit};
@@ -1042,7 +1042,7 @@ pub(super) fn run<'a>(
                     host,
                     (left, right),
                     &scopes,
-                    (level, step),
+                    (level.word(), step),
                     &mut recorder,
                     &mut generation,
                     &mut matched,
@@ -1060,8 +1060,8 @@ pub(super) fn run<'a>(
             let used = heap.terms.get(body).uses_bound() || heap.terms.get(inner).uses_bound();
             let local = if used {
                 level = level.max(heap.level(dom));
-                let local = heap.local(level, dom)?;
-                level = level.checked_add(1).ok_or(Fail::Nodes)?;
+                let local = heap.fresh(level, dom)?;
+                level = level.max(heap.level(local));
                 local
             } else {
                 Val::NONE

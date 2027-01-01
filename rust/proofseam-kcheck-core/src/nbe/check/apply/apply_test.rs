@@ -231,8 +231,10 @@ fn the_newest_local_bounds_exactly_what_a_binder_captures() -> Made<()> {
         inside(&Script::parse(&text)?, |core| {
             let towers = bodies(core);
             let (_, towers) = towers.split_first().ok_or("Dyn")?;
-            for &[lam, pi] in towers.as_chunks().0 {
+            let pairs = towers.as_chunks().0.iter();
+            for (&[lam, pi], slots) in pairs.flat_map(|own| [(own, true), (own, false)]) {
                 core.reset();
+                core.heap.scatter(slots);
                 let mut run = || -> Res<()> {
                     let mut term = lam;
                     let mut goal = pi;
@@ -274,7 +276,7 @@ fn the_newest_local_bounds_exactly_what_a_binder_captures() -> Made<()> {
                         let own = core.eval(ty, &scope)?;
                         let _ = core.eval(domain, &frame)?;
                         let local = if used.contains(&true) {
-                            core.heap.local(both.max(core.heap.level(own)), own)?
+                            core.heap.fresh(both.max(core.heap.level(own)), own)?
                         } else {
                             Val::NONE
                         };
