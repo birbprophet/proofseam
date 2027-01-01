@@ -16,7 +16,22 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
-export const isRec = (v: unknown): v is Record<string, unknown> =>
+export type AnyRecValue =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | symbol
+  | RegExp
+  | Error
+  | ((...args: ReadonlyArray<never>) => unknown)
+  | ReadonlyArray<AnyRecValue>
+  | { readonly [key: string]: AnyRecValue };
+export type AnyRec = Record<string, AnyRecValue>;
+
+export const isRec = (v: unknown): v is AnyRec =>
   typeof v === "object" && v !== null && !A.isArray(v);
 export const propS = (o: {
   readonly v: unknown;
@@ -58,8 +73,8 @@ export const stripGlobal = (c: ReadonlyArray<string>) =>
     : c;
 export const walkAst = (o: {
   readonly node: unknown;
-  readonly visit: (n: Record<string, unknown>) => void;
-  readonly skip?: (n: Record<string, unknown>) => string;
+  readonly visit: (n: AnyRec) => void;
+  readonly skip?: (n: AnyRec) => string;
 }): void => {
   const pending = [o.node];
   while (pending.length > 0) {

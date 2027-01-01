@@ -51,6 +51,7 @@ import {
   WATCH_USAGE,
 } from "./cli-usage.ts";
 
+export type { AnyRec, AnyRecValue } from "./cli-fs.ts";
 export {
   ANALYZE_USAGE,
   causeMsg,

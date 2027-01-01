@@ -43,7 +43,7 @@ export const registerCacheAndAliasingTests = () => {
       };
       const isObj = (
         value: unknown
-      ): value is Readonly<Record<string, unknown>> =>
+      ): value is Readonly<Record<string, S.Json>> =>
         typeof value === "object" && value !== null && !Arr.isArray(value);
       const extractPair = (
         container: Container,
@@ -79,7 +79,10 @@ export const registerCacheAndAliasingTests = () => {
           return forgedJson(cycle);
         }
         if (bad === "cyclic-object") {
-          const cycle: Record<string, unknown> = {};
+          interface CyclicObj {
+            self?: unknown;
+          }
+          const cycle: CyclicObj = {};
           cycle.self = cycle;
           return forgedJson(cycle);
         }

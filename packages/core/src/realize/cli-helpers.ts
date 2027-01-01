@@ -239,7 +239,7 @@ const collectTraceAuditReceipts = E.fnUntraced(function* (i: {
   }> = [];
   const receiptRefusals: Array<TraceSeamAuditRefusal> = [];
   if (receipts.length > 0) {
-    const parsedMap = new Map<string, unknown>();
+    const parsedMap = new Map<string, { readonly value: unknown }>();
     const receiptBatch = yield* runIsolatedControls(
       A.map(receipts, (p, idx) => ({
         id: `receipt:${String(idx)}:${p}`,
@@ -254,7 +254,9 @@ const collectTraceAuditReceipts = E.fnUntraced(function* (i: {
                   stderr: `Receipt parse error (${p}): ${parsed.failure.message}`,
                 };
               }
-              parsedMap.set(`receipt:${String(idx)}:${p}`, parsed.success);
+              parsedMap.set(`receipt:${String(idx)}:${p}`, {
+                value: parsed.success,
+              });
               return {
                 status: "PASS" as const,
                 exitCode: 0,
@@ -272,10 +274,11 @@ const collectTraceAuditReceipts = E.fnUntraced(function* (i: {
       timeoutCfg
     );
     for (const ctrl of receiptBatch.controls) {
-      if (ctrl.status === "PASS" && parsedMap.has(ctrl.id)) {
+      const parsed = parsedMap.get(ctrl.id);
+      if (ctrl.status === "PASS" && parsed !== undefined) {
         receiptEntries.push({
           path: ctrl.id,
-          value: parsedMap.get(ctrl.id),
+          value: parsed.value,
         });
       } else {
         receiptRefusals.push({

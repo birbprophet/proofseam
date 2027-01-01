@@ -61,6 +61,7 @@ export {
   SeamInfinityPolicy,
   SeamNanPolicy,
   type SeamNumericComparison,
+  type SeamRec,
   SeamSeed,
   SeamSignedZeroPolicy,
   type SeamValueDiff,
@@ -452,7 +453,8 @@ const encodeValueInternal = (
     encodeValueInternal
   );
   if (nonRec !== undefined) return nonRec;
-  const rec = v as Record<string, unknown>;
+  if (!isPlainRecord(v)) return '["err","non-record"]';
+  const rec = v;
   if (isIeee754BitsTag(rec)) {
     const decoded = decodeIeee754Bits(rec);
     if (Result.isFailure(decoded)) return '["err","invalid-ieee754"]';

@@ -5,6 +5,7 @@ import * as Str from "effect/String";
 
 import { OutsideProfileDiagnostic } from "../contract/index.ts";
 import {
+  asJsNode,
   classifyWithPreset,
   type JsNode,
   TS_JS_WALKER_PRESET,
@@ -58,7 +59,7 @@ const EMPTY_MODULE: JsModuleRecord = {
 };
 const EMPTY_PROGRAM: JsProgram = { type: "Program", body: [] };
 
-const isRec = (v: unknown): v is Record<string, unknown> =>
+const isRec = (v: unknown): v is JsNode =>
   typeof v === "object" && v !== null && !A.isArray(v);
 const strProp = (v: unknown, k: string): string | null => {
   if (!isRec(v)) return null;
@@ -226,7 +227,7 @@ const makeParseResult = (
     program,
     get module(): JsModuleRecord {
       return (cachedModule ??= extractJsModule({
-        program: { ...program },
+        program: asJsNode({ ...program }),
         source,
       }));
     },
@@ -398,7 +399,7 @@ const builtinRows = new Map([
 ]);
 const builtinName = (node: unknown): string | null => {
   if (!isRec(node)) return null;
-  switch (node["type"]) {
+  switch (typeof node["type"] === "string" ? node["type"] : "") {
     case "Identifier":
       return strProp(node, "name");
     case "ParenthesizedExpression":
@@ -537,7 +538,10 @@ export const classifyTsProfile: {
       if (error.reasonCode !== "StrictWith")
         report(error.loc, "syntax error", "typescript.syntax");
     diagnostics.push(
-      ...classifyTsProgram({ program: { ...parsed.program }, filePath })
+      ...classifyTsProgram({
+        program: asJsNode({ ...parsed.program }),
+        filePath,
+      })
     );
     return diagnostics;
   }

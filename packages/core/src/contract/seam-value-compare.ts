@@ -10,12 +10,14 @@ import {
   ieee754BitsToNumber,
   ieee754BitsUlpDistance,
   isNonBlankWellFormed,
+  isPlainRecord,
   type SeamFieldFloatPolicy,
   type SeamFloatPolicy,
   type SeamFloatPrecision,
   type SeamInfinityPolicy,
   type SeamNanPolicy,
   type SeamNumericComparison,
+  type SeamRec,
   type SeamSignedZeroPolicy,
   type SeamValueDiff,
   seamValueSchemaOps,
@@ -37,7 +39,7 @@ const parseFieldPolicyEdge = (
   label: string
 ): Result.Result<
   {
-    readonly raw: Record<string, unknown>;
+    readonly raw: SeamRec;
     readonly sz: SeamSignedZeroPolicy | undefined;
     readonly np: SeamNanPolicy | undefined;
     readonly ip: SeamInfinityPolicy | undefined;
@@ -50,15 +52,8 @@ const parseFieldPolicyEdge = (
   },
   string
 > => {
-  if (
-    typeof raw !== "object" ||
-    raw === null ||
-    Arr.isArray(raw) ||
-    (Object.getPrototypeOf(raw) !== Object.prototype &&
-      Object.getPrototypeOf(raw) !== null)
-  )
-    return Result.fail(`${label} must be an object`);
-  const rec = raw as Record<string, unknown>;
+  if (!isPlainRecord(raw)) return Result.fail(`${label} must be an object`);
+  const rec = raw;
   for (const key of Rec.keys(rec)) {
     if (!ALLOWED_FIELD_POLICY_KEYS.has(key))
       return Result.fail(`${label} has unknown property ${key}`);
@@ -461,8 +456,8 @@ const compareArrayPair = (i: {
 };
 
 const compareRecordKeys = (i: {
-  readonly left: Record<string, unknown>;
-  readonly right: Record<string, unknown>;
+  readonly left: SeamRec;
+  readonly right: SeamRec;
   readonly path: string;
   readonly leftSeen: Set<object>;
   readonly rightSeen: Set<object>;
