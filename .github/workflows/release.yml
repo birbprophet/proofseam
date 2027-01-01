@@ -51,6 +51,19 @@ jobs:
             ./node_modules/.bin/proofseam-witness --help >/dev/null
             got_witness_version="$(./node_modules/.bin/proofseam-witness --version)"
             test "$got_witness_version" = "$cli_version"
+            want_probe='{"packageName":"@proofseam/cli","tuiElements":"opentui"}'
+            printf '%s\n' 'const cli = require("@proofseam/cli"); process.stdout.write(JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name }));' > probe.cjs
+            printf '%s\n' 'import * as cli from "@proofseam/cli"; process.stdout.write(JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name }));' > probe.mjs
+            got_cjs="$(node probe.cjs)"
+            if ! test "$got_cjs" = "$want_probe"; then
+              printf 'probe.cjs mismatch: got %s\n' "$got_cjs" >&2
+              exit 1
+            fi
+            got_mjs="$(node probe.mjs)"
+            if ! test "$got_mjs" = "$want_probe"; then
+              printf 'probe.mjs mismatch: got %s\n' "$got_mjs" >&2
+              exit 1
+            fi
           )
           (
             cd "$npx_dir"

@@ -184,7 +184,15 @@ export const testManifestTampering = () =>
             );
             return;
           }
-          const muts: Array<Record<string, unknown>> = Arr.map(
+          type MutVal =
+            | undefined
+            | null
+            | boolean
+            | number
+            | string
+            | ReadonlyArray<MutVal>
+            | { readonly [key: string]: MutVal };
+          const muts: Array<Record<string, MutVal>> = Arr.map(
             sample.mutations,
             (m) => ({ ...m })
           );

@@ -17,6 +17,7 @@ import {
   PINNED_ARENA_TARBALL,
   PINNED_ARENA_TARBALL_SHA256,
   POSITIVE_INT_PATTERN,
+  type ReportVal,
 } from "./types.ts";
 
 const parityUsage = (): string =>
@@ -286,7 +287,7 @@ const runParity = async (args: ReadonlyArray<string>): Promise<void> => {
       process.stdout.write(`round_2026_12=absent\n`);
     }
 
-    const jsonReports: Array<Record<string, unknown>> = [];
+    const jsonReports: Array<Readonly<Record<string, ReportVal>>> = [];
     let overallOk = true;
 
     for (const corpus of corpora) {

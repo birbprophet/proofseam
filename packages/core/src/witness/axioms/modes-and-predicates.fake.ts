@@ -1,0 +1,224 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+
+import { assert } from "@effect/vitest";
+import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
+
+import { exhaustive } from "../../exhaustive.fake.ts";
+import { diffLeanSpecs, verifyStatementImmutability } from "../index.ts";
+import { axiomsOps, workspace } from "./fixtures.fake.ts";
+
+const { project } = axiomsOps;
+
+export const runModuleDependenciesBothModes = () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = yield* workspace;
+      const verdict = yield* exhaustive({
+        axes: { changes: [true, false] },
+        prop: ({ changes }) =>
+          Effect.gen(function* () {
+            const basePath = path.join(root, `base-${changes}`);
+            const headPath = path.join(root, `head-${changes}`);
+            const base = project(basePath, false, changes);
+            const head = project(headPath, true, changes);
+            const expected: Array<string> = [];
+            for (const [name, ax] of head.uses)
+              if (
+                ax !== "True.intro" &&
+                (ax === "Local._native.rule" || base.uses.get(name) !== ax)
+              )
+                expected.push(`${name}: axiom dependency: ${ax}`);
+            if (changes)
+              expected.push(
+                "Local._native.rule: axiom dependency: Local._native.rule"
+              );
+            for (const [name, type] of head.types)
+              if (base.types.get(name) !== type)
+                expected.push(
+                  `${name}: ${base.types.has(name) ? "axiom modified" : "new axiom"}`
+                );
+            const input = { basePath, headPath };
+            const [full, hashes] = yield* Effect.all(
+              [
+                Effect.result(diffLeanSpecs(input)),
+                Effect.result(verifyStatementImmutability(input)),
+              ],
+              { concurrency: 2 }
+            );
+            assert.isTrue(
+              Result.isSuccess(full),
+              Result.isFailure(full) ? full.failure.message : ""
+            );
+            const normalize = Str.replace(
+              /orphan\._proof_[0-9_]+/,
+              "orphan._proof"
+            );
+            if (Result.isSuccess(full)) {
+              const actual = Arr.flatMap(full.success.findings, (f) =>
+                f.declKind === "axiom" ||
+                Str.startsWith("axiom dependency:")(f.detail)
+                  ? [normalize(`${f.kind} ${f.name}: ${f.detail}`)]
+                  : []
+              );
+              assert.deepStrictEqual(
+                actual.sort(),
+                Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
+              );
+            }
+            assert.strictEqual(Result.isFailure(hashes), changes);
+            if (Result.isFailure(hashes))
+              assert.deepStrictEqual(
+                Arr.map(
+                  Str.split("\n")(hashes.failure.message),
+                  normalize
+                ).sort(),
+                Arr.map(expected, (s) => `SILENT_WEAKENING ${s}`).sort()
+              );
+            else assert.isTrue(hashes.success.immutable);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(verdict.runs, 2);
+    })
+  );
+
+export const runScopedOutOfScopeAxioms = () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = yield* workspace;
+      const verdict = yield* exhaustive({
+        axes: { changes: [true, false] },
+        prop: ({ changes }) =>
+          Effect.gen(function* () {
+            const basePath = path.join(root, `scoped-base-${changes}`);
+            const headPath = path.join(root, `scoped-head-${changes}`);
+            fs.mkdirSync(basePath);
+            fs.mkdirSync(headPath);
+            fs.writeFileSync(
+              path.join(basePath, "Lib.lean"),
+              "axiom Lib.ax : True\n"
+            );
+            fs.writeFileSync(
+              path.join(basePath, "Spec.lean"),
+              "import Lib\ntheorem Spec.claim : True := Lib.ax\n"
+            );
+            fs.writeFileSync(
+              path.join(headPath, "Lib.lean"),
+              `axiom Lib.ax : ${changes ? "False" : "True"}\n`
+            );
+            fs.writeFileSync(
+              path.join(headPath, "Spec.lean"),
+              `import Lib\ntheorem Spec.claim : True := ${changes ? "Lib.ax.elim" : "Lib.ax"}\n`
+            );
+            const input = { basePath, headPath, specRoots: ["Spec"] };
+            const [full, hashes] = yield* Effect.all(
+              [
+                Effect.result(diffLeanSpecs(input)),
+                Effect.result(verifyStatementImmutability(input)),
+              ],
+              { concurrency: 2 }
+            );
+            assert.isTrue(
+              Result.isSuccess(full),
+              Result.isFailure(full) ? full.failure.message : ""
+            );
+            if (Result.isSuccess(full)) {
+              const actual = Arr.flatMap(full.success.findings, (f) =>
+                f.declKind === "axiom" ||
+                Str.startsWith("axiom dependency:")(f.detail)
+                  ? [`${f.kind} ${f.name}: ${f.detail}`]
+                  : []
+              );
+              assert.deepStrictEqual(
+                actual,
+                changes
+                  ? ["SILENT_WEAKENING Spec.claim: axiom dependency: Lib.ax"]
+                  : []
+              );
+              assert.strictEqual(full.success.blocking, changes);
+            }
+            assert.strictEqual(Result.isFailure(hashes), changes);
+            if (Result.isFailure(hashes))
+              assert.strictEqual(
+                hashes.failure.message,
+                "SILENT_WEAKENING Spec.claim: axiom dependency: Lib.ax"
+              );
+            else assert.isTrue(hashes.success.immutable);
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(verdict.runs, 2);
+    })
+  );
+
+export const runPredicateWeakeningThroughTypes = () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = yield* workspace;
+      const render = (weakened: boolean, extraGap: boolean) => {
+        const body = weakened ? "True" : "n > 5";
+        const proof = weakened ? "True.intro" : "(by decide : 10 > 5)";
+        return Arr.join(
+          [
+            `def Good (n : Nat) : Prop := ${body}`,
+            "structure ValidStruct (n : Nat) : Prop where",
+            "  ok : Good n",
+            "inductive ValidInd (n : Nat) : Prop where",
+            "  | mk : Good n → ValidInd n",
+            "structure InnerStruct (n : Nat) : Prop where",
+            "  ok : Good n",
+            "structure OuterStruct (n : Nat) : Prop where",
+            "  inner : InnerStruct n",
+            `theorem structClaim : ValidStruct 10 := ⟨${proof}⟩`,
+            `theorem indClaim : ValidInd 10 := ValidInd.mk ${proof}`,
+            `theorem nestedClaim : OuterStruct 10 := ⟨⟨${proof}⟩⟩`,
+          ],
+          extraGap ? "\n\n" : "\n"
+        );
+      };
+      const verdict = yield* exhaustive({
+        axes: { weakened: [true, false] },
+        prop: ({ weakened }) =>
+          Effect.gen(function* () {
+            const basePath = path.join(root, `ctor-base-${weakened}.lean`);
+            const headPath = path.join(root, `ctor-head-${weakened}.lean`);
+            fs.writeFileSync(basePath, render(false, false));
+            fs.writeFileSync(headPath, render(weakened, true));
+            const outcome = yield* Effect.result(
+              verifyStatementImmutability({ basePath, headPath })
+            );
+            assert.isTrue(
+              Result.isSuccess(outcome),
+              Result.isFailure(outcome) ? outcome.failure.message : ""
+            );
+            if (Result.isSuccess(outcome)) {
+              const rep = outcome.success;
+              const claims = ["indClaim", "nestedClaim", "structClaim"];
+              const statusByName = new Map(
+                Arr.map(rep.entries, (e) => [e.name, e.status] as const)
+              );
+              const violatedNames = new Set(
+                Arr.map(rep.violations, (v) => v.name)
+              );
+              assert.isAtLeast(rep.checkedCount, claims.length);
+              assert.strictEqual(rep.immutable, !weakened);
+              for (const name of claims) {
+                assert.strictEqual(
+                  statusByName.get(name),
+                  weakened ? "changed" : "unchanged",
+                  name
+                );
+                assert.strictEqual(violatedNames.has(name), weakened, name);
+              }
+              if (!weakened) assert.deepStrictEqual(rep.violations, []);
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(verdict.runs, 2);
+    })
+  );

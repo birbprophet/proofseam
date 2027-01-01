@@ -10,8 +10,14 @@ type Key = keyof typeof records;
 interface ModelContextTool {
   readonly name: string;
   readonly description: string;
-  readonly inputSchema: Record<string, unknown>;
-  readonly execute: (input: Record<string, unknown>) => Promise<unknown>;
+  readonly inputSchema: {
+    readonly type: "object";
+    readonly properties: Readonly<
+      Record<string, { readonly type: string; readonly description: string }>
+    >;
+    readonly required?: ReadonlyArray<string>;
+  };
+  readonly execute: (input: { readonly key?: unknown }) => Promise<unknown>;
 }
 
 interface ModelContextContainer {

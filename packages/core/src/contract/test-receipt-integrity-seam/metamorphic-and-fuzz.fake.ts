@@ -127,9 +127,12 @@ it.effect(
       assert.isFalse(tooLargeInline.accepted);
       assert.sameMembers(violationCodes(tooLargeInline), ["invalid-input"]);
 
-      const protoObj: Record<string, unknown> = {};
+      interface NullProtoObj {
+        constructor?: object;
+      }
+      const protoObj: NullProtoObj = {};
       Object.setPrototypeOf(protoObj, null);
-      protoObj["constructor"] = {};
+      protoObj.constructor = {};
       assert.isTrue(
         Result.isFailure(C.decodeTestReceiptIntegrityInput(protoObj))
       );

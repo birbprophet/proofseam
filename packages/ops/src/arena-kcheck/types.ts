@@ -105,6 +105,16 @@ export interface ParityCaseDiff {
   readonly candExitCode: number | null;
 }
 
+export type ReportVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ParityCaseDiff
+  | ReadonlyArray<ReportVal>
+  | { readonly [key: string]: ReportVal };
+
 export interface ParityCorpusSpec {
   readonly name: string;
   readonly dirPath: string;

@@ -13,7 +13,12 @@ import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { it } from "../../../core/src/split-suite.fake.ts";
 import * as driver from "../../../core/src/verifier/lean-driver.ts";
 import { helper, isClosed, NAMES } from "./fixtures.fake.ts";
-import { auditDriver, DRIVER_PATH, guardVerdict } from "./source.ts";
+import {
+  auditDriver,
+  type ComposedRecord,
+  DRIVER_PATH,
+  guardVerdict,
+} from "./source.ts";
 
 const readUtf8 = (file: string): string =>
   new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(file));
@@ -90,7 +95,7 @@ const FRAGMENTS = {
   quoted: "def y := do\n  «${'throw'}» := f",
 };
 
-const audit = (source: string, composed: Readonly<Record<string, unknown>>) =>
+const audit = (source: string, composed: ComposedRecord) =>
   auditDriver({ source, composed });
 
 const HANDLER =

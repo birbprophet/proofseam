@@ -5,6 +5,7 @@ import type {
   ParityCaseDiff,
   ParityCaseResult,
   ParityCorpusSpec,
+  ReportVal,
 } from "./types.ts";
 
 const reportCorpusParity = (options: {
@@ -19,7 +20,7 @@ const reportCorpusParity = (options: {
   readonly failOnDiff: boolean;
 }): {
   readonly ok: boolean;
-  readonly report: Record<string, unknown>;
+  readonly report: Readonly<Record<string, ReportVal>>;
 } => {
   const {
     corpus,
