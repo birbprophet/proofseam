@@ -5,6 +5,7 @@ import * as X from "../obligation-syntax.ts";
 import type {
   AstNode,
   ComparisonKind,
+  FnVal,
   State,
   Val,
 } from "../obligation-values.ts";
@@ -15,7 +16,6 @@ const create = (rt: Runtime) => {
     charge,
     cloneState,
     fresh,
-    lit,
     operands,
     outcomes,
     quietly,
@@ -28,7 +28,7 @@ const create = (rt: Runtime) => {
   const dependsOnErased: Runtime["dependsOnErased"] = (...args) =>
     rt.dependsOnErased(...args);
   const elementsOf: Runtime["elementsOf"] = (...args) => rt.elementsOf(...args);
-  const isolated = <T>(run: () => T, fn?: Val): T => rt.isolated(run, fn);
+  const isolated = <T>(run: () => T, fn?: FnVal): T => rt.isolated(run, fn);
   const merged: Runtime["merged"] = (...args) => rt.merged(...args);
   const newObject: Runtime["newObject"] = (...args) => rt.newObject(...args);
   const read: Runtime["read"] = (...args) => rt.read(...args);

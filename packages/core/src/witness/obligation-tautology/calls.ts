@@ -42,7 +42,6 @@ const create = (rt: Runtime) => {
   const escape: Runtime["escape"] = (...args) => rt.escape(...args);
   const evalItems: Runtime["evalItems"] = (...args) => rt.evalItems(...args);
   const evaluate: Runtime["evaluate"] = (...args) => rt.evaluate(...args);
-  const exec: Runtime["exec"] = (...args) => rt.exec(...args);
   const forget: Runtime["forget"] = (...args) => rt.forget(...args);
   const inline: Runtime["inline"] = (...args) => rt.inline(...args);
   const isStated: Runtime["isStated"] = (...args) => rt.isStated(...args);

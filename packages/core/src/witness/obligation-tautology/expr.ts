@@ -28,6 +28,7 @@ const create = (rt: Runtime) => {
     quietly,
     scoped,
     undef,
+    unresolved,
     values,
   } = rt;
   const block: Runtime["block"] = (...args) => rt.block(...args);

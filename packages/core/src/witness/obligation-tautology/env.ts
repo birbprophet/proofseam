@@ -26,6 +26,7 @@ const create = (rt: Runtime) => {
     lit,
     record,
     undef,
+    unresolved,
     values,
   } = rt;
   const arrayOf: Runtime["arrayOf"] = (...args) => rt.arrayOf(...args);

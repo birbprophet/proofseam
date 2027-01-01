@@ -18,6 +18,7 @@ import {
 
 const { MAX_ROUNDS } = sharedConst;
 const { adopt, importedApi } = sharedOps;
+const NOTHING: Effects = { cells: new V.Marks(), roams: false };
 
 const create = (rt: Runtime) => {
   const {
@@ -25,12 +26,14 @@ const create = (rt: Runtime) => {
     checkReturn,
     cloneState,
     closure,
+    findings,
     fresh,
     index,
     lit,
     quietly,
     scoped,
     undef,
+    unresolved,
     values,
   } = rt;
   const applyEffects: Runtime["applyEffects"] = (...args) =>

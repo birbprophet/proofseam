@@ -40,7 +40,7 @@ export interface Exit {
   readonly value: Val;
   readonly state: State;
 }
-export interface Frame {
+interface Frame {
   readonly exits: Array<Exit>;
   readonly created: Array<FnVal>;
   readonly predicate: boolean;
@@ -181,7 +181,7 @@ const isComputed = (key: string | null): boolean =>
 const MAX_INDEX = 4_294_967_294;
 const isIndex = (key: string | null): key is string =>
   key !== null && /^(?:0|[1-9]\d*)$/u.test(key) && Number(key) <= MAX_INDEX;
-export type Entry = readonly [string, Val];
+type Entry = readonly [string, Val];
 const byIndex = Order.mapInput(Order.Number, ([k]: Entry) => Number(k));
 const ownEntries = (fields: ReadonlyMap<string, Val>): ReadonlyArray<Entry> => {
   const entries: ReadonlyArray<Entry> = [...fields];
@@ -244,7 +244,6 @@ export interface BudgetState {
   offset: number;
 }
 
-
 export interface AnalysisInput {
   readonly parsed: ReturnType<typeof parseJsSync>;
   readonly source: string;
@@ -252,13 +251,14 @@ export interface AnalysisInput {
   readonly copiesEagerly?: boolean | undefined;
 }
 
-
 export interface Runtime {
   readonly values: ReturnType<typeof makeValues>;
   readonly fresh: ReturnType<typeof makeValues>["fresh"];
   readonly lit: ReturnType<typeof makeValues>["lit"];
   readonly undef: Val;
   readonly source: string;
+  readonly findings: Map<AstNode, ObligationFinding>;
+  readonly unresolved: Map<AstNode, ObligationFinding>;
   readonly copiesEagerly: boolean;
   readonly index: ReturnType<typeof X.indexMutations>;
   readonly exportedFns: ReadonlySet<AstNode>;
@@ -355,11 +355,7 @@ export interface Runtime {
   declare: (scope: Scope, name: string) => Binding;
   readVar: (st: State, b: Binding) => Val;
   globalVal: (name: string) => Val;
-  branch: (
-    st: State,
-    left: (s: State) => Val,
-    right: (s: State) => Val
-  ) => Val;
+  branch: (st: State, left: (s: State) => Val, right: (s: State) => Val) => Val;
   deadBranch: (node: unknown) => void;
   dependsOnErased: (v: Val) => boolean;
   guardLoss: (
@@ -391,7 +387,7 @@ export interface Runtime {
   ) => ReadonlyArray<Exit>;
   merged: (exits: ReadonlyArray<Exit>, deep: boolean) => Exit | undefined;
   exposeDeep: (st: State, v: Val, above?: Set<Val>) => void;
-  isolated: <T>(run: () => T, fn?: Val) => T;
+  isolated: <T>(run: () => T, fn?: FnVal) => T;
   runDeferred: (st: State, fn: FnVal) => Effects;
   runCallback: (
     st: State,
@@ -497,7 +493,6 @@ export const sharedConst = {
   GUARDS,
   MATCHERS,
   MAX_ELEMENTS,
-  MAX_INDEX,
   MAX_INLINE,
   MAX_ROUNDS,
   MAX_SETUP_INLINE,
@@ -513,7 +508,6 @@ export const sharedConst = {
 
 export const sharedOps = {
   adopt,
-  byIndex,
   copyCell,
   hasSameKeys,
   importedApi,

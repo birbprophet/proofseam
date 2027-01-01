@@ -44,7 +44,6 @@ const create = (rt: Runtime) => {
     fresh,
     generic,
     index,
-    lit,
     mayCoerce,
     mayHook,
     ran,
@@ -217,7 +216,7 @@ const create = (rt: Runtime) => {
     const outer = [rt.site, rt.inlined, rt.special] as const;
     rt.site = null;
     rt.inlined = 0;
-    rt.special = fn === undefined ? special : specialized.has(fn);
+    rt.special = fn === undefined ? rt.special : specialized.has(fn);
     const out = run();
     [rt.site, rt.inlined, rt.special] = outer;
     return out;

@@ -187,13 +187,14 @@ const runProgram = (
     active -= 1;
   };
 
-
   const rt: Runtime = {
     values,
     fresh,
     lit,
     undef,
     source,
+    findings,
+    unresolved,
     copiesEagerly,
     index,
     exportedFns,
@@ -404,11 +405,18 @@ const runProgram = (
   );
 
   const { applyEffects, deferredState, observe } = heap;
-  const { dependsOnErased, makeScope } = envMod;
-  const { convert, merged, runCallback, runFunction, unknownCall } = fnMod;
+  const { declare, dependsOnErased, makeScope } = envMod;
+  const {
+    convert,
+    merged,
+    runCallback,
+    runDeferred,
+    runFunction,
+    unknownCall,
+  } = fnMod;
   const { checkConjuncts, judge } = obMod;
   const { copyFields, isCallable, isStated, reshape, runObligation } = apiMod;
-  const { exec, hoist } = execMod;
+  const { block } = execMod;
 
   const checkReturn = (argument: unknown) => {
     if (!checkConjuncts(argument, true, true, false))
