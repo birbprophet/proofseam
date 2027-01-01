@@ -365,12 +365,7 @@ export const showMove = (m: Move): string => {
   const put = `out.${m.to} = ${rhs};`;
   return m.when === null ? put : `if (action === ${m.when}) { ${put} }`;
 };
-const applyMove = (
-  m: Move,
-  state: World,
-  action: number,
-  out: World
-) => {
+const applyMove = (m: Move, state: World, action: number, out: World) => {
   if (m.when !== null && m.when !== action) return;
   const { from } = m;
   if (from.k === "state") out[m.to] = state[from.f];
