@@ -321,6 +321,7 @@ export const realizeSupportOps = {
     rootNode: RustNode
   ): Array<SourceCallable> => {
     const constructors: Array<SourceCallable> = [];
+    const itemModule = Str.replaceAll("/", "::")(module);
     for (const item of rootNode.namedChildren) {
       if (item.type !== "enum_item" || item.hasError) continue;
       const name = item.childForFieldName("name")?.text;
@@ -337,7 +338,7 @@ export const realizeSupportOps = {
           continue;
         const arity = fields.childrenForFieldName("type").length;
         if (arity === 0) continue;
-        const key = `${module}::${name}::${tag}`;
+        const key = `${itemModule}::${name}::${tag}`;
         constructors.push({
           ...nodeSpan(module, variant),
           key,

@@ -44,6 +44,7 @@ import {
 } from "./llbc-body.fake.ts";
 import {
   type DeclSeed,
+  fileModuleOf,
   GOOD,
   goodBody,
   isValid,
@@ -56,7 +57,7 @@ const { accepts, failsWith, readOne, refuses } = llbcCrateOps;
 
 const { flatOf, structuredOf } = llbcBodyOps;
 
-const { endsWithAny, nodesOf, replaceAt } = kcheckCoreOps;
+const { edit, endsWithAny, nodesOf, replaceAt } = kcheckCoreOps;
 
 const UNBOUNDED = [
   "id",
@@ -266,6 +267,110 @@ export const testMalformedBodies = () =>
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
   });
 
+const SUBMODULE_SEEDS = Arr.filter(SEEDS, (seed) =>
+  Str.includes("::")(fileModuleOf(seed.fn.file))
+);
+
+const verifySubmoduleLlbcPaths = () =>
+  Effect.gen(function* () {
+    assert.isAbove(SUBMODULE_SEEDS.length, 0);
+    const subModules = Arr.dedupe(
+      Arr.map(SUBMODULE_SEEDS, (seed) => fileModuleOf(seed.fn.file))
+    );
+    assert.include(subModules, "level::leq");
+    assert.include(subModules, "level::max_only");
+    const realVerdict = yield* exhaustive({
+      axes: {
+        seed: SUBMODULE_SEEDS,
+        fault: ["parent-module", "wrong-submodule", "wrong-kind"],
+      },
+      prop: ({ fault, seed }) =>
+        Effect.sync(() => {
+          const itemModule = fileModuleOf(seed.fn.file);
+          const otherModule =
+            itemModule === "level::leq" ? "level::max_only" : "level::leq";
+          const badPath = {
+            "parent-module": Str.replace(
+              `${itemModule}::`,
+              "level::"
+            )(seed.path),
+            "wrong-submodule": Str.replace(
+              `${itemModule}::`,
+              `${otherModule}::`
+            )(seed.path),
+            "wrong-kind": Str.replace("::{type}::", "::{trait}::")(seed.path),
+          }[fault];
+          assert.notStrictEqual(badPath, seed.path, `${seed.path} ${fault}`);
+          const llbc = llbcOf({
+            seeds: Arr.map(SEEDS, (each) =>
+              each === seed ? { ...each, path: badPath } : each
+            ),
+          });
+          failsWith({ llbc }, "unextracted-functions");
+          failsWith({ llbc }, "unexpected-extractions");
+          const inv = M.readLlbcInventory({ llbc, sources: SOURCES });
+          assert.isDefined(inv);
+          assert.isFalse(Arr.contains(inv.extracted, seed.fn.key));
+          assert.strictEqual(inv.unexpected.length, 1);
+        }),
+    });
+    assert.strictEqual(realVerdict._tag, "Passed", JSON.stringify(realVerdict));
+    const synthVerdict = yield* exhaustive({
+      axes: {
+        sub: ["leq", "max_only"],
+        kind: ["trait", "free"],
+      },
+      prop: ({ kind, sub }) =>
+        Effect.sync(() => {
+          const snippet =
+            kind === "trait"
+              ? "\nstruct SubTraitProbe;\nimpl Default for SubTraitProbe { fn default() -> Self { SubTraitProbe } }\n"
+              : "\nconst fn sub_free_probe() {}\n";
+          const expectedKey =
+            kind === "trait"
+              ? "level::<SubTraitProbe as Default>::default"
+              : `level::${sub}::sub_free_probe`;
+          const goodPath =
+            kind === "trait"
+              ? `level::${sub}::{trait}::default`
+              : `level::${sub}::sub_free_probe`;
+          const parentPath =
+            kind === "trait"
+              ? "level::{trait}::default"
+              : "level::sub_free_probe";
+          const sources = edit(`level/${sub}`, (src) => `${src}${snippet}`);
+          const [added] = Arr.filter(
+            M.sourceFunctions(sources),
+            (fn) => fn.key === expectedKey
+          );
+          assert.isDefined(added, expectedKey);
+          const accepted = M.readLlbcInventory({
+            llbc: llbcOf({
+              seeds: [...SEEDS, { path: goodPath, fn: added }],
+            }),
+            sources,
+          });
+          assert.isDefined(accepted);
+          assert.isTrue(Arr.contains(accepted.extracted, expectedKey));
+          assert.deepStrictEqual(accepted.unexpected, []);
+          const rejected = M.readLlbcInventory({
+            llbc: llbcOf({
+              seeds: [...SEEDS, { path: parentPath, fn: added }],
+            }),
+            sources,
+          });
+          assert.isDefined(rejected);
+          assert.isFalse(Arr.contains(rejected.extracted, expectedKey));
+          assert.strictEqual(rejected.unexpected.length, 1);
+        }),
+    });
+    assert.strictEqual(
+      synthVerdict._tag,
+      "Passed",
+      JSON.stringify(synthVerdict)
+    );
+  });
+
 export const testBindBodiesToSources = () =>
   Effect.gen(function* () {
     assert.deepStrictEqual(
@@ -288,6 +393,7 @@ export const testBindBodiesToSources = () =>
         },
       }).ok
     );
+    yield* verifySubmoduleLlbcPaths();
     let completed = 0;
     const verdict = yield* checkTape({
       seed: 0x6a_7e33,

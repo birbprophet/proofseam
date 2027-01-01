@@ -341,4 +341,54 @@ export const testTupleEnumConstructors = () =>
       Arr.filter(brokenInv.extracted, Str.startsWith("level::")),
       []
     );
+    const subVerdict = yield* exhaustive({
+      axes: { sub: ["leq", "max_only"] },
+      prop: ({ sub }) =>
+        Effect.sync(() => {
+          const subFile = `level/${sub}`;
+          const subSources = edit(
+            subFile,
+            (source) => `${source}\nenum SubTuple { Val(u32), }\n`
+          );
+          const subLines = Str.split("\n")(subSources.get(subFile) ?? "");
+          const subRow = Arr.findFirstIndex(subLines, (line) =>
+            Str.includes("Val(u32)")(line)
+          );
+          assert.strictEqual(subRow._tag, "Some");
+          const sLine = subRow._tag === "Some" ? subRow.value : 0;
+          const sCol = indexOf(subLines[sLine] ?? "", "Val(u32)");
+          const goodPath = `level::${sub}::SubTuple::Val`;
+          const makeSeed = (path: string): DeclSeed => ({
+            path,
+            src: "AdtConstructor",
+            fn: {
+              ...TUPLE_CONSTRUCTORS[0].fn,
+              file: `proofseam-kcheck-core/src/${subFile}.rs`,
+              key: goodPath,
+              llbcPath: goodPath,
+              text: "Val(u32)",
+              arity: 1,
+              from: [sLine + 1, sCol],
+              to: [sLine + 1, sCol + 8],
+              at: `${String(sLine + 1)}:${String(sCol)}-${String(sLine + 1)}:${String(sCol + 8)}`,
+            },
+          });
+          assert.deepStrictEqual(
+            readConstructors([makeSeed(goodPath)], { sources: subSources }),
+            expected
+          );
+          for (const badPath of [
+            "level::SubTuple::Val",
+            `${subFile}::SubTuple::Val`,
+          ]) {
+            const badInv = readConstructors([makeSeed(badPath)], {
+              sources: subSources,
+            });
+            assert.isDefined(badInv, badPath);
+            assert.deepStrictEqual(badInv.extracted, expected.extracted);
+            assert.strictEqual(badInv.unexpected.length, 1, badPath);
+          }
+        }),
+    });
+    assert.strictEqual(subVerdict._tag, "Passed", JSON.stringify(subVerdict));
   });
