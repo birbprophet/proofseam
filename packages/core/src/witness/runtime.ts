@@ -6,6 +6,7 @@ import * as p from "node:path";
 import * as A from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Def from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as E from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
@@ -33,6 +34,7 @@ import {
   ex,
   inPath,
   isD,
+  isRec,
   j,
   type LakeInfo,
   leanThreadArgs,
@@ -46,6 +48,7 @@ import {
   sync,
   sysBad,
   WitnessError,
+  words,
   wr,
 } from "./core.ts";
 import {
@@ -60,7 +63,7 @@ import {
   runtimeExecOps,
   TC_RE,
 } from "./runtime-exec.ts";
-import { runtimeLakeOps } from "./runtime-lake.ts";
+import { lkSt, runtimeLakeOps } from "./runtime-lake.ts";
 
 export { memGuardOnce } from "./runtime-exec.ts";
 

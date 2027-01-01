@@ -34,7 +34,7 @@ import {
 
 type Owner = "other" | "project" | "external";
 const lsF = words("build packages config.olean lakefile.olean");
-const lkSt = (z: string) => A.some(lsF, (f) => ex(j(z, f)));
+export const lkSt = (z: string) => A.some(lsF, (f) => ex(j(z, f)));
 const tPkDir = (r: string, l: string, d: string) =>
   inPath({ root: r, x: d }) ||
   (inPath({ root: l, x: d }) && !inPath({ root: l, x: r }) && lkSt(l));
