@@ -21,7 +21,9 @@ import type {
   BugSplitFilter,
   HoldoutEntryLike,
   HoldoutReplayReport,
+  HoldoutVerifyReport,
   LadderTotals,
+  TargetVerificationReport,
 } from "./schemas.ts";
 
 const validateRunPaths = (

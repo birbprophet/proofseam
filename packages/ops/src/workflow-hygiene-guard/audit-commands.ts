@@ -2,7 +2,7 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
 import { auditCommonOps, type HygieneFinding } from "./audit-common.ts";
-import type { ShellCommand, ShellStatement } from "./shell.ts";
+import type { ShellCommand, ShellStatement, ShellWord } from "./shell.ts";
 
 export interface ParsedGrep {
   readonly isGrep: boolean;

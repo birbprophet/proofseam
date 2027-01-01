@@ -8,6 +8,7 @@ import type {
   ShellCommand,
   ShellPipeline,
   ShellStatement,
+  ShellWord,
 } from "./shell.ts";
 
 const hasStatusLikeVar = (tokens: ResponseTokens): boolean => {

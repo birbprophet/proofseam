@@ -27,6 +27,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   type DuelOptions,
   kcheckBenchSchemaOps,
+  LARGE_INPUT_BYTES_THRESHOLD,
   type MutateOptions,
 } from "./schemas.ts";
 
@@ -99,9 +100,7 @@ const hasControlChar = (raw: string): boolean => {
   return false;
 };
 
-const rejectPathTraversal = (
-  raw: string
-): Result.Result<string, string> => {
+const rejectPathTraversal = (raw: string): Result.Result<string, string> => {
   if (raw === "" || Str.trim(raw) === "") {
     return Result.fail("path must be non-empty");
   }

@@ -1,5 +1,6 @@
 import * as A from "effect/Array";
 import * as Ord from "effect/Order";
+import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 
@@ -54,8 +55,7 @@ export const isRustCoverageFile = coverageSchemaOps.isRustCoverageFile;
 export const extractTsExports = coverageTsOps.extractTsExports;
 export const computeCoverageVerdictDigest =
   coverageSeamsReportOps.computeCoverageVerdictDigest;
-export const renderCoverageReport =
-  coverageSeamsReportOps.renderCoverageReport;
+export const renderCoverageReport = coverageSeamsReportOps.renderCoverageReport;
 
 export const decodeCoverageConfigUnknown = (
   raw: unknown

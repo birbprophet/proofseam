@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
@@ -394,8 +395,8 @@ const runDuel = (input: {
           });
           const validTrial =
             yield* kcheckBenchMetricsOps.validateTrialMeasurement({
-            trial: rawTrial,
-          });
+              trial: rawTrial,
+            });
           if (role === "baseline") {
             baselineTrial = validTrial;
           } else {

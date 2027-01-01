@@ -4,6 +4,7 @@ import * as S from "effect/Schema";
 import {
   type EquivalenceSummary,
   ExpectedOutcomeSchema,
+  type MutationReplayReport,
   type MutationResult,
 } from "../kcheck-bench.ts";
 

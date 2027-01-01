@@ -19,8 +19,10 @@ import {
   bugReplaySchemaOps,
   type BugSplitFilter,
   BugSplitSchema,
+  DEFAULT_EVAL_FRACTION,
   type HoldoutReplayReport,
   type HoldoutVerifyReport,
+  MAX_HOLDOUT_MANIFEST_BYTES,
   type TargetVerificationReport,
 } from "./bug-replay/schemas.ts";
 import {

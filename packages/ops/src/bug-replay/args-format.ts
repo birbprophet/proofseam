@@ -1,7 +1,11 @@
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
-import { formatEquivalence, rejectPathTraversal } from "../kcheck-bench.ts";
+import {
+  DEFAULT_TIMEOUT_MS,
+  formatEquivalence,
+  rejectPathTraversal,
+} from "../kcheck-bench.ts";
 import { bugReplayIoOps } from "./io.ts";
 import {
   type BugReplayCommand,
@@ -237,9 +241,7 @@ const formatEscalationSummary = (summary: EscalationSummary): string =>
     "\n"
   )}\n`;
 
-const formatTargetVerification = (
-  report: TargetVerificationReport
-): string => {
+const formatTargetVerification = (report: TargetVerificationReport): string => {
   const lines: Array<string> = [
     `total=${String(report.total)} passed=${String(report.passed)} failed=${String(report.failed)} ok=${String(report.ok)}`,
   ];

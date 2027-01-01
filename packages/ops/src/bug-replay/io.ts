@@ -26,6 +26,7 @@ import {
   type MutateRunnerDeps,
   type MutationManifest,
   type MutationReplayReport,
+  type MutationResult,
   rejectPathTraversal,
   resolvePathWithinRoot,
   restoreExactSingleMatch,
@@ -336,8 +337,12 @@ const readHoldoutRegularBytes = (input: {
     return yield* exactBytesRes;
   });
 
+interface BugReplayManifestLike {
+  readonly mutations: ReadonlyArray<BugReplayEntryLike>;
+}
+
 const filterEntriesBySplit = (input: {
-  readonly manifest: BugReplayManifest;
+  readonly manifest: BugReplayManifestLike;
   readonly split: BugSplitFilter;
 }): ReadonlyArray<BugReplayEntryLike> =>
   input.split === "all"
@@ -348,7 +353,7 @@ const filterEntriesBySplit = (input: {
       );
 
 const computeEscalationSummary = (
-  manifest: BugReplayManifest
+  manifest: BugReplayManifestLike
 ): EscalationSummary => {
   let devCount = 0;
   let evalCount = 0;

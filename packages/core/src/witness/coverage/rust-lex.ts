@@ -1,4 +1,7 @@
+import * as Num from "effect/Number";
+import * as O from "effect/Option";
 import * as R from "effect/Result";
+import * as Str from "effect/String";
 
 export type RustToken =
   | {

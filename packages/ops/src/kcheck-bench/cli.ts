@@ -44,9 +44,7 @@ const parseMutationManifestWith = <
     return Result.fail(`invalid JSON: ${parsed.failure.message}`);
   const decoded = input.decode(parsed.success);
   if (Result.isFailure(decoded))
-    return Result.fail(
-      `invalid mutation manifest: ${String(decoded.failure)}`
-    );
+    return Result.fail(`invalid mutation manifest: ${String(decoded.failure)}`);
   const seen = new Set<string>();
   for (const entry of decoded.success.mutations) {
     if (seen.has(entry.id))
