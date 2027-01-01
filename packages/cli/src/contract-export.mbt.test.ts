@@ -22,13 +22,33 @@ const WASM_HELPERS = {
   inspectWasmInterface: Realize.inspectWasmInterface,
 };
 
-const exportsOf = (file: string): ReadonlyMap<string, "type" | "value"> => {
+const LOCAL_SUB_BARREL = /^\.\/[a-z0-9][a-z0-9-]*\.ts$/u;
+
+const exportsOf = (
+  file: string,
+  visited: ReadonlySet<string> = new Set([file])
+): ReadonlyMap<string, "type" | "value"> => {
   const names = new Map<string, "type" | "value">();
   const { program } = parse(fs.readFileSync(file, "utf8"), {
     sourceType: "module",
     plugins: ["typescript"],
   });
   for (const node of program.body) {
+    if (node.type === "ExportAllDeclaration") {
+      assert.isTrue(
+        LOCAL_SUB_BARREL.test(node.source.value),
+        `${file}: ${node.source.value}`
+      );
+      const childFile = path.join(path.dirname(file), node.source.value);
+      assert.isFalse(visited.has(childFile), childFile);
+      const nextVisited = new Set(visited);
+      nextVisited.add(childFile);
+      for (const [name, kind] of exportsOf(childFile, nextVisited)) {
+        assert.isFalse(names.has(name), name);
+        names.set(name, kind);
+      }
+      continue;
+    }
     assert.strictEqual(node.type, "ExportNamedDeclaration", file);
     if (node.type !== "ExportNamedDeclaration") continue;
     assert.isNotNull(node.source, file);

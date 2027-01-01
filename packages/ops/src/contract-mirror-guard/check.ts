@@ -12,12 +12,21 @@ export const CORE_BARREL = "packages/core/src/contract/index.ts";
 export const CLI_BARREL = "packages/cli/src/contract.ts";
 const CORE_CONTRACT = "@proofseam/core/contract";
 const CORE_REALIZE = "@proofseam/core/realize";
+const LOCAL_SUB_BARREL = /^\.\/[a-z0-9][a-z0-9-]*\.ts$/u;
 
 export type ExportKind = "type" | "value";
 interface BarrelExport {
   readonly kind: ExportKind;
   readonly source: string;
 }
+interface SubBarrel {
+  readonly file: string;
+  readonly source: string;
+}
+type SubBarrelResolver = (
+  parentFile: string,
+  specifier: string
+) => Result.Result<SubBarrel, string>;
 
 export const ALLOWED_EXTRA_EXPORTS: ReadonlyMap<string, BarrelExport> = new Map(
   [
@@ -40,7 +49,9 @@ const formatLines = (messages: ReadonlyArray<string>): string =>
 const parseBarrel = (
   file: string,
   source: string,
-  rejectAlias: boolean
+  rejectAlias: boolean,
+  resolveSubBarrel?: SubBarrelResolver,
+  visited: ReadonlySet<string> = new Set([file])
 ): Result.Result<ReadonlyMap<string, BarrelExport>, ReadonlyArray<string>> => {
   const parsed = Result.try({
     try: () => parse(source, { sourceType: "module", plugins: ["typescript"] }),
@@ -53,6 +64,46 @@ const parseBarrel = (
   if (program.directives.length > 0)
     problems.push(`${file}: unexpected directive in barrel`);
   for (const node of program.body) {
+    if (
+      resolveSubBarrel !== undefined &&
+      node.type === "ExportAllDeclaration" &&
+      node.exportKind !== "type" &&
+      node.source.value !== "" &&
+      !(Arr.isArray(node.attributes) && node.attributes.length > 0)
+    ) {
+      const sub = resolveSubBarrel(file, node.source.value);
+      if (Result.isFailure(sub)) {
+        problems.push(sub.failure);
+        continue;
+      }
+      if (visited.has(sub.success.file)) {
+        problems.push(
+          `${file}: cyclic sub-barrel re-export '${sub.success.file}'`
+        );
+        continue;
+      }
+      const nextVisited = new Set(visited);
+      nextVisited.add(sub.success.file);
+      const child = parseBarrel(
+        sub.success.file,
+        sub.success.source,
+        rejectAlias,
+        resolveSubBarrel,
+        nextVisited
+      );
+      if (Result.isFailure(child)) {
+        problems.push(...child.failure);
+        continue;
+      }
+      for (const [name, exp] of child.success) {
+        if (exports.get(name) !== undefined) {
+          problems.push(`${file}: duplicate export '${name}'`);
+          continue;
+        }
+        exports.set(name, exp);
+      }
+      continue;
+    }
     if (
       node.type !== "ExportNamedDeclaration" ||
       (node.declaration !== null && node.declaration !== undefined) ||
@@ -105,12 +156,10 @@ const parseBarrel = (
     : Result.succeed(exports);
 };
 
-export const auditContractMirror = (input: {
-  readonly coreSource: string;
-  readonly cliSource: string;
-}): Result.Result<number, ReadonlyArray<string>> => {
-  const core = parseBarrel(CORE_BARREL, input.coreSource, false);
-  const cli = parseBarrel(CLI_BARREL, input.cliSource, true);
+const auditBarrels = (
+  core: Result.Result<ReadonlyMap<string, BarrelExport>, ReadonlyArray<string>>,
+  cli: Result.Result<ReadonlyMap<string, BarrelExport>, ReadonlyArray<string>>
+): Result.Result<number, ReadonlyArray<string>> => {
   if (Result.isFailure(core) || Result.isFailure(cli)) {
     return Result.fail(
       Arr.sort(
@@ -155,11 +204,41 @@ export const auditContractMirror = (input: {
     : Result.succeed(core.success.size);
 };
 
+export const auditContractMirror = (input: {
+  readonly coreSource: string;
+  readonly cliSource: string;
+}): Result.Result<number, ReadonlyArray<string>> =>
+  auditBarrels(
+    parseBarrel(CORE_BARREL, input.coreSource, false),
+    parseBarrel(CLI_BARREL, input.cliSource, true)
+  );
+
 const readBarrel = (rootReal: string, relPath: string) =>
   Result.try({
     try: () => readUtf8Strict(path.join(rootReal, relPath)),
     catch: (error) => `${relPath}: cannot read barrel (${errMsg(error)})`,
   });
+
+const resolveLocalSubBarrel = (
+  rootReal: string,
+  parentFile: string,
+  specifier: string
+): Result.Result<SubBarrel, string> => {
+  if (!LOCAL_SUB_BARREL.test(specifier))
+    return Result.fail(
+      `${parentFile}: disallowed wildcard re-export '${specifier}' (only local sibling .ts sub-barrels are allowed)`
+    );
+  const parentDir = path.posix.dirname(parentFile);
+  const relPath = path.posix.join(parentDir, specifier.slice(2));
+  if (path.posix.dirname(relPath) !== parentDir)
+    return Result.fail(
+      `${parentFile}: disallowed wildcard re-export '${specifier}' (only local sibling .ts sub-barrels are allowed)`
+    );
+  return Result.map(readBarrel(rootReal, relPath), (source) => ({
+    file: relPath,
+    source,
+  }));
+};
 
 export const checkContractMirror = (
   root: string
@@ -188,10 +267,12 @@ export const checkContractMirror = (
       text: formatLines(Arr.sort(readProblems, Order.String)),
     };
   }
-  const verdict = auditContractMirror({
-    coreSource: coreRead.success,
-    cliSource: cliRead.success,
-  });
+  const resolveSubBarrel: SubBarrelResolver = (parentFile, specifier) =>
+    resolveLocalSubBarrel(rootReal.success, parentFile, specifier);
+  const verdict = auditBarrels(
+    parseBarrel(CORE_BARREL, coreRead.success, false, resolveSubBarrel),
+    parseBarrel(CLI_BARREL, cliRead.success, true, resolveSubBarrel)
+  );
   return Result.isFailure(verdict)
     ? { exitCode: 1, text: formatLines(verdict.failure) }
     : {
