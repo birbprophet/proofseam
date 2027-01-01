@@ -319,6 +319,20 @@ const tokenizeLine = (line: RawLine): ReadonlyArray<Segment> => {
   return segments;
 };
 
+const CONTROL_KEYWORDS = new Set([
+  "if",
+  "elif",
+  "while",
+  "until",
+  "then",
+  "do",
+  "else",
+  "fi",
+  "done",
+  "{",
+  "}",
+]);
+
 const updateShellOptions = (
   current: ShellOptions,
   words: ReadonlyArray<ShellWord>
