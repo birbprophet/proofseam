@@ -39,17 +39,8 @@ const compareStepTickActionsState = (i: {
   readonly caseId: string;
   readonly violations: Array<CrossTargetOracleFinding>;
 }): CrossTargetMismatchWitness | null => {
-  const {
-    left,
-    right,
-    stepIndex,
-    ls,
-    rs,
-    policy,
-    seed,
-    caseId,
-    violations,
-  } = i;
+  const { left, right, stepIndex, ls, rs, policy, seed, caseId, violations } =
+    i;
   if (ls.tick !== rs.tick) {
     const message = `tick mismatch at step ${String(stepIndex)}: ${left.target}=${String(ls.tick)} vs ${right.target}=${String(rs.tick)}`;
     violations.push({
@@ -428,17 +419,8 @@ const compareEventsDiff = (i: {
   readonly caseId: string;
   readonly violations: Array<CrossTargetOracleFinding>;
 }): CrossTargetMismatchWitness | null => {
-  const {
-    left,
-    right,
-    stepIndex,
-    ls,
-    rs,
-    policy,
-    seed,
-    caseId,
-    violations,
-  } = i;
+  const { left, right, stepIndex, ls, rs, policy, seed, caseId, violations } =
+    i;
   const eventsDiff = compareSeamValues({
     left: ls.events,
     right: rs.events,

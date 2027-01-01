@@ -1,7 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
-import { canonicalJson } from "./receipt.ts";
 import {
   JS_TS_COLLAPSE_STEMS,
   JS_TS_FILE_EXT_RE,
@@ -12,6 +11,7 @@ import {
   type SeamEntrypointContract,
   type SeamExecutionTrace,
 } from "./real-entrypoint-audit-schema.ts";
+import { canonicalJson } from "./receipt.ts";
 import { kit } from "./text.ts";
 
 const addTargetQualifiers = (i: {
