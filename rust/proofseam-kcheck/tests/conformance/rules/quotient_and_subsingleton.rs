@@ -1,7 +1,7 @@
 use proofseam_kcheck_core::check::KernelError::{ArenaExhausted, InvalidQuot, UnknownFVar};
 use proofseam_kcheck_core::check::TypeChecker;
 use proofseam_kcheck_core::env::{Declaration, InductiveFlags};
-use proofseam_kcheck_core::expr::{BinderInfo, ExprId, FVarId, Proof};
+use proofseam_kcheck_core::expr::{BinderInfo, ExprId, FVarId};
 use proofseam_kcheck_core::level::NameId;
 use proofseam_kcheck_core::subst::LocalContext;
 
@@ -9,7 +9,7 @@ use crate::{DEFAULT_SEEDS, Field, Generator, Kernel, Result, derive_seed, seed_c
 
 use super::helpers::{ROUNDS_PER_SEED, assert_reached, count};
 
-pub(crate) fn quotients_need_their_canonical_types() -> Result<()> {
+pub fn quotients_need_their_canonical_types() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let (mut reached, mut refused) = ([0; 8], 0_u32);
@@ -59,7 +59,7 @@ pub(crate) fn quotients_need_their_canonical_types() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn answers_follow_replaced_local_bindings() -> Result<()> {
+pub fn answers_follow_replaced_local_bindings() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut k = Kernel::default();
@@ -146,14 +146,14 @@ pub(crate) fn answers_follow_replaced_local_bindings() -> Result<()> {
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Members {
+pub enum Members {
     Proof,
     One,
     Many,
 }
 
 impl Kernel {
-    pub(crate) fn record(
+    pub fn record(
         &mut self,
         name: &str,
         prop: bool,
@@ -187,7 +187,7 @@ impl Kernel {
         self.constant(name, &[])
     }
 
-    pub(crate) fn truth(&mut self) -> Result<(ExprId, ExprId)> {
+    pub fn truth(&mut self) -> Result<(ExprId, ExprId)> {
         let prop = self.sort(0)?;
         let proposition = self.var(prop)?;
         let proof = self.var(proposition.term)?;
@@ -195,13 +195,13 @@ impl Kernel {
         Ok((ty, self.bind(&[proposition, proof], proof.term, true)?))
     }
 
-    pub(crate) fn projection(&mut self, name: &str, idx: u32, value: ExprId) -> Result<ExprId> {
+    pub fn projection(&mut self, name: &str, idx: u32, value: ExprId) -> Result<ExprId> {
         let id = self.names.intern(name).ok_or(ArenaExhausted)?;
         Ok(self.exprs.proj(id, idx, value).ok_or(ArenaExhausted)?)
     }
 }
 
-pub(crate) fn members_are_equal_exactly_in_types_with_one_value() -> Result<()> {
+pub fn members_are_equal_exactly_in_types_with_one_value() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let rounds = ROUNDS_PER_SEED.saturating_mul(2);

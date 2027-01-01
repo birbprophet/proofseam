@@ -1,6 +1,6 @@
 use super::builder::{CoreIds, NdjsonBuilder};
 
-pub(crate) fn emit_list(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
+pub fn emit_list(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
     let list = b.name(0, "List");
     let list_nil = b.name(list, "nil");
     let list_cons = b.name(list, "cons");
@@ -58,7 +58,7 @@ pub(crate) fn emit_list(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64,
     (list, list_nil, list_cons, list_rec)
 }
 
-pub(crate) fn emit_string(
+pub fn emit_string(
     b: &mut NdjsonBuilder,
     ids: &CoreIds,
     list_char: u64) -> (u64, u64, u64, u64,
@@ -89,7 +89,7 @@ pub(crate) fn emit_string(
     (str_n, str_c, str_mk_c, str_rec)
 }
 
-pub(crate) fn emit_eq_and_false(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
+pub fn emit_eq_and_false(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
     let eq_n = b.name(0, "Eq");
     let eq_refl = b.name(eq_n, "refl");
     let eq_rec = b.name(eq_n, "rec");
@@ -138,7 +138,7 @@ pub(crate) fn emit_eq_and_false(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u
     (eq_n, eq_refl, eq_rec, false_c)
 }
 
-pub(crate) fn emit_lift(b: &mut NdjsonBuilder, ids: &CoreIds, quot: u64, rel: u64) {
+pub fn emit_lift(b: &mut NdjsonBuilder, ids: &CoreIds, quot: u64, rel: u64) {
     let (eq, _, _, _) = emit_eq_and_false(b, ids);
     let lift_name = b.name(quot, "lift");
     let eq = b.c(eq, &[ids.lu1]);

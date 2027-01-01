@@ -8,36 +8,36 @@ use proofseam_kcheck_core::subst::abstract1;
 use super::{Result, Snapshot};
 
 #[derive(Default)]
-pub(crate) struct Kernel {
-    pub(crate) names: NameTable,
-    pub(crate) levels: LevelArena,
-    pub(crate) exprs: ExprArena,
-    pub(crate) env: Environment,
-    pub(crate) next_var: u32,
-    pub(crate) small_elim: bool,
+pub struct Kernel {
+    pub names: NameTable,
+    pub levels: LevelArena,
+    pub exprs: ExprArena,
+    pub env: Environment,
+    pub next_var: u32,
+    pub small_elim: bool,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Var {
-    pub(crate) id: FVarId,
-    pub(crate) term: ExprId,
-    pub(crate) ty: ExprId,
+pub struct Var {
+    pub id: FVarId,
+    pub term: ExprId,
+    pub ty: ExprId,
 }
 
-pub(crate) struct Field {
-    pub(crate) ty: ExprId,
-    pub(crate) index: bool,
-    pub(crate) recursive: Option<Vec<ExprId>>,
+pub struct Field {
+    pub ty: ExprId,
+    pub index: bool,
+    pub recursive: Option<Vec<ExprId>>,
 }
 
-pub(crate) struct Case {
-    pub(crate) name: String,
-    pub(crate) fields: Vec<Var>,
-    pub(crate) calls: Vec<(Var, Vec<Var>)>,
-    pub(crate) minor: Var,
+pub struct Case {
+    pub name: String,
+    pub fields: Vec<Var>,
+    pub calls: Vec<(Var, Vec<Var>)>,
+    pub minor: Var,
 }
 
-pub(crate) fn header(name: &str, ty: ExprId) -> DeclarationHeader {
+pub fn header(name: &str, ty: ExprId) -> DeclarationHeader {
     DeclarationHeader {
         name: name.into(),
         level_params: vec![],
@@ -46,12 +46,12 @@ pub(crate) fn header(name: &str, ty: ExprId) -> DeclarationHeader {
 }
 
 impl Kernel {
-    pub(crate) fn constant(&mut self, name: &str, levels: &[LevelId]) -> Result<ExprId> {
+    pub fn constant(&mut self, name: &str, levels: &[LevelId]) -> Result<ExprId> {
         let id = self.names.intern(name).ok_or(ArenaExhausted)?;
         Ok(self.exprs.const_expr(id, levels).ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn apps(
+    pub fn apps(
         &mut self,
         mut f: ExprId,
         args: impl IntoIterator<Item = ExprId>,
@@ -62,21 +62,21 @@ impl Kernel {
         Ok(f)
     }
 
-    pub(crate) fn var(&mut self, ty: ExprId) -> Result<Var> {
+    pub fn var(&mut self, ty: ExprId) -> Result<Var> {
         let id = FVarId(self.next_var);
         self.next_var = self.next_var.checked_add(1).ok_or(ArenaExhausted)?;
         let term = self.exprs.fvar(id).ok_or(ArenaExhausted)?;
         Ok(Var { id, term, ty })
     }
 
-    pub(crate) fn pi(&mut self, ty: ExprId, body: ExprId) -> Result<ExprId> {
+    pub fn pi(&mut self, ty: ExprId, body: ExprId) -> Result<ExprId> {
         Ok(self
             .exprs
             .forall(NameId(0), ty, body, BinderInfo::Default)
             .ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn bind(&mut self, vars: &[Var], mut body: ExprId, lambda: bool) -> Result<ExprId> {
+    pub fn bind(&mut self, vars: &[Var], mut body: ExprId, lambda: bool) -> Result<ExprId> {
         for v in vars.iter().rev() {
             body = abstract1(&mut self.exprs, body, v.id)?;
             body = if lambda {
@@ -90,7 +90,7 @@ impl Kernel {
         Ok(body)
     }
 
-    pub(crate) fn case(
+    pub fn case(
         &mut self,
         name: String,
         fields: &[Field],
@@ -140,7 +140,7 @@ impl Kernel {
         ))
     }
 
-    pub(crate) fn rule(
+    pub fn rule(
         &mut self,
         case: &Case,
         rec: ExprId,
@@ -161,7 +161,7 @@ impl Kernel {
         })
     }
 
-    pub(crate) fn block(
+    pub fn block(
         &mut self,
         name: &str,
         prop: bool,
@@ -258,15 +258,15 @@ impl Kernel {
         Ok(decls)
     }
 
-    pub(crate) fn snapshot(&self) -> Snapshot {
+    pub fn snapshot(&self) -> Snapshot {
         Snapshot::take(&self.env, &self.names, &self.levels, &self.exprs)
     }
 
-    pub(crate) fn assert_unchanged(&self, before: &Snapshot, label: &str) {
+    pub fn assert_unchanged(&self, before: &Snapshot, label: &str) {
         before.assert_unchanged(&self.env, &self.names, &self.levels, &self.exprs, label);
     }
 
-    pub(crate) fn check(
+    pub fn check(
         &mut self,
         block: Vec<Declaration>) -> std::result::Result<(), KernelError> {
         let before = self.snapshot();
@@ -283,7 +283,7 @@ impl Kernel {
         verdict
     }
 
-    pub(crate) fn add_nat(&mut self) -> Result<()> {
+    pub fn add_nat(&mut self) -> Result<()> {
         let ty = self.constant("Nat", &[])?;
         let pred = Field {
             ty,

@@ -7,18 +7,18 @@ use proofseam_kcheck_core::nat::Nat;
 
 use super::Result;
 
-pub(crate) fn hash_nat(nat: &Nat) -> u64 {
+pub fn hash_nat(nat: &Nat) -> u64 {
     BuildHasherDefault::<DefaultHasher>::default().hash_one(nat)
 }
 
-pub(crate) fn trim_u64_limbs(mut limbs: Vec<u64>) -> Vec<u64> {
+pub fn trim_u64_limbs(mut limbs: Vec<u64>) -> Vec<u64> {
     while limbs.last() == Some(&0) {
         limbs.pop();
     }
     limbs
 }
 
-pub(crate) fn assert_nat_canonical(nat: &Nat, expected_trimmed: &[u64]) {
+pub fn assert_nat_canonical(nat: &Nat, expected_trimmed: &[u64]) {
     if expected_trimmed.is_empty() {
         assert!(nat.is_zero(), "expected zero nat, got {nat:?}");
         assert_eq!(nat.as_limbs(), &[0_u64]);
@@ -40,7 +40,7 @@ pub(crate) fn assert_nat_canonical(nat: &Nat, expected_trimmed: &[u64]) {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum ExportRec {
+pub enum ExportRec {
     NameStr {
         id: u64,
         pre: u64,
@@ -117,7 +117,7 @@ pub(crate) enum ExportRec {
 }
 
 impl ExportRec {
-    pub(crate) fn to_ndjson(&self, fast_path: bool, ordinal: usize) -> String {
+    pub fn to_ndjson(&self, fast_path: bool, ordinal: usize) -> String {
         match self {
             Self::NameStr { id, pre, empty } => {
                 let part = if *empty {
@@ -197,7 +197,7 @@ impl ExportRec {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum ArenaOp {
+pub enum ArenaOp {
     ExpBVar(u32),
     ExpApp(u32, u32),
     ExpLam(u32, u32),
@@ -210,26 +210,26 @@ pub(crate) enum ArenaOp {
     Evict,
 }
 
-pub(crate) struct Tokens<'a>(pub(crate) SplitAsciiWhitespace<'a>);
+pub struct Tokens<'a>(pub SplitAsciiWhitespace<'a>);
 
 impl<'a> Tokens<'a> {
-    pub(crate) fn word(&mut self) -> Result<&'a str> {
+    pub fn word(&mut self) -> Result<&'a str> {
         self.0.next().ok_or_else(|| "truncated vector".into())
     }
 
-    pub(crate) fn u64_val(&mut self) -> Result<u64> {
+    pub fn u64_val(&mut self) -> Result<u64> {
         Ok(self.word()?.parse()?)
     }
 
-    pub(crate) fn u32_val(&mut self) -> Result<u32> {
+    pub fn u32_val(&mut self) -> Result<u32> {
         Ok(self.word()?.parse()?)
     }
 
-    pub(crate) fn usize_val(&mut self) -> Result<usize> {
+    pub fn usize_val(&mut self) -> Result<usize> {
         Ok(self.word()?.parse()?)
     }
 
-    pub(crate) fn bool_flag(&mut self) -> Result<bool> {
+    pub fn bool_flag(&mut self) -> Result<bool> {
         match self.word()? {
             "0" => Ok(false),
             "1" => Ok(true),
@@ -237,7 +237,7 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    pub(crate) fn u64_list(&mut self) -> Result<Vec<u64>> {
+    pub fn u64_list(&mut self) -> Result<Vec<u64>> {
         let len = self.usize_val()?;
         let mut out = Vec::with_capacity(len);
         for _ in 0..len {
@@ -246,7 +246,7 @@ impl<'a> Tokens<'a> {
         Ok(out)
     }
 
-    pub(crate) fn export_rec(&mut self) -> Result<ExportRec> {
+    pub fn export_rec(&mut self) -> Result<ExportRec> {
         match self.word()? {
             "ns" => Ok(ExportRec::NameStr {
                 id: self.u64_val()?,
@@ -325,7 +325,7 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    pub(crate) fn arena_op(&mut self) -> Result<ArenaOp> {
+    pub fn arena_op(&mut self) -> Result<ArenaOp> {
         match self.word()? {
             "eb" => Ok(ArenaOp::ExpBVar(self.u32_val()?)),
             "ea" => Ok(ArenaOp::ExpApp(self.u32_val()?, self.u32_val()?)),
@@ -342,19 +342,19 @@ impl<'a> Tokens<'a> {
     }
 }
 
-pub(crate) fn snapshot_expr_arena(arena: &ExprArena) -> Vec<Expr> {
+pub fn snapshot_expr_arena(arena: &ExprArena) -> Vec<Expr> {
     (0..arena.len())
         .filter_map(|i| u32::try_from(i).ok().and_then(|id| arena.get(ExprId(id))))
         .collect()
 }
 
-pub(crate) fn snapshot_level_arena(arena: &LevelArena) -> Vec<Level> {
+pub fn snapshot_level_arena(arena: &LevelArena) -> Vec<Level> {
     (0..arena.len())
         .filter_map(|i| u32::try_from(i).ok().and_then(|id| arena.get(LevelId(id))))
         .collect()
 }
 
-pub(crate) fn apply_expr_node(arena: &mut ExprArena, op: ArenaOp) -> Option<ExprId> {
+pub fn apply_expr_node(arena: &mut ExprArena, op: ArenaOp) -> Option<ExprId> {
     match op {
         ArenaOp::ExpBVar(k) | ArenaOp::SesBVar(k) => arena.bvar(k),
         ArenaOp::ExpApp(f, a) | ArenaOp::SesApp(f, a) => arena.app(ExprId(f), ExprId(a)),
@@ -368,7 +368,7 @@ pub(crate) fn apply_expr_node(arena: &mut ExprArena, op: ArenaOp) -> Option<Expr
     }
 }
 
-pub(crate) fn apply_level_node(arena: &mut LevelArena, op: ArenaOp) -> Option<LevelId> {
+pub fn apply_level_node(arena: &mut LevelArena, op: ArenaOp) -> Option<LevelId> {
     let shift = |x: u32| LevelId(x.saturating_add(1));
     match op {
         ArenaOp::ExpBVar(k) | ArenaOp::SesBVar(k) => arena.param(NameId(k.saturating_add(1))),

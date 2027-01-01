@@ -7,7 +7,7 @@ use super::{
     PARAMETER_ONLY_320, PROP_ETA_320, reject, reject_standard, run_cli, run_standard,
 };
 
-pub(crate) fn accepts_inner_binder_annotations_and_canonical_axioms() -> Result<(), String> {
+pub fn accepts_inner_binder_annotations_and_canonical_axioms() -> Result<(), String> {
     let out = run_standard(&[], ANNOTATIONS)?;
     assert!(
         out.status.success(),
@@ -41,7 +41,7 @@ pub(crate) fn accepts_inner_binder_annotations_and_canonical_axioms() -> Result<
     Ok(())
 }
 
-pub(crate) fn rejects_standard_axioms_with_forged_types() -> Result<(), String> {
+pub fn rejects_standard_axioms_with_forged_types() -> Result<(), String> {
     for path in [
         vec!["propext"],
         vec!["Classical", "choice"],
@@ -79,7 +79,7 @@ pub(crate) fn rejects_standard_axioms_with_forged_types() -> Result<(), String> 
     Ok(())
 }
 
-pub(crate) fn rejects_standard_axioms_over_forged_families() -> Result<(), String> {
+pub fn rejects_standard_axioms_over_forged_families() -> Result<(), String> {
     let reason = "standard axiom does not have its canonical type:";
     reject_standard(&[], FORGED, &format!("{reason} Classical.choice"))?;
     let without_choice = FORGED
@@ -93,7 +93,7 @@ pub(crate) fn rejects_standard_axioms_over_forged_families() -> Result<(), Strin
     reject_standard(&[], &without_choice, &format!("{reason} propext"))
 }
 
-pub(crate) fn rejects_unvalidated_record_fields() -> Result<(), String> {
+pub fn rejects_unvalidated_record_fields() -> Result<(), String> {
     for flag in [
         "hasLargeElim",
         "hasEta",
@@ -115,7 +115,7 @@ pub(crate) fn rejects_unvalidated_record_fields() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), String> {
+pub fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(), String> {
     accept(FLAGS_320)?;
     for (from, to) in [
         (r#""isRec":true"#, r#""isRec":false"#),
@@ -174,7 +174,7 @@ pub(crate) fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> R
     )
 }
 
-pub(crate) fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity(
+pub fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity(
     ) -> Result<(), String> {
     accept(NESTED_320)?;
     reject(
@@ -198,7 +198,7 @@ pub(crate) fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativ
     reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
 }
 
-pub(crate) fn rejects_large_elimination_around_small_eliminating_containers(
+pub fn rejects_large_elimination_around_small_eliminating_containers(
     ) -> Result<(), String> {
     accept(NESTED_ELIM_320)?;
     reject(
@@ -207,7 +207,7 @@ pub(crate) fn rejects_large_elimination_around_small_eliminating_containers(
     )
 }
 
-pub(crate) fn rejects_families_declared_predicative_around_impredicative_ones(
+pub fn rejects_families_declared_predicative_around_impredicative_ones(
     ) -> Result<(), String> {
     accept(PARAMETER_ONLY_320)?;
     reject(
@@ -230,7 +230,7 @@ pub(crate) fn rejects_families_declared_predicative_around_impredicative_ones(
     Ok(())
 }
 
-pub(crate) fn accepts_declared_impredicativity_within_its_universe_bounds() -> Result<(), String> {
+pub fn accepts_declared_impredicativity_within_its_universe_bounds() -> Result<(), String> {
     accept(IMPREDICATIVE_320)?;
     reject(
         FORGED_IMPREDICATIVE_320,
@@ -245,7 +245,7 @@ pub(crate) fn accepts_declared_impredicativity_within_its_universe_bounds() -> R
     )
 }
 
-pub(crate) fn expands_proofs_of_structures_with_eta_before_reducing_them() -> Result<(), String> {
+pub fn expands_proofs_of_structures_with_eta_before_reducing_them() -> Result<(), String> {
     let limited =
         |stream: &str| run_cli(&["--strict-axioms", "--max-steps", "100000", "-"], stream);
     let forged = PROP_ETA_320.rfind(r#"{"thm":"#).ok_or("missing theorem")?;
@@ -274,7 +274,7 @@ pub(crate) fn expands_proofs_of_structures_with_eta_before_reducing_them() -> Re
     reject(&old, "line 162: type mismatch")
 }
 
-pub(crate) fn accepts_declared_flag_choices_and_honors_them() -> Result<(), String> {
+pub fn accepts_declared_flag_choices_and_honors_them() -> Result<(), String> {
     accept(CHOICES_320)?;
     reject(FORGED_CHOICES_320, "type mismatch")?;
     for (from, to, reason) in [

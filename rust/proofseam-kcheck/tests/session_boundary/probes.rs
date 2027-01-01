@@ -8,36 +8,36 @@ use super::Result;
 use super::state::{DeclRecipe, EvictPolicy, State, StreamEvent};
 
 #[derive(Clone, Copy)]
-pub(crate) struct SpecPair {
-    pub(crate) wrap_a: ExprId,
-    pub(crate) wrap_b: ExprId,
-    pub(crate) ign_a: ExprId,
-    pub(crate) ign_b: ExprId,
+pub struct SpecPair {
+    pub wrap_a: ExprId,
+    pub wrap_b: ExprId,
+    pub ign_a: ExprId,
+    pub ign_b: ExprId,
 }
 
-pub(crate) fn mk_erased_redex(st: &mut State, sort_expr: ExprId) -> Result<ExprId> {
+pub fn mk_erased_redex(st: &mut State, sort_expr: ExprId) -> Result<ExprId> {
     let bad_arg = st.app(sort_expr, sort_expr)?;
     let erased_fun = st.lam(sort_expr, sort_expr)?;
     st.app(erased_fun, bad_arg)
 }
 
-pub(crate) struct ProbeKit {
-    pub(crate) prop: ExprId,
-    pub(crate) type0: ExprId,
-    pub(crate) type1: ExprId,
-    pub(crate) fvar0: ExprId,
-    pub(crate) fvar1: ExprId,
-    pub(crate) erased_a: (ExprId, ExprId),
-    pub(crate) erased_b: (ExprId, ExprId),
-    pub(crate) type_a: (ExprId, ExprId),
-    pub(crate) type_b: (ExprId, ExprId),
-    pub(crate) unequal_a: (ExprId, ExprId),
-    pub(crate) unequal_b: (ExprId, ExprId),
-    pub(crate) spec_pair: Option<(String, String, SpecPair)>,
+pub struct ProbeKit {
+    pub prop: ExprId,
+    pub type0: ExprId,
+    pub type1: ExprId,
+    pub fvar0: ExprId,
+    pub fvar1: ExprId,
+    pub erased_a: (ExprId, ExprId),
+    pub erased_b: (ExprId, ExprId),
+    pub type_a: (ExprId, ExprId),
+    pub type_b: (ExprId, ExprId),
+    pub unequal_a: (ExprId, ExprId),
+    pub unequal_b: (ExprId, ExprId),
+    pub spec_pair: Option<(String, String, SpecPair)>,
 }
 
 impl ProbeKit {
-    pub(crate) fn build(st: &mut State, events: &[StreamEvent]) -> Result<Self> {
+    pub fn build(st: &mut State, events: &[StreamEvent]) -> Result<Self> {
         let zero = st.levels.zero();
         let one = st.level_nat(1)?;
         let two = st.level_nat(2)?;
@@ -135,7 +135,7 @@ impl ProbeKit {
         })
     }
 
-    pub(crate) fn active_spec(&self, env: &Environment) -> Option<SpecPair> {
+    pub fn active_spec(&self, env: &Environment) -> Option<SpecPair> {
         let (wrap_name, ign_name, pair) = self.spec_pair.as_ref()?;
         if env.contains(wrap_name) && env.contains(ign_name) {
             Some(*pair)
@@ -144,7 +144,7 @@ impl ProbeKit {
         }
     }
 
-    pub(crate) fn full_caches(&self, env: &Environment) -> SessionCaches {
+    pub fn full_caches(&self, env: &Environment) -> SessionCaches {
         let mut caches = SessionCaches::default();
         caches.push_whnf(self.erased_a.0, self.erased_a.1);
         caches.push_whnf(self.erased_b.0, self.erased_b.1);
@@ -161,21 +161,21 @@ impl ProbeKit {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct SessionCaches {
-    pub(crate) whnf: Vec<(ExprId, ExprId)>,
-    pub(crate) types: Vec<(ExprId, ExprId)>,
-    pub(crate) def_eq: Vec<(ExprId, ExprId, bool)>,
+pub struct SessionCaches {
+    pub whnf: Vec<(ExprId, ExprId)>,
+    pub types: Vec<(ExprId, ExprId)>,
+    pub def_eq: Vec<(ExprId, ExprId, bool)>,
 }
 
-pub(crate) const fn is_even_expr_key(expr: ExprId) -> bool {
+pub const fn is_even_expr_key(expr: ExprId) -> bool {
     expr.0 & 1 == 0
 }
 
-pub(crate) fn is_even_pair_key(lhs: ExprId, rhs: ExprId) -> bool {
+pub fn is_even_pair_key(lhs: ExprId, rhs: ExprId) -> bool {
     lhs.0.max(rhs.0) & 1 == 0
 }
 
-pub(crate) fn split_by_predicate<T: Copy>(
+pub fn split_by_predicate<T: Copy>(
     entries: &[T],
     mut keep: impl FnMut(T) -> bool) -> (Vec<T>, Vec<T>,
 ) {
@@ -192,11 +192,11 @@ pub(crate) fn split_by_predicate<T: Copy>(
 }
 
 impl SessionCaches {
-    pub(crate) const fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.whnf.is_empty() && self.types.is_empty() && self.def_eq.is_empty()
     }
 
-    pub(crate) fn split_eviction(&self, policy: EvictPolicy) -> (Self, Self) {
+    pub fn split_eviction(&self, policy: EvictPolicy) -> (Self, Self) {
         match policy {
             EvictPolicy::All => (Self::default(), self.clone()),
             EvictPolicy::WhnfOnly => (
@@ -258,26 +258,26 @@ impl SessionCaches {
         }
     }
 
-    pub(crate) fn push_whnf(&mut self, expr: ExprId, reduced: ExprId) {
+    pub fn push_whnf(&mut self, expr: ExprId, reduced: ExprId) {
         if !self.whnf.contains(&(expr, reduced)) {
             self.whnf.push((expr, reduced));
         }
     }
 
-    pub(crate) fn push_type(&mut self, expr: ExprId, ty: ExprId) {
+    pub fn push_type(&mut self, expr: ExprId, ty: ExprId) {
         if !self.types.contains(&(expr, ty)) {
             self.types.push((expr, ty));
         }
     }
 
-    pub(crate) fn push_def_eq(&mut self, lhs: ExprId, rhs: ExprId, expected: bool) {
+    pub fn push_def_eq(&mut self, lhs: ExprId, rhs: ExprId, expected: bool) {
         if !self.def_eq.contains(&(lhs, rhs, expected)) {
             self.def_eq.push((lhs, rhs, expected));
         }
     }
 }
 
-pub(crate) fn env_with_budget(source: &Environment, max_steps: u64) -> Result<Environment> {
+pub fn env_with_budget(source: &Environment, max_steps: u64) -> Result<Environment> {
     let mut env = Environment::with_limits(
         AxiomPolicy::standard(),
         Limits {
@@ -291,7 +291,7 @@ pub(crate) fn env_with_budget(source: &Environment, max_steps: u64) -> Result<En
     Ok(env)
 }
 
-pub(crate) fn populate_cache_entries(
+pub fn populate_cache_entries(
     tc: &mut TypeChecker<'_>,
     entries: &SessionCaches,
 ) -> std::result::Result<(), KernelError> {
@@ -307,7 +307,7 @@ pub(crate) fn populate_cache_entries(
     Ok(())
 }
 
-pub(crate) fn assert_all_cached_zero_step(
+pub fn assert_all_cached_zero_step(
     tc: &mut TypeChecker<'_>,
     entries: &SessionCaches) -> Result<()> {
     for &(expr, expected) in &entries.whnf {
@@ -323,7 +323,7 @@ pub(crate) fn assert_all_cached_zero_step(
     Ok(())
 }
 
-pub(crate) fn assert_all_evicted_miss(tc: &mut TypeChecker<'_>, evicted: &SessionCaches) {
+pub fn assert_all_evicted_miss(tc: &mut TypeChecker<'_>, evicted: &SessionCaches) {
     for &(expr, _) in &evicted.whnf {
         assert_eq!(tc.whnf(expr), Err(KernelError::StepLimitExceeded));
     }
@@ -335,7 +335,7 @@ pub(crate) fn assert_all_evicted_miss(tc: &mut TypeChecker<'_>, evicted: &Sessio
     }
 }
 
-pub(crate) fn exact_steps_for_checker<F>(st: &mut State, cap: u64, mut run: F) -> Result<u64>
+pub fn exact_steps_for_checker<F>(st: &mut State, cap: u64, mut run: F) -> Result<u64>
 where
     F: FnMut(&mut TypeChecker<'_>) -> std::result::Result<(), KernelError>,
 {
@@ -364,7 +364,7 @@ where
     Ok(exact)
 }
 
-pub(crate) fn verify_selective_eviction_live(
+pub fn verify_selective_eviction_live(
     fresh: &mut State,
     fresh_probes: &ProbeKit,
     policy: EvictPolicy,
@@ -416,7 +416,7 @@ pub(crate) fn verify_selective_eviction_live(
     Ok(())
 }
 
-pub(crate) fn verify_single_cache_retention_and_clear<F, G>(
+pub fn verify_single_cache_retention_and_clear<F, G>(
     st: &mut State,
     mut warm: F,
     mut verify_extra: G,

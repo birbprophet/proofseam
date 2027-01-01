@@ -7,20 +7,20 @@ use super::{
     META_310, META_320, Result, SEED_COUNT, Xorshift64, assert_never_stalls, run_kcheck, seed_count,
 };
 
-pub(crate) struct Rng(pub(crate) Xorshift64);
+pub struct Rng(pub Xorshift64);
 
 impl Rng {
-    pub(crate) fn from_seed(seed: u32) -> Self {
+    pub fn from_seed(seed: u32) -> Self {
         Self(Xorshift64::new(
             u64::from(seed).wrapping_mul(0x9e37_79b9_7f4a_7c15),
         ))
     }
 
-    pub(crate) const fn next_u64(&mut self) -> u64 {
+    pub const fn next_u64(&mut self) -> u64 {
         self.0.next()
     }
 
-    pub(crate) fn below(&mut self, bound: usize) -> usize {
+    pub fn below(&mut self, bound: usize) -> usize {
         if bound == 0 {
             return 0;
         }
@@ -28,7 +28,7 @@ impl Rng {
         usize::try_from(self.next_u64().checked_rem(b).unwrap_or(0)).unwrap_or(0)
     }
 
-    pub(crate) fn limbs(&mut self, max_len: usize) -> Vec<u64> {
+    pub fn limbs(&mut self, max_len: usize) -> Vec<u64> {
         let len = self.below(max_len.saturating_add(1));
         let mut out = Vec::with_capacity(len);
         for _ in 0..len {
@@ -44,14 +44,14 @@ impl Rng {
     }
 }
 
-pub(crate) fn no_seed_stalls_the_arena_generator() {
+pub fn no_seed_stalls_the_arena_generator() {
     for seed in (0..4_096).chain([u32::MAX]) {
         let mut rng = Rng::from_seed(seed);
         assert_never_stalls(&format!("seed {seed}"), || rng.next_u64());
     }
 }
 
-pub(crate) fn push_random_expr(
+pub fn push_random_expr(
     rng: &mut Rng,
     lines: &mut Vec<String>,
     id: usize,
@@ -102,7 +102,7 @@ pub(crate) fn push_random_expr(
     lines.push(line);
 }
 
-pub(crate) fn build_valid_dag_stream(
+pub fn build_valid_dag_stream(
     rng: &mut Rng,
     fast_path: bool) -> (String, usize, usize, usize,
 ) {
@@ -163,15 +163,15 @@ pub(crate) fn build_valid_dag_stream(
 }
 
 #[derive(Default)]
-pub(crate) struct DagCoverage {
-    pub(crate) valid_dags: usize,
-    pub(crate) fast_path_streams: usize,
-    pub(crate) id_limit_rejections: usize,
-    pub(crate) anon_name_rejections: usize,
-    pub(crate) by_kind: [usize; 8],
+pub struct DagCoverage {
+    pub valid_dags: usize,
+    pub fast_path_streams: usize,
+    pub id_limit_rejections: usize,
+    pub anon_name_rejections: usize,
+    pub by_kind: [usize; 8],
 }
 
-pub(crate) fn mutated_dag_line(
+pub fn mutated_dag_line(
     seed: u32,
     rng: &mut Rng,
     names: usize,
@@ -232,7 +232,7 @@ pub(crate) fn mutated_dag_line(
     (kind, is_anon_name, line, expected)
 }
 
-pub(crate) fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
+pub fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     let seeds_usize = usize::try_from(seeds)?;
     let mut executed_seeds = 0_u32;
@@ -296,7 +296,7 @@ pub(crate) fn multi_seed_differential_dag_and_ndjson_reader() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn multi_seed_differential_canonical_nat_limbs() -> Result<()> {
+pub fn multi_seed_differential_canonical_nat_limbs() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     let seeds_usize = usize::try_from(seeds)?;
     let mut executed_seeds = 0_u32;

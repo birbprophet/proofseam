@@ -10,10 +10,10 @@ use super::session::{Session, eval_whnf_with_steps};
 use super::vectors::check_hint_pair;
 use super::{Result, SEED_COUNT, Xorshift32, assert_never_stalls, seed_count};
 
-pub(crate) struct Rng(pub(crate) Xorshift32);
+pub struct Rng(pub Xorshift32);
 
 impl Rng {
-    pub(crate) const fn new(seed: u32) -> Self {
+    pub const fn new(seed: u32) -> Self {
         let mut s = seed.wrapping_add(0x9e37_79b9);
         s ^= s >> 16;
         s = s.wrapping_mul(0x85eb_ca6b);
@@ -23,15 +23,15 @@ impl Rng {
         Self(Xorshift32::new(s | 1))
     }
 
-    pub(crate) const fn next(&mut self) -> u32 {
+    pub const fn next(&mut self) -> u32 {
         self.0.next()
     }
 
-    pub(crate) fn below(&mut self, bound: u32) -> u32 {
+    pub fn below(&mut self, bound: u32) -> u32 {
         self.next().checked_rem(bound).unwrap_or(0)
     }
 
-    pub(crate) fn hint(&mut self) -> RawHint {
+    pub fn hint(&mut self) -> RawHint {
         match self.below(5) {
             0 => RawHint::Irreducible,
             1 => RawHint::Abbrev,
@@ -40,7 +40,7 @@ impl Rng {
     }
 }
 
-pub(crate) fn no_seed_stalls_the_whnf_generator() {
+pub fn no_seed_stalls_the_whnf_generator() {
     let unmixed = 0_u32.wrapping_sub(0x9e37_79b9);
     for seed in (0..4_096).chain([unmixed, u32::MAX]) {
         let mut rng = Rng::new(seed);
@@ -49,35 +49,35 @@ pub(crate) fn no_seed_stalls_the_whnf_generator() {
 }
 
 #[derive(Default)]
-pub(crate) struct Coverage {
-    pub(crate) beta: u32,
-    pub(crate) zeta_expr: u32,
-    pub(crate) zeta_ldecl: u32,
-    pub(crate) delta_unfolded: u32,
-    pub(crate) delta_blocked: u32,
-    pub(crate) hint_true: u32,
-    pub(crate) hint_false: u32,
-    pub(crate) mdata: u32,
-    pub(crate) stuck_neutral: u32,
-    pub(crate) step_exhaustion: u32,
-    pub(crate) defeq_true: u32,
-    pub(crate) defeq_false: u32,
-    pub(crate) defeq_refl: u32,
-    pub(crate) defeq_symm: u32,
-    pub(crate) defeq_trans: u32,
-    pub(crate) defeq_congr: u32,
-    pub(crate) whnf_idempotent: u32,
+pub struct Coverage {
+    pub beta: u32,
+    pub zeta_expr: u32,
+    pub zeta_ldecl: u32,
+    pub delta_unfolded: u32,
+    pub delta_blocked: u32,
+    pub hint_true: u32,
+    pub hint_false: u32,
+    pub mdata: u32,
+    pub stuck_neutral: u32,
+    pub step_exhaustion: u32,
+    pub defeq_true: u32,
+    pub defeq_false: u32,
+    pub defeq_refl: u32,
+    pub defeq_symm: u32,
+    pub defeq_trans: u32,
+    pub defeq_congr: u32,
+    pub whnf_idempotent: u32,
 }
 
-pub(crate) fn raw_ty0() -> RawExpr {
+pub fn raw_ty0() -> RawExpr {
     RawExpr::Sort(RawLevel::Succ(Box::new(RawLevel::Zero)))
 }
 
-pub(crate) fn raw_id_lam() -> RawExpr {
+pub fn raw_id_lam() -> RawExpr {
     RawExpr::Lam(Box::new(raw_ty0()), Box::new(RawExpr::BVar(0)))
 }
 
-pub(crate) fn raw_k_lam() -> RawExpr {
+pub fn raw_k_lam() -> RawExpr {
     RawExpr::Lam(
         Box::new(raw_ty0()),
         Box::new(RawExpr::Lam(
@@ -87,7 +87,7 @@ pub(crate) fn raw_k_lam() -> RawExpr {
     )
 }
 
-pub(crate) fn raw_ki_lam() -> RawExpr {
+pub fn raw_ki_lam() -> RawExpr {
     RawExpr::Lam(
         Box::new(raw_ty0()),
         Box::new(RawExpr::Lam(
@@ -97,14 +97,14 @@ pub(crate) fn raw_ki_lam() -> RawExpr {
     )
 }
 
-pub(crate) fn wrap_raw_mdata(depth: u32, mut expr: RawExpr) -> RawExpr {
+pub fn wrap_raw_mdata(depth: u32, mut expr: RawExpr) -> RawExpr {
     for _ in 0..depth {
         expr = RawExpr::MData(Box::new(expr));
     }
     expr
 }
 
-pub(crate) fn check_differential_whnf(
+pub fn check_differential_whnf(
     table: &RawTable,
     expr: &RawExpr,
     cov: &mut Coverage,
@@ -128,7 +128,7 @@ pub(crate) fn check_differential_whnf(
     Ok(expected)
 }
 
-pub(crate) fn run_beta_zeta_mdata_neutral(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
+pub fn run_beta_zeta_mdata_neutral(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
     let empty = RawTable {
         threshold: RawHint::Irreducible,
         bindings: Vec::new(),
@@ -212,7 +212,7 @@ pub(crate) fn run_beta_zeta_mdata_neutral(rng: &mut Rng, cov: &mut Coverage) -> 
     Ok(())
 }
 
-pub(crate) fn run_ldecl_zeta_check(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
+pub fn run_ldecl_zeta_check(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
     let mut names = NameTable::new();
     let mut levels = LevelArena::new();
     let mut exprs = ExprArena::new();
@@ -258,7 +258,7 @@ pub(crate) fn run_ldecl_zeta_check(rng: &mut Rng, cov: &mut Coverage) -> Result<
     Ok(())
 }
 
-pub(crate) fn run_delta_and_hint_checks(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
+pub fn run_delta_and_hint_checks(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
     let thresh_h = rng.below(6);
     let thresh = RawHint::Regular(thresh_h);
     let hi_hint = if rng.below(2) == 0 {
@@ -322,7 +322,7 @@ pub(crate) fn run_delta_and_hint_checks(rng: &mut Rng, cov: &mut Coverage) -> Re
     Ok(())
 }
 
-pub(crate) fn run_defeq_laws_and_exhaustion(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
+pub fn run_defeq_laws_and_exhaustion(rng: &mut Rng, cov: &mut Coverage) -> Result<()> {
     let x_id = 1_u32.saturating_add(rng.below(3));
     let y_id = 1_u32.saturating_add(x_id.checked_rem(3).unwrap_or(0));
     let x = RawExpr::FVar(x_id);
@@ -428,7 +428,7 @@ pub(crate) fn run_defeq_laws_and_exhaustion(rng: &mut Rng, cov: &mut Coverage) -
     Ok(())
 }
 
-pub(crate) fn whnf_defeq_differential_multi_seed() -> Result<()> {
+pub fn whnf_defeq_differential_multi_seed() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     let mut executed_seeds = 0_u32;
     let mut cov = Coverage::default();

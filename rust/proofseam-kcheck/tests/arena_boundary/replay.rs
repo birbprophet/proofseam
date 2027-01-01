@@ -7,22 +7,22 @@ use super::model::{
     ArenaOp, Tokens, apply_expr_node, apply_level_node, snapshot_expr_arena, snapshot_level_arena,
 };
 
-pub(crate) struct ArenaReplay {
-    pub(crate) exp_only_expr: ExprArena,
-    pub(crate) dual_expr: ExprArena,
-    pub(crate) exp_only_lvl: LevelArena,
-    pub(crate) dual_lvl: LevelArena,
-    pub(crate) in_session: bool,
-    pub(crate) expr_mark: Option<ExprMark>,
-    pub(crate) prefix_marks: Vec<ExprMark>,
-    pub(crate) session_ops: Vec<ArenaOp>,
-    pub(crate) export_expr_snap: Vec<Expr>,
-    pub(crate) export_lvl_snap: Vec<Level>,
-    pub(crate) export_len: usize,
+pub struct ArenaReplay {
+    pub exp_only_expr: ExprArena,
+    pub dual_expr: ExprArena,
+    pub exp_only_lvl: LevelArena,
+    pub dual_lvl: LevelArena,
+    pub in_session: bool,
+    pub expr_mark: Option<ExprMark>,
+    pub prefix_marks: Vec<ExprMark>,
+    pub session_ops: Vec<ArenaOp>,
+    pub export_expr_snap: Vec<Expr>,
+    pub export_lvl_snap: Vec<Level>,
+    pub export_len: usize,
 }
 
 impl ArenaReplay {
-    pub(crate) fn new(export_cap: u32, session_cap: u32) -> Self {
+    pub fn new(export_cap: u32, session_cap: u32) -> Self {
         let total_cap = export_cap.saturating_add(session_cap);
         let dual_expr = ExprArena::with_max_nodes(total_cap);
         let mut init_mark_arena = dual_expr.clone();
@@ -48,7 +48,7 @@ impl ArenaReplay {
         }
     }
 
-    pub(crate) fn ensure_session(&mut self) {
+    pub fn ensure_session(&mut self) {
         if !self.in_session {
             self.in_session = true;
             self.export_expr_snap = snapshot_expr_arena(&self.dual_expr);
@@ -57,7 +57,7 @@ impl ArenaReplay {
         }
     }
 
-    pub(crate) fn mark_for_len(&self, target: usize) -> Result<ExprMark> {
+    pub fn mark_for_len(&self, target: usize) -> Result<ExprMark> {
         if let Some(&mark) = self.prefix_marks.get(target) {
             return Ok(mark);
         }
@@ -70,7 +70,7 @@ impl ArenaReplay {
         Ok(scratch.open_scope())
     }
 
-    pub(crate) fn step_export(&mut self, op: ArenaOp, expected_ok: bool) {
+    pub fn step_export(&mut self, op: ArenaOp, expected_ok: bool) {
         assert!(!self.in_session);
         let before_expr = snapshot_expr_arena(&self.exp_only_expr);
         let before_len = self.dual_expr.len();
@@ -99,7 +99,7 @@ impl ArenaReplay {
         assert_eq!(self.prefix_marks.len(), self.export_len.saturating_add(1));
     }
 
-    pub(crate) fn step_session(&mut self, op: ArenaOp, expected_ok: bool) {
+    pub fn step_session(&mut self, op: ArenaOp, expected_ok: bool) {
         self.ensure_session();
         let before_lvl = snapshot_level_arena(&self.dual_lvl);
         let res_lvl = apply_level_node(&mut self.dual_lvl, op);
@@ -132,7 +132,7 @@ impl ArenaReplay {
         );
     }
 
-    pub(crate) fn step_rollback(&mut self, mark: usize, expected_ok: bool) -> Result<()> {
+    pub fn step_rollback(&mut self, mark: usize, expected_ok: bool) -> Result<()> {
         self.ensure_session();
         let total_lvl = self.dual_lvl.len().saturating_sub(1);
         let total_expr = self.dual_expr.len();
@@ -191,7 +191,7 @@ impl ArenaReplay {
         Ok(())
     }
 
-    pub(crate) fn step_evict(&mut self, expected_ok: bool) -> Result<()> {
+    pub fn step_evict(&mut self, expected_ok: bool) -> Result<()> {
         assert!(expected_ok);
         let before_lvl_len = self.dual_lvl.len();
         let target_lvl = self.export_len.saturating_add(1);
@@ -220,7 +220,7 @@ impl ArenaReplay {
     }
 }
 
-pub(crate) fn replay_arena_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
+pub fn replay_arena_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
     assert!(expected_verdict);
     let export_cap = tokens.u32_val()?;
     let session_cap = tokens.u32_val()?;

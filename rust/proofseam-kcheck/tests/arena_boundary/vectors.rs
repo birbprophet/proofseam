@@ -7,7 +7,7 @@ use super::model::{Tokens, assert_nat_canonical, hash_nat};
 use super::replay::replay_arena_vector;
 use super::{BOUNDARY_VECTORS, META_310, META_320, Result, run_kcheck};
 
-pub(crate) fn replay_dag_vector(tokens: &mut Tokens<'_>, expected: bool) -> Result<()> {
+pub fn replay_dag_vector(tokens: &mut Tokens<'_>, expected: bool) -> Result<()> {
     let max_ids = tokens.u32_val()?;
     let exp_names = tokens.usize_val()?;
     let exp_levels = tokens.usize_val()?;
@@ -57,7 +57,7 @@ pub(crate) fn replay_dag_vector(tokens: &mut Tokens<'_>, expected: bool) -> Resu
     Ok(())
 }
 
-pub(crate) fn replay_nat_limb_vector(
+pub fn replay_nat_limb_vector(
     tokens: &mut Tokens<'_>,
     expected_canonical: bool) -> Result<()> {
     let raw = tokens.u64_list()?;
@@ -73,7 +73,7 @@ pub(crate) fn replay_nat_limb_vector(
     Ok(())
 }
 
-pub(crate) fn replay_nat_cmp_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
+pub fn replay_nat_cmp_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
     assert!(expected_verdict);
     let ord = match tokens.word()? {
         "lt" => Ordering::Less,
@@ -92,7 +92,7 @@ pub(crate) fn replay_nat_cmp_vector(tokens: &mut Tokens<'_>, expected_verdict: b
     Ok(())
 }
 
-pub(crate) fn replay_nat_add_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
+pub fn replay_nat_add_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
     assert!(expected_verdict);
     let lhs = Nat::from_limbs(tokens.u64_list()?);
     let rhs = Nat::from_limbs(tokens.u64_list()?);
@@ -105,7 +105,7 @@ pub(crate) fn replay_nat_add_vector(tokens: &mut Tokens<'_>, expected_verdict: b
     Ok(())
 }
 
-pub(crate) fn replay_nat_dec_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
+pub fn replay_nat_dec_vector(tokens: &mut Tokens<'_>, expected_verdict: bool) -> Result<()> {
     let digits = tokens.u64_list()?;
     let mut text = String::with_capacity(digits.len());
     for d in &digits {
@@ -139,7 +139,7 @@ pub(crate) fn replay_nat_dec_vector(tokens: &mut Tokens<'_>, expected_verdict: b
     Ok(())
 }
 
-pub(crate) fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
+pub fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
     let fields = row
         .strip_prefix("[\"")
         .and_then(|s| s.strip_suffix("\"]"))
@@ -159,7 +159,7 @@ pub(crate) fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
     Ok((domain, expected, input))
 }
 
-pub(crate) fn lean_arena_boundary_vectors() -> Result<()> {
+pub fn lean_arena_boundary_vectors() -> Result<()> {
     assert!(!BOUNDARY_VECTORS.is_empty(), "empty boundary fixture");
     let mut counts = BTreeMap::<&str, (usize, usize)>::new();
     let mut seen = BTreeSet::new();

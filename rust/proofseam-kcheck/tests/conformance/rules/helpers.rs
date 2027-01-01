@@ -11,22 +11,22 @@ use proofseam_kcheck_core::policy::PolicyError;
 
 use crate::{DEFAULT_SEEDS, Field, Generator, Kernel, Result, Var, header};
 
-pub(crate) const ROUNDS_PER_SEED: u32 = 64;
-pub(crate) const ABBREV: Option<ReducibilityHint> = Some(ReducibilityHint::Abbrev);
+pub const ROUNDS_PER_SEED: u32 = 64;
+pub const ABBREV: Option<ReducibilityHint> = Some(ReducibilityHint::Abbrev);
 
 impl Generator {
-    pub(crate) fn below(&mut self, bound: u32) -> u32 {
+    pub fn below(&mut self, bound: u32) -> u32 {
         (self.next() >> 8).checked_rem(bound).unwrap_or(0)
     }
 
-    pub(crate) fn pick<T: Copy>(&mut self, items: &[T]) -> Result<T> {
+    pub fn pick<T: Copy>(&mut self, items: &[T]) -> Result<T> {
         let at = self.below(items.len().try_into()?);
         Ok(*items.get(usize::try_from(at)?).ok_or("nothing to pick")?)
     }
 }
 
 impl Kernel {
-    pub(crate) const fn tc(&mut self) -> TypeChecker<'_> {
+    pub const fn tc(&mut self) -> TypeChecker<'_> {
         TypeChecker::new(
             &self.env,
             &mut self.names,
@@ -35,7 +35,7 @@ impl Kernel {
         )
     }
 
-    pub(crate) fn insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
+    pub fn insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
         let before = self.snapshot();
         let label = String::from(decl.name());
         let verdict = check_and_insert_decl(
@@ -51,7 +51,7 @@ impl Kernel {
         verdict
     }
 
-    pub(crate) fn assert_redeclaration_refused(
+    pub fn assert_redeclaration_refused(
         &mut self,
         name: &str,
         ty: ExprId,
@@ -67,13 +67,13 @@ impl Kernel {
         assert_eq!(self.insert(decl), Err(KernelError::Env(duplicate)));
     }
 
-    pub(crate) fn assert_env_refuses(&mut self, decl: &Declaration, expected: &EnvError) {
+    pub fn assert_env_refuses(&mut self, decl: &Declaration, expected: &EnvError) {
         let before = self.snapshot();
         assert_eq!(self.env.insert(decl.clone()).as_ref(), Err(expected));
         self.assert_unchanged(&before, &format!("environment refusal: {expected}"));
     }
 
-    pub(crate) fn assert_axiom_refused(&mut self, prop: ExprId) {
+    pub fn assert_axiom_refused(&mut self, prop: ExprId) {
         let name = "sorryAx".into();
         let denied = PolicyError::DisallowedAxiom { name };
         let sorry = Declaration::Axiom {
@@ -84,7 +84,7 @@ impl Kernel {
         assert_eq!(self.insert(sorry), Err(KernelError::Policy(denied)));
     }
 
-    pub(crate) fn assert_headers_refused(&mut self, ty: ExprId, value: ExprId) {
+    pub fn assert_headers_refused(&mut self, ty: ExprId, value: ExprId) {
         let decl = || String::from("bad_header");
         let param = || String::from("u");
         for (name, level_params, expected) in [
@@ -113,13 +113,13 @@ impl Kernel {
         }
     }
 
-    pub(crate) fn equal(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
+    pub fn equal(&mut self, a: ExprId, b: ExprId) -> Result<bool> {
         let forward = self.tc().is_def_eq(a, b)?;
         assert_eq!(forward, self.tc().is_def_eq(b, a)?, "asymmetric");
         Ok(forward)
     }
 
-    pub(crate) fn sort(&mut self, height: u32) -> Result<ExprId> {
+    pub fn sort(&mut self, height: u32) -> Result<ExprId> {
         let mut level = self.levels.zero();
         for _ in 0..height {
             level = self.levels.succ(level).ok_or(ArenaExhausted)?;
@@ -127,21 +127,21 @@ impl Kernel {
         Ok(self.exprs.sort(level).ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn lam(&mut self, ty: ExprId, body: ExprId) -> Result<ExprId> {
+    pub fn lam(&mut self, ty: ExprId, body: ExprId) -> Result<ExprId> {
         let lam = self.exprs.lam(NameId(0), ty, body, BinderInfo::Default);
         Ok(lam.ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn lit(&mut self, value: u32) -> Result<ExprId> {
+    pub fn lit(&mut self, value: u32) -> Result<ExprId> {
         let nat = Nat::from_u64(value.into());
         Ok(self.exprs.nat_lit(nat).ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn mdata(&mut self, expr: ExprId) -> Result<ExprId> {
+    pub fn mdata(&mut self, expr: ExprId) -> Result<ExprId> {
         Ok(self.exprs.mdata(expr).ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn axiom(&mut self, name: &str, ty: ExprId) -> Result<ExprId> {
+    pub fn axiom(&mut self, name: &str, ty: ExprId) -> Result<ExprId> {
         self.insert(Declaration::Axiom {
             header: header(name, ty),
             is_unsafe: false,
@@ -149,7 +149,7 @@ impl Kernel {
         self.constant(name, &[])
     }
 
-    pub(crate) fn define(
+    pub fn define(
         &mut self,
         name: &str,
         ty: ExprId,
@@ -160,7 +160,7 @@ impl Kernel {
         self.constant(name, &[])
     }
 
-    pub(crate) fn data(&mut self) -> Result<[ExprId; 2]> {
+    pub fn data(&mut self) -> Result<[ExprId; 2]> {
         self.add_nat()?;
         let ctors = vec![("Bool.false".into(), vec![]), ("Bool.true".into(), vec![])];
         let block = self.block("Bool", false, ctors)?;
@@ -168,7 +168,7 @@ impl Kernel {
         Ok([self.constant("Nat", &[])?, self.constant("Bool", &[])?])
     }
 
-    pub(crate) fn structure(
+    pub fn structure(
         &mut self,
         name: &str,
         prop: bool,
@@ -188,13 +188,13 @@ impl Kernel {
 }
 
 impl Kernel {
-    pub(crate) fn level(&mut self, name: &str) -> Result<(LevelId, ExprId)> {
+    pub fn level(&mut self, name: &str) -> Result<(LevelId, ExprId)> {
         let id = self.names.intern(name).ok_or(ArenaExhausted)?;
         let level = self.levels.param(id).ok_or(ArenaExhausted)?;
         Ok((level, self.exprs.sort(level).ok_or(ArenaExhausted)?))
     }
 
-    pub(crate) fn add_eq(&mut self) -> Result<()> {
+    pub fn add_eq(&mut self) -> Result<()> {
         let ((u, sort_u), (motive_level, target)) = (self.level("u")?, self.level("v")?);
         let prop = self.sort(0)?;
         let alpha = self.var(sort_u)?;
@@ -262,7 +262,7 @@ impl Kernel {
         Ok(())
     }
 
-    pub(crate) fn quotients(&mut self, newer: bool) -> Result<[Quotient; 4]> {
+    pub fn quotients(&mut self, newer: bool) -> Result<[Quotient; 4]> {
         let ((u, sort_u), (v, sort_v)) = (self.level("u")?, self.level("v")?);
         let one = self.levels.succ(self.levels.zero()).ok_or(ArenaExhausted)?;
         let raised = self.levels.max(one, u).ok_or(ArenaExhausted)?;
@@ -370,18 +370,18 @@ impl Kernel {
     }
 }
 
-pub(crate) struct Quotient {
-    pub(crate) name: &'static str,
-    pub(crate) kind: QuotKind,
-    pub(crate) params: &'static [&'static str],
-    pub(crate) telescope: Vec<Var>,
-    pub(crate) goal: ExprId,
-    pub(crate) valid: Vec<ExprId>,
-    pub(crate) forged: Vec<ExprId>,
+pub struct Quotient {
+    pub name: &'static str,
+    pub kind: QuotKind,
+    pub params: &'static [&'static str],
+    pub telescope: Vec<Var>,
+    pub goal: ExprId,
+    pub valid: Vec<ExprId>,
+    pub forged: Vec<ExprId>,
 }
 
 impl Quotient {
-    pub(crate) fn declare(
+    pub fn declare(
         &self,
         k: &mut Kernel,
         ty: ExprId) -> std::result::Result<(), KernelError> {
@@ -394,7 +394,7 @@ impl Quotient {
     }
 }
 
-pub(crate) fn value_decl(
+pub fn value_decl(
     header: DeclarationHeader,
     value: ExprId,
     hints: Option<ReducibilityHint>,
@@ -417,13 +417,13 @@ pub(crate) fn value_decl(
     }
 }
 
-pub(crate) fn count(reached: &mut [u32], at: usize) {
+pub fn count(reached: &mut [u32], at: usize) {
     if let Some(n) = reached.get_mut(at) {
         *n = n.saturating_add(1);
     }
 }
 
-pub(crate) fn assert_reached(reached: &[u32], total: u32, seeds: u32) {
+pub fn assert_reached(reached: &[u32], total: u32, seeds: u32) {
     let floor = seeds.saturating_mul(20).div_ceil(DEFAULT_SEEDS);
     assert!(
         reached.iter().all(|&n| n >= floor),

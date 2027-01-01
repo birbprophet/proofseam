@@ -17,18 +17,18 @@ use super::raw::{
 use super::session::{Session, eval_whnf_with_steps};
 use super::{HINT_PROBE_BUDGET, HINT_TRAP_LEN, Result};
 
-pub(crate) struct Tokens<'a>(pub(crate) SplitAsciiWhitespace<'a>);
+pub struct Tokens<'a>(pub SplitAsciiWhitespace<'a>);
 
 impl<'a> Tokens<'a> {
-    pub(crate) fn word(&mut self) -> Result<&'a str> {
+    pub fn word(&mut self) -> Result<&'a str> {
         self.0.next().ok_or_else(|| "truncated vector".into())
     }
 
-    pub(crate) fn number(&mut self) -> Result<u32> {
+    pub fn number(&mut self) -> Result<u32> {
         Ok(self.word()?.parse()?)
     }
 
-    pub(crate) fn level(&mut self) -> Result<RawLevel> {
+    pub fn level(&mut self) -> Result<RawLevel> {
         match self.word()? {
             "zero" => Ok(RawLevel::Zero),
             "param" => Ok(RawLevel::Param(self.number()?)),
@@ -45,7 +45,7 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    pub(crate) fn hint(&mut self) -> Result<RawHint> {
+    pub fn hint(&mut self) -> Result<RawHint> {
         match self.word()? {
             "irred" => Ok(RawHint::Irreducible),
             "reg" => Ok(RawHint::Regular(self.number()?)),
@@ -54,7 +54,7 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    pub(crate) fn expr(&mut self) -> Result<RawExpr> {
+    pub fn expr(&mut self) -> Result<RawExpr> {
         match self.word()? {
             "b" => Ok(RawExpr::BVar(self.number()?)),
             "f" => Ok(RawExpr::FVar(self.number()?)),
@@ -75,7 +75,7 @@ impl<'a> Tokens<'a> {
         }
     }
 
-    pub(crate) fn table(&mut self) -> Result<RawTable> {
+    pub fn table(&mut self) -> Result<RawTable> {
         let threshold = self.hint()?;
         let count = self.number()?;
         let mut bindings = Vec::with_capacity(usize::try_from(count)?);
@@ -92,7 +92,7 @@ impl<'a> Tokens<'a> {
     }
 }
 
-pub(crate) fn run_hint_probe(
+pub fn run_hint_probe(
     lhs: RawHint,
     rhs: RawHint,
     max_steps: u64,
@@ -165,7 +165,7 @@ pub(crate) fn run_hint_probe(
     Ok(tc.is_def_eq(lhs_const, rhs_const))
 }
 
-pub(crate) fn check_hint_pair(lhs: RawHint, rhs: RawHint, expected: bool) -> Result<()> {
+pub fn check_hint_pair(lhs: RawHint, rhs: RawHint, expected: bool) -> Result<()> {
     assert_eq!(lhs.gt(rhs), expected);
     let tight = run_hint_probe(lhs, rhs, HINT_PROBE_BUDGET)?;
     if expected {
@@ -182,7 +182,7 @@ pub(crate) fn check_hint_pair(lhs: RawHint, rhs: RawHint, expected: bool) -> Res
     Ok(())
 }
 
-pub(crate) fn replay_whnf_row(
+pub fn replay_whnf_row(
     verdict: &str,
     tag: &str,
     tokens: &mut Tokens<'_>,
@@ -235,7 +235,7 @@ pub(crate) fn replay_whnf_row(
     Ok(mirrored)
 }
 
-pub(crate) fn replay_defeq_row(
+pub fn replay_defeq_row(
     verdict: &str,
     tag: &str,
     tokens: &mut Tokens<'_>,
@@ -273,7 +273,7 @@ pub(crate) fn replay_defeq_row(
     Ok(mirrored)
 }
 
-pub(crate) fn replay_exhaust_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<()> {
+pub fn replay_exhaust_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<()> {
     assert_eq!(verdict, "boundary", "unexpected exhaust verdict {verdict}");
     let table = tokens.table()?;
     let low_fuel = tokens.number()?;
@@ -320,7 +320,7 @@ pub(crate) fn replay_exhaust_row(verdict: &str, tag: &str, tokens: &mut Tokens<'
     Ok(())
 }
 
-pub(crate) fn parse_row(row: &str) -> Result<(&str, &str, &str, &str)> {
+pub fn parse_row(row: &str) -> Result<(&str, &str, &str, &str)> {
     let body = row
         .strip_prefix("[\"")
         .and_then(|s| s.strip_suffix("\"]"))
@@ -347,7 +347,7 @@ pub(crate) fn parse_row(row: &str) -> Result<(&str, &str, &str, &str)> {
     Ok((domain, verdict, tag, payload))
 }
 
-pub(crate) fn validate_tag(domain: &str, verdict: &str, tag: &str) -> Result<()> {
+pub fn validate_tag(domain: &str, verdict: &str, tag: &str) -> Result<()> {
     let valid = match (domain, verdict) {
         ("whnf", "ok") => matches!(
             tag,
@@ -372,7 +372,7 @@ pub(crate) fn validate_tag(domain: &str, verdict: &str, tag: &str) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn check_vectors(rows: &str) -> Result<()> {
+pub fn check_vectors(rows: &str) -> Result<()> {
     assert!(!rows.is_empty(), "empty vector fixture");
     let mut seen = BTreeSet::new();
     let mut counts: BTreeMap<(&str, &str), u32> = BTreeMap::new();

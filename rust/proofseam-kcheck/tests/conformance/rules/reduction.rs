@@ -11,7 +11,7 @@ use crate::{DEFAULT_SEEDS, Generator, Kernel, Result, derive_seed, seed_count};
 
 use super::helpers::{ROUNDS_PER_SEED, assert_reached, count};
 
-pub(crate) fn eta_and_proof_irrelevance_compare_types() -> Result<()> {
+pub fn eta_and_proof_irrelevance_compare_types() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 6];
@@ -74,7 +74,7 @@ pub(crate) fn eta_and_proof_irrelevance_compare_types() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn definitions_unfold_and_opaques_do_not() -> Result<()> {
+pub fn definitions_unfold_and_opaques_do_not() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 2];
@@ -154,7 +154,7 @@ pub(crate) fn definitions_unfold_and_opaques_do_not() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn projections_reach_their_field_unless_it_leaks_from_a_proof() -> Result<()> {
+pub fn projections_reach_their_field_unless_it_leaks_from_a_proof() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 4];
@@ -246,7 +246,7 @@ pub(crate) fn projections_reach_their_field_unless_it_leaks_from_a_proof() -> Re
     Ok(())
 }
 
-pub(crate) fn refusals_leave_the_checker_usable() -> Result<()> {
+pub fn refusals_leave_the_checker_usable() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let limited = |max_steps, max_depth| Kernel {

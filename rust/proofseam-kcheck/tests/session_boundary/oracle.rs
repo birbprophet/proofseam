@@ -10,7 +10,7 @@ use super::state::{
 use super::stream_runner::run_stream_differential;
 use super::{GOLDEN_VECTORS, ORACLE_SEED, Result, live_oracle};
 
-pub(crate) fn replay_typing_isolation(payload: &str, expected: bool) -> Result<()> {
+pub fn replay_typing_isolation(payload: &str, expected: bool) -> Result<()> {
     let mut parts = payload.split_ascii_whitespace();
     let kind = parts.next().ok_or("missing typing_isolation kind")?;
     let u: u32 = parts.next().ok_or("missing u")?.parse()?;
@@ -62,7 +62,7 @@ pub(crate) fn replay_typing_isolation(payload: &str, expected: bool) -> Result<(
     Ok(())
 }
 
-pub(crate) fn replay_scope_guard(payload: &str, expected: bool) -> Result<()> {
+pub fn replay_scope_guard(payload: &str, expected: bool) -> Result<()> {
     let mut parts = payload.split_ascii_whitespace();
     let kind = parts.next().ok_or("missing scope_guard kind")?;
     let decl_u: u32 = parts.next().ok_or("missing decl_u")?.parse()?;
@@ -134,7 +134,7 @@ pub(crate) fn replay_scope_guard(payload: &str, expected: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn replay_spec_isolation(payload: &str, expected: bool) -> Result<()> {
+pub fn replay_spec_isolation(payload: &str, expected: bool) -> Result<()> {
     let mut parts = payload.split_ascii_whitespace();
     let kind = parts.next().ok_or("missing spec_isolation kind")?;
     let height: u32 = parts.next().ok_or("missing height")?.parse()?;
@@ -191,7 +191,7 @@ pub(crate) fn replay_spec_isolation(payload: &str, expected: bool) -> Result<()>
     Ok(())
 }
 
-pub(crate) fn replay_rollback_stream(
+pub fn replay_rollback_stream(
     payload: &str,
     expected_equiv: bool,
 ) -> Result<Vec<EvictPolicy>> {
@@ -267,7 +267,7 @@ pub(crate) fn replay_rollback_stream(
     Ok(outcome.evictions_applied)
 }
 
-pub(crate) fn lean_session_oracle_conformance() -> Result<()> {
+pub fn lean_session_oracle_conformance() -> Result<()> {
     if let Some(live) = live_oracle(ORACLE_SEED)? {
         assert_eq!(
             live, GOLDEN_VECTORS,

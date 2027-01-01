@@ -11,7 +11,7 @@ use super::{
 };
 
 #[cfg(unix)]
-pub(crate) fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer(
+pub fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer(
     ) -> Result<(), String> {
     let failed = |err: std::io::Error| err.to_string();
     let dir = std::env::temp_dir().join(format!("proofseam-kcheck-pipe-{}", std::process::id()));
@@ -57,7 +57,7 @@ pub(crate) fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writ
     Ok(())
 }
 
-pub(crate) fn exits(child: &mut std::process::Child) -> Result<Option<i32>, String> {
+pub fn exits(child: &mut std::process::Child) -> Result<Option<i32>, String> {
     for _ in 0..1_200 {
         if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
             return Ok(status.code());
@@ -68,7 +68,7 @@ pub(crate) fn exits(child: &mut std::process::Child) -> Result<Option<i32>, Stri
     Ok(None)
 }
 
-pub(crate) fn a_bad_record_is_refused_while_its_pipe_stays_open() -> Result<(), String> {
+pub fn a_bad_record_is_refused_while_its_pipe_stays_open() -> Result<(), String> {
     let failed = |err: std::io::Error| err.to_string();
     let dir = std::env::temp_dir().join(format!("kcheck-open-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(failed)?;
@@ -111,7 +111,7 @@ pub(crate) fn a_bad_record_is_refused_while_its_pipe_stays_open() -> Result<(), 
     std::fs::remove_dir_all(&dir).map_err(failed)
 }
 
-pub(crate) fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
+pub fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
     for (jobs, valid) in [
         ("0", false),
         ("1", true),
@@ -134,7 +134,7 @@ pub(crate) fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k(
+pub fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k(
     ) -> Result<(), String> {
     let out = run_cli(&["--strict-axioms", "-"], FAMILIES)?;
     assert!(
@@ -148,7 +148,7 @@ pub(crate) fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k
     Ok(())
 }
 
-pub(crate) fn instantiates_shared_terms_by_their_own_universe_parameters() -> Result<(), String> {
+pub fn instantiates_shared_terms_by_their_own_universe_parameters() -> Result<(), String> {
     accept(LEVELS)?;
     accept(LEVEL_TYPES)?;
     accept(LEVEL_PROJECTIONS)?;
@@ -159,7 +159,7 @@ pub(crate) fn instantiates_shared_terms_by_their_own_universe_parameters() -> Re
     reject(FORGED_LEVEL_PROJECTIONS, "line 79: type mismatch")
 }
 
-pub(crate) fn byte_array_literals_equal_their_typed_constructor_form() -> Result<(), String> {
+pub fn byte_array_literals_equal_their_typed_constructor_form() -> Result<(), String> {
     accept(BYTES_320)?;
     let literal = r#""byteArrayVal":"01ff""#;
     assert_eq!(BYTES_320.matches(literal).count(), 1);
@@ -178,7 +178,7 @@ pub(crate) fn byte_array_literals_equal_their_typed_constructor_form() -> Result
     reject(FORGED_BYTES_COLLAPSED_320, "type mismatch")
 }
 
-pub(crate) fn rejects_large_elimination_of_or_and_exists() -> Result<(), String> {
+pub fn rejects_large_elimination_of_or_and_exists() -> Result<(), String> {
     altered(
         r#""body":282,"name":11,"type":477"#,
         r#""body":56,"name":11,"type":477"#,
@@ -201,7 +201,7 @@ pub(crate) fn rejects_large_elimination_of_or_and_exists() -> Result<(), String>
     )
 }
 
-pub(crate) fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<(), String> {
+pub fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<(), String> {
     altered(
         r#""type":107},{"all""#,
         r#""type":57},{"all""#,
@@ -235,7 +235,7 @@ pub(crate) fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<()
     )
 }
 
-pub(crate) fn rejects_k_transport_when_indices_are_not_definitionally_equal(
+pub fn rejects_k_transport_when_indices_are_not_definitionally_equal(
     ) -> Result<(), String> {
     altered(
         r#""arg":663,"fn":664"#,
@@ -249,7 +249,7 @@ pub(crate) fn rejects_k_transport_when_indices_are_not_definitionally_equal(
     )
 }
 
-pub(crate) fn rejects_nested_capture_and_negative_container_arguments() -> Result<(), String> {
+pub fn rejects_nested_capture_and_negative_container_arguments() -> Result<(), String> {
     let (prefix, rest) = FAMILIES
         .split_once(r#"{"inductive":{"ctors":[{"cidx":0,"induct":15,"#)
         .ok_or("missing Rose")?;
@@ -279,7 +279,7 @@ pub(crate) fn rejects_nested_capture_and_negative_container_arguments() -> Resul
     )
 }
 
-pub(crate) fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
+pub fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
     for version in ["3.1.0", "3.2.0"] {
         let input = valid_stream(version).replace("MyInd", "Bad");
         let (prefix, block) = input
@@ -305,7 +305,7 @@ pub(crate) fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> 
     }
     Ok(())
 }
-pub(crate) fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component(
+pub fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component(
     ) -> Result<(), String> {
     let stream = [
         meta_line("3.1.0"),
@@ -320,7 +320,7 @@ pub(crate) fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component(
     Ok(())
 }
 
-pub(crate) fn rejects_wrong_constructor_results_and_parameter_index_counts() -> Result<(), String> {
+pub fn rejects_wrong_constructor_results_and_parameter_index_counts() -> Result<(), String> {
     altered(
         r#""body":163,"name":34,"type":162},"ie":164"#,
         r#""body":162,"name":34,"type":162},"ie":164"#,
@@ -343,7 +343,7 @@ pub(crate) fn rejects_wrong_constructor_results_and_parameter_index_counts() -> 
     )
 }
 
-pub(crate) fn rejects_forged_primitive_and_missing_recursor() -> Result<(), String> {
+pub fn rejects_forged_primitive_and_missing_recursor() -> Result<(), String> {
     let stream = valid_stream("3.1.0")
         .lines()
         .filter(|s| !s.starts_with(r#"{"axiom":"#))

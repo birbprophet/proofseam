@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proofseam_kcheck_core::env::ReducibilityHint;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum RawLevel {
+pub enum RawLevel {
     Zero,
     Param(u32),
     Succ(Box<Self>),
@@ -12,14 +12,14 @@ pub(crate) enum RawLevel {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum RawHint {
+pub enum RawHint {
     Irreducible,
     Regular(u32),
     Abbrev,
 }
 
 impl RawHint {
-    pub(crate) const fn rank(self) -> (u8, u32) {
+    pub const fn rank(self) -> (u8, u32) {
         match self {
             Self::Abbrev => (2, 0),
             Self::Regular(h) => (1, h),
@@ -27,13 +27,13 @@ impl RawHint {
         }
     }
 
-    pub(crate) const fn gt(self, other: Self) -> bool {
+    pub const fn gt(self, other: Self) -> bool {
         let (a1, a2) = self.rank();
         let (b1, b2) = other.rank();
         b1 < a1 || (a1 == b1 && b2 < a2)
     }
 
-    pub(crate) const fn to_kernel(self) -> ReducibilityHint {
+    pub const fn to_kernel(self) -> ReducibilityHint {
         match self {
             Self::Irreducible => ReducibilityHint::Opaque,
             Self::Regular(h) => ReducibilityHint::Regular(h),
@@ -43,7 +43,7 @@ impl RawHint {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum RawExpr {
+pub enum RawExpr {
     BVar(u32),
     FVar(u32),
     Sort(RawLevel),
@@ -55,38 +55,38 @@ pub(crate) enum RawExpr {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RawBinding {
-    pub(crate) id: u32,
-    pub(crate) hint: RawHint,
-    pub(crate) value: RawExpr,
+pub struct RawBinding {
+    pub id: u32,
+    pub hint: RawHint,
+    pub value: RawExpr,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct RawTable {
-    pub(crate) threshold: RawHint,
-    pub(crate) bindings: Vec<RawBinding>,
+pub struct RawTable {
+    pub threshold: RawHint,
+    pub bindings: Vec<RawBinding>,
 }
 
 impl RawTable {
-    pub(crate) fn lookup(&self, id: u32) -> Option<(RawHint, &RawExpr)> {
+    pub fn lookup(&self, id: u32) -> Option<(RawHint, &RawExpr)> {
         self.bindings
             .iter()
             .find(|binding| binding.id == id)
             .map(|binding| (binding.hint, &binding.value))
     }
 
-    pub(crate) fn unfold(&self, id: u32) -> Option<&RawExpr> {
+    pub fn unfold(&self, id: u32) -> Option<&RawExpr> {
         let (hint, val) = self.lookup(id)?;
         hint.gt(self.threshold).then_some(val)
     }
 
-    pub(crate) fn bound_ids(&self) -> BTreeSet<u32> {
+    pub fn bound_ids(&self) -> BTreeSet<u32> {
         self.bindings.iter().map(|b| b.id).collect()
     }
 }
 
 impl RawExpr {
-    pub(crate) fn strip_mdata(&self) -> &Self {
+    pub fn strip_mdata(&self) -> &Self {
         let mut cur = self;
         while let Self::MData(inner) = cur {
             cur = inner;
@@ -94,7 +94,7 @@ impl RawExpr {
         cur
     }
 
-    pub(crate) fn has_loose_bvar_ge(&self, cutoff: u32) -> bool {
+    pub fn has_loose_bvar_ge(&self, cutoff: u32) -> bool {
         match self {
             Self::BVar(idx) => *idx >= cutoff,
             Self::FVar(_) | Self::Sort(_) => false,
@@ -111,7 +111,7 @@ impl RawExpr {
         }
     }
 
-    pub(crate) fn lift_loose_bvars(&self, cutoff: u32, amount: u32) -> Self {
+    pub fn lift_loose_bvars(&self, cutoff: u32, amount: u32) -> Self {
         match self {
             Self::BVar(idx) => {
                 if *idx >= cutoff {
@@ -143,7 +143,7 @@ impl RawExpr {
         }
     }
 
-    pub(crate) fn instantiate_at(&self, offset: u32, val: &Self) -> Self {
+    pub fn instantiate_at(&self, offset: u32, val: &Self) -> Self {
         match self {
             Self::BVar(idx) => match idx.cmp(&offset) {
                 std::cmp::Ordering::Less => Self::BVar(*idx),
@@ -173,11 +173,11 @@ impl RawExpr {
         }
     }
 
-    pub(crate) fn collect_arities(&self, arities: &mut BTreeMap<u32, u32>) {
+    pub fn collect_arities(&self, arities: &mut BTreeMap<u32, u32>) {
         self.collect_arities_with(0, arities);
     }
 
-    pub(crate) fn collect_arities_with(&self, applied: u32, arities: &mut BTreeMap<u32, u32>) {
+    pub fn collect_arities_with(&self, applied: u32, arities: &mut BTreeMap<u32, u32>) {
         match self {
             Self::FVar(id) => {
                 let entry = arities.entry(*id).or_insert(0);
@@ -203,7 +203,7 @@ impl RawExpr {
         }
     }
 
-    pub(crate) fn lam_arity(&self) -> u32 {
+    pub fn lam_arity(&self) -> u32 {
         match self.strip_mdata() {
             Self::Lam(_, body) => 1_u32.saturating_add(body.lam_arity()),
             Self::Let(_, _, body) => body.lam_arity(),
@@ -212,7 +212,7 @@ impl RawExpr {
     }
 }
 
-pub(crate) fn ref_is_whnf(table: &RawTable, expr: &RawExpr) -> bool {
+pub fn ref_is_whnf(table: &RawTable, expr: &RawExpr) -> bool {
     match expr {
         RawExpr::Sort(_) | RawExpr::BVar(_) | RawExpr::Lam(_, _) | RawExpr::Forall(_, _) => true,
         RawExpr::FVar(id) => table.unfold(*id).is_none(),
@@ -221,7 +221,7 @@ pub(crate) fn ref_is_whnf(table: &RawTable, expr: &RawExpr) -> bool {
     }
 }
 
-pub(crate) fn ref_whnf_fuel(table: &RawTable, fuel: u32, expr: &RawExpr) -> Option<RawExpr> {
+pub fn ref_whnf_fuel(table: &RawTable, fuel: u32, expr: &RawExpr) -> Option<RawExpr> {
     let rem = fuel.checked_sub(1)?;
     match expr.strip_mdata() {
         RawExpr::Let(_, val, body) => ref_whnf_fuel(table, rem, &body.instantiate_at(0, val)),
@@ -237,7 +237,7 @@ pub(crate) fn ref_whnf_fuel(table: &RawTable, fuel: u32, expr: &RawExpr) -> Opti
     }
 }
 
-pub(crate) fn ref_is_def_eq_fuel(
+pub fn ref_is_def_eq_fuel(
     table: &RawTable,
     fuel: u32,
     lhs: &RawExpr,

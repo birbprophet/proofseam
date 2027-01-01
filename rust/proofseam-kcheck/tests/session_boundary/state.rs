@@ -11,13 +11,13 @@ use proofseam_kcheck_core::policy::AxiomPolicy;
 
 use super::{Result, Snapshot, mirror};
 
-pub(crate) struct SessionRow<'a> {
-    pub(crate) domain: &'a str,
-    pub(crate) verdict: bool,
-    pub(crate) payload: &'a str,
+pub struct SessionRow<'a> {
+    pub domain: &'a str,
+    pub verdict: bool,
+    pub payload: &'a str,
 }
 
-pub(crate) fn parse_row(line: &str) -> Result<SessionRow<'_>> {
+pub fn parse_row(line: &str) -> Result<SessionRow<'_>> {
     let inner = line
         .strip_prefix('[')
         .and_then(|s| s.strip_suffix(']'))
@@ -45,15 +45,15 @@ pub(crate) fn parse_row(line: &str) -> Result<SessionRow<'_>> {
 }
 
 #[derive(Default)]
-pub(crate) struct State {
-    pub(crate) accepted: Vec<Declaration>,
-    pub(crate) names: NameTable,
-    pub(crate) levels: LevelArena,
-    pub(crate) exprs: ExprArena,
-    pub(crate) env: Environment,
+pub struct State {
+    pub accepted: Vec<Declaration>,
+    pub names: NameTable,
+    pub levels: LevelArena,
+    pub exprs: ExprArena,
+    pub env: Environment,
 }
 
-pub(crate) const fn is_limit(verdict: &mirror::Verdict) -> bool {
+pub const fn is_limit(verdict: &mirror::Verdict) -> bool {
     matches!(
         verdict,
         Err(KernelError::StepLimitExceeded
@@ -63,7 +63,7 @@ pub(crate) const fn is_limit(verdict: &mirror::Verdict) -> bool {
 }
 
 impl State {
-    pub(crate) fn with_limits(limits: Limits) -> Self {
+    pub fn with_limits(limits: Limits) -> Self {
         Self {
             accepted: Vec::new(),
             names: NameTable::new(),
@@ -73,7 +73,7 @@ impl State {
         }
     }
 
-    pub(crate) fn level_nat(&mut self, n: u32) -> Result<LevelId> {
+    pub fn level_nat(&mut self, n: u32) -> Result<LevelId> {
         let mut cur = self.levels.zero();
         for _ in 0..n {
             cur = self.levels.succ(cur).ok_or(KernelError::ArenaExhausted)?;
@@ -81,16 +81,16 @@ impl State {
         Ok(cur)
     }
 
-    pub(crate) fn level_param(&mut self, name: &str) -> Result<LevelId> {
+    pub fn level_param(&mut self, name: &str) -> Result<LevelId> {
         let id = self.names.intern(name).ok_or(KernelError::ArenaExhausted)?;
         Ok(self.levels.param(id).ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn sort(&mut self, lvl: LevelId) -> Result<ExprId> {
+    pub fn sort(&mut self, lvl: LevelId) -> Result<ExprId> {
         Ok(self.exprs.sort(lvl).ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn constant(&mut self, name: &str, lvls: &[LevelId]) -> Result<ExprId> {
+    pub fn constant(&mut self, name: &str, lvls: &[LevelId]) -> Result<ExprId> {
         let id = self.names.intern(name).ok_or(KernelError::ArenaExhausted)?;
         Ok(self
             .exprs
@@ -98,29 +98,29 @@ impl State {
             .ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn app(&mut self, f: ExprId, a: ExprId) -> Result<ExprId> {
+    pub fn app(&mut self, f: ExprId, a: ExprId) -> Result<ExprId> {
         Ok(self.exprs.app(f, a).ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn lam(&mut self, dom: ExprId, body: ExprId) -> Result<ExprId> {
+    pub fn lam(&mut self, dom: ExprId, body: ExprId) -> Result<ExprId> {
         Ok(self
             .exprs
             .lam(NameId(0), dom, body, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn pi(&mut self, dom: ExprId, body: ExprId) -> Result<ExprId> {
+    pub fn pi(&mut self, dom: ExprId, body: ExprId) -> Result<ExprId> {
         Ok(self
             .exprs
             .forall(NameId(0), dom, body, BinderInfo::Default)
             .ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn bvar(&mut self, idx: u32) -> Result<ExprId> {
+    pub fn bvar(&mut self, idx: u32) -> Result<ExprId> {
         Ok(self.exprs.bvar(idx).ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn check_insert(
+    pub fn check_insert(
         &mut self,
         decl: Declaration) -> std::result::Result<(), KernelError> {
         let source = mirror::Source {
@@ -160,15 +160,15 @@ impl State {
         verdict
     }
 
-    pub(crate) fn snapshot(&self) -> Snapshot {
+    pub fn snapshot(&self) -> Snapshot {
         Snapshot::take(&self.env, &self.names, &self.levels, &self.exprs)
     }
 
-    pub(crate) fn assert_unchanged(&self, before: &Snapshot, label: &str) {
+    pub fn assert_unchanged(&self, before: &Snapshot, label: &str) {
         before.assert_unchanged(&self.env, &self.names, &self.levels, &self.exprs, label);
     }
 
-    pub(crate) fn decl_names(&self) -> BTreeSet<String> {
+    pub fn decl_names(&self) -> BTreeSet<String> {
         self.env
             .iter()
             .map(|(name, _)| String::from(name))
@@ -176,7 +176,7 @@ impl State {
     }
 }
 
-pub(crate) fn mk_header(name: &str, params: &[String], ty: ExprId) -> DeclarationHeader {
+pub fn mk_header(name: &str, params: &[String], ty: ExprId) -> DeclarationHeader {
     DeclarationHeader {
         name: String::from(name),
         level_params: params.to_vec(),
@@ -185,7 +185,7 @@ pub(crate) fn mk_header(name: &str, params: &[String], ty: ExprId) -> Declaratio
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(crate) enum EvictPolicy {
+pub enum EvictPolicy {
     All,
     WhnfOnly,
     TypeOnly,
@@ -194,7 +194,7 @@ pub(crate) enum EvictPolicy {
 }
 
 impl EvictPolicy {
-    pub(crate) const fn to_kernel_policy(self) -> CacheEvictionPolicy {
+    pub const fn to_kernel_policy(self) -> CacheEvictionPolicy {
         match self {
             Self::All => CacheEvictionPolicy::All,
             Self::WhnfOnly => CacheEvictionPolicy::WhnfOnly,
@@ -205,7 +205,7 @@ impl EvictPolicy {
     }
 }
 
-pub(crate) fn parse_evict_policy(tag: &str) -> Result<EvictPolicy> {
+pub fn parse_evict_policy(tag: &str) -> Result<EvictPolicy> {
     match tag {
         "evict_all" => Ok(EvictPolicy::All),
         "evict_whnf" => Ok(EvictPolicy::WhnfOnly),
@@ -217,7 +217,7 @@ pub(crate) fn parse_evict_policy(tag: &str) -> Result<EvictPolicy> {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum DeclRecipe {
+pub enum DeclRecipe {
     ValidSortDef {
         name: String,
         param: String,
@@ -277,12 +277,12 @@ pub(crate) enum DeclRecipe {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum StreamEvent {
+pub enum StreamEvent {
     CheckDecl(DeclRecipe),
     Evict(EvictPolicy),
 }
 
-pub(crate) fn build_poly_decl(
+pub fn build_poly_decl(
     st: &mut State,
     name: &str,
     declared: &str,
@@ -311,7 +311,7 @@ pub(crate) fn build_poly_decl(
     })
 }
 
-pub(crate) fn build_spec_decl(st: &mut State, name: &str, ignore_fn: &str) -> Result<Declaration> {
+pub fn build_spec_decl(st: &mut State, name: &str, ignore_fn: &str) -> Result<Declaration> {
     let prop = st.sort(st.levels.zero())?;
     let prop_arrow_prop = st.pi(prop, prop)?;
     let f = st.constant(ignore_fn, &[])?;
@@ -329,7 +329,7 @@ pub(crate) fn build_spec_decl(st: &mut State, name: &str, ignore_fn: &str) -> Re
     })
 }
 
-pub(crate) fn build_prop_theorem(st: &mut State, name: &str, prop: ExprId) -> Result<Declaration> {
+pub fn build_prop_theorem(st: &mut State, name: &str, prop: ExprId) -> Result<Declaration> {
     let b0 = st.bvar(0)?;
     let b1 = st.bvar(1)?;
     let inner_ty = st.pi(b0, b1)?;
@@ -343,7 +343,7 @@ pub(crate) fn build_prop_theorem(st: &mut State, name: &str, prop: ExprId) -> Re
     })
 }
 
-pub(crate) fn build_wrap_ignore_decl(
+pub fn build_wrap_ignore_decl(
     st: &mut State,
     name: &str,
     ignore_fn: &str,
@@ -362,7 +362,7 @@ pub(crate) fn build_wrap_ignore_decl(
     })
 }
 
-pub(crate) fn build_deep_nested_lam(
+pub fn build_deep_nested_lam(
     st: &mut State,
     name: &str,
     prop: ExprId,
@@ -384,7 +384,7 @@ pub(crate) fn build_deep_nested_lam(
     })
 }
 
-pub(crate) fn build_decl(st: &mut State, recipe: &DeclRecipe) -> Result<Declaration> {
+pub fn build_decl(st: &mut State, recipe: &DeclRecipe) -> Result<Declaration> {
     let zero = st.levels.zero();
     let one = st.level_nat(1)?;
     let prop = st.sort(zero)?;

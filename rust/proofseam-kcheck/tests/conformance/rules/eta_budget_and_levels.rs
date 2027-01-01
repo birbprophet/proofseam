@@ -7,7 +7,7 @@ use crate::{DEFAULT_SEEDS, Generator, Kernel, Result, derive_seed, header, seed_
 
 use super::helpers::{ROUNDS_PER_SEED, assert_reached, count};
 
-pub(crate) fn partial_constructors_and_recursors_expand_only_with_eta() -> Result<()> {
+pub fn partial_constructors_and_recursors_expand_only_with_eta() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 6];
@@ -83,7 +83,7 @@ pub(crate) fn partial_constructors_and_recursors_expand_only_with_eta() -> Resul
     Ok(())
 }
 
-pub(crate) fn cheap_orders_answer_within_a_tight_budget() -> Result<()> {
+pub fn cheap_orders_answer_within_a_tight_budget() -> Result<()> {
     const DEPTH: u32 = 200;
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
@@ -178,7 +178,7 @@ pub(crate) fn cheap_orders_answer_within_a_tight_budget() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn nested_redexes_substitute_once_and_in_order() -> Result<()> {
+pub fn nested_redexes_substitute_once_and_in_order() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     for seed_idx in 0..seeds {
@@ -228,7 +228,7 @@ pub(crate) fn nested_redexes_substitute_once_and_in_order() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn successors_by_name_alone_keep_their_universes_apart() -> Result<()> {
+pub fn successors_by_name_alone_keep_their_universes_apart() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 3];

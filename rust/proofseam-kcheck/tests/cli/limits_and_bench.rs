@@ -5,7 +5,7 @@ use super::builder_types::emit_eq_and_false;
 use super::streams::meta_line;
 use super::{FAMILIES, reject, reject_standard, run_cli, run_standard};
 
-pub(crate) fn nested_applications(count: u32) -> String {
+pub fn nested_applications(count: u32) -> String {
     let mut b = NdjsonBuilder::new();
     let ids = CoreIds::new(&mut b);
     let nat = emit_nat(&mut b, &ids);
@@ -19,7 +19,7 @@ pub(crate) fn nested_applications(count: u32) -> String {
     b.finish()
 }
 
-pub(crate) fn resource_limits_fail_closed_with_a_diagnostic() -> Result<(), String> {
+pub fn resource_limits_fail_closed_with_a_diagnostic() -> Result<(), String> {
     let mut chain = NdjsonBuilder::new();
     let mut level = 0;
     for _ in 0..300_000 {
@@ -60,7 +60,7 @@ pub(crate) fn resource_limits_fail_closed_with_a_diagnostic() -> Result<(), Stri
     Ok(())
 }
 
-pub(crate) fn quadratic_names_and_literals_fail_closed() -> Result<(), String> {
+pub fn quadratic_names_and_literals_fail_closed() -> Result<(), String> {
     let mut names = NdjsonBuilder::new();
     let mut name = 0;
     for _ in 0..2_000 {
@@ -81,7 +81,7 @@ pub(crate) fn quadratic_names_and_literals_fail_closed() -> Result<(), String> {
     )
 }
 
-pub(crate) fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), String> {
+pub fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), String> {
     for (key, first, record) in [
         ("in", 1, r#""str":{"pre":0,"str":"a"}"#),
         ("il", 1, r#""succ":0"#),
@@ -125,7 +125,7 @@ pub(crate) fn repeated_records_and_literal_conversion_fail_closed() -> Result<()
     )
 }
 
-pub(crate) fn squared(base: &str, rounds: u32, expected: &str) -> String {
+pub fn squared(base: &str, rounds: u32, expected: &str) -> String {
     let mut b = NdjsonBuilder::new();
     let ids = CoreIds::new(&mut b);
     let nat = emit_nat(&mut b, &ids);
@@ -170,7 +170,7 @@ pub(crate) fn squared(base: &str, rounds: u32, expected: &str) -> String {
     b.finish()
 }
 
-pub(crate) fn deep_lambda() -> String {
+pub fn deep_lambda() -> String {
     let mut b = NdjsonBuilder::new();
     let name = b.name(0, "deepLambda");
     let prop = b.sort(0);
@@ -189,13 +189,13 @@ pub(crate) fn deep_lambda() -> String {
     b.finish()
 }
 
-pub(crate) fn deep_recursion() -> String {
+pub fn deep_recursion() -> String {
     let stream = FAMILIES.replace(r#""natVal":"2""#, r#""natVal":"192""#);
     assert_ne!(stream, FAMILIES);
     stream
 }
 
-pub(crate) fn checks_deep_streams() -> Result<(), String> {
+pub fn checks_deep_streams() -> Result<(), String> {
     for stream in [deep_lambda(), deep_recursion()] {
         let out = run_cli(&["--strict-axioms", "-"], &stream)?;
         assert!(
@@ -207,7 +207,7 @@ pub(crate) fn checks_deep_streams() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn measure(
+pub fn measure(
     bin: &std::path::Path,
     path: &std::path::Path,
     expected: &[u8],
@@ -253,7 +253,7 @@ pub(crate) fn measure(
     )
 }
 
-pub(crate) fn benchmark_streams() -> std::io::Result<()> {
+pub fn benchmark_streams() -> std::io::Result<()> {
     let dir = std::env::temp_dir().join(format!("kcheck-bench-{}", std::process::id()));
     std::fs::create_dir(&dir)?;
     let current = std::path::PathBuf::from(env!("CARGO_BIN_EXE_proofseam-kcheck"));

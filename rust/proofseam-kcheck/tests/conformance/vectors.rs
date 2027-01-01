@@ -10,18 +10,18 @@ use proofseam_kcheck_core::subst::{abstract1, instantiate};
 
 use super::{Field, Kernel, Result};
 
-pub(crate) struct Tokens<'a>(pub(crate) SplitAsciiWhitespace<'a>);
+pub struct Tokens<'a>(pub SplitAsciiWhitespace<'a>);
 
 impl<'a> Tokens<'a> {
-    pub(crate) fn word(&mut self) -> Result<&'a str> {
+    pub fn word(&mut self) -> Result<&'a str> {
         self.0.next().ok_or_else(|| "truncated vector".into())
     }
 
-    pub(crate) fn number(&mut self) -> Result<u32> {
+    pub fn number(&mut self) -> Result<u32> {
         Ok(self.word()?.parse()?)
     }
 
-    pub(crate) fn policy(&mut self) -> Result<bool> {
+    pub fn policy(&mut self) -> Result<bool> {
         let policy = match self.word()? {
             "standard" => AxiomPolicy::standard(),
             "strict" => AxiomPolicy::strict(),
@@ -41,7 +41,7 @@ impl<'a> Tokens<'a> {
         Ok(allowed)
     }
 
-    pub(crate) fn level(&mut self, levels: &mut LevelArena) -> Result<LevelId> {
+    pub fn level(&mut self, levels: &mut LevelArena) -> Result<LevelId> {
         let node = match self.word()? {
             "zero" => return Ok(levels.zero()),
             "param" => levels.param(NameId(self.number()?)),
@@ -63,7 +63,7 @@ impl<'a> Tokens<'a> {
         Ok(node.ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn expr(&mut self, k: &mut Kernel) -> Result<ExprId> {
+    pub fn expr(&mut self, k: &mut Kernel) -> Result<ExprId> {
         let node = match self.word()? {
             "b" => k.exprs.bvar(self.number()?),
             "f" => k.exprs.fvar(FVarId(self.number()?)),
@@ -90,7 +90,7 @@ impl<'a> Tokens<'a> {
         Ok(node.ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn substitution(&mut self, k: &mut Kernel) -> Result<bool> {
+    pub fn substitution(&mut self, k: &mut Kernel) -> Result<bool> {
         let fv = FVarId(self.number()?);
         let e = self.expr(k)?;
         let v = self.expr(k)?;
@@ -101,7 +101,7 @@ impl<'a> Tokens<'a> {
         Ok(!k.exprs.has_loose_bvar_ge(e, 0))
     }
 
-    pub(crate) fn arithmetic(&mut self, k: &mut Kernel) -> Result<ExprId> {
+    pub fn arithmetic(&mut self, k: &mut Kernel) -> Result<ExprId> {
         let op = self.word()?;
         let a = k
             .exprs
@@ -121,7 +121,7 @@ impl<'a> Tokens<'a> {
         k.apps(head, [a, b])
     }
 
-    pub(crate) fn defeq(&mut self, k: &mut Kernel) -> Result<bool> {
+    pub fn defeq(&mut self, k: &mut Kernel) -> Result<bool> {
         let a = self.arithmetic(k)?;
         let b = self.arithmetic(k)?;
         let c = self.arithmetic(k)?;
@@ -138,7 +138,7 @@ impl<'a> Tokens<'a> {
 }
 
 impl Tokens<'_> {
-    pub(crate) fn shape(&mut self, k: &mut Kernel, atom: ExprId, family: ExprId) -> Result<Field> {
+    pub fn shape(&mut self, k: &mut Kernel, atom: ExprId, family: ExprId) -> Result<Field> {
         let (ty, recursive) = match self.word()? {
             "atom" => (atom, None),
             "family" => {
@@ -164,7 +164,7 @@ impl Tokens<'_> {
         })
     }
 
-    pub(crate) fn gates(&mut self, prop: bool) -> Result<bool> {
+    pub fn gates(&mut self, prop: bool) -> Result<bool> {
         let mut k = Kernel::default();
         let atom = k.exprs.sort(k.levels.zero()).ok_or(ArenaExhausted)?;
         let family = k.constant("T", &[])?;
@@ -216,7 +216,7 @@ impl Tokens<'_> {
         }
     }
 
-    pub(crate) fn verdict(&mut self, domain: &str, k: &mut Kernel) -> Result<bool> {
+    pub fn verdict(&mut self, domain: &str, k: &mut Kernel) -> Result<bool> {
         match domain {
             "level" => {
                 let a = self.level(&mut k.levels)?;
@@ -233,7 +233,7 @@ impl Tokens<'_> {
     }
 }
 
-pub(crate) fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
+pub fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
     let fields = row
         .strip_prefix("[\"")
         .and_then(|s| s.strip_suffix("\"]"))
@@ -253,7 +253,7 @@ pub(crate) fn parse_row(row: &str) -> Result<(&str, bool, &str)> {
     Ok((domain, expected, input))
 }
 
-pub(crate) fn check_vectors(rows: &str, k: &mut Kernel) -> Result<()> {
+pub fn check_vectors(rows: &str, k: &mut Kernel) -> Result<()> {
     assert!(!rows.is_empty(), "empty conformance fixture");
     let mut counts = BTreeMap::<&str, (usize, usize)>::new();
     let mut seen = BTreeSet::new();

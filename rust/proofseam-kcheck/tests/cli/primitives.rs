@@ -2,7 +2,7 @@ use super::builder::{CoreIds, NdjsonBuilder, accept, emit_bool, emit_char, emit_
 use super::builder_types::{emit_eq_and_false, emit_lift, emit_list, emit_string};
 use super::{SCALING, SHIFT_RIGHT, reject};
 
-pub(crate) fn rejects_forged_nat_beq_zero_axiom_false() -> Result<(), String> {
+pub fn rejects_forged_nat_beq_zero_axiom_false() -> Result<(), String> {
     let mut b = NdjsonBuilder::version("3.1.0");
     let ids = CoreIds::new(&mut b);
     let nat = emit_nat(&mut b, &ids);
@@ -39,7 +39,7 @@ pub(crate) fn rejects_forged_nat_beq_zero_axiom_false() -> Result<(), String> {
     reject(&b.finish(), "type mismatch")
 }
 
-pub(crate) fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> {
+pub fn noncanonical_operations_follow_their_declared_bodies() -> Result<(), String> {
     for (part, lhs, rhs, native) in [
         ("add", "1", "2", "3"),
         ("sub", "4", "1", "3"),
@@ -87,7 +87,7 @@ pub(crate) fn noncanonical_operations_follow_their_declared_bodies() -> Result<(
     Ok(())
 }
 
-pub(crate) fn certified_shift_and_power_evaluate_large_literals() -> Result<(), String> {
+pub fn certified_shift_and_power_evaluate_large_literals() -> Result<(), String> {
     accept(SCALING)?;
     for (value, wrong) in [
         ("3541774862152233910272", "3541774862152233910273"),
@@ -103,7 +103,7 @@ pub(crate) fn certified_shift_and_power_evaluate_large_literals() -> Result<(), 
     Ok(())
 }
 
-pub(crate) fn right_shift_by_a_huge_count_requires_certified_division() -> Result<(), String> {
+pub fn right_shift_by_a_huge_count_requires_certified_division() -> Result<(), String> {
     accept(SHIFT_RIGHT)?;
     for (from, to, reason) in [
         (
@@ -123,7 +123,7 @@ pub(crate) fn right_shift_by_a_huge_count_requires_certified_division() -> Resul
     Ok(())
 }
 
-pub(crate) fn checks_primitive_constructor_names_and_large_recursive_add() -> Result<(), String> {
+pub fn checks_primitive_constructor_names_and_large_recursive_add() -> Result<(), String> {
     let mut b = NdjsonBuilder::version("3.1.0");
     let ids = CoreIds::new(&mut b);
     let nat = emit_nat(&mut b, &ids);
@@ -166,7 +166,7 @@ pub(crate) fn checks_primitive_constructor_names_and_large_recursive_add() -> Re
     accept(&b.finish())
 }
 
-pub(crate) fn quotient_constructor_requires_the_primitive_quotient() -> Result<(), String> {
+pub fn quotient_constructor_requires_the_primitive_quotient() -> Result<(), String> {
     for forged in [false, true] {
         let mut b = NdjsonBuilder::version("3.1.0");
         let ids = CoreIds::new(&mut b);
@@ -218,7 +218,7 @@ pub(crate) fn quotient_constructor_requires_the_primitive_quotient() -> Result<(
     Ok(())
 }
 
-pub(crate) fn recursors_strip_only_definitionally_equal_annotations() -> Result<(), String> {
+pub fn recursors_strip_only_definitionally_equal_annotations() -> Result<(), String> {
     for wrapper in ["optParam", "autoParam", "semiOutParam", "outParam"] {
         for forged in [false, true] {
             let mut b = NdjsonBuilder::version("3.1.0");
@@ -251,7 +251,7 @@ pub(crate) fn recursors_strip_only_definitionally_equal_annotations() -> Result<
     Ok(())
 }
 
-pub(crate) fn constructor_elimination_sort_with_nested_imax() -> Result<(), String> {
+pub fn constructor_elimination_sort_with_nested_imax() -> Result<(), String> {
     let mut b = NdjsonBuilder::version("3.1.0");
     let ids = CoreIds::new(&mut b);
     let r = b.name(0, "R");
@@ -286,7 +286,7 @@ pub(crate) fn constructor_elimination_sort_with_nested_imax() -> Result<(), Stri
     )
 }
 
-pub(crate) fn str_lit_env_toggle_exploit_stream() -> String {
+pub fn str_lit_env_toggle_exploit_stream() -> String {
     let mut b = NdjsonBuilder::new();
     let ids = CoreIds::new(&mut b);
     let nat_c = emit_nat(&mut b, &ids);
@@ -351,7 +351,7 @@ pub(crate) fn str_lit_env_toggle_exploit_stream() -> String {
     b.finish()
 }
 
-pub(crate) fn rejects_str_lit_env_toggle_zero_axiom_false() -> Result<(), String> {
+pub fn rejects_str_lit_env_toggle_zero_axiom_false() -> Result<(), String> {
     reject(
         &str_lit_env_toggle_exploit_stream(),
         "unknown constant: String.ofList",

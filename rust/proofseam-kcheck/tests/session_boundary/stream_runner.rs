@@ -12,12 +12,12 @@ use super::seven_caches::{
 };
 use super::state::{DeclRecipe, EvictPolicy, State, StreamEvent, build_decl};
 
-pub(crate) struct StreamOutcome {
-    pub(crate) verdicts: Vec<bool>,
-    pub(crate) evictions_applied: Vec<EvictPolicy>,
+pub struct StreamOutcome {
+    pub verdicts: Vec<bool>,
+    pub evictions_applied: Vec<EvictPolicy>,
 }
 
-pub(crate) fn assert_env_parity(persistent: &State, fresh: &State, label: &str) {
+pub fn assert_env_parity(persistent: &State, fresh: &State, label: &str) {
     assert_eq!(
         persistent.decl_names(),
         fresh.decl_names(),
@@ -30,7 +30,7 @@ pub(crate) fn assert_env_parity(persistent: &State, fresh: &State, label: &str) 
     );
 }
 
-pub(crate) fn commit_pending_insert<'a>(
+pub fn commit_pending_insert<'a>(
     persistent: &mut State,
     step_idx: usize,
     recipe: &'a DeclRecipe,
@@ -59,7 +59,7 @@ pub(crate) fn commit_pending_insert<'a>(
     Ok(persist_ok)
 }
 
-pub(crate) fn prebuild_decls(
+pub fn prebuild_decls(
     st: &mut State,
     events: &[StreamEvent],
 ) -> Result<Vec<Option<Declaration>>> {
@@ -73,7 +73,7 @@ pub(crate) fn prebuild_decls(
     Ok(built)
 }
 
-pub(crate) fn assert_rejected_against_fresh(
+pub fn assert_rejected_against_fresh(
     env_ref: &Environment,
     accepted_recipes: &[&DeclRecipe],
     recipe: &DeclRecipe,
@@ -93,26 +93,26 @@ pub(crate) fn assert_rejected_against_fresh(
     Ok(())
 }
 
-pub(crate) enum EpochStop<'a> {
+pub enum EpochStop<'a> {
     Done,
     Insert(usize, &'a DeclRecipe, Declaration),
     ResetBudget,
 }
 
-pub(crate) struct SessionRun<'a> {
-    pub(crate) events: &'a [StreamEvent],
-    pub(crate) limits: Limits,
-    pub(crate) probes: ProbeKit,
-    pub(crate) built_decls: Vec<Option<Declaration>>,
-    pub(crate) verdicts: Vec<bool>,
-    pub(crate) evictions_applied: Vec<EvictPolicy>,
-    pub(crate) accepted_recipes: Vec<&'a DeclRecipe>,
-    pub(crate) caches: SessionCaches,
-    pub(crate) cursor: usize,
+pub struct SessionRun<'a> {
+    pub events: &'a [StreamEvent],
+    pub limits: Limits,
+    pub probes: ProbeKit,
+    pub built_decls: Vec<Option<Declaration>>,
+    pub verdicts: Vec<bool>,
+    pub evictions_applied: Vec<EvictPolicy>,
+    pub accepted_recipes: Vec<&'a DeclRecipe>,
+    pub caches: SessionCaches,
+    pub cursor: usize,
 }
 
 impl<'a> SessionRun<'a> {
-    pub(crate) fn handle_evict(
+    pub fn handle_evict(
         &mut self,
         tc: &mut TypeChecker<'_>,
         env_ref: &Environment,
@@ -148,7 +148,7 @@ impl<'a> SessionRun<'a> {
         Ok(())
     }
 
-    pub(crate) fn run_epoch(&mut self, persistent: &mut State) -> Result<EpochStop<'a>> {
+    pub fn run_epoch(&mut self, persistent: &mut State) -> Result<EpochStop<'a>> {
         let env_ref = &persistent.env;
         let mut tc = TypeChecker::new(
             env_ref,
@@ -223,7 +223,7 @@ impl<'a> SessionRun<'a> {
     }
 }
 
-pub(crate) fn run_stream_differential(
+pub fn run_stream_differential(
     events: &[StreamEvent],
     limits: Limits,
 ) -> Result<StreamOutcome> {

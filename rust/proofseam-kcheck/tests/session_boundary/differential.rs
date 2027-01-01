@@ -13,10 +13,10 @@ use super::state::{DeclRecipe, EvictPolicy, State, StreamEvent, build_decl, mk_h
 use super::stream_runner::run_stream_differential;
 use super::{Result, SEED_COUNT, seed_count};
 
-pub(crate) struct Rng(pub(crate) u64);
+pub struct Rng(pub u64);
 
 impl Rng {
-    pub(crate) const fn next_u32(&mut self) -> u32 {
+    pub const fn next_u32(&mut self) -> u32 {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
@@ -30,7 +30,7 @@ impl Rng {
     }
 }
 
-pub(crate) fn next_recipe(
+pub fn next_recipe(
     rng: &mut Rng,
     seed: u32,
     step: u32,
@@ -108,7 +108,7 @@ pub(crate) fn next_recipe(
     }
 }
 
-pub(crate) const ALL_POLICIES: [EvictPolicy; 5] = [
+pub const ALL_POLICIES: [EvictPolicy; 5] = [
     EvictPolicy::All,
     EvictPolicy::WhnfOnly,
     EvictPolicy::TypeOnly,
@@ -116,7 +116,7 @@ pub(crate) const ALL_POLICIES: [EvictPolicy; 5] = [
     EvictPolicy::KeepEveryOther,
 ];
 
-pub(crate) fn generate_seed_stream(seed: u32) -> Vec<StreamEvent> {
+pub fn generate_seed_stream(seed: u32) -> Vec<StreamEvent> {
     let mut rng = Rng(u64::from(seed)
         .wrapping_mul(0x9e37_79b9_7f4a_7c15)
         .wrapping_add(175));
@@ -182,7 +182,7 @@ pub(crate) fn generate_seed_stream(seed: u32) -> Vec<StreamEvent> {
     events
 }
 
-pub(crate) fn expected_recipe_accept(recipe: &DeclRecipe, accepted: &BTreeSet<String>) -> bool {
+pub fn expected_recipe_accept(recipe: &DeclRecipe, accepted: &BTreeSet<String>) -> bool {
     match recipe {
         DeclRecipe::ValidSortDef { name, .. }
         | DeclRecipe::ValidPropTheorem { name }
@@ -207,7 +207,7 @@ pub(crate) fn expected_recipe_accept(recipe: &DeclRecipe, accepted: &BTreeSet<St
     }
 }
 
-pub(crate) fn recipe_name(recipe: &DeclRecipe) -> &str {
+pub fn recipe_name(recipe: &DeclRecipe) -> &str {
     match recipe {
         DeclRecipe::ValidSortDef { name, .. }
         | DeclRecipe::BadSortSelfType { name, .. }
@@ -226,7 +226,7 @@ pub(crate) fn recipe_name(recipe: &DeclRecipe) -> &str {
     }
 }
 
-pub(crate) fn multi_seed_declaration_stream_differential() -> Result<()> {
+pub fn multi_seed_declaration_stream_differential() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     let seeds_usize = usize::try_from(seeds)?;
     let mut total_accepted = 0_usize;
@@ -275,7 +275,7 @@ pub(crate) fn multi_seed_declaration_stream_differential() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn multi_seed_step_and_depth_exhaustion_rollback() -> Result<()> {
+pub fn multi_seed_step_and_depth_exhaustion_rollback() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     for seed in 0..seeds {
         let tight_depth = Limits {
@@ -363,7 +363,7 @@ pub(crate) fn multi_seed_step_and_depth_exhaustion_rollback() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn check_persistent_fvar_invalidation(
+pub fn check_persistent_fvar_invalidation(
     st: &mut State,
     prop: ExprId,
     type0: ExprId,
@@ -398,7 +398,7 @@ pub(crate) fn check_persistent_fvar_invalidation(
     Ok(())
 }
 
-pub(crate) fn check_persistent_seed_caches(seed: u32) -> Result<()> {
+pub fn check_persistent_seed_caches(seed: u32) -> Result<()> {
     let mut rng = Rng(u64::from(seed)
         .wrapping_mul(0x517c_c1b7_2722_0a95)
         .wrapping_add(7));
@@ -499,7 +499,7 @@ pub(crate) fn check_persistent_seed_caches(seed: u32) -> Result<()> {
     check_persistent_fvar_invalidation(&mut st, prop, type0, type1)
 }
 
-pub(crate) fn multi_seed_persistent_checker_cache_and_spec_isolation() -> Result<()> {
+pub fn multi_seed_persistent_checker_cache_and_spec_isolation() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     for seed in 0..seeds {
         check_persistent_seed_caches(seed)?;

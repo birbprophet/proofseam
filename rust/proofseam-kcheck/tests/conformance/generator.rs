@@ -1,3 +1,4 @@
+use crate::MAX_SEED_COUNT;
 use std::cmp::Ordering;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
@@ -14,18 +15,18 @@ use super::{
     DEFAULT_SEEDS, Kernel, Result, Xorshift32, assert_never_stalls, derive_seed, seed_count,
 };
 
-pub(crate) struct Generator(pub(crate) Xorshift32);
+pub struct Generator(pub Xorshift32);
 
 impl Generator {
-    pub(crate) const fn new(seed: u32) -> Self {
+    pub const fn new(seed: u32) -> Self {
         Self(Xorshift32::new(seed))
     }
 
-    pub(crate) const fn next(&mut self) -> u32 {
+    pub const fn next(&mut self) -> u32 {
         self.0.next()
     }
 
-    pub(crate) fn param_guarded_level(
+    pub fn param_guarded_level(
         &mut self,
         l: &mut LevelArena,
         depth: u32,
@@ -55,7 +56,7 @@ impl Generator {
         Ok(node.ok_or(ArenaExhausted)?)
     }
 
-    pub(crate) fn equivalence(&mut self) -> Result<()> {
+    pub fn equivalence(&mut self) -> Result<()> {
         let mut levels = LevelArena::new();
         let param = NameId(1);
         let variable = levels.param(param).ok_or(ArenaExhausted)?;
@@ -103,7 +104,7 @@ impl Generator {
         Ok(())
     }
 
-    pub(crate) fn round_trip(&mut self) -> Result<()> {
+    pub fn round_trip(&mut self) -> Result<()> {
         let mut e = ExprArena::new();
         let id = FVarId(self.next());
         let fv = e.fvar(id).ok_or(ArenaExhausted)?;
@@ -125,7 +126,7 @@ impl Generator {
         Ok(())
     }
 
-    pub(crate) fn scaling(&mut self, k: &mut Kernel) -> Result<()> {
+    pub fn scaling(&mut self, k: &mut Kernel) -> Result<()> {
         let limbs = (0..self.next() & 3)
             .map(|_| u64::from(self.next()) << 32 | u64::from(self.next()))
             .collect();
@@ -159,7 +160,7 @@ impl Generator {
         Ok(())
     }
 
-    pub(crate) fn wide(&mut self, limbs: u32) -> Nat {
+    pub fn wide(&mut self, limbs: u32) -> Nat {
         let count = self.next().checked_rem(limbs).unwrap_or(0);
         let limbs = (0..count).map(|_| match self.next() & 3 {
             0 => 0,
@@ -169,7 +170,7 @@ impl Generator {
         Nat::from_limbs(limbs.collect())
     }
 
-    pub(crate) fn division(&mut self) {
+    pub fn division(&mut self) {
         for (a, b) in [
             (self.wide(9), self.wide(6)),
             (Nat::from_u64(10), Nat::from_limbs(vec![2, 0])),
@@ -194,7 +195,7 @@ impl Generator {
         }
     }
 
-    pub(crate) fn logarithm(&mut self) {
+    pub fn logarithm(&mut self) {
         let bits = usize::try_from(self.next() % 400).unwrap_or(0);
         let power = Nat::ONE.shl(bits);
         assert_eq!(power.exact_log2(), Some(bits));
@@ -204,7 +205,7 @@ impl Generator {
         assert_eq!(power.add(&Nat::ONE).exact_log2().is_some(), bits == 0);
     }
 
-    pub(crate) fn monotonicity(&mut self) {
+    pub fn monotonicity(&mut self) {
         let base = match self.next() & 3 {
             0 => AxiomPolicy::strict(),
             1 => AxiomPolicy::standard(),
@@ -226,7 +227,7 @@ impl Generator {
     }
 }
 
-pub(crate) fn no_seed_stalls_the_conformance_generator() {
+pub fn no_seed_stalls_the_conformance_generator() {
     for base in (0..64).chain([0x614b_4348, u32::MAX]) {
         for idx in 0..=MAX_SEED_COUNT {
             let seed = derive_seed(base, idx);
@@ -238,7 +239,7 @@ pub(crate) fn no_seed_stalls_the_conformance_generator() {
     }
 }
 
-pub(crate) fn seeded_invariants() -> Result<()> {
+pub fn seeded_invariants() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut k = Kernel::default();
@@ -259,7 +260,7 @@ pub(crate) fn seeded_invariants() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn big_number_costs_are_exact_or_out_of_steps() -> Result<()> {
+pub fn big_number_costs_are_exact_or_out_of_steps() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut refused = 0_usize;
@@ -308,7 +309,7 @@ pub(crate) fn big_number_costs_are_exact_or_out_of_steps() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn big_number_steps_follow_the_work_done() -> Result<()> {
+pub fn big_number_steps_follow_the_work_done() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     for seed_idx in 0..seeds {

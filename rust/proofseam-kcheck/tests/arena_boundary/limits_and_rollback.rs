@@ -8,19 +8,19 @@ use super::model::{snapshot_expr_arena, snapshot_level_arena};
 use super::{Result, SEED_COUNT, seed_count};
 
 #[derive(Default)]
-pub(crate) struct ArenaCoverage {
-    pub(crate) export_cap_rejections: usize,
-    pub(crate) session_cap_rejections: usize,
-    pub(crate) invalid_child_rejections: usize,
-    pub(crate) payload_cap_rejections: usize,
-    pub(crate) height_cap_rejections: usize,
-    pub(crate) name_cap_rejections: usize,
-    pub(crate) dedup_hits_at_cap: usize,
-    pub(crate) rollback_cycles: usize,
-    pub(crate) evicted_ids_verified_none: usize,
+pub struct ArenaCoverage {
+    pub export_cap_rejections: usize,
+    pub session_cap_rejections: usize,
+    pub invalid_child_rejections: usize,
+    pub payload_cap_rejections: usize,
+    pub height_cap_rejections: usize,
+    pub name_cap_rejections: usize,
+    pub dedup_hits_at_cap: usize,
+    pub rollback_cycles: usize,
+    pub evicted_ids_verified_none: usize,
 }
 
-pub(crate) fn check_name_table_limits(
+pub fn check_name_table_limits(
     seed: u32,
     rng: &mut Rng,
     cov: &mut ArenaCoverage) -> Result<()> {
@@ -49,16 +49,16 @@ pub(crate) fn check_name_table_limits(
     Ok(())
 }
 
-pub(crate) struct ExportFixture<'a> {
-    pub(crate) seed: u32,
-    pub(crate) total_cap: u32,
-    pub(crate) session_cap: u32,
-    pub(crate) ids: &'a [(ExprId, u32)],
-    pub(crate) snapshot: &'a [Expr],
-    pub(crate) closed: &'a [bool],
+pub struct ExportFixture<'a> {
+    pub seed: u32,
+    pub total_cap: u32,
+    pub session_cap: u32,
+    pub ids: &'a [(ExprId, u32)],
+    pub snapshot: &'a [Expr],
+    pub closed: &'a [bool],
 }
 
-pub(crate) fn allocate_random_session_node(
+pub fn allocate_random_session_node(
     seed: u32,
     round: u32,
     step: u32,
@@ -94,7 +94,7 @@ pub(crate) fn allocate_random_session_node(
     allocated.ok_or_else(|| "valid randomized session allocation failed".into())
 }
 
-pub(crate) fn check_expr_session_round(
+pub fn check_expr_session_round(
     round: u32,
     rng: &mut Rng,
     dual: &mut ExprArena,
@@ -169,7 +169,7 @@ pub(crate) fn check_expr_session_round(
     Ok(())
 }
 
-pub(crate) fn check_level_limits_and_rollback(
+pub fn check_level_limits_and_rollback(
     rng: &mut Rng,
     total_cap: u32,
     cov: &mut ArenaCoverage,
@@ -225,7 +225,7 @@ pub(crate) fn check_level_limits_and_rollback(
     Ok(())
 }
 
-pub(crate) fn multi_seed_differential_arena_limits_and_rollback() -> Result<()> {
+pub fn multi_seed_differential_arena_limits_and_rollback() -> Result<()> {
     let seeds = seed_count(SEED_COUNT)?;
     let seeds_usize = usize::try_from(seeds)?;
     let mut executed_seeds = 0_u32;

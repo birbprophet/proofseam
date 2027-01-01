@@ -16,20 +16,20 @@ use super::probes::{
 use super::state::{DeclRecipe, State, build_decl};
 
 #[derive(Clone, Copy)]
-pub(crate) struct SevenCacheProbes {
-    pub(crate) erased_bad: ExprId,
-    pub(crate) erased_alt: ExprId,
-    pub(crate) erased_third: ExprId,
-    pub(crate) prop: ExprId,
-    pub(crate) type0: ExprId,
-    pub(crate) type1: ExprId,
-    pub(crate) inferred_sort: ExprId,
-    pub(crate) eq_pair: (ExprId, ExprId),
-    pub(crate) spec_pair: (ExprId, ExprId),
-    pub(crate) neq_pair: (ExprId, ExprId),
+pub struct SevenCacheProbes {
+    pub erased_bad: ExprId,
+    pub erased_alt: ExprId,
+    pub erased_third: ExprId,
+    pub prop: ExprId,
+    pub type0: ExprId,
+    pub type1: ExprId,
+    pub inferred_sort: ExprId,
+    pub eq_pair: (ExprId, ExprId),
+    pub spec_pair: (ExprId, ExprId),
+    pub neq_pair: (ExprId, ExprId),
 }
 
-pub(crate) fn warm_all_seven_caches(
+pub fn warm_all_seven_caches(
     tc: &mut TypeChecker<'_>,
     p: SevenCacheProbes,
 ) -> std::result::Result<(), KernelError> {
@@ -43,7 +43,7 @@ pub(crate) fn warm_all_seven_caches(
     Ok(())
 }
 
-pub(crate) fn assert_seven_caches_after_evict(
+pub fn assert_seven_caches_after_evict(
     tc: &mut TypeChecker<'_>,
     p: SevenCacheProbes,
     policy: CacheEvictionPolicy,
@@ -127,7 +127,7 @@ pub(crate) fn assert_seven_caches_after_evict(
     Ok(())
 }
 
-pub(crate) fn verify_seven_caches_selective_policies(
+pub fn verify_seven_caches_selective_policies(
     st: &mut State,
     p: SevenCacheProbes) -> Result<()> {
     let exact_k = exact_steps_for_checker(st, 512, |tc| warm_all_seven_caches(tc, p))?;
@@ -150,7 +150,7 @@ pub(crate) fn verify_seven_caches_selective_policies(
     Ok(())
 }
 
-pub(crate) fn verify_all_seven_caches_live(st: &mut State, p: SevenCacheProbes) -> Result<()> {
+pub fn verify_all_seven_caches_live(st: &mut State, p: SevenCacheProbes) -> Result<()> {
     verify_seven_caches_selective_policies(st, p)?;
     verify_single_cache_retention_and_clear(
         st,
@@ -239,7 +239,7 @@ pub(crate) fn verify_all_seven_caches_live(st: &mut State, p: SevenCacheProbes) 
     Ok(())
 }
 
-pub(crate) fn build_fresh_state(accepted: &[&DeclRecipe], limits: Limits) -> Result<State> {
+pub fn build_fresh_state(accepted: &[&DeclRecipe], limits: Limits) -> Result<State> {
     let mut fresh = State::with_limits(limits);
     for prev in accepted {
         let prev_decl = build_decl(&mut fresh, prev)?;
@@ -248,7 +248,7 @@ pub(crate) fn build_fresh_state(accepted: &[&DeclRecipe], limits: Limits) -> Res
     Ok(fresh)
 }
 
-pub(crate) fn probe_persistent_caches(
+pub fn probe_persistent_caches(
     tc: &mut TypeChecker<'_>,
     env_ref: &Environment,
     probes: &ProbeKit,
@@ -271,7 +271,7 @@ pub(crate) fn probe_persistent_caches(
     Ok(())
 }
 
-pub(crate) fn probe_lctx_cache_invalidation(
+pub fn probe_lctx_cache_invalidation(
     tc: &mut TypeChecker<'_>,
     probes: &ProbeKit) -> Result<()> {
     *tc.lctx_mut() = LocalContext::new();
@@ -322,11 +322,11 @@ pub(crate) fn probe_lctx_cache_invalidation(
     Ok(())
 }
 
-pub(crate) fn env_decl_names(env: &Environment) -> BTreeSet<String> {
+pub fn env_decl_names(env: &Environment) -> BTreeSet<String> {
     env.iter().map(|(name, _)| String::from(name)).collect()
 }
 
-pub(crate) fn verify_retained_caches_against_fresh(
+pub fn verify_retained_caches_against_fresh(
     tc: &mut TypeChecker<'_>,
     env_ref: &Environment,
     probes: &ProbeKit,

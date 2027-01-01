@@ -10,19 +10,19 @@ use proofseam_kcheck_core::policy::AxiomPolicy;
 use super::raw::{RawExpr, RawLevel, RawTable};
 use super::{Result, mirror};
 
-pub(crate) struct Session {
-    pub(crate) declared: Vec<(u32, BTreeSet<u32>, Declaration)>,
-    pub(crate) names: NameTable,
-    pub(crate) levels: LevelArena,
-    pub(crate) exprs: ExprArena,
-    pub(crate) env: Environment,
-    pub(crate) bound: BTreeSet<u32>,
-    pub(crate) fvars: BTreeMap<u32, FVarId>,
-    pub(crate) fvar_types: Vec<ExprId>,
+pub struct Session {
+    pub declared: Vec<(u32, BTreeSet<u32>, Declaration)>,
+    pub names: NameTable,
+    pub levels: LevelArena,
+    pub exprs: ExprArena,
+    pub env: Environment,
+    pub bound: BTreeSet<u32>,
+    pub fvars: BTreeMap<u32, FVarId>,
+    pub fvar_types: Vec<ExprId>,
 }
 
 impl Session {
-    pub(crate) fn new(
+    pub fn new(
         table: &RawTable,
         exprs_to_scan: &[&RawExpr],
         limits: Limits,
@@ -109,13 +109,13 @@ impl Session {
         Ok(session)
     }
 
-    pub(crate) fn sort1(&mut self) -> Result<ExprId> {
+    pub fn sort1(&mut self) -> Result<ExprId> {
         let zero = self.levels.zero();
         let one = self.levels.succ(zero).ok_or(KernelError::ArenaExhausted)?;
         Ok(self.exprs.sort(one).ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn fn_ty(&mut self, arity: u32) -> Result<ExprId> {
+    pub fn fn_ty(&mut self, arity: u32) -> Result<ExprId> {
         let base = self.sort1()?;
         let mut ty = base;
         for _ in 0..arity {
@@ -127,7 +127,7 @@ impl Session {
         Ok(ty)
     }
 
-    pub(crate) fn lower_level(&mut self, level: &RawLevel) -> Result<LevelId> {
+    pub fn lower_level(&mut self, level: &RawLevel) -> Result<LevelId> {
         let node = match level {
             RawLevel::Zero => return Ok(self.levels.zero()),
             RawLevel::Param(id) => self.levels.param(NameId(*id)),
@@ -149,7 +149,7 @@ impl Session {
         Ok(node.ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn lower_expr(&mut self, expr: &RawExpr) -> Result<ExprId> {
+    pub fn lower_expr(&mut self, expr: &RawExpr) -> Result<ExprId> {
         let node = match expr {
             RawExpr::BVar(idx) => self.exprs.bvar(*idx),
             RawExpr::FVar(id) => {
@@ -197,7 +197,7 @@ impl Session {
         Ok(node.ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub(crate) fn checker(&mut self) -> Result<TypeChecker<'_>> {
+    pub fn checker(&mut self) -> Result<TypeChecker<'_>> {
         let mut tc = TypeChecker::new(
             &self.env,
             &mut self.names,
@@ -214,7 +214,7 @@ impl Session {
         Ok(tc)
     }
 
-    pub(crate) fn mirrored_equal(&mut self, lhs: ExprId, rhs: ExprId) -> Result<Option<bool>> {
+    pub fn mirrored_equal(&mut self, lhs: ExprId, rhs: ExprId) -> Result<Option<bool>> {
         let ty = {
             let mut tc = self.checker()?;
             match (tc.infer_type(lhs), tc.infer_type(rhs)) {
@@ -302,7 +302,7 @@ impl Session {
         Ok(Some(verdict.is_ok()))
     }
 
-    pub(crate) fn strip_spine_mdata(&mut self, expr: ExprId) -> Result<ExprId> {
+    pub fn strip_spine_mdata(&mut self, expr: ExprId) -> Result<ExprId> {
         match self.exprs.get(expr).ok_or(KernelError::InvalidExpr)? {
             Expr::MData { expr: inner } => self.strip_spine_mdata(inner),
             Expr::App { fn_expr, arg_expr } => {
@@ -317,7 +317,7 @@ impl Session {
     }
 }
 
-pub(crate) fn axiom(name: &str, ty: ExprId) -> Declaration {
+pub fn axiom(name: &str, ty: ExprId) -> Declaration {
     Declaration::Axiom {
         header: DeclarationHeader {
             name: name.into(),
@@ -328,7 +328,7 @@ pub(crate) fn axiom(name: &str, ty: ExprId) -> Declaration {
     }
 }
 
-pub(crate) fn eval_whnf_with_steps(
+pub fn eval_whnf_with_steps(
     table: &RawTable,
     expr: &RawExpr,
     expected: Option<&RawExpr>,

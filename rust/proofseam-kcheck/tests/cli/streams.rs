@@ -1,12 +1,12 @@
 use super::run_cli;
 
-pub(crate) fn meta_line(format_version: &str) -> String {
+pub fn meta_line(format_version: &str) -> String {
     format!(
         "{{\"meta\":{{\"exporter\":{{\"name\":\"lean4export\",\"version\":\"{format_version}\"}},\"format\":{{\"version\":\"{format_version}\"}},\"lean\":{{\"version\":\"4.36.0\",\"githash\":\"0000000000000000000000000000000000000000\"}}}}}}"
     )
 }
 
-pub(crate) fn valid_stream(format_version: &str) -> String {
+pub fn valid_stream(format_version: &str) -> String {
     let mut lines = [
         meta_line(format_version),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"identity\"}}"),
@@ -100,7 +100,7 @@ pub(crate) fn valid_stream(format_version: &str) -> String {
     lines.join("\n")
 }
 
-pub(crate) fn accepts_valid_310_and_320_streams_from_stdin() -> Result<(), String> {
+pub fn accepts_valid_310_and_320_streams_from_stdin() -> Result<(), String> {
     for format in ["3.1.0", "3.2.0"] {
         for parse_only in [false, true] {
             let mut args = vec!["--allow-axiom", "identity", "-"];
@@ -129,7 +129,7 @@ pub(crate) fn accepts_valid_310_and_320_streams_from_stdin() -> Result<(), Strin
     Ok(())
 }
 
-pub(crate) fn strict_and_allow_axiom_policy_exit_codes() -> Result<(), String> {
+pub fn strict_and_allow_axiom_policy_exit_codes() -> Result<(), String> {
     let stream = valid_stream("3.1.0");
 
     let strict = run_cli(&["--strict-axioms", "-"], &stream)?;
@@ -162,7 +162,7 @@ pub(crate) fn strict_and_allow_axiom_policy_exit_codes() -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn rejects_duplicate_and_open_expr_and_bad_format() -> Result<(), String> {
+pub fn rejects_duplicate_and_open_expr_and_bad_format() -> Result<(), String> {
     let duplicate_stream = [
         meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"t\"}}"),
@@ -215,7 +215,7 @@ pub(crate) fn rejects_duplicate_and_open_expr_and_bad_format() -> Result<(), Str
     Ok(())
 }
 
-pub(crate) fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<(), String> {
+pub fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<(), String> {
     let forged_false = [
         meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"forgedFalse\"}}"),
@@ -273,7 +273,7 @@ pub(crate) fn rejects_forged_false_and_ill_typed_and_level_mismatch() -> Result<
     Ok(())
 }
 
-pub(crate) fn accepts_proof_irrelevance_and_beta_app_fixture() -> Result<(), String> {
+pub fn accepts_proof_irrelevance_and_beta_app_fixture() -> Result<(), String> {
     let stream = [
         meta_line("3.1.0"),
         String::from("{\"in\":1,\"str\":{\"pre\":0,\"str\":\"P\"}}"),
@@ -330,7 +330,7 @@ pub(crate) fn accepts_proof_irrelevance_and_beta_app_fixture() -> Result<(), Str
     Ok(())
 }
 
-pub(crate) fn reads_from_file_path() -> Result<(), String> {
+pub fn reads_from_file_path() -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("proofseam-kcheck-test-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|err| format!("mkdir failed: {err}"))?;

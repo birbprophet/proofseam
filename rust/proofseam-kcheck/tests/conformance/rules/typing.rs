@@ -10,7 +10,7 @@ use crate::{DEFAULT_SEEDS, Generator, Kernel, Result, derive_seed, header, seed_
 
 use super::helpers::{ABBREV, ROUNDS_PER_SEED, assert_reached, count, value_decl};
 
-pub(crate) fn values_use_declared_levels_and_honest_annotations() -> Result<()> {
+pub fn values_use_declared_levels_and_honest_annotations() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 5];
@@ -77,7 +77,7 @@ pub(crate) fn values_use_declared_levels_and_honest_annotations() -> Result<()> 
     Ok(())
 }
 
-pub(crate) fn values_have_their_stated_types() -> Result<()> {
+pub fn values_have_their_stated_types() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let mut reached = [0; 8];
@@ -175,7 +175,7 @@ pub(crate) fn values_have_their_stated_types() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn native_arithmetic_matches_machine_integers() -> Result<()> {
+pub fn native_arithmetic_matches_machine_integers() -> Result<()> {
     let seeds = seed_count(DEFAULT_SEEDS)?;
     let mut executed_seeds = 0_u32;
     let originals = [
