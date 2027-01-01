@@ -73,7 +73,7 @@ pub fn a_bad_record_is_refused_while_its_pipe_stays_open() -> Result<(), String>
     let dir = std::env::temp_dir().join(format!("kcheck-open-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(failed)?;
     let head = meta_line("3.1.0") + "\n{\"ie\":0,\"sort\":0}\n";
-    let apps = (1..40_000).map(|id| {
+    let apps = (1_u32..40_000).map(|id| {
         let function = id.saturating_sub(1);
         format!("{{\"app\":{{\"arg\":0,\"fn\":{function}}},\"ie\":{id}}}\n")
     });

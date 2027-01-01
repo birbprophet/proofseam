@@ -84,12 +84,15 @@ pub fn quadratic_names_and_literals_fail_closed() -> Result<(), String> {
 
 pub fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), String> {
     for (key, first, record) in [
-        ("in", 1, r#""str":{"pre":0,"str":"a"}"#),
+        ("in", 1_u32, r#""str":{"pre":0,"str":"a"}"#),
         ("il", 1, r#""succ":0"#),
         ("ie", 0, r#""sort":0"#),
     ] {
         let lines: Vec<String> = std::iter::once(meta_line("3.1.0"))
-            .chain((first..first.saturating_add(9)).map(|id| format!("{{\"{key}\":{id},{record}}}")))
+            .chain(
+                (first..first.saturating_add(9))
+                    .map(|id| format!("{{\"{key}\":{id},{record}}}")),
+            )
             .collect();
         reject_standard(
             &["--parse-only", "--max-nodes", "8"],
