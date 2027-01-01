@@ -65,15 +65,25 @@ const basePolicy = (overrides?: Partial<Policy>): Policy => ({
   ...overrides,
 });
 
+type OutVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | ReadonlyArray<OutVal>
+  | { readonly [key: string]: OutVal };
+
 const makePublicOutput = (
   t: Tape,
   overrides?: {
-    readonly onChainState?: Record<string, unknown>;
+    readonly onChainState?: Record<string, OutVal>;
     readonly cut?: string;
     readonly fee?: string;
     readonly additional?: Record<string, string>;
     readonly events?: ReadonlyArray<C.PublicEmittedEvent>;
-    readonly channels?: Record<string, unknown>;
+    readonly channels?: Record<string, OutVal>;
   }
 ): PublicOut => {
   const strike = 100_000_000 + t.int(0, 50_000_000);

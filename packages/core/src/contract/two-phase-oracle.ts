@@ -7,6 +7,7 @@ import {
   encodeSeamValue,
   isPlainRecord,
   isSafeNat,
+  type SeamRec,
   type SeamSeed,
 } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
@@ -297,10 +298,7 @@ export const evaluateCrossTargetTickDrilldown = (
   if (!Arr.isArray(rawSnapshots))
     return schemaOps.refusePhase2(meta, "snapshots must be an array");
 
-  const byTarget = new Map<
-    string,
-    ReadonlyMap<string, Record<string, unknown>>
-  >();
+  const byTarget = new Map<string, ReadonlyMap<string, SeamRec>>();
   const seenTargets = new Set<string>();
 
   for (let si = 0; si < rawSnapshots.length; si += 1) {
@@ -315,7 +313,7 @@ export const evaluateCrossTargetTickDrilldown = (
     if (parsedSnap === undefined) continue;
     const { target, snapTick, snapDigest, rawEntities } = parsedSnap;
 
-    const entityMap = new Map<string, Record<string, unknown>>();
+    const entityMap = new Map<string, SeamRec>();
     const parsedEntities: Array<TickEntitySnapshot> = [];
     let snapshotEntitiesValid = true;
     for (let ei = 0; ei < rawEntities.length; ei += 1) {

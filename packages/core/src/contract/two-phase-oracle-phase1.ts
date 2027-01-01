@@ -8,6 +8,7 @@ import {
   isSafeNat,
   isSafePos,
   isSafeSeed,
+  type SeamRec,
   type SeamSeed,
 } from "./seam-value.ts";
 import type { Sha256Digest as H } from "./text.ts";
@@ -104,7 +105,7 @@ const validatePhase1Header = (
   | { readonly ok: false; readonly error: string }
   | {
       readonly ok: true;
-      readonly record: Record<string, unknown>;
+      readonly record: SeamRec;
       readonly expectedTicks: number | undefined;
     } => {
   if (!isPlainRecord(raw))

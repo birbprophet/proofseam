@@ -11,6 +11,7 @@ import {
   isSafeNat,
   isSafeSeed,
   type SeamFloatPolicy,
+  type SeamRec,
   validateSeamFloatPolicy,
 } from "./seam-value.ts";
 import type { Sha256Digest as H } from "./text.ts";
@@ -52,7 +53,7 @@ const validatePhase2Header = (
   | { readonly ok: false; readonly error: string }
   | {
       readonly ok: true;
-      readonly record: Record<string, unknown>;
+      readonly record: SeamRec;
       readonly policy: SeamFloatPolicy;
       readonly p1TickRaw: number | undefined;
       readonly phase1TickDigests: Map<string, H> | undefined;
@@ -344,7 +345,7 @@ const validateEntityEntry = (args: {
   | {
       readonly ok: true;
       readonly entName: string;
-      readonly entFields: Record<string, unknown>;
+      readonly entFields: SeamRec;
       readonly extraKeyFound: boolean;
     }
   | { readonly ok: false } => {
@@ -444,8 +445,8 @@ const pushMissingSnapshotTargets = (args: {
 const compareEntityFields = (args: {
   readonly peerName: string;
   readonly entityName: string;
-  readonly refFields: Record<string, unknown>;
-  readonly peerFields: Record<string, unknown>;
+  readonly refFields: SeamRec;
+  readonly peerFields: SeamRec;
   readonly meta: HeaderMeta;
   readonly policy: SeamFloatPolicy;
   readonly violations: Array<TwoPhaseFailureWitness>;
@@ -542,7 +543,7 @@ const pushPhase2EntityIssue = (
   target: string,
   entityName: string,
   kind: "missing" | "unexpected",
-  fields: Record<string, unknown>
+  fields: SeamRec
 ): void => {
   violations.push({
     code: kind === "missing" ? "missing-entity" : "unexpected-entity",

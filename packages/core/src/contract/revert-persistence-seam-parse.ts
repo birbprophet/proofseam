@@ -8,7 +8,6 @@ import {
   INPUT_CTX,
   MAX_U128,
   NEG_INT_RE,
-  type ParsedPolicy,
   type ParsedState,
   type ParsedThresholdRule,
   REVERT_PERSISTENCE_SCHEMA_VERSION,
@@ -407,14 +406,14 @@ const isRuleBreached = (value: bigint, rule: ParsedThresholdRule): boolean =>
 
 const checkThresholdMetrics = (
   metrics: ReadonlyMap<string, bigint>,
-  policy: ParsedPolicy,
+  additionalThresholds: ReadonlyArray<ParsedThresholdRule>,
   ctx: StepContext,
   prefix: string,
   requireAllDeclared: boolean,
   push: (f: RevertPersistenceFinding) => void
 ): boolean => {
   let breached = false;
-  for (const rule of policy.additionalThresholds) {
+  for (const rule of additionalThresholds) {
     const val = metrics.get(rule.metric);
     if (val === undefined) {
       if (requireAllDeclared)

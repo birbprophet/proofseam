@@ -9,6 +9,7 @@ import {
   isSafeNat,
   isSafeSeed,
   type SeamFloatPolicy,
+  type SeamRec,
   type SeamSeed,
   validateSeamFloatPolicy,
 } from "./seam-value.ts";
@@ -65,7 +66,7 @@ const validateTraceHeader = (
   | { readonly ok: false; readonly verdict: SeekEquivalenceVerdict }
   | {
       readonly ok: true;
-      readonly record: Record<string, unknown>;
+      readonly record: SeamRec;
       readonly seamId: string;
       readonly target: string;
       readonly seed: SeamSeed;
@@ -170,7 +171,7 @@ const validateTraceHeader = (
 };
 
 const parseReferenceTraces = (args: {
-  readonly record: Record<string, unknown>;
+  readonly record: SeamRec;
   readonly seamId: string;
   readonly target: string;
   readonly seed: SeamSeed;

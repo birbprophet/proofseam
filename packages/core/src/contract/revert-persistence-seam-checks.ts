@@ -1,9 +1,8 @@
 import { canonicalJson } from "./receipt.ts";
 import { revertPersistenceParseOps } from "./revert-persistence-seam-parse.ts";
 import {
-  type CircuitBreakerPolicy,
+  type CircuitBreakerThresholdRule,
   INPUT_CTX,
-  type ParsedPolicy,
   type ParsedState,
   type ParsedThresholdRule,
   type RevertPersistenceActionKind,
@@ -47,7 +46,9 @@ const collectDeclaredGuardedActions = (
 };
 
 const parsePolicyThresholdsAndAuthorities = (
-  raw: CircuitBreakerPolicy,
+  rawAdditionalThresholds: ReadonlyArray<CircuitBreakerThresholdRule>,
+  allowAuthorizedReset: boolean,
+  rawResetAuthorities: ReadonlyArray<string>,
   breachComparison: ThresholdComparison,
   push: (f: RevertPersistenceFinding) => void
 ): {
@@ -57,7 +58,7 @@ const parsePolicyThresholdsAndAuthorities = (
 } => {
   const additionalThresholds: Array<ParsedThresholdRule> = [];
   const seenMetrics = new Set<string>();
-  for (const rule of raw.additionalThresholds ?? []) {
+  for (const rule of rawAdditionalThresholds) {
     if (seenMetrics.has(rule.metric)) {
       push({
         ...INPUT_CTX,
@@ -83,9 +84,8 @@ const parsePolicyThresholdsAndAuthorities = (
         comparison: rule.comparison ?? breachComparison,
       });
   }
-  const allowAuthorizedReset = raw.allowAuthorizedReset ?? false;
   const resetAuthorities = new Set<string>();
-  for (const authority of raw.resetAuthorities ?? []) {
+  for (const authority of rawResetAuthorities) {
     if (resetAuthorities.has(authority)) {
       push({
         ...INPUT_CTX,
@@ -295,11 +295,11 @@ const checkResetStateTransition = (args: {
   readonly step: RevertPersistenceStep;
   readonly pre: ParsedState;
   readonly post: ParsedState;
-  readonly policy: ParsedPolicy;
+  readonly resetCooldownMs: number;
   readonly ctx: StepContext;
   readonly push: (f: RevertPersistenceFinding) => void;
 }): boolean => {
-  const { step, pre, post, policy, ctx, push } = args;
+  const { step, pre, post, resetCooldownMs, ctx, push } = args;
   let valid = true;
   if (!pre.halted) {
     valid = false;
@@ -336,13 +336,13 @@ const checkResetStateTransition = (args: {
   }
   if (
     pre.trippedAtTimestampMs !== undefined &&
-    step.timestampMs - pre.trippedAtTimestampMs < policy.resetCooldownMs
+    step.timestampMs - pre.trippedAtTimestampMs < resetCooldownMs
   ) {
     valid = false;
     push({
       ...ctx,
       field: "timestampMs",
-      expected: `>= ${String(pre.trippedAtTimestampMs + policy.resetCooldownMs)}`,
+      expected: `>= ${String(pre.trippedAtTimestampMs + resetCooldownMs)}`,
       actual: String(step.timestampMs),
       code: "premature-breaker-reset",
       message: "resetBreaker occurred before resetCooldownMs elapsed",

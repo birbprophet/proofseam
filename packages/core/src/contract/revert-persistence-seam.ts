@@ -79,7 +79,13 @@ const parsePolicy = (
     ...declaredGuardedActions,
   ]);
   const { additionalThresholds, allowAuthorizedReset, resetAuthorities } =
-    checkOps.parsePolicyThresholdsAndAuthorities(raw, breachComparison, push);
+    checkOps.parsePolicyThresholdsAndAuthorities(
+      raw.additionalThresholds ?? [],
+      raw.allowAuthorizedReset ?? false,
+      raw.resetAuthorities ?? [],
+      breachComparison,
+      push
+    );
   return {
     maxDrawdownBps: raw.maxDrawdownBps,
     breachComparison,
@@ -140,7 +146,7 @@ const evaluateDecoded = (
 
   const initMetricsBreached = parseOps.checkThresholdMetrics(
     initial.metrics,
-    policy,
+    policy.additionalThresholds,
     INPUT_CTX,
     "initialState.metrics",
     true,
@@ -253,7 +259,7 @@ const evaluateDecoded = (
 
     const preMetricsBreached = parseOps.checkThresholdMetrics(
       pre.metrics,
-      policy,
+      policy.additionalThresholds,
       ctx,
       "preState.metrics",
       true,
@@ -261,7 +267,7 @@ const evaluateDecoded = (
     );
     const postMetricsBreached = parseOps.checkThresholdMetrics(
       post.metrics,
-      policy,
+      policy.additionalThresholds,
       ctx,
       "postState.metrics",
       true,
@@ -269,7 +275,7 @@ const evaluateDecoded = (
     );
     const evalMetricsBreached = parseOps.checkThresholdMetrics(
       evaluatedMetrics,
-      policy,
+      policy.additionalThresholds,
       ctx,
       "evaluatedMetrics",
       evidenceRequired,
@@ -442,7 +448,7 @@ const evaluateDecoded = (
           step,
           pre,
           post,
-          policy,
+          resetCooldownMs: policy.resetCooldownMs,
           ctx,
           push,
         })

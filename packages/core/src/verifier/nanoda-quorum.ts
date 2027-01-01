@@ -37,9 +37,10 @@ const digest = (value: S.Json) => C.sha256Digest(canonical(value));
 const parse = S.decodeUnknownOption(S.fromJsonString(S.Json));
 const strict = { onExcessProperty: "error" } as const;
 const NAT_LIT_RE = /^(?:0|[1-9][0-9]*)$/u;
-const hasOwn = (o: Readonly<Record<string, unknown>>, k: string): boolean =>
-  Rec.has(o, k);
-const isRecord = (v: unknown): v is Record<string, unknown> =>
+type JsonRec = Record<string, S.Json>;
+const hasOwn = (o: Readonly<JsonRec>, k: string): boolean => Rec.has(o, k);
+const keyCount = (o: Readonly<JsonRec>): number => Rec.keys(o).length;
+const isRecord = (v: unknown): v is JsonRec =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 const isNat = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -129,9 +130,7 @@ const parseInductiveRow = (
     !Arr.isArray(rawRecs)
   )
     return undefined;
-  const parseBase = (
-    o: Record<string, unknown>
-  ): InductiveDeclShape | undefined => {
+  const parseBase = (o: JsonRec): InductiveDeclShape | undefined => {
     if (
       !hasOwn(o, "name") ||
       !hasOwn(o, "levelParams") ||
@@ -709,13 +708,10 @@ const makeReader = (collectIndex: boolean) => {
     declared.add(id);
     return true;
   };
-  const readNameRow = (
-    obj: Record<string, unknown>,
-    otherKey: string
-  ): boolean => {
+  const readNameRow = (obj: JsonRec, otherKey: string): boolean => {
     if (!isNat(obj.in) || obj.in !== names.length) return false;
     const payload = obj[otherKey];
-    if (!isRecord(payload) || Rec.keys(payload).length !== 2) return false;
+    if (!isRecord(payload) || keyCount(payload) !== 2) return false;
     if (!hasOwn(payload, "pre") || !isPrefix(payload.pre)) return false;
     let part: string;
     if (otherKey === "str") {
@@ -735,10 +731,7 @@ const makeReader = (collectIndex: boolean) => {
     ended = false;
     return true;
   };
-  const readLevelRow = (
-    obj: Record<string, unknown>,
-    otherKey: string
-  ): boolean => {
+  const readLevelRow = (obj: JsonRec, otherKey: string): boolean => {
     if (!isNat(obj.il) || obj.il !== levels.length) return false;
     const v = obj[otherKey];
     let node: LevelNode;
@@ -772,10 +765,7 @@ const makeReader = (collectIndex: boolean) => {
     ended = false;
     return true;
   };
-  const readExprRow = (
-    obj: Record<string, unknown>,
-    otherKey: string
-  ): boolean => {
+  const readExprRow = (obj: JsonRec, otherKey: string): boolean => {
     if (!isNat(obj.ie) || obj.ie !== depths.length) return false;
     const v = obj[otherKey];
     let node: ExprNode;
@@ -796,7 +786,7 @@ const makeReader = (collectIndex: boolean) => {
       case "const":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 2 ||
+          keyCount(v) !== 2 ||
           !hasOwn(v, "name") ||
           !hasOwn(v, "us") ||
           !isName(v.name) ||
@@ -815,7 +805,7 @@ const makeReader = (collectIndex: boolean) => {
       case "app":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 2 ||
+          keyCount(v) !== 2 ||
           !hasOwn(v, "fn") ||
           !hasOwn(v, "arg") ||
           !isExpr(v.fn) ||
@@ -841,7 +831,7 @@ const makeReader = (collectIndex: boolean) => {
       case "letE":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 5 ||
+          keyCount(v) !== 5 ||
           !hasOwn(v, "name") ||
           !hasOwn(v, "type") ||
           !hasOwn(v, "value") ||
@@ -871,7 +861,7 @@ const makeReader = (collectIndex: boolean) => {
       case "proj":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 3 ||
+          keyCount(v) !== 3 ||
           !hasOwn(v, "typeName") ||
           !hasOwn(v, "idx") ||
           !hasOwn(v, "struct") ||
@@ -906,7 +896,7 @@ const makeReader = (collectIndex: boolean) => {
       case "mdata":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 2 ||
+          keyCount(v) !== 2 ||
           !hasOwn(v, "data") ||
           !hasOwn(v, "expr") ||
           !isExpr(v.expr) ||

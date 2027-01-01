@@ -23,7 +23,16 @@ interface Scope {
 type Shape = (value: unknown, scope: Scope) => boolean;
 type Fields = Readonly<Record<string, Shape>>;
 
-const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+type JsonVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonVal>
+  | { readonly [key: string]: JsonVal };
+
+const isObject = (value: unknown): value is Readonly<Record<string, JsonVal>> =>
   typeof value === "object" && value !== null && !Arr.isArray(value);
 const isIndex = (value: unknown): value is number =>
   Number.isSafeInteger(value) && Number(value) >= 0;

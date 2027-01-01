@@ -4,6 +4,7 @@ import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as E from "effect/Effect";
 import { dual } from "effect/Function";
+import type * as JsonSchema from "effect/JsonSchema";
 import * as O from "effect/Option";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
@@ -15,7 +16,14 @@ import {
   runAnalyzeReport,
 } from "./analyze.ts";
 import * as B from "./boundary-gate.ts";
-import { CLI_VERSION, decJson, encJson, isRec, STRICT } from "./cli-shared.ts";
+import {
+  type AnyRec,
+  CLI_VERSION,
+  decJson,
+  encJson,
+  isRec,
+  STRICT,
+} from "./cli-shared.ts";
 import { runCoverageReport } from "./coverage.ts";
 import * as Audit from "./mcp-audit.ts";
 
@@ -41,7 +49,7 @@ const CoverageArgs = S.Struct({
 export interface McpToolDefinition {
   readonly name: string;
   readonly description: string;
-  readonly inputSchema: Record<string, unknown>;
+  readonly inputSchema: JsonSchema.JsonSchema;
 }
 const def = (
   name: string,
@@ -92,7 +100,7 @@ export interface McpToolCallResult {
     readonly type: "text";
     readonly text: string;
   }>;
-  readonly structuredContent: Record<string, unknown>;
+  readonly structuredContent: Readonly<AnyRec>;
   readonly isError: boolean;
 }
 export interface JsonRpcResponse {
@@ -107,7 +115,7 @@ export interface JsonRpcResponse {
 }
 
 const okRes = (
-  payload: Record<string, unknown>,
+  payload: Readonly<AnyRec>,
   isError = false
 ): McpToolCallResult => ({
   content: [{ type: "text", text: encJson(payload) }],

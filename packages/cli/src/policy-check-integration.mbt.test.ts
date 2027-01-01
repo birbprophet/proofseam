@@ -27,7 +27,7 @@ const assertMintUsesSharedDriverCache = () => {
     sourceType: "module",
     plugins: ["typescript"],
   });
-  const calls: Array<Record<string, unknown>> = [];
+  const calls: Array<Sh.AnyRec> = [];
   Sh.walkAst({
     node: ast,
     visit: (node) => {
