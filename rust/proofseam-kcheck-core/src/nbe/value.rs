@@ -1721,6 +1721,26 @@ impl<'a> Heap<'a> {
         Ok(())
     }
 
+    #[inline]
+    pub(super) fn grow_all(&mut self, frame: &mut Frame, values: &[Val]) -> Result<(), Code> {
+        let scope = &mut frame.0;
+        let added = u32::try_from(values.len()).map_err(|_| Fail::Nodes)?;
+        let count = scope.count.checked_add(added).ok_or(Fail::Nodes)?;
+        let held = values.iter().all(|value| index(value.0) < self.slots.len());
+        if !held || scope.epoch != self.epoch || scope.top != self.vars.len() {
+            return Err(Fail::Invalid.into());
+        }
+        if values.is_empty() {
+            return Ok(());
+        }
+        reserve_vars(&mut self.vars, values.len())?;
+        self.vars.extend(values.iter().rev());
+        scope.count = count;
+        scope.context = UNKNOWN;
+        scope.top = self.vars.len();
+        Ok(())
+    }
+
     pub fn bind_pair(
         &mut self,
         scope: &mut Scope,
