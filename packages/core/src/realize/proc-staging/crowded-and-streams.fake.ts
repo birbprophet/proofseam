@@ -335,10 +335,9 @@ it.live(
                           },
                           { concurrency: 4 }
                         );
-                        const madeText = fs.readFileSync(
-                          path.join(cwd, "made"),
-                          "utf8"
-                        );
+                        const madeText = new TextDecoder("utf-8", {
+                          fatal: true,
+                        }).decode(fs.readFileSync(path.join(cwd, "made")));
                         const fresh = fs.existsSync(path.join(root, "fresh"));
                         return [
                           key,

@@ -360,7 +360,9 @@ const spawnedWith = <A, E>(
                   ...h,
                   stderr: Stream.tap(h.stderr, (part) =>
                     Effect.sync(() => {
-                      printed[at] += Buffer.from(part).toString("utf8");
+                      printed[at] += new TextDecoder("utf-8", {
+                        fatal: true,
+                      }).decode(part);
                     })
                   ),
                 })
