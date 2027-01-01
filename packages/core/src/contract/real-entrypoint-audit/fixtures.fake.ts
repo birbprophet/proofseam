@@ -5,7 +5,7 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-import { type Tape } from "../../tape-replay.fake.ts";
+import type { Tape } from "../../tape-replay.fake.ts";
 
 export type AuditInput = C.RealEntrypointAuditInput;
 type Seam = C.SeamEntrypointContract;
