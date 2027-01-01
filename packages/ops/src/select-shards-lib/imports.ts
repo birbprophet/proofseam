@@ -5,7 +5,7 @@ import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as vm from "node:vm";
 
-import type { FormalSuite } from "./specs.ts";
+import { type FormalSuite, isRecord, parseStrictJson } from "./specs.ts";
 import {
   CLI_VERIFIER_SUITES,
   CODE_FILE,

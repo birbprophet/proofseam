@@ -10,7 +10,7 @@ type JsonValue =
   | ReadonlyArray<JsonValue>
   | { readonly [key: string]: JsonValue };
 
-const parseStrictJson = (input: string): JsonValue => {
+export const parseStrictJson = (input: string): JsonValue => {
   let i = 0;
   const len = input.length;
   const skipWs = (): void => {
@@ -164,7 +164,7 @@ type JsonVal =
   | { readonly [key: string]: JsonVal };
 type JsonRec = Readonly<Record<string, JsonVal>>;
 
-const isRecord = (v: unknown): v is JsonRec =>
+export const isRecord = (v: unknown): v is JsonRec =>
   v !== null && typeof v === "object" && !Array.isArray(v);
 
 export const isUnsafePath = (f: unknown): boolean =>
