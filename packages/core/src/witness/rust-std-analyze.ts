@@ -314,7 +314,9 @@ export const analyzeRustStdSource = (input: {
         tokens[i + 2]?.text === "[")
     ) {
       const openCh = tokens[i + 2]?.text ?? "{";
-      const closeCh = openCh === "{" ? "}" : openCh === "(" ? ")" : "]";
+      let closeCh = "]";
+      if (openCh === "{") closeCh = "}";
+      else if (openCh === "(") closeCh = ")";
       const closeIdx = findMatchingClose(tokens, i + 2, openCh, closeCh);
       if (closeIdx > i + 2) {
         macroRanges.push([i + 2, closeIdx]);
