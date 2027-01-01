@@ -30,7 +30,7 @@ use super::super::model::script::{LIMITS, Made};
 use super::super::state::{Core, Switches};
 use super::super::tables::Tables;
 use super::super::term::TermId;
-use super::super::value::{Cell, Scope, Val};
+use super::super::value::{Cell, Reach, Scope, Val};
 use crate::expr::{ExportId, ExportNode};
 use crate::level::{Level, NameId};
 use crate::limits::Limits;
@@ -198,7 +198,7 @@ fn val_tree_eq(left: &Core<'_>, a: Val, right: &Core<'_>, b: Val) -> bool {
                 }
             }
             (Cell::Local { level: l1, ty: t1 }, Cell::Local { level: l2, ty: t2 }) => {
-                if l1 != l2 {
+                if Reach::position(l1) != Reach::position(l2) {
                     return false;
                 }
                 stack.push((t1, t2));

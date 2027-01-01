@@ -197,13 +197,8 @@ fn chain_spent(core: &mut Core<'_>, length: u32, order: &[u32], warmth: Warmth) 
         let a = core.eval(left, &scope)?;
         let scope = core.heap.bind(&scope, local)?;
         let b = core.eval(right, &scope)?;
-        let level = core
-            .heap
-            .level(a)
-            .max(core.heap.level(b))
-            .max(core.heap.level(local));
         pairs.push((a, b));
-        local = core.heap.local(level, local)?;
+        local = core.open_with(&[a, b], local)?;
     }
     let mut spent = Vec::new();
     for &at in order {

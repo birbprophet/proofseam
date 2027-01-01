@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use super::super::super::fail::{Fail, Res};
 use super::super::super::state::{Core, Side};
 use super::super::super::term::{Node, TermId};
-use super::super::super::value::{Cell, Val};
+use super::super::super::value::{Cell, Reach, Val};
 use super::super::{BinderView, LocalIndex};
 
 pub(super) fn quote_ref(core: &mut Core<'_>, at: Val) -> Res<TermId> {
@@ -108,7 +108,7 @@ fn quote_binders_ref(
 ) -> Res<TermId> {
     let mut binders = vec![(first_lam, first_domain)];
     let mut locals = vec![first_local.0];
-    let mut min_levels = vec![core.heap.level(first_local).max(1)];
+    let mut min_levels = vec![core.heap.mark(first_local)];
     let mut entered = 0_u32;
     let outcome = (|| -> Res<TermId> {
         loop {
@@ -119,12 +119,10 @@ fn quote_binders_ref(
             let domain = core.domain(cur)?;
             let local = core.open_with(&[cur], domain)?;
             let next = core.codomain(cur, local)?;
-            let local_level = core.heap.level(local).max(1);
+            let local_level = core.heap.mark(local);
             let next_min = min_levels
                 .last()
-                .copied()
-                .unwrap_or(local_level)
-                .min(local_level);
+                .map_or(local_level, |&prev| local_level.either(prev));
             binders.push((is_lam, domain));
             locals.push(local.0);
             min_levels.push(next_min);
@@ -140,7 +138,7 @@ fn quote_binders_ref(
         }
         let body = quote_ref(core, cur)?;
         let mut lookup = LocalIndex::build(&locals)?;
-        let min_level = min_levels.last().copied().unwrap_or(1);
+        let min_level = min_levels.last().copied().unwrap_or(Reach::EMPTY);
         let mut body = abstracted_with_ref(
             core,
             body,
@@ -183,11 +181,10 @@ fn quote_binders_ref(
 pub(super) fn abstracted_ref(core: &mut Core<'_>, term: TermId, locals: &[u32]) -> Res<TermId> {
     let min_level = locals
         .iter()
-        .map(|&id| core.heap.level(Val(id)))
-        .min()
-        .unwrap_or(0)
-        .max(1);
-    if core.heap.terms.level(term) < min_level || locals.is_empty() {
+        .map(|&id| core.heap.mark(Val(id)))
+        .reduce(Reach::either)
+        .unwrap_or(Reach::EMPTY);
+    if core.heap.terms.level(term).misses(min_level) || locals.is_empty() {
         return Ok(term);
     }
     let lookup = LocalIndex::build(locals)?;
@@ -205,7 +202,7 @@ pub(super) fn abstracted_with_ref(
 ) -> Res<TermId> {
     let level = core.heap.terms.level(term);
     let empty = view.locals.is_empty() && view.outer.is_none_or(|(outer, _)| outer.is_empty());
-    if level == 0 || empty || level < view.min_level {
+    if level.is_empty() || empty || level.misses(view.min_level) {
         return Ok(term);
     }
     core.quote_map.begin();
@@ -219,7 +216,7 @@ pub(super) fn abstract_at_ref(
     depth: u32,
 ) -> Res<TermId> {
     let info = *core.heap.terms.get(term);
-    if core.heap.terms.level(term) < view.min_level {
+    if core.heap.terms.level(term).misses(view.min_level) {
         return Ok(term);
     }
     let next = depth.checked_add(1).ok_or(Fail::Nodes)?;

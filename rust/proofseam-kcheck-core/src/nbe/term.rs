@@ -11,6 +11,7 @@ use super::fail::{Code, Fail};
 use super::layer::Layer;
 use super::source::{Source, hash_nat};
 use super::table::{Interner, Kept, Memo, hash2, index, pair};
+pub use super::value::Reach;
 use crate::level::{LevelArena, LevelId, NameId};
 use crate::nat::Nat;
 
@@ -51,7 +52,7 @@ pub enum Node {
     BVar(u32),
     FVar {
         id: u32,
-        level: u32,
+        level: Reach,
     },
     Sort(LevelId),
     Const {
@@ -87,7 +88,7 @@ const _: () = assert!(core::mem::size_of::<Term>() <= 24);
 pub struct Measured {
     term: Term,
     range: u32,
-    level: u32,
+    level: Reach,
 }
 
 const INVALID: Term = Term {
@@ -136,7 +137,7 @@ impl Base {
         Some(Measured {
             term,
             range: self.range(at, &term),
-            level: 0,
+            level: Reach::EMPTY,
         })
     }
 
@@ -572,7 +573,7 @@ impl<'a> Meta<'a> {
                 shape: params.wrapping_shl(SIZE_BITS) | 1,
             },
             range: 0,
-            level: 0,
+            level: Reach::EMPTY,
         }
     }
 
@@ -671,7 +672,7 @@ impl<'a> Meta<'a> {
 pub struct Spare {
     copies: Copies,
     scratch: Base,
-    levels: Vec<u32>,
+    levels: Vec<Reach>,
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
     known_fresh_nats: Interner,
@@ -691,7 +692,7 @@ pub struct Terms<'a> {
     copies: Copies,
     meta: Meta<'a>,
     scratch: Base,
-    levels: Vec<u32>,
+    levels: Vec<Reach>,
     known_scratch: Interner,
     fresh_nats: Vec<Nat>,
     known_fresh_nats: Interner,
@@ -783,9 +784,9 @@ impl<'a> Terms<'a> {
     }
 
     #[inline]
-    pub(super) fn level(&self, id: TermId) -> u32 {
+    pub(super) fn level(&self, id: TermId) -> Reach {
         let at = id.scratch_index().and_then(|at| self.levels.get(at));
-        at.copied().unwrap_or(0)
+        at.copied().unwrap_or(Reach::EMPTY)
     }
 
     #[inline]
@@ -934,7 +935,7 @@ impl<'a> Terms<'a> {
     }
 }
 
-fn find(base: &Base, scratch: &Base, levels: &[u32], id: TermId) -> Option<Measured> {
+fn find(base: &Base, scratch: &Base, levels: &[Reach], id: TermId) -> Option<Measured> {
     base.measured(id.0).or_else(|| {
         let at = id.scratch_index()?;
         Some(Measured {

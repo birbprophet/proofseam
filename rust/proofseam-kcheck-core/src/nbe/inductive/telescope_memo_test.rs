@@ -185,7 +185,7 @@ fn prefix_keeps_future_locals_and_full_width_indices_distinct() -> Res<()> {
             let lookup = super::LocalIndex::build(&ids)?;
             let view = super::BinderView {
                 locals: &ids,
-                min_level: 1,
+                min_level: super::Reach::EMPTY,
                 lookup: lookup.as_ref(),
                 outer: None,
             };
@@ -214,7 +214,7 @@ fn growing_prefix_matches_de_bruijn_offsets_across_depth_ranges() -> Res<()> {
             ids.push(fvar_val(&core, var)?.0);
             let view = super::BinderView {
                 locals: &ids,
-                min_level: 1,
+                min_level: super::Reach::EMPTY,
                 lookup: None,
                 outer: None,
             };

@@ -5,7 +5,7 @@ use super::super::super::fail::{Code, Fail};
 use super::super::super::model::script::{LIMITS, Made, Script, Session, Setup};
 use super::super::super::state::Switches;
 use super::super::super::term::Node;
-use super::super::super::value::{Cell, Scope};
+use super::super::super::value::{Cell, Reach, Scope};
 use super::{build_pi_chain, lookup_name, open_session};
 use crate::limits::Limits;
 
@@ -55,7 +55,7 @@ fn curried_app_step_negative_controls_reject_in_fresh_checkers() {
                     let f_val = core.heap.local(0, full_pi_val)?;
                     let f_term = core.make(Node::FVar {
                         id: f_val.0,
-                        level: 0,
+                        level: Reach::EMPTY,
                     })?;
                     let mut args = alloc::vec![a_val; count];
                     if let Some(slot) = args.get_mut(69) {

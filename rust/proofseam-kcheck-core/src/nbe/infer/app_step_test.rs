@@ -8,7 +8,7 @@ use super::super::fail::{Code, Fail};
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup};
 use super::super::state::{Core, Mode, Side, Switches};
 use super::super::term::Node;
-use super::super::value::{Cell, FLAT_APP_LIMIT, Scope, Val};
+use super::super::value::{Cell, FLAT_APP_LIMIT, Reach, Scope, Val};
 use crate::level::NameId;
 use crate::limits::Limits;
 
@@ -202,7 +202,7 @@ fn curried_let_chain_scales_linearly_and_caches_prev_type() -> Made<()> {
                     let f_val = core.heap.local(0, fn_ty)?;
                     let f_term = core.make(Node::FVar {
                         id: f_val.0,
-                        level: 0,
+                        level: Reach::EMPTY,
                     })?;
                     let args = alloc::vec![a_term; count];
                     let let_chain = build_curried_lets(core, f_term, a_ty_term, a_ty_term, &args)?;

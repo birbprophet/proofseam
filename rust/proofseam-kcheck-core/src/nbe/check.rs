@@ -166,7 +166,7 @@ impl Core<'_> {
             Node::Lam(..) => {
                 let fixed = inner_memo::check_body(self, term, scope)?;
                 let value = self.heap.close(Shape::Lam, term, scope)?;
-                if fixed != Val::NONE && self.heap.level(fixed) <= self.heap.level(value) {
+                if fixed != Val::NONE && self.heap.level(fixed).within(self.heap.level(value)) {
                     self.caches.set(Side::Body, value, fixed);
                 }
                 let ty = self.heap.make(Cell::PiOf(value))?;

@@ -15,7 +15,11 @@ fn infer_pi_ref(core: &mut Core<'_>, at: Val) -> Res<Val> {
     while matches!(core.heap.cell(at), Cell::Pi { .. } | Cell::PiOf(_)) {
         let domain = core.domain(at)?;
         domains.push(core.sort_of(domain)?);
-        let local = core.open_with(&[at], domain)?;
+        let local = if core.uses_bound(at) {
+            core.open_with(&[at], domain)?
+        } else {
+            Val::NONE
+        };
         at = core.codomain(at, local)?;
     }
     let mut level = core.sort_of(at)?;

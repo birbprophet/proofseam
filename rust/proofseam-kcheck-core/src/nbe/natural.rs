@@ -5,7 +5,7 @@ use super::conv::NATIVE_BUDGET;
 use super::fail::{Fail, Res};
 use super::state::{Core, Mode, Side};
 use super::term::{Node, TermId};
-use super::value::{Cell, Val};
+use super::value::{Cell, Reach, Val};
 use super::words::Word;
 use crate::expr::is_byte_hex;
 use crate::limbs::{cost_of, div_rem, merged, product};
@@ -156,7 +156,7 @@ impl Core<'_> {
             return Ok(None);
         };
         if matches!(native, Native::Beq | Native::Ble)
-            || self.heap.level(at) != 0
+            || !self.heap.level(at).is_empty()
             || self.caches.get(Side::Full, at) != Val::NONE
             || self.caches.stuck.get(u64::from(at.0)).is_some()
         {
@@ -292,7 +292,7 @@ impl Core<'_> {
         else {
             return Ok(None);
         };
-        if self.heap.level(at) != 0 || self.arity(at) != 2 {
+        if !self.heap.level(at).is_empty() || self.arity(at) != 2 {
             return Ok(None);
         }
         self.nested(|core, base| {
@@ -312,7 +312,7 @@ impl Core<'_> {
         let Some(bits) = self.nat_literal(other).map(Nat::bit_len) else {
             return Ok(false);
         };
-        let (&[exponent, radix], 0) = (self.heap.args(at), self.heap.level(at)) else {
+        let (&[exponent, radix], Reach::EMPTY) = (self.heap.args(at), self.heap.level(at)) else {
             return Ok(false);
         };
         let bits = Nat::from_u64(u64::try_from(bits).unwrap_or(u64::MAX));
@@ -372,11 +372,11 @@ impl Core<'_> {
         self.declared_at(word, 0)
     }
 
-    fn temp_local(&mut self, ty: TermId, floor: u32) -> Res<(TermId, u32)> {
+    fn temp_local(&mut self, ty: TermId, floor: Reach) -> Res<(TermId, Reach)> {
         let ty = self.open_term(ty)?;
         let level = self.heap.level(ty).max(floor);
-        let local = self.heap.local(level, ty)?;
-        let next = level.checked_add(1).ok_or(Fail::Nodes)?;
+        let local = self.heap.fresh(level, ty)?;
+        let next = level.max(self.heap.level(local));
         Ok((self.local_term(local)?, next))
     }
 

@@ -14,7 +14,7 @@ use super::fail::{Code, Fail};
 use super::state::{Core, Mode, STRIDE_BITS, Switches};
 use super::table::index;
 use super::term::Node;
-use super::value::{Cell, FLAT_APP_LIMIT, Scope, Val};
+use super::value::{Cell, FLAT_APP_LIMIT, Reach, Scope, Val};
 use super::words::{WORDS, Word};
 use super::{Checker, Entry, Tables, Verified};
 use crate::check::KernelError;
@@ -55,7 +55,7 @@ const NATIVE: [Word; 15] = [
     Word::ShiftRight,
 ];
 const KEPT_ARENAS: u32 = 9;
-const SWITCHES: u32 = 11;
+const SWITCHES: u32 = 12;
 
 fn arithmetic(style: &str) -> String {
     let bits = [
@@ -1142,7 +1142,7 @@ fn falling_back_to_unfolding_is_capped_until_the_next_declaration() -> Made<()> 
     let work = |core: &mut Core<'_>| {
         result = (|| {
             for _ in 0..2 {
-                super::decl::begin(core);
+                super::decl::begin(core, true);
                 core.reset();
                 assert_eq!(core.retreats, 0);
                 let [add, twice] =
@@ -1413,7 +1413,7 @@ fn tables_serve_only_the_first_checker_opened_on_them() -> Made<()> {
     )?;
     for seed in 0..60 {
         let mut random = Random::new(seed);
-        let mut drawn = || Switches(u32::try_from(random.below(1 << 11)).unwrap_or(0));
+        let mut drawn = || Switches(u32::try_from(random.below(1 << 12)).unwrap_or(0));
         let [first, second] = if seed == 0 {
             [Switches::ALL, Switches::NONE]
         } else {
@@ -1959,13 +1959,13 @@ fn handles_are_stored_exactly_when_their_table_has_them() -> Made<()> {
                 (true, 0) => u32::try_from(len + random.below(1 << 20)).unwrap_or(0),
                 _ => u32::MAX - u32::try_from(random.below(1 << 20)).unwrap_or(0),
             };
-            let size = core.heap.size();
+            let (level, size) = (Reach::UNIQUE, core.heap.size());
             let cell = core.heap.cell(Val(id));
             let (found, known) = match kind {
                 0 => (core.sort(LevelId(id)).map(|_| ()), !past),
                 1 => (core.root(id, 0).map(|_| ()), !past),
                 2 => {
-                    let term = core.make(Node::FVar { id, level: 1 });
+                    let term = core.make(Node::FVar { id, level });
                     let found = term.and_then(|term| core.eval(term, &Scope::empty()));
                     (found.map(|_| ()), matches!(cell, Cell::Local { .. }))
                 }

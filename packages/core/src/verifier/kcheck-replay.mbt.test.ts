@@ -38,6 +38,9 @@ it.live(
       assert.strictEqual(run.status, 0, run.stdout + run.stderr);
       for (const name of [
         "value::keys_test::replay_invariant_application_arguments_exclude_the_missing_sentinel",
+        "value::local_reuse_test::replay_invariant_fresh_locals_are_absent_from_every_captured_value",
+        "value::local_reuse_test::replay_invariant_simultaneous_locals_fall_back_to_unique_numbers",
+        "value::local_reuse_test::replay_invariant_inductive_tokens_are_unique_beside_reused_slots",
         "check::inner_memo::inner_memo_test::replay_invariant_used_binder_is_fresh_for_its_evaluated_domain",
         "infer::projected_type_test::replay_invariant_cached_strict_failure_matches_warm_lookup_without_rechecking",
       ]) {

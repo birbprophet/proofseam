@@ -4,7 +4,7 @@ use super::fail::Res;
 use super::primitive::{nat_equal, proof_argument};
 use super::state::Core;
 use super::table::{Memo, pair, split};
-use super::term::{Node, TermId};
+use super::term::{Node, Reach, TermId};
 use super::words::Word;
 
 const FUEL_MEMO_LIMIT: usize = 1 << 17;
@@ -61,7 +61,7 @@ pub(super) fn bit_step(
     let open = core.reduce(step)?;
     let target_x = core.word_app(Word::Mod, &[sx, two])?;
     let target_y = core.word_app(Word::Mod, &[sy, two])?;
-    let min_level = core.heap.terms.level(sx).min(core.heap.terms.level(sy));
+    let min_level = core.heap.terms.level(sx).either(core.heap.terms.level(sy));
     let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
     let open = replace(core, open, min_level, &mut memo, &mut |core, term| {
         let Node::App(prev, _) = core.node(term) else {
@@ -146,7 +146,7 @@ fn find_inner(
     term: TermId,
     head: TermId,
     k: TermId,
-    min_level: u32,
+    min_level: Reach,
     seen: &mut Memo,
 ) -> Res<Option<(TermId, TermId)>> {
     let key = pair(1, term.0);
@@ -157,7 +157,7 @@ fn find_inner(
     core.enter()?;
     seen.set(key, 1);
     let info = *core.heap.terms.get(term);
-    if core.heap.terms.level(term) < min_level {
+    if core.heap.terms.level(term).misses(min_level) {
         core.leave();
         return Ok(None);
     }
@@ -295,13 +295,13 @@ fn continues(
 }
 
 pub(super) fn depends(core: &mut Core<'_>, term: TermId, vars: &[TermId]) -> Res<bool> {
-    let Some(min_level) = vars.iter().map(|&var| core.heap.terms.level(var)).min() else {
+    let Some(min_level) = core.heap.sought(vars) else {
         core.tick()?;
         core.enter()?;
         core.leave();
         return Ok(false);
     };
-    if core.heap.terms.level(term) < min_level {
+    if core.heap.terms.level(term).misses(min_level) {
         core.tick()?;
         core.enter()?;
         core.leave();
@@ -320,7 +320,7 @@ fn depends_at(
     core: &mut Core<'_>,
     term: TermId,
     vars: &[TermId],
-    min_level: u32,
+    min_level: Reach,
     seen: &mut Memo,
 ) -> Res<bool> {
     let key = pair(1, term.0);
@@ -330,7 +330,7 @@ fn depends_at(
     core.tick()?;
     core.enter()?;
     let info = *core.heap.terms.get(term);
-    if core.heap.terms.level(term) < min_level {
+    if core.heap.terms.level(term).misses(min_level) {
         core.leave();
         seen.set(key, 1);
         return Ok(false);
@@ -360,7 +360,7 @@ fn depends_at(
 fn replace(
     core: &mut Core<'_>,
     term: TermId,
-    min_level: u32,
+    min_level: Reach,
     memo: &mut Memo,
     test: &mut dyn FnMut(&mut Core<'_>, TermId) -> Res<Option<TermId>>,
 ) -> Res<TermId> {
@@ -371,7 +371,7 @@ fn replace(
     core.tick()?;
     core.enter()?;
     let info = *core.heap.terms.get(term);
-    if core.heap.terms.level(term) < min_level {
+    if core.heap.terms.level(term).misses(min_level) {
         core.leave();
         memo.set(key, pair(0, term.0));
         return Ok(term);
