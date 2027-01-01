@@ -20,11 +20,7 @@ import {
   meetProvenance,
 } from "./zero-magic-provenance.ts";
 
-export {
-  type LoadWasmAsset,
-  needsRustAnalyzer,
-  type RustAnalyzerStatus,
-} from "./zero-magic-constant/shared.ts";
+export { needsRustAnalyzer } from "./zero-magic-constant/shared.ts";
 
 type LR = LoaderRole | undefined;
 

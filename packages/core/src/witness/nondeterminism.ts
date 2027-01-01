@@ -5,8 +5,6 @@ import * as E from "./nondeterminism/effect-bindings.ts";
 import { ndEffectRunOps } from "./nondeterminism/effect-runners.ts";
 import * as S from "./nondeterminism/shared.ts";
 
-export type { NondeterminismAnalysis } from "./nondeterminism/shared.ts";
-
 const O = S.ndSharedOps;
 const { DATE_INVOKE_METHODS, isLoaderName, isNode, list, LOADER, offsetOf } = S;
 const { isDateTarget, sameChain, text } = O;
