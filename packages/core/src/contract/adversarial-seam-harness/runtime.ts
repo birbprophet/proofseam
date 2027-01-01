@@ -38,7 +38,7 @@ export interface AdvanceArgs {
 type SnapshotsRes = Result.Result<ReadonlyArray<SeamSnapshot>, Breach>;
 type ObsRes = Result.Result<SeamObservation, Breach>;
 
-export type RecRes = Result.Result<
+type RecRes = Result.Result<
   { readonly durable: SeamDurable; readonly seen: SeamObservation },
   Breach
 >;

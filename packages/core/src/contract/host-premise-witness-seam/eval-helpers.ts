@@ -441,7 +441,7 @@ const sourceSorry = (
     `Lean theorem declaration ${theorem} in ${sourcePath} uses sorry/admit in its proof body`
   );
 
-export interface EvalCounters {
+interface EvalCounters {
   hostPremises: number;
   witnessedHostPremises: number;
   completenessPremises: number;

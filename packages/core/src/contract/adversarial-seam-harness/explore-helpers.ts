@@ -63,7 +63,7 @@ export type DecodeFn<T> = (
   options: typeof strict
 ) => Result.Result<T, { readonly message: string }>;
 
-export type CallAdapter<E, R> = <T>(
+type CallAdapter<E, R> = <T>(
   name: string,
   run: () => Effect.Effect<unknown, E, R>,
   decode: DecodeFn<T>
@@ -295,8 +295,7 @@ const hasReorder = (
     (s) => s.subject === request.subject && s.version > request.version
   );
 
-const isCurrentGov =
-  (now: SeamObservation) =>
+const isCurrentGov = (now: SeamObservation) =>
   (r: SeamRequest): boolean =>
     r._tag === "govern" &&
     r.epoch === now.governance.epoch &&

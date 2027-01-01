@@ -7,8 +7,8 @@ export const ADVERSARIAL_SEAM_SCHEMA_VERSION = "adversarial-seam/1" as const;
 
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 
-export const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
-export const Pos = S.Int.check(S.isGreaterThanOrEqualTo(1));
+const Nat = S.Int.check(S.isGreaterThanOrEqualTo(0));
+const Pos = S.Int.check(S.isGreaterThanOrEqualTo(1));
 
 export const SeamMode = Lit(["active", "paused", "halted"]);
 export type SeamMode = typeof SeamMode.Type;
@@ -139,7 +139,7 @@ export const AdversarialSeamFinding = St({
 });
 export type AdversarialSeamFinding = typeof AdversarialSeamFinding.Type;
 
-export const Exercised = S.Record(SeamFault, Nat);
+const Exercised = S.Record(SeamFault, Nat);
 
 export const AdversarialSeamVerdict = St({
   schemaVersion: L(ADVERSARIAL_SEAM_SCHEMA_VERSION),

@@ -29,9 +29,9 @@ export const STANDARD_AXIOM_SET: ReadonlySet<string> = new Set(
   STANDARD_KERNEL_AXIOMS
 );
 export const DECIMAL_RE = /^(-?)(0|[1-9]\d*)(?:\.(\d+))?$/u;
-export const RATIONAL_RE = /^(-?)(0|[1-9]\d*)\/([1-9]\d*)$/u;
+const RATIONAL_RE = /^(-?)(0|[1-9]\d*)\/([1-9]\d*)$/u;
 export const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
-export const VIEW_EXPR_RE =
+const VIEW_EXPR_RE =
   /(?<![\p{L}\p{M}\p{N}_'!?.])view\s+([A-Za-z_][A-Za-z0-9_']*)\s+(after|before)(?![\p{L}\p{M}\p{N}_'!?.])/gu;
 export const STRICT_VIEW_EXPR_RE =
   /^view\s+([A-Za-z_][A-Za-z0-9_']*)\s+(after|before)$/u;
@@ -45,7 +45,7 @@ export const LEAN_QUALIFIED_NAME_RE = new RegExp(
 );
 export const LEAN_SORRY_RE =
   /(?<![\p{L}\p{M}\p{N}_'!?])(?:sorry|admit|sorryAx)(?![\p{L}\p{M}\p{N}_'!?])/u;
-export const LEAN_MODIFIERS: ReadonlySet<string> = new Set([
+const LEAN_MODIFIERS: ReadonlySet<string> = new Set([
   "private",
   "protected",
   "noncomputable",
@@ -108,7 +108,7 @@ export interface ExactRational {
   readonly den: bigint;
 }
 
-export const absBigInt = (n: bigint): bigint => (n < 0n ? -n : n);
+const absBigInt = (n: bigint): bigint => (n < 0n ? -n : n);
 
 const gcdBigInt = (a: bigint, b: bigint): bigint => {
   let x = absBigInt(a);

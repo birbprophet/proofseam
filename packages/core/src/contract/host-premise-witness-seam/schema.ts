@@ -208,7 +208,7 @@ export interface VerdictShape {
   readonly verdictDigest: H;
 }
 
-export const EMPTY_TOTALS: HostPremiseWitnessTotals = {
+const EMPTY_TOTALS: HostPremiseWitnessTotals = {
   theorems: 0,
   hostPremises: 0,
   witnessedHostPremises: 0,
@@ -218,7 +218,7 @@ export const EMPTY_TOTALS: HostPremiseWitnessTotals = {
   targetsIntact: 0,
 };
 
-export const findingSortKey = (f: HostPremiseWitnessFinding): string =>
+const findingSortKey = (f: HostPremiseWitnessFinding): string =>
   canonicalJson([f.code, f.theorem, f.subject, f.message]);
 
 export const buildVerdict = (body: {
