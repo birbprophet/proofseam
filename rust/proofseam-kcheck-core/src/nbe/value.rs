@@ -245,11 +245,11 @@ pub struct Heap<'a> {
 #[cfg(all(not(test), target_pointer_width = "64"))]
 const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1448);
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5552);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5456);
 #[cfg(all(not(test), target_pointer_width = "32"))]
 const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 760);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2952);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2904);
 
 #[inline]
 const fn is_deep(range: u32) -> bool {
@@ -5121,3 +5121,5 @@ mod tests {
 
 #[cfg(test)]
 mod keys_test;
+#[cfg(test)]
+mod local_reuse_test;

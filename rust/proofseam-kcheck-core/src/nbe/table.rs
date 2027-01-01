@@ -181,9 +181,6 @@ impl CompactInterner {
     #[inline]
     pub fn seek(&self, hash: u32, same: impl Fn(u32) -> bool) -> Result<u32, usize> {
         let gens = self.gens.as_slice();
-        if self.len == 0 || gens.is_empty() {
-            return Err(index(hash) & gens.len().wrapping_sub(1));
-        }
         let epoch = self.epoch;
         let mask = gens.len().wrapping_sub(1);
         let mut at = index(hash) & mask;
@@ -306,9 +303,6 @@ impl<const CAP: usize> PairL1<CAP> {
     #[inline]
     pub fn get(&self, hash: u32, a: u32, b: u32) -> Option<u32> {
         let slots = self.slots.as_slice();
-        if !self.dirty || slots.is_empty() {
-            return None;
-        }
         let slot = slots.get(index(hash) & CAP.wrapping_sub(1))?;
         if slot.stamp == self.stamp && slot.a == a && slot.b == b {
             Some(slot.id)
@@ -383,9 +377,6 @@ impl<const CAP: usize> TaggedPairL1<CAP> {
     #[inline]
     pub fn get(&self, hash: u32, kind: u32, a: u32, b: u32) -> Option<u32> {
         let slots = self.slots.as_slice();
-        if !self.dirty || slots.is_empty() {
-            return None;
-        }
         let wanted = self.tag_base | kind;
         let slot = slots.get(index(hash) & CAP.wrapping_sub(1))?;
         if slot.tag == wanted && slot.a == a && slot.b == b {
@@ -482,9 +473,6 @@ impl<const MOST_KEPT: usize> PairMap<MOST_KEPT> {
     #[inline]
     pub fn seek(&self, a: u32, b: u32) -> Result<u32, usize> {
         let slots = self.slots.as_slice();
-        if self.len == 0 || slots.is_empty() {
-            return Err(index(hash_pair(a, b)) & slots.len().wrapping_sub(1));
-        }
         let mask = slots.len().wrapping_sub(1);
         let mut at = index(hash_pair(a, b)) & mask;
         loop {
@@ -1524,9 +1512,6 @@ impl Memo {
     #[must_use]
     #[inline]
     pub fn get(&self, key: u64) -> Option<u64> {
-        if self.len == 0 {
-            return None;
-        }
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash1(key)) & mask;
         loop {
@@ -1545,9 +1530,6 @@ impl Memo {
     #[must_use]
     #[inline]
     pub fn find(&self, key: u64) -> Option<u32> {
-        if self.len == 0 {
-            return None;
-        }
         let mask = self.slots.len().wrapping_sub(1);
         let mut at = index(hash1(key)) & mask;
         loop {
@@ -2390,5 +2372,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod empty_probe_test;
 #[cfg(test)]
 mod memo_words_test;
