@@ -1,9 +1,8 @@
 use super::super::super::constant::{Constant, Form};
 use super::super::super::state::Switches;
 use super::super::super::term::Node;
-use super::super::{
-    Cell, Code, Core, Fail, HEAVY, Kind, NameId, Proof, Res, Scope, failed_key, key,
-};
+use super::super::super::value::Scope;
+use super::super::{Cell, Code, Core, Fail, HEAVY, Kind, NameId, Proof, Res, failed_key, key};
 use super::{Pair, Shape, build, fresh, prefix};
 use crate::limits::Limits;
 
