@@ -107,7 +107,7 @@ impl Spines {
     }
 
     #[cfg(test)]
-    fn is_empty(&self) -> bool {
+    const fn is_empty(&self) -> bool {
         self.clock.is_empty()
     }
 }
