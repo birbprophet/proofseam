@@ -508,8 +508,7 @@ const runtime = Rt.createSeamRuntime({
           isFfi &&
           isSlashLineComment &&
           c === "\\" &&
-          (src[i + 1] === "\n" ||
-            (src[i + 1] === "\r" && src[i + 2] === "\n"))
+          (src[i + 1] === "\n" || (src[i + 1] === "\r" && src[i + 2] === "\n"))
       ),
     scanBlockComment: (content, n, isRustLike, isTs, s, pb, onTerm) => {
       let i = s;
