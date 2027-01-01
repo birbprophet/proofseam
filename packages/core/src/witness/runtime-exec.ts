@@ -47,6 +47,9 @@ import {
 } from "./core.ts";
 
 const DRIVER = fileURLToPath(new URL("./driver.lean", import.meta.url));
+const DRIVER_DIR = fileURLToPath(new URL("./driver", import.meta.url));
+const DRIVER_MAIN_MARKER = "\ndef runMain ";
+
 interface EmbeddedFile extends Blob {
   readonly name?: string;
 }
@@ -56,13 +59,13 @@ declare const Bun:
     }
   | undefined;
 
-const embeddedDriver = (): EmbeddedFile | undefined => {
+const embeddedAsset = (name: string): EmbeddedFile | undefined => {
   const files = typeof Bun !== "undefined" ? Bun.embeddedFiles : undefined;
   if (files === undefined) return undefined;
   for (const f of files) {
     if (
-      f.name === "driver.lean" ||
-      (f.name !== undefined && Str.endsWith("/driver.lean")(f.name))
+      f.name === name ||
+      (f.name !== undefined && Str.endsWith(`/${name}`)(f.name))
     )
       return f;
   }
@@ -71,17 +74,52 @@ const embeddedDriver = (): EmbeddedFile | undefined => {
 
 const hasDiskDriver = () => !Str.includes("$bunfs")(DRIVER) && ex(DRIVER);
 
-const readDriver = (): E.Effect<string, WitnessError> => {
-  if (hasDiskDriver()) return sync(() => rd(DRIVER));
-  const emb = embeddedDriver();
+const readDriverAsset = (
+  diskPath: string,
+  assetName: string
+): E.Effect<string, WitnessError> => {
+  if (hasDiskDriver()) return sync(() => rd(diskPath));
+  const emb = embeddedAsset(assetName);
   if (emb !== undefined)
     return E.tryPromise({
       try: async () =>
         decodeStrictUtf8(new Uint8Array(await emb.arrayBuffer())),
       catch: (e) => err(String(e)),
     });
-  return sync(() => rd(DRIVER));
+  return sync(() => rd(diskPath));
 };
+
+const readDriverPart = (name: string): E.Effect<string, WitnessError> =>
+  readDriverAsset(p.join(DRIVER_DIR, name), name);
+
+const readDriver = (): E.Effect<string, WitnessError> =>
+  E.gen(function* () {
+    const core = yield* readDriverAsset(DRIVER, "driver.lean");
+    const prelude = yield* readDriverPart("prelude.lean");
+    const tactics = yield* readDriverPart("tactics.lean");
+    const compare = yield* readDriverPart("compare.lean");
+    const analyzeA = yield* readDriverPart("analyzea.lean");
+    const analyzeB = yield* readDriverPart("analyzeb.lean");
+    const gate = yield* readDriverPart("gate.lean");
+    const sections = Str.split(DRIVER_MAIN_MARKER)(core);
+    if (sections.length !== 2)
+      return yield* err("Malformed driver.lean anchor split");
+    const transDepsPart = `${sections[0]}\n`;
+    const runMainPart = `def runMain ${sections[1] ?? ""}`;
+    return A.join(
+      [
+        prelude,
+        transDepsPart,
+        tactics,
+        compare,
+        analyzeA,
+        analyzeB,
+        runMainPart,
+        gate,
+      ],
+      ""
+    );
+  });
 
 export const TC_RE = /^leanprover\/lean4:v\d+\.\d+\.\d+(?:-rc\d+)?$/;
 const byDescLen = Order.mapInput(Order.Number, (x: string) => -x.length);
