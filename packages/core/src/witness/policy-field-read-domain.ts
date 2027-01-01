@@ -79,9 +79,7 @@ const words = (raw: string): ReadonlySet<string> =>
 const FALSY = words(
   "undefined object:null boolean:false number:0 string: bigint:0"
 );
-const MUTATORS = words(
-  "push unshift add clear delete pop set shift splice"
-);
+const MUTATORS = words("push unshift add clear delete pop set shift splice");
 const TRANSPARENT = words(
   "ChainExpression ParenthesizedExpression TSAsExpression TSNonNullExpression TSSatisfiesExpression"
 );
