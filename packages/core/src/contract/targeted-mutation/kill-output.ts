@@ -326,9 +326,7 @@ const indexObservations = (
   }
   const obsById = new Map<string, MutationKillObservation>();
   if (observations !== undefined) {
-    for (const obs of Arr.sort(observations, (a, b) =>
-      a.id < b.id ? -1 : a.id > b.id ? 1 : 0
-    )) {
+    for (const obs of kit.sortBy(observations, (o) => o.id)) {
       if (duplicateObsIds.has(obs.id)) continue;
       if (duplicateMutantIds.has(obs.id)) continue;
       if (!mutantById.has(obs.id)) {
