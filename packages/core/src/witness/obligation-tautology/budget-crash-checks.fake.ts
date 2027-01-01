@@ -305,7 +305,10 @@ export const assertBudgetCrashRecovery = ({
       obligationWorkLimit: 200,
     });
   const intact = report();
-  assert.deepStrictEqual(Arr.map(intact, (f) => f.line), [1, 2, 3, 4]);
+  assert.deepStrictEqual(
+    Arr.map(intact, (f) => f.line),
+    [1, 2, 3, 4]
+  );
   assert.isDefined(intact[0]);
   assert.include(intact[0].message, "work-limit budget exhausted");
   const registry = C.DIAGNOSTIC_REGISTRY;

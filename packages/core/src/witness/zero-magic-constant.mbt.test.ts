@@ -3,42 +3,18 @@ import * as Effect from "effect/Effect";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 import * as W from "./zero-magic-constant.ts";
-import {
-  registerAdversarialRustTests,
-} from "./zero-magic-constant/adversarial-rust.fake.ts";
-import {
-  registerAdversarialTsTests,
-} from "./zero-magic-constant/adversarial-ts.fake.ts";
-import {
-  registerContractAndIdentityTests,
-} from "./zero-magic-constant/contract-and-identities.fake.ts";
-import {
-  registerFailClosedAndBindingTests,
-} from "./zero-magic-constant/fail-closed-and-bindings.fake.ts";
-import {
-  registerFuzzAndBudgetTests,
-} from "./zero-magic-constant/fuzz-and-budgets.fake.ts";
-import {
-  registerGlobWorkAndPolicyTests,
-} from "./zero-magic-constant/glob-work-and-policy.fake.ts";
-import {
-  registerLazyAstParityTests,
-} from "./zero-magic-constant/lazy-ast-parity.fake.ts";
-import {
-  registerLexicalScopeTests,
-} from "./zero-magic-constant/lexical-scopes.fake.ts";
-import {
-  registerLoaderAndRustScopeTests,
-} from "./zero-magic-constant/loader-and-rust-scopes.fake.ts";
-import {
-  registerLoaderAndHopTests,
-} from "./zero-magic-constant/loaders-and-hops.fake.ts";
-import {
-  registerProvenanceTests,
-} from "./zero-magic-constant/provenance.fake.ts";
-import {
-  registerRustImportTests,
-} from "./zero-magic-constant/rust-imports.fake.ts";
+import { registerAdversarialRustTests } from "./zero-magic-constant/adversarial-rust.fake.ts";
+import { registerAdversarialTsTests } from "./zero-magic-constant/adversarial-ts.fake.ts";
+import { registerContractAndIdentityTests } from "./zero-magic-constant/contract-and-identities.fake.ts";
+import { registerFailClosedAndBindingTests } from "./zero-magic-constant/fail-closed-and-bindings.fake.ts";
+import { registerFuzzAndBudgetTests } from "./zero-magic-constant/fuzz-and-budgets.fake.ts";
+import { registerGlobWorkAndPolicyTests } from "./zero-magic-constant/glob-work-and-policy.fake.ts";
+import { registerLazyAstParityTests } from "./zero-magic-constant/lazy-ast-parity.fake.ts";
+import { registerLexicalScopeTests } from "./zero-magic-constant/lexical-scopes.fake.ts";
+import { registerLoaderAndRustScopeTests } from "./zero-magic-constant/loader-and-rust-scopes.fake.ts";
+import { registerLoaderAndHopTests } from "./zero-magic-constant/loaders-and-hops.fake.ts";
+import { registerProvenanceTests } from "./zero-magic-constant/provenance.fake.ts";
+import { registerRustImportTests } from "./zero-magic-constant/rust-imports.fake.ts";
 import {
   codesOf,
   runGate,
