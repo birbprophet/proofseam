@@ -596,20 +596,17 @@ impl Core<'_> {
         if ticks <= room { Ok(()) } else { self.tick() }
     }
 
-    fn descend(
-        &mut self,
-        term: TermId,
-        frame: Frame,
-        base: usize,
-        pick: Option<Pick>,
-    ) -> Res<Next> {
-        let (mut term, mut frame, mut passed) = (term, frame, 0_usize);
+    fn descend(&mut self, at: TermId, frame: Frame, base: usize, pick: Option<Pick>) -> Res<Next> {
+        let (mut term, mut frame, mut passed) = (at, frame, 0_usize);
+        let terms = self.heap.terms.base();
         loop {
-            if !matches!(self.node(term), Node::Lam(..)) {
+            let known = terms.get(index(term.0));
+            let node = known.map_or_else(|| self.node(term), |info| info.node);
+            if !matches!(node, Node::Lam(..)) {
                 passed = passed.wrapping_add(1);
                 self.stride(passed)?;
             }
-            match self.node(term) {
+            match node {
                 Node::App(f, x) => {
                     if let Some(pick) = pick
                         && self.args.len() == base
