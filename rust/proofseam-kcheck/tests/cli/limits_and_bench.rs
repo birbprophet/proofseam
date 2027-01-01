@@ -89,7 +89,7 @@ pub fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), Strin
         ("ie", 0, r#""sort":0"#),
     ] {
         let lines: Vec<String> = std::iter::once(meta_line("3.1.0"))
-            .chain((first..first + 9).map(|id| format!("{{\"{key}\":{id},{record}}}")))
+            .chain((first..first.saturating_add(9)).map(|id| format!("{{\"{key}\":{id},{record}}}")))
             .collect();
         reject_standard(
             &["--parse-only", "--max-nodes", "8"],
