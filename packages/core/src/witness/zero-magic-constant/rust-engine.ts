@@ -190,8 +190,7 @@ export const inspectRustAttrs = (deps: {
   ) => void;
 }): void => {
   for (const child of rustChildren(deps.owner))
-    if (isRustAttribute(child))
-      deps.inspectRustAttribute(child, deps.ctxName);
+    if (isRustAttribute(child)) deps.inspectRustAttribute(child, deps.ctxName);
 };
 
 export const inspectRustSig = (deps: {

@@ -52,10 +52,7 @@ const embeddedAsset = (file: string): EmbeddedFile | undefined => {
   return undefined;
 };
 
-const loadWasm = async (
-  pkg: string,
-  file: string
-): Promise<Uint8Array> => {
+const loadWasm = async (pkg: string, file: string): Promise<Uint8Array> => {
   const embedded = embeddedAsset(file);
   if (embedded !== undefined)
     return new Uint8Array(await embedded.arrayBuffer());
@@ -392,10 +389,7 @@ export const tsStaticString = (node: unknown): string | undefined => {
   return undefined;
 };
 
-const tsNumericRaw = (
-  node: unknown,
-  source: string
-): string | undefined => {
+const tsNumericRaw = (node: unknown, source: string): string | undefined => {
   if (!isRec(node)) return undefined;
   const t = strProp(node, "type");
   if (

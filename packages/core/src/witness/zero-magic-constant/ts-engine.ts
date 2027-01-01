@@ -434,10 +434,7 @@ export interface TsDriverCtx {
     ctxName: string | undefined
   ) => void;
   readonly inspectKey: (owner: AstNode, ctxName: string | undefined) => void;
-  readonly inspectPattern: (
-    root: unknown,
-    ctxName: string | undefined
-  ) => void;
+  readonly inspectPattern: (root: unknown, ctxName: string | undefined) => void;
   readonly inspectLoad: (node: unknown, ctxName: string | undefined) => void;
   readonly inspectCallee: (
     callee: unknown,
@@ -471,14 +468,8 @@ export interface TsDriverHooks {
     inner: LoaderRole | undefined,
     callee: unknown
   ) => LoaderRole | undefined;
-  readonly rp: (
-    ok: boolean,
-    args: ReadonlyArray<unknown>
-  ) => Provenance;
-  readonly lp: (
-    prov: Provenance,
-    path: ReadonlyArray<string>
-  ) => Provenance;
+  readonly rp: (ok: boolean, args: ReadonlyArray<unknown>) => Provenance;
+  readonly lp: (prov: Provenance, path: ReadonlyArray<string>) => Provenance;
   readonly iu: (name: string) => boolean;
   readonly pr: (
     pat: AstNode,
@@ -501,15 +492,8 @@ export interface TsDriverHooks {
     names: ReadonlyArray<string>,
     ctxName: string | undefined
   ) => void;
-  readonly ln: (
-    t: string,
-    cur: AstNode,
-    ctxName: string | undefined
-  ) => void;
-  readonly cs: (
-    isOpaqueKey: boolean,
-    method: string | undefined
-  ) => boolean;
+  readonly ln: (t: string, cur: AstNode, ctxName: string | undefined) => void;
+  readonly cs: (isOpaqueKey: boolean, method: string | undefined) => boolean;
   readonly ex: (
     callee: unknown,
     settles: boolean,

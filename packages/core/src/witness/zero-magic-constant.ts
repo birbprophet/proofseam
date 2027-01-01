@@ -379,8 +379,8 @@ const makeTsHooks = (ctx: Z.TsDriverCtx): Z.TsDriverHooks => {
     },
     pr,
     rk,
-    rp: (ok, args) => {
-      return ok
+    rp: (isAllowed, args) => {
+      return isAllowed
         ? moduleProvenance(tsStaticString(args[0]))
         : "unverified";
     },

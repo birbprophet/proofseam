@@ -48,10 +48,7 @@ export interface TsInspectDeps {
   ) => void;
   readonly inspectKey: (owner: AstNode, ctxName: string | undefined) => void;
   readonly inspectPattern: (root: unknown, ctxName: string | undefined) => void;
-  readonly inspectFunction: (
-    fn: AstNode,
-    fnName: string | undefined
-  ) => void;
+  readonly inspectFunction: (fn: AstNode, fnName: string | undefined) => void;
   readonly inspectStatement: (
     stmt: unknown,
     ctxName: string | undefined

@@ -201,8 +201,7 @@ const runEffectScan = (deps: EffectScanDeps): ReadonlyArray<number> => {
   ): void => {
     const node = unwrap(root, wrappers);
     if (node === undefined || node["declare"] === true) return;
-    const context =
-      `${mode}:${String(inInlineBody)}:${String(flags.clockFixed)}:${String(flags.randomFixed)}`;
+    const context = `${mode}:${String(inInlineBody)}:${String(flags.clockFixed)}:${String(flags.randomFixed)}`;
     let visited = summaries.get(context);
     if (visited === undefined) {
       visited = new Set<Node>();

@@ -179,8 +179,7 @@ const runTsDriver = (
     } else if (t === "ImportExpression") {
       hooks.ln(t, cur, ctxName);
       inspectExpr(cur["options"], ctxName);
-    }
-    else inspectExpr(cur, ctxName);
+    } else inspectExpr(cur, ctxName);
   };
 
   const inspectCallee = (callee: unknown, ctxName: string | undefined) => {

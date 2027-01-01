@@ -139,10 +139,7 @@ export const rustRootIdent = (node: RustNode | null): string | undefined => {
 export const isRustConstantName = (name: string): boolean =>
   /^[A-Z]/u.test(name);
 
-const rustPatternNames = (
-  node: RustNode | null,
-  out: Array<string>
-): void => {
+const rustPatternNames = (node: RustNode | null, out: Array<string>): void => {
   if (node === null) return;
   if (
     node.type === "identifier" ||

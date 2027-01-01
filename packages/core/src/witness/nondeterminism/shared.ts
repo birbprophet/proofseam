@@ -168,8 +168,7 @@ const isComputedMember = (
   resolveKey(node["property"], true) === undefined;
 
 const addWrittenMembers = (written: Set<Node>, targets: Nodes): void => {
-  for (const t of targets)
-    if (t["type"] === "MemberExpression") written.add(t);
+  for (const t of targets) if (t["type"] === "MemberExpression") written.add(t);
 };
 
 export const caseConsequents = (node: Node): ReadonlyArray<unknown> =>
