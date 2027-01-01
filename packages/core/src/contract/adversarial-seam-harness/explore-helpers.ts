@@ -295,7 +295,8 @@ const hasReorder = (
     (s) => s.subject === request.subject && s.version > request.version
   );
 
-const isCurrentGov = (now: SeamObservation) =>
+const isCurrentGov =
+  (now: SeamObservation) =>
   (r: SeamRequest): boolean =>
     r._tag === "govern" &&
     r.epoch === now.governance.epoch &&
