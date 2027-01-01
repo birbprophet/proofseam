@@ -23,7 +23,6 @@ export const SCOPED_FORMAL_FILES = [
   "packages/ops/src/tcb-manifest-guard/tcb.manifest.json",
   "packages/ops/src/tcb-manifest-guard/check.ts",
   "packages/ops/src/eager-import-guard/check.ts",
-  "packages/ops/src/contract-mirror-guard/check.ts",
   "packages/ops/src/driver-catch-guard/scan.ts",
   "packages/ops/src/kcheck-optimize-gate/realize.ts",
   "packages/core/src/realize/index.ts",

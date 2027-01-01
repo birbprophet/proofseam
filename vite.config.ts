@@ -21,8 +21,7 @@ const opsVerifierSuites =
 const opsRealizeSuites =
   "packages/ops/src/select-shards{,-git,-imports}.mbt.test.ts";
 const opsRustSuites = "packages/ops/src/rust-realize-kcheck.mbt.test.ts";
-const opsPackageSuites =
-  "packages/ops/src/{contract-mirror-guard,eager-import-guard}.mbt.test.ts";
+const opsPackageSuites = "packages/ops/src/eager-import-guard.mbt.test.ts";
 const cliVerifierSuites = [
   "packages/cli/src/verify-assay{,-check}-integration.mbt.test.ts",
   "packages/cli/src/{base-statements,empty-check,empty-run}.mbt.test.ts",

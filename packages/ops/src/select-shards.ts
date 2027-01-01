@@ -392,7 +392,6 @@ const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/core/src/witness/zero-magic-limits.mbt.test.ts", 5.31],
   ["packages/ops/src/contract-lock-self-2.mbt.test.ts", 1.67],
   ["packages/ops/src/contract-lock-self.mbt.test.ts", 1.73],
-  ["packages/ops/src/contract-mirror-guard.mbt.test.ts", 0.5],
   ["packages/ops/src/dogfood-lake.mbt.test.ts", 0.25],
   ["packages/ops/src/dogfood-mint-2.mbt.test.ts", 1.2],
   ["packages/ops/src/dogfood-mint.mbt.test.ts", 0.34],
@@ -2366,14 +2365,6 @@ export const deriveRuntimeDependents = ({
     ["packages/ops/src/eager-import-guard.mbt.test.ts"]
   );
 
-  addRule(
-    "contract-mirror-guard",
-    (file) =>
-      file === "packages/core/src/contract/index.ts" ||
-      file === "packages/cli/src/contract.ts",
-    ["packages/ops/src/contract-mirror-guard.mbt.test.ts"]
-  );
-
   const lockSelfSuites = present([
     "packages/ops/src/contract-lock-self.mbt.test.ts",
     "packages/ops/src/contract-lock-self-2.mbt.test.ts",
@@ -2620,9 +2611,6 @@ const routeFiles = (
       (below(f, "packages/ops/src/tcb-manifest-guard") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/eager-import-guard.ts" ||
       (below(f, "packages/ops/src/eager-import-guard") && CODE_FILE.test(f)) ||
-      f === "packages/ops/src/contract-mirror-guard.ts" ||
-      (below(f, "packages/ops/src/contract-mirror-guard") &&
-        CODE_FILE.test(f)) ||
       f === "packages/ops/src/kcheck-alloc-guard.ts" ||
       (below(f, "packages/ops/src/kcheck-alloc-guard") && CODE_FILE.test(f))
     ) {

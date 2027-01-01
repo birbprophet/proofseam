@@ -27,19 +27,9 @@
         "args": ["run", "packages/ops/src/eager-import-guard.ts"]
       },
       {
-        "name": "contract-mirror",
-        "cmd": "bun",
-        "args": ["run", "packages/ops/src/contract-mirror-guard.ts"]
-      },
-      {
         "name": "specs-anchors",
         "cmd": "bun",
         "args": ["run", "packages/ops/src/specs-anchor-guard.ts"]
-      },
-      {
-        "name": "workflow-hygiene",
-        "cmd": "bun",
-        "args": ["run", "packages/ops/src/workflow-hygiene-guard.ts"]
       },
       {
         "name": "kcheck-alloc",

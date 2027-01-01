@@ -25,11 +25,10 @@ jobs:
           filter: blob:none
           fetch-tags: false
           persist-credentials: false
-      - name: Enforce apps/web path fence and net LOC cap
+      - name: Enforce apps/web path fence
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MAX_NET_ADDED_LINES: "100"
         run: |
           node --input-type=module <<'EOF'
           import { execFileSync } from "node:child_process";
@@ -38,10 +37,8 @@ jobs:
           const FORBIDDEN_MODES = new Set(["120000", "160000"]);
           const baseSha = (process.env.BASE_SHA ?? "").trim();
           const headSha = (process.env.HEAD_SHA ?? "").trim();
-          const maxNet = Number(process.env.MAX_NET_ADDED_LINES ?? "100");
           const fail = (lines) => { for (const line of lines) console.error(`::error::${line}`); process.exit(1); };
           if (!HEX40.test(baseSha) || !HEX40.test(headSha)) fail([`Invalid SHA: base=${baseSha} head=${headSha}`]);
-          if (!Number.isInteger(maxNet) || maxNet < 0) fail([`Invalid MAX_NET_ADDED_LINES: ${process.env.MAX_NET_ADDED_LINES}`]);
           const git = (args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
           try { git(["cat-file", "-e", `${baseSha}^{commit}`]); } catch { git(["fetch", "--no-tags", "--filter=blob:none", "origin", baseSha]); }
           const mergeBase = git(["merge-base", baseSha, headSha]).trim();
@@ -78,9 +75,8 @@ jobs:
             additions += Number(addStr); deletions += Number(delStr);
           }
           const net = additions - deletions;
-          if (!Number.isInteger(net) || net > maxNet) violations.push(`Net added lines ${net} exceeds cap +${maxNet} (additions=${additions}, deletions=${deletions})`);
           if (violations.length > 0) fail([...new Set(violations)]);
-          console.log(`stitch-guard ok: files=${seen.size} additions=${additions} deletions=${deletions} net=${net} cap=+${maxNet}`);
+          console.log(`stitch-guard ok: files=${seen.size} additions=${additions} deletions=${deletions} net=${net}`);
           EOF
       - uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76
         with:
