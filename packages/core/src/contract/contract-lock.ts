@@ -6,12 +6,19 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import * as Eh from "./contract-lock/eval-helpers.ts";
+import { evalOps as Eh } from "./contract-lock/eval-helpers.ts";
 import * as Gl from "./contract-lock/graph-limits.ts";
-import * as Rp from "./contract-lock/reporters.ts";
+import {
+  type CheckMonoInput,
+  type CheckOrderInput,
+  type CheckPermInput,
+  type DigestInput,
+  type EvalWfInput,
+  reporterOps as Rp,
+} from "./contract-lock/reporters.ts";
 import * as Rl from "./contract-lock/rules.ts";
 import * as Sc from "./contract-lock/schema.ts";
-import * as V from "./contract-lock/violations.ts";
+import { violationOps as V } from "./contract-lock/violations.ts";
 import { canonicalJson } from "./receipt.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import { Sha256Digest as H, kit, WellFormedString as NE } from "./text.ts";
@@ -46,21 +53,27 @@ const {
   confinedPath,
   FORBIDDEN_OBJECT_KEYS,
   hasControlChar,
-  hasOwn,
   isJsonObj,
-  isPinnedUsesRef,
-  matchGlob,
   MAX_CONTRACT_LOCK_MANIFEST_BYTES,
   MAX_GOVERNANCE_FILE_BYTES,
   MAX_GOVERNANCE_FILES,
 } = Gl;
+const { hasOwn, isPinnedUsesRef, matchGlob, walkForbiddenKey } = Gl.graphOps;
+const {
+  buildManifestVerdict,
+  collectDupGovFindings,
+  filterDelegatedIds,
+  findMatchingIndices,
+  runWorkflowPins,
+  stepHitsForJob,
+} = Rl.ruleOps;
 const { canonicalSelector, permRank, selectorKey } = Sc;
 const { vMsg: vm } = V;
 type ContractLockFinding = Sc.ContractLockFinding;
 type ContractLockVerdict = Sc.ContractLockVerdict;
 
 const hasForbiddenKey = (v: unknown, skipJob = false): boolean =>
-  Gl.walkForbiddenKey(v, skipJob, (key) => {
+  walkForbiddenKey(v, skipJob, (key) => {
     if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;
     return false;
   });
@@ -137,7 +150,7 @@ const delegatedConditions = (
   rule: WorkflowContractRule,
   invariants: ReadonlyArray<Sc.LockedInvariantEntry>
 ): ReadonlySet<string> =>
-  Rl.filterDelegatedIds(
+  filterDelegatedIds(
     rule,
     Arr.filter(
       invariants,
@@ -163,7 +176,7 @@ const canonicalWorkflowRule = (
 ];
 
 export const computeContractLockDigest = (
-  input: Rp.DigestInput<WorkflowContractRule, GovernanceFileLock>
+  input: DigestInput<WorkflowContractRule, GovernanceFileLock>
 ): H => V.computeDigestFromParts(input, canonicalWorkflowRule);
 
 export const ContractLockManifest = St({
@@ -203,7 +216,7 @@ export type ContractLockGateInput = typeof ContractLockGateInput.Type;
 export const duplicateGovernanceFindings = (
   rawManifest: unknown
 ): ReadonlyArray<ContractLockFinding> =>
-  Rl.collectDupGovFindings(rawManifest, (seen, duplicates, filePath) => {
+  collectDupGovFindings(rawManifest, (seen, duplicates, filePath) => {
     if (seen.has(filePath)) duplicates.add(filePath);
     else seen.add(filePath);
   });
@@ -214,7 +227,7 @@ const hub = Rp.makeHub(
   duplicateGovernanceFindings
 );
 
-const checkPermissionsObject = (input: Rp.CheckPermInput): void => {
+const checkPermissionsObject = (input: CheckPermInput): void => {
   if (!input.hasKey || input.raw === undefined || input.raw === null) {
     if (input.requireExplicit) {
       Rp.pushMissingPerm(input);
@@ -227,15 +240,15 @@ const checkPermissionsObject = (input: Rp.CheckPermInput): void => {
   });
 };
 
-const checkStepOrder = (input: Rp.CheckOrderInput<WorkflowStepOrderRule>) => {
+const checkStepOrder = (input: CheckOrderInput<WorkflowStepOrderRule>) => {
   const { order, jobs, target, violations } = input;
   const r = Rp.wfReporter(violations, input.path, target);
   const where = `Workflow ${input.path} job '${order.job}'`;
-  const listed = Rl.stepHitsForJob(jobs, order.job);
+  const listed = stepHitsForJob(jobs, order.job);
   let previous: { readonly index: number; readonly label: string } | undefined;
   for (const selector of order.sequence) {
     const label = Sc.describeSelector(selector);
-    const hits = Rl.findMatchingIndices(listed, selector);
+    const hits = findMatchingIndices(listed, selector);
     const index = hits[0];
     if (index === undefined) {
       violations.push({
@@ -263,7 +276,7 @@ const checkStepOrder = (input: Rp.CheckOrderInput<WorkflowStepOrderRule>) => {
   }
 };
 
-const evaluateWorkflowRule = (input: Rp.EvalWfInput<WorkflowContractRule>) => {
+const evaluateWorkflowRule = (input: EvalWfInput<WorkflowContractRule>) => {
   const { rule, rawYaml, violations } = input;
   const target = `${rule.id}:${rule.path}`;
   const doc = Eh.parseWorkflowDoc(rule.path, target, rawYaml, violations);
@@ -336,7 +349,7 @@ const evaluateWorkflowRule = (input: Rp.EvalWfInput<WorkflowContractRule>) => {
   }
   for (const order of rule.requiredStepOrder ?? [])
     checkStepOrder({ order, jobs, target, path: rule.path, violations });
-  Rl.runWorkflowPins(
+  runWorkflowPins(
     doc,
     jobs,
     rule,
@@ -360,7 +373,7 @@ const preservesStepOrder = (
   return matched === wanted.length;
 };
 
-const checkPermissionUpperBoundMonotonic = (input: Rp.CheckMonoInput): void => {
+const checkPermissionUpperBoundMonotonic = (input: CheckMonoInput): void => {
   for (const scope of new Set<string>([
     ...Rec.keys(input.base),
     ...Rec.keys(input.head),
@@ -457,7 +470,7 @@ export const diffContractLockManifests = (input: {
       d.govDigest(bg.path, bg.sha256, hg.sha256);
     }
   }
-  return Rl.buildManifestVerdict(
+  return buildManifestVerdict(
     head,
     base.manifestDigest,
     base.governanceFiles !== undefined,
@@ -560,7 +573,7 @@ export const evaluateContractLock = (
     }
     g.govMissing(entry.path);
   }
-  return Rl.buildManifestVerdict(
+  return buildManifestVerdict(
     manifest,
     baseManifestDigest,
     input.baseManifest?.governanceFiles !== undefined,

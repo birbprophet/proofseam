@@ -23,7 +23,7 @@ export const FORBIDDEN_OBJECT_KEYS = new Set([
   "prototype",
 ]);
 
-export const graphLimitError = (
+const graphLimitError = (
   value: unknown,
   label = "ContractLockManifest",
   maxDepth = MAX_JSON_DEPTH
@@ -108,7 +108,7 @@ export const isUnknownObj = (
 ): v is Readonly<Record<string, S.Json>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
-export const walkForbiddenKey = (
+const walkForbiddenKey = (
   value: unknown,
   initialSkipJobMapKeys: boolean,
   isForbidden: (key: string) => boolean
@@ -193,7 +193,7 @@ export const walkForbiddenKey = (
   return false;
 };
 
-export const checkForbiddenManifestKey = (
+const checkForbiddenManifestKey = (
   manifest: unknown,
   hasForbidden: (value: unknown, skipJob?: boolean) => boolean
 ): boolean => {
@@ -220,7 +220,7 @@ export const checkForbiddenManifestKey = (
   return false;
 };
 
-export const checkForbiddenGateInputKey = (
+const checkForbiddenGateInputKey = (
   input: unknown,
   hasForbidden: (value: unknown, skipJob?: boolean) => boolean,
   hasForbiddenManifest: (manifest: unknown) => boolean
@@ -245,7 +245,7 @@ export const checkForbiddenGateInputKey = (
   return false;
 };
 
-export const manifestSizeExceeded = (
+const manifestSizeExceeded = (
   value: unknown,
   maxBytes = MAX_CONTRACT_LOCK_MANIFEST_BYTES
 ): boolean => {
@@ -452,13 +452,13 @@ export const isJsonObj = (v: unknown): v is S.JsonObject =>
 export const objKeys = (v: S.JsonObject): ReadonlyArray<string> =>
   Arr.map(Rec.toEntries(v), ([k]) => k);
 
-export const hasOwn = (v: S.JsonObject, key: string): boolean =>
+const hasOwn = (v: S.JsonObject, key: string): boolean =>
   Arr.contains(objKeys(v), key);
 
 export const jsonText = (v: S.Json | undefined): string =>
   v === undefined ? "undefined" : canonicalJson(v);
 
-export const matchGlob = (pattern: string, text: string): boolean => {
+const matchGlob = (pattern: string, text: string): boolean => {
   if (!Str.includes("*")(pattern)) return Str.includes(pattern)(text);
   let pIdx = 0;
   let tIdx = 0;
@@ -488,7 +488,7 @@ const PINNED_ACTION_RE =
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$/u;
 const PINNED_DOCKER_RE = /^docker:\/\/[^\s@]+@sha256:[0-9a-f]{64}$/u;
 
-export const isPinnedUsesRef = (
+const isPinnedUsesRef = (
   uses: string,
   allowedLocalActions: boolean
 ): boolean => {
@@ -505,4 +505,15 @@ export const isPinnedUsesRef = (
     return PINNED_DOCKER_RE.test(trimmed);
   }
   return PINNED_ACTION_RE.test(trimmed);
+};
+
+export const graphOps = {
+  checkForbiddenGateInputKey,
+  checkForbiddenManifestKey,
+  graphLimitError,
+  hasOwn,
+  isPinnedUsesRef,
+  manifestSizeExceeded,
+  matchGlob,
+  walkForbiddenKey,
 };

@@ -7,8 +7,36 @@ import * as S from "effect/Schema";
 
 import { canonicalJson } from "../receipt.ts";
 import { digestOf, strict } from "../text.ts";
+import { type AddBreach, harnessOps as h } from "./helpers.ts";
 import {
-  type AddBreach,
+  ADVERSARIAL_SEAM_SCHEMA_VERSION,
+  type AdversarialSeam,
+  type AdversarialSeamFinding,
+  type AdversarialSeamVerdict,
+  type Attempt,
+  type Breach,
+  type BuildVerdictInput,
+  decodeObservation,
+  decodeSnapshots,
+  decodeStep,
+  Durable,
+  type Event,
+  type Grant,
+  type Move,
+  type Node,
+  noneExercised,
+  PENDING,
+  type ScenarioRequests,
+  schemaOps,
+  type SeamDurable,
+  type SeamFault,
+  type SeamObservation,
+  type SeamOutcome,
+  type SeamRequest,
+  type SeamWitnessStep,
+} from "./schema.ts";
+
+const {
   checkInitialObservation,
   deliver,
   freeze,
@@ -22,34 +50,8 @@ import {
   slot,
   spend,
   standardScenarioCommon,
-} from "./helpers.ts";
-import {
-  ADVERSARIAL_SEAM_SCHEMA_VERSION,
-  type AdversarialSeam,
-  type AdversarialSeamFinding,
-  type AdversarialSeamVerdict,
-  type Attempt,
-  type Breach,
-  breach,
-  type BuildVerdictInput,
-  decodeObservation,
-  decodeSnapshots,
-  decodeStep,
-  Durable,
-  type Event,
-  type Grant,
-  type Move,
-  type Node,
-  noneExercised,
-  PENDING,
-  type ScenarioRequests,
-  type SeamDurable,
-  type SeamFault,
-  type SeamObservation,
-  type SeamOutcome,
-  type SeamRequest,
-  type SeamWitnessStep,
-} from "./schema.ts";
+} = h;
+const { breach } = schemaOps;
 
 export type BreachReporter = (
   b: Breach,
@@ -444,10 +446,12 @@ const bMsg = {
     breach("vacuous-request", tag, "accepted once", "never"),
 };
 
+type DeliverEntry = ReturnType<typeof deliver>;
+
 const buildStandardScenarios = (
   seamId: string,
-  s3Extra: ReturnType<typeof deliver>,
-  s5Extra: ReturnType<typeof deliver>
+  s3Requests: readonly [DeliverEntry, ...Array<DeliverEntry>],
+  s5Requests: readonly [DeliverEntry, ...Array<DeliverEntry>]
 ) => {
   const { common, s1, s2, s4 } = baseScenarios(seamId);
   return [
@@ -456,12 +460,7 @@ const buildStandardScenarios = (
     {
       ...common,
       faults: ["crash", "replay", "reorder", "clock-skew"] as const,
-      requests: [
-        deliver(10_000, 3, "order", 1),
-        deliver(10_999, 3, "order", 1),
-        deliver(10_000, 5, "order", 2),
-        s3Extra,
-      ] as const,
+      requests: s3Requests,
       clockSkewsMs: [1, -1] as const,
       maxCrashes: 1,
     },
@@ -469,11 +468,7 @@ const buildStandardScenarios = (
     {
       ...common,
       faults: ["crash"] as const,
-      requests: [
-        deliver(10_000, 5, "order", 1),
-        s5Extra,
-        deliver(10_000, 2, "refund", 1),
-      ] as const,
+      requests: s5Requests,
       clockSkewsMs: [0] as const,
       maxCrashes: 1,
     },

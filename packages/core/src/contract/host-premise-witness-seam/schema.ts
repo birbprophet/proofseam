@@ -110,7 +110,7 @@ export const CompletenessPremiseDeclaration = St({
 export type CompletenessPremiseDeclaration =
   typeof CompletenessPremiseDeclaration.Type;
 
-export const buildDomainSchemas = <
+const buildDomainSchemas = <
   Exact extends S.Top,
   Sym extends S.Top,
   RepoPath extends S.Top,
@@ -262,7 +262,7 @@ export const buildVerdict = (body: {
   };
 };
 
-export const refuseWithSeamId = (
+const refuseWithSeamId = (
   message: string,
   seamId: string
 ): VerdictShape =>
@@ -296,7 +296,7 @@ export const extractSeamId = (raw: unknown): string =>
     ? raw["seamId"]
     : "<input>";
 
-export const formatCanonicalMessages = (
+const formatCanonicalMessages = (
   messages: ReadonlyArray<string>,
   canonicalizePath: (text: string) => string
 ): string => {
@@ -306,7 +306,7 @@ export const formatCanonicalMessages = (
   return Arr.join(normalized, "; ");
 };
 
-export const formatCanonicalSchemaError = (
+const formatCanonicalSchemaError = (
   message: string,
   canonicalizePath: (text: string) => string
 ): string => {
@@ -326,18 +326,19 @@ export const formatCanonicalSchemaError = (
   return formatCanonicalMessages(blocks, canonicalizePath);
 };
 
-export const makeCpFailReporter = (
+const makeCpFailReporter = (
   violations: Array<HostPremiseWitnessFinding>,
   tName: string,
   cpId: string,
-  thm: string,
-  onFail: () => void
+  thm: string
 ) => {
+  let ok = true;
   const fail = (code: HostPremiseWitnessViolationCode, message: string) => {
-    onFail();
+    ok = false;
     violations.push({ code, theorem: tName, subject: cpId, message });
   };
   return {
+    isOk: () => ok,
     unverified: () =>
       fail(
         "completeness-discharge-unverified",
@@ -389,4 +390,12 @@ export const makeCpFailReporter = (
         `Discharging theorem ${thm} transitively depends on ${depName} with non-standard axiom(s): ${Arr.join(depBad, ", ")}`
       ),
   };
+};
+
+export const schemaOps = {
+  buildDomainSchemas,
+  formatCanonicalMessages,
+  formatCanonicalSchemaError,
+  makeCpFailReporter,
+  refuseWithSeamId,
 };

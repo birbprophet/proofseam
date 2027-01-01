@@ -5,7 +5,7 @@ import type * as S from "effect/Schema";
 
 import { kit } from "../text.ts";
 import { type BreachReporter, exploreOps as eo } from "./explore-helpers.ts";
-import { governanceNow, nodeQueueKey, pathTo } from "./helpers.ts";
+import { harnessOps as h } from "./helpers.ts";
 import {
   type AdversarialSeamFinding,
   type AdversarialSeamViolationCode,
@@ -24,6 +24,8 @@ import {
   type SeamStep,
   type SeamWitnessStep,
 } from "./schema.ts";
+
+const { governanceNow, nodeQueueKey, pathTo } = h;
 
 export interface AdvanceArgs {
   readonly node: Node;

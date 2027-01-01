@@ -5,13 +5,20 @@ import * as Str from "effect/String";
 import * as Ct from "./host-premise-witness-seam/constants.ts";
 import {
   type CatalogEntryShape,
+  constraintOps,
   type ConstraintShape,
   type FixtureShape,
-  makeConstraintOps,
+  type TheoremEntryShape,
 } from "./host-premise-witness-seam/constraints.ts";
-import * as Eh from "./host-premise-witness-seam/eval-helpers.ts";
-import * as Lp from "./host-premise-witness-seam/lean-parser.ts";
-import * as Rf from "./host-premise-witness-seam/refinement.ts";
+import { evalOps as Eh } from "./host-premise-witness-seam/eval-helpers.ts";
+import {
+  type LeanProofDecl,
+  leanParserOps as Lp,
+} from "./host-premise-witness-seam/lean-parser.ts";
+import {
+  type DischargeClosureReport,
+  refinementOps as Rf,
+} from "./host-premise-witness-seam/refinement.ts";
 import * as Sc from "./host-premise-witness-seam/schema.ts";
 import { NonBlankWellFormedString as NB } from "./seam-value.ts";
 import { isConfinedPath } from "./source-glob.ts";
@@ -71,7 +78,10 @@ const parseExactRational = (raw: string): Ct.ExactRational | null => {
     const frac = dec[3] ?? "";
     const magnitude = BigInt(`${whole}${frac}`);
     if (magnitude === 0n && sign < 0n) return null;
-    return Ct.reduceRational(sign * magnitude, Ct.pow10(frac.length));
+    return Ct.constantOps.reduceRational(
+      sign * magnitude,
+      Ct.pow10(frac.length)
+    );
   }
   return Ct.parseRationalSlash(raw);
 };
@@ -123,7 +133,7 @@ export const {
   DischargingTheoremRecord,
   RefinementTheoremEntry,
   HostPremiseWitnessInput,
-} = Sc.buildDomainSchemas(
+} = Sc.schemaOps.buildDomainSchemas(
   HostExactNumber,
   HostPremiseSymbol,
   HostPremiseRepoPath
@@ -164,7 +174,7 @@ const canonicalizeSchemaPath = (text: string): string =>
   )(Str.replace(SCHEMA_INDEX_RE, "[*]")(text));
 
 const formatCanonicalMessages = (messages: ReadonlyArray<string>): string =>
-  Sc.formatCanonicalMessages(messages, canonicalizeSchemaPath);
+  Sc.schemaOps.formatCanonicalMessages(messages, canonicalizeSchemaPath);
 
 const checkRawValueGuard = (
   v: unknown,
@@ -209,7 +219,7 @@ const canonicalCatalogEntry = (e: CatalogEntryShape): S.JsonObject => ({
   ...(e.sourcePath === undefined ? {} : { sourcePath: e.sourcePath }),
 });
 
-const cOps = makeConstraintOps(
+const cOps = constraintOps.makeConstraintOps(
   parseExactRational,
   compareRationals,
   canonicalCatalogEntry
@@ -253,7 +263,7 @@ const analyzeDischargeClosure = (
   refinementTheorem: string,
   catalogMap: ReadonlyMap<string, CatalogEntryShape>,
   duplicateCatalogIds: ReadonlySet<string>
-): Rf.DischargeClosureReport =>
+): DischargeClosureReport =>
   Rf.walkDischargeClosure(
     startTheorem,
     refinementTheorem,
@@ -329,7 +339,7 @@ const verifyRefinementTarget = (
     )
       intact = false;
   }
-  const eqSides = Ct.splitTopLevelEquality(
+  const eqSides = Ct.constantOps.splitTopLevelEquality(
     stripBalancedOuterParens(target.conclusionSignature),
     normalizeWs
   );
@@ -379,7 +389,7 @@ const stripLeanCommentsAndStrings = (content: string): string =>
 
 const parseLeanProofDeclarations = (
   sanitized: string
-): ReadonlyArray<Lp.LeanProofDecl> =>
+): ReadonlyArray<LeanProofDecl> =>
   Lp.walkLeanDecls(
     sanitized,
     (kw) => {
@@ -393,8 +403,8 @@ const parseLeanProofDeclarations = (
   );
 
 const verifySources = (
-  theorems: ReadonlyArray<RefinementTheoremEntry>,
-  catalog: ReadonlyArray<DischargingTheoremRecord>,
+  theorems: ReadonlyArray<TheoremEntryShape>,
+  catalog: ReadonlyArray<CatalogEntryShape>,
   sources: ReadonlyArray<Sc.HostPremiseWitnessSource>,
   violations: Array<Sc.HostPremiseWitnessFinding>
 ): void =>
@@ -535,15 +545,11 @@ const evaluateDecoded = (
             r.missingDischarging(tName, cpId, cp.dischargingTheorem);
             return;
           }
-          let dischargeOk = true;
-          const cf = Sc.makeCpFailReporter(
+          const cf = Sc.schemaOps.makeCpFailReporter(
             violations,
             tName,
             cpId,
-            dt.theorem,
-            () => {
-              dischargeOk = false;
-            }
+            dt.theorem
           );
           if (!dt.verified) cf.unverified();
           const hasSorryAxiom = Eh.hasSorryAxiomFn(dt.axioms);
@@ -566,7 +572,7 @@ const evaluateDecoded = (
           for (const sry of closure.sorry) cf.transSorry(sry);
           for (const [depName, depBadAxioms] of closure.badAxioms)
             cf.transBadAxiom(depName, depBadAxioms);
-          if (dischargeOk) counters.dischargedCompletenessPremises += 1;
+          if (cf.isOk()) counters.dischargedCompletenessPremises += 1;
         }
       );
       counters.targetsChecked += 1;

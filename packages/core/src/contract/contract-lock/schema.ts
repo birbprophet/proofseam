@@ -265,7 +265,7 @@ export const buildContractVerdict = (input: {
   };
 };
 
-export const matchesStep = (step: unknown, sel: StepSelector): boolean => {
+const matchesStep = (step: unknown, sel: StepSelector): boolean => {
   if (!isJsonObj(step)) return false;
   if (sel.stepName !== undefined && step["name"] !== sel.stepName) return false;
   if (sel.runIncludes !== undefined) {
@@ -304,3 +304,5 @@ export const canonicalSelector = (s: StepSelector): ReadonlyArray<S.Json> => [
 
 export const selectorKey = (s: StepSelector): string =>
   canonicalJson(canonicalSelector(s));
+
+export const schemaOps = { matchesStep };

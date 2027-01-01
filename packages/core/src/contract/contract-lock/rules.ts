@@ -16,10 +16,10 @@ import {
   type StepSelector,
   WorkflowPins,
 } from "../workflow-pins.ts";
-import * as Eh from "./eval-helpers.ts";
+import { evalOps as Eh } from "./eval-helpers.ts";
 import * as Gl from "./graph-limits.ts";
 import * as Sc from "./schema.ts";
-import * as V from "./violations.ts";
+import { violationOps as V } from "./violations.ts";
 
 const { Struct: St, Array: A, Literal: L, optionalKey: Opt } = S;
 const { Boolean: B, Union: U, Record: R } = S;
@@ -100,7 +100,7 @@ export const lockedJobsOf = (w: WorkflowLike): ReadonlyArray<string> =>
     ...Arr.map(w.pins?.steps ?? [], (pin) => pin.job),
   ]);
 
-export const filterDelegatedIds = (
+const filterDelegatedIds = (
   rule: WorkflowLike,
   wfInvariants: ReadonlyArray<Sc.LockedInvariantEntry>
 ): ReadonlySet<string> => {
@@ -142,7 +142,7 @@ export const canonicalWorkflowHead = (
   ),
 ];
 
-export const collectDupGovFindings = (
+const collectDupGovFindings = (
   rawManifest: unknown,
   onPath: (seen: Set<string>, duplicates: Set<string>, filePath: string) => void
 ): ReadonlyArray<Sc.ContractLockFinding> => {
@@ -165,26 +165,26 @@ export const collectDupGovFindings = (
   }));
 };
 
-export const stepHitsForJob = (
+const stepHitsForJob = (
   jobs: S.JsonObject,
   job: string
 ): ReadonlyArray<unknown> => {
-  const jobVal = Gl.hasOwn(jobs, job) ? jobs[job] : undefined;
+  const jobVal = Gl.graphOps.hasOwn(jobs, job) ? jobs[job] : undefined;
   const steps = Gl.isJsonObj(jobVal) ? jobVal["steps"] : undefined;
   return Arr.isArray(steps) ? steps : [];
 };
 
-export const findMatchingIndices = (
+const findMatchingIndices = (
   listed: ReadonlyArray<unknown>,
   selector: StepSelector
 ): ReadonlyArray<number> => {
   const hits: Array<number> = [];
   for (const [index, step] of listed.entries())
-    if (Sc.matchesStep(step, selector)) hits.push(index);
+    if (Sc.schemaOps.matchesStep(step, selector)) hits.push(index);
   return hits;
 };
 
-export const runWorkflowPins = (
+const runWorkflowPins = (
   doc: S.JsonObject,
   jobs: S.JsonObject,
   rule: WorkflowLike,
@@ -207,7 +207,8 @@ export const runWorkflowPins = (
       checkLocal: allowLocal || !rule.requirePinnedActionShas,
       isPinnedRemote: rule.requirePinnedActionShas
         ? (uses) =>
-            typeof uses === "string" && Gl.isPinnedUsesRef(uses, allowLocal)
+            typeof uses === "string" &&
+            Gl.graphOps.isPinnedUsesRef(uses, allowLocal)
         : undefined,
       delegated: (id) => delegated.has(id),
       matches: Sc.stepMatches,
@@ -315,7 +316,7 @@ type ManifestVerdictTarget = {
     | undefined;
 };
 
-export const buildManifestVerdict = <M extends ManifestVerdictTarget>(
+const buildManifestVerdict = <M extends ManifestVerdictTarget>(
   manifest: M,
   baseManifestDigest: H | undefined,
   baseHasGov: boolean,
@@ -365,4 +366,13 @@ export const checkNonAnchoredManifestFilter = (m: {
   if (gov !== undefined && !kit.keysSorted(gov, (g) => g.path))
     return "governanceFiles must be strictly sorted and unique by path";
   return undefined;
+};
+
+export const ruleOps = {
+  buildManifestVerdict,
+  collectDupGovFindings,
+  filterDelegatedIds,
+  findMatchingIndices,
+  runWorkflowPins,
+  stepHitsForJob,
 };

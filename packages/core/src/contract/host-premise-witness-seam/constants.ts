@@ -110,7 +110,7 @@ export interface ExactRational {
 
 export const absBigInt = (n: bigint): bigint => (n < 0n ? -n : n);
 
-export const gcdBigInt = (a: bigint, b: bigint): bigint => {
+const gcdBigInt = (a: bigint, b: bigint): bigint => {
   let x = absBigInt(a);
   let y = absBigInt(b);
   while (y !== 0n) {
@@ -121,7 +121,7 @@ export const gcdBigInt = (a: bigint, b: bigint): bigint => {
   return x === 0n ? 1n : x;
 };
 
-export const reduceRational = (num: bigint, den: bigint): ExactRational => {
+const reduceRational = (num: bigint, den: bigint): ExactRational => {
   if (den === 0n) return { num: 0n, den: 1n };
   if (num === 0n) return { num: 0n, den: 1n };
   const sign = den < 0n ? -1n : 1n;
@@ -280,7 +280,7 @@ export const splitCommaRespectingQuotes = (
   return parts;
 };
 
-export const parseQuotedStringScalar = (
+const parseQuotedStringScalar = (
   token: string,
   quote: '"' | "'"
 ): string | null => {
@@ -309,7 +309,7 @@ export const parseQuotedStringScalar = (
   return null;
 };
 
-export const splitTopLevelEquality = (
+const splitTopLevelEquality = (
   sig: string,
   norm: (s: string) => string = normalizeWs
 ): readonly [string, string] | null => {
@@ -357,7 +357,7 @@ export const extractViewMatches = (
 
 const isHexDigit = (ch: string): boolean => /^[0-9A-Fa-f]$/u.test(ch);
 
-export const tryConsumeLeanCharLiteral = (
+const tryConsumeLeanCharLiteral = (
   content: string,
   start: number
 ): number => {
@@ -497,4 +497,12 @@ export const stripLeanAttributesAndModifiers = (line: string): string => {
     rest = Str.trimStart(Str.slice(kw.length)(rest));
   }
   return rest;
+};
+
+export const constantOps = {
+  gcdBigInt,
+  parseQuotedStringScalar,
+  reduceRational,
+  splitTopLevelEquality,
+  tryConsumeLeanCharLiteral,
 };

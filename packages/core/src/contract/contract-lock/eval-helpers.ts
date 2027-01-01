@@ -7,11 +7,9 @@ import { WellFormedString as NE, strict } from "../text.ts";
 import { parseWorkflowYaml } from "../workflow-yaml.ts";
 import {
   canonicalizeKeys,
-  graphLimitError,
-  hasOwn,
+  graphOps,
   isJsonObj,
   isUnknownObj,
-  manifestSizeExceeded,
   manifestTooLargeMessage,
 } from "./graph-limits.ts";
 import {
@@ -25,7 +23,9 @@ import {
   permRank,
 } from "./schema.ts";
 
-export const invalidVerdict = (
+const { graphLimitError, hasOwn, manifestSizeExceeded } = graphOps;
+
+const invalidVerdict = (
   target: string,
   message: string,
   baseManifestDigest?: string
@@ -37,7 +37,7 @@ export const invalidVerdict = (
     violations: [{ code: "invalid-manifest", target, message }],
   });
 
-export const invalidVerdictWithFindings = (
+const invalidVerdictWithFindings = (
   violations: ReadonlyArray<ContractLockFinding>,
   baseManifestDigest?: string
 ): ContractLockVerdict =>
@@ -48,7 +48,7 @@ export const invalidVerdictWithFindings = (
     violations,
   });
 
-export const checkPermissionsString = (input: {
+const checkPermissionsString = (input: {
   readonly raw: string;
   readonly upperBound: PermissionMap;
   readonly target: string;
@@ -91,7 +91,7 @@ export const checkPermissionsString = (input: {
   });
 };
 
-export const parseWorkflowDoc = (
+const parseWorkflowDoc = (
   path: string,
   target: string,
   rawYaml: string | undefined,
@@ -127,7 +127,7 @@ export const parseWorkflowDoc = (
   return doc;
 };
 
-export const governanceEntryValidationFindings = <T>(
+const governanceEntryValidationFindings = <T>(
   rawManifest: unknown,
   lockSchema: S.Schema<T>,
   targetLabel = "<manifest>"
@@ -179,7 +179,7 @@ type DiffPrecheckResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly verdict: ContractLockVerdict };
 
-export const precheckManifestForDiff = <T>(args: {
+const precheckManifestForDiff = <T>(args: {
   readonly raw: unknown;
   readonly label: string;
   readonly target: string;
@@ -237,7 +237,7 @@ export const precheckManifestForDiff = <T>(args: {
   return { ok: true, value: dec.success };
 };
 
-export const precheckGateInputJson = (
+const precheckGateInputJson = (
   parsed: unknown,
   hasForbiddenGateInput: (v: unknown) => boolean,
   govFindings: (v: unknown, t: string) => ReadonlyArray<ContractLockFinding>
@@ -274,7 +274,7 @@ export const precheckGateInputJson = (
   return null;
 };
 
-export const checkNonAnchoredWorkflowDiff = (
+const checkNonAnchoredWorkflowDiff = (
   bw: {
     readonly id: string;
     readonly path: string;
@@ -373,7 +373,7 @@ export const checkNonAnchoredWorkflowDiff = (
     });
 };
 
-export const checkObservedDuplicateInvariants = (
+const checkObservedDuplicateInvariants = (
   observed: ReadonlyArray<{ readonly id: string }>,
   violations: Array<ContractLockFinding>
 ): void => {
@@ -390,7 +390,7 @@ export const checkObservedDuplicateInvariants = (
   }
 };
 
-export const checkGovStatusNonDigest = (
+const checkGovStatusNonDigest = (
   path: string,
   observedStatus:
     | { readonly status: "present"; readonly sha256: string }
@@ -442,4 +442,17 @@ export const checkGovStatusNonDigest = (
     return true;
   }
   return false;
+};
+
+export const evalOps = {
+  checkGovStatusNonDigest,
+  checkNonAnchoredWorkflowDiff,
+  checkObservedDuplicateInvariants,
+  checkPermissionsString,
+  governanceEntryValidationFindings,
+  invalidVerdict,
+  invalidVerdictWithFindings,
+  parseWorkflowDoc,
+  precheckGateInputJson,
+  precheckManifestForDiff,
 };

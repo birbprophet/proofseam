@@ -5,7 +5,7 @@ import * as Str from "effect/String";
 
 import { canonicalJson } from "../receipt.ts";
 import { digestOf, Sha256Digest as H, kit, sha256Digest } from "../text.ts";
-import { makeAssumedExprChecker } from "./assumed-expr.ts";
+import { assumedExprOps } from "./assumed-expr.ts";
 import {
   canonicalRationalKey,
   type ExactRational,
@@ -42,8 +42,8 @@ export interface FixtureShape {
   readonly slotOrBlock: number;
   readonly snapshotHash: H;
   readonly recordedValue: ParamVal;
-  readonly sourceUrl?: string | undefined;
-  readonly maxAgeSlots?: number | undefined;
+  readonly sourceUrl?: string;
+  readonly maxAgeSlots?: number;
 }
 
 export interface HostPremiseShape {
@@ -51,7 +51,7 @@ export interface HostPremiseShape {
   readonly parameter: string;
   readonly constraint: ConstraintShape;
   readonly assumedExpression: string;
-  readonly witnessFixtureId?: string | undefined;
+  readonly witnessFixtureId?: string;
 }
 
 export interface CatalogEntryShape {
@@ -61,24 +61,24 @@ export interface CatalogEntryShape {
   readonly verified: boolean;
   readonly usesSorry: boolean;
   readonly axioms: ReadonlyArray<string>;
-  readonly dependsOn?: ReadonlyArray<string> | undefined;
-  readonly sourcePath?: string | undefined;
+  readonly dependsOn?: ReadonlyArray<string>;
+  readonly sourcePath?: string;
 }
 
 export interface TheoremEntryShape {
   readonly theorem: string;
-  readonly sourcePath?: string | undefined;
+  readonly sourcePath?: string;
   readonly hostPremises: ReadonlyArray<HostPremiseShape>;
-  readonly assumedHostConstants?: ReadonlyArray<string> | undefined;
+  readonly assumedHostConstants?: ReadonlyArray<string>;
   readonly completenessPremises: ReadonlyArray<CompletenessPremiseDeclaration>;
-  readonly target?: RefinementTargetSpec | undefined;
+  readonly target?: RefinementTargetSpec;
 }
 
 export interface InputShape {
   readonly schemaVersion: string;
   readonly seamId: string;
-  readonly referenceSlot?: number | undefined;
-  readonly maxFixtureAgeSlots?: number | undefined;
+  readonly referenceSlot?: number;
+  readonly maxFixtureAgeSlots?: number;
   readonly fixtures: ReadonlyArray<FixtureShape>;
   readonly theoremCatalog: ReadonlyArray<CatalogEntryShape>;
   readonly theorems: ReadonlyArray<TheoremEntryShape>;
@@ -89,7 +89,7 @@ export type ConstraintEvalOutcome =
   | { readonly _tag: "type-mismatch"; readonly message: string }
   | { readonly _tag: "unsatisfied"; readonly message: string };
 
-export const makeConstraintOps = (
+const makeConstraintOps = (
   parseExactRational: (raw: string) => ExactRational | null,
   compareRationals: (a: ExactRational, b: ExactRational) => number,
   canonicalCatalogEntry: (e: CatalogEntryShape) => S.JsonObject
@@ -244,7 +244,11 @@ export const makeConstraintOps = (
         ),
         theoremCatalog: kit.sortBy(
           Arr.map(input.theoremCatalog, canonicalCatalogEntry),
-          (c) => canonicalJson([String(c["theorem"] ?? ""), canonicalJson(c)])
+          (c) =>
+            canonicalJson([
+              typeof c["theorem"] === "string" ? c["theorem"] : "",
+              canonicalJson(c),
+            ])
         ),
         theorems: kit.sortBy(Arr.map(input.theorems, canonicalTheorem), (t) =>
           canonicalJson([t.theorem, canonicalJson(t)])
@@ -355,12 +359,13 @@ export const makeConstraintOps = (
     }
   };
 
-  const checkAssumedExpressionMatchesConstraint = makeAssumedExprChecker(
-    parseExactRational,
-    compareRationals,
-    hostValuesEqual,
-    valueCanonicalKey
-  );
+  const checkAssumedExpressionMatchesConstraint =
+    assumedExprOps.makeAssumedExprChecker(
+      parseExactRational,
+      compareRationals,
+      hostValuesEqual,
+      valueCanonicalKey
+    );
 
   const sortInput = (input: InputShape) => ({
     sortedFixtures: kit.sortBy(input.fixtures, canonicalFixtureKey),
@@ -387,6 +392,8 @@ export const makeConstraintOps = (
     valueCanonicalKey,
   };
 };
+
+export const constraintOps = { makeConstraintOps };
 
 const digestSourceContent = (content: string): H => {
   if (content.isWellFormed()) return sha256Digest(content);

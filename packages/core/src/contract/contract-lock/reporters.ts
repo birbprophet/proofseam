@@ -7,15 +7,15 @@ import * as S from "effect/Schema";
 
 import { kit, strict } from "../text.ts";
 import { loosenedPins, type StepSelector } from "../workflow-pins.ts";
-import * as Eh from "./eval-helpers.ts";
+import { evalOps as Eh } from "./eval-helpers.ts";
 import * as Gl from "./graph-limits.ts";
 import * as Rl from "./rules.ts";
 import * as Sc from "./schema.ts";
-import * as V from "./violations.ts";
+import { violationOps as V } from "./violations.ts";
 
 const { pushFinding: pf, vMsg: vm } = V;
 
-export const wfReporter = (
+const wfReporter = (
   violations: Array<Sc.ContractLockFinding>,
   path: string,
   target: string
@@ -92,7 +92,7 @@ export const wfReporter = (
     ),
 });
 
-export const diffReporter = (violations: Array<Sc.ContractLockFinding>) => ({
+const diffReporter = (violations: Array<Sc.ContractLockFinding>) => ({
   pinWeak: (id: string) =>
     pf(violations, "workflow-lock-weakened", id, vm.pinWeakened(id)),
   patDrop: (id: string, pat: string) =>
@@ -140,7 +140,7 @@ export const diffReporter = (violations: Array<Sc.ContractLockFinding>) => ({
     ),
 });
 
-export const gateReporter = (violations: Array<Sc.ContractLockFinding>) => ({
+const gateReporter = (violations: Array<Sc.ContractLockFinding>) => ({
   sourceMissing: (id: string, sourcePath: string) =>
     pf(
       violations,
@@ -179,7 +179,7 @@ export const gateReporter = (violations: Array<Sc.ContractLockFinding>) => ({
     pf(violations, "governance-file-missing", path, vm.govMissing(path)),
 });
 
-export const checkPermMapEntries = (
+const checkPermMapEntries = (
   input: CheckPermInput,
   onLevel: (
     scope: string,
@@ -224,7 +224,7 @@ export const checkPermMapEntries = (
   }
 };
 
-export const makeManifestDecoder = <M, GL>(
+const makeManifestDecoder = <M, GL>(
   manifestSchema: S.Schema<M>,
   govLockSchema: S.Schema<GL>,
   hasForbiddenManifest: (v: unknown) => boolean
@@ -243,7 +243,7 @@ export const makeManifestDecoder = <M, GL>(
     );
 };
 
-export const sha256Hex = (content: string | Uint8Array): string =>
+const sha256Hex = (content: string | Uint8Array): string =>
   createHash("sha256").update(content).digest("hex");
 
 export interface CheckPermInput {
@@ -283,7 +283,7 @@ export interface CheckMonoInput {
   readonly violations: Array<Sc.ContractLockFinding>;
 }
 
-export const pushMissingPerm = (input: CheckPermInput): void =>
+const pushMissingPerm = (input: CheckPermInput): void =>
   pf(
     input.violations,
     input.missingCode,
@@ -292,7 +292,7 @@ export const pushMissingPerm = (input: CheckPermInput): void =>
     input.scopeLabel
   );
 
-export const pushPermEsc = (
+const pushPermEsc = (
   input: CheckPermInput,
   scope: string,
   level: string,
@@ -306,7 +306,7 @@ export const pushPermEsc = (
     `${input.scopeLabel}:${scope}`
   );
 
-export const pushPermMono = (
+const pushPermMono = (
   input: CheckMonoInput,
   scope: string,
   baseLevel: string,
@@ -320,7 +320,7 @@ export const pushPermMono = (
     `${input.label}:${scope}`
   );
 
-export const forEachStepUses = (
+const forEachStepUses = (
   jobVal: S.JsonObject,
   onUses: (idx: number, uses: S.Json) => void
 ): void => {
@@ -335,7 +335,7 @@ export const forEachStepUses = (
   }
 };
 
-export const headMaps = <
+const headMaps = <
   W extends { readonly id: string },
   G extends { readonly path: string },
 >(head: {
@@ -350,14 +350,14 @@ export const headMaps = <
   ),
 });
 
-export const wfPermInput = (
+const wfPermInput = (
   doc: S.JsonObject,
   rule: Rl.WorkflowLike,
   target: string,
   violations: Array<Sc.ContractLockFinding>
 ): CheckPermInput => ({
   raw: doc["permissions"],
-  hasKey: Gl.hasOwn(doc, "permissions"),
+  hasKey: Gl.graphOps.hasOwn(doc, "permissions"),
   requireExplicit: rule.requireExplicitWorkflowPermissions,
   upperBound: rule.maxPermissions,
   target,
@@ -366,7 +366,7 @@ export const wfPermInput = (
   violations,
 });
 
-export const jobPermBase = (
+const jobPermBase = (
   rule: Rl.WorkflowLike,
   jobId: string,
   target: string,
@@ -386,7 +386,7 @@ export const jobPermBase = (
   violations,
 });
 
-export const checkConcurrencyBlock = (
+const checkConcurrencyBlock = (
   doc: S.JsonObject,
   rule: Rl.WorkflowLike,
   target: string,
@@ -416,7 +416,7 @@ export const checkConcurrencyBlock = (
   }
 };
 
-export const gateStepMatched = (
+const gateStepMatched = (
   jobs: S.JsonObject,
   gate: Sc.WorkflowGateStepRule,
   path: string,
@@ -433,11 +433,12 @@ export const gateStepMatched = (
   if (jobVal === null) return null;
   const steps = jobVal["steps"];
   return (
-    Arr.isArray(steps) && Arr.some(steps, (step) => Sc.matchesStep(step, gate))
+    Arr.isArray(steps) &&
+    Arr.some(steps, (step) => Sc.schemaOps.matchesStep(step, gate))
   );
 };
 
-export const checkOtherWfDiffs = (
+const checkOtherWfDiffs = (
   bw: Rl.WorkflowLike,
   hw: Rl.WorkflowLike,
   checkPermMono: (input: CheckMonoInput) => void,
@@ -461,7 +462,7 @@ export const checkOtherWfDiffs = (
   );
 };
 
-export const indexObserved = (
+const indexObserved = (
   raw: ReadonlyArray<Sc.ObservedInvariant> | undefined,
   violations: Array<Sc.ContractLockFinding>
 ) => {
@@ -474,7 +475,7 @@ export const indexObserved = (
   };
 };
 
-export const finishDecodeManifest = <M>(
+const finishDecodeManifest = <M>(
   parsed: Result.Result<unknown, { readonly message: string }>,
   decode: (input: unknown) => Result.Result<M, { readonly message: string }>
 ): Result.Result<M, string> => {
@@ -492,15 +493,19 @@ export type DigestInput<W, G> = {
   readonly governanceFiles?: ReadonlyArray<G> | undefined;
 };
 
-export const makeHub = <GL>(
+const makeHub = <GL>(
   hasForbiddenKey: (v: unknown, skipJob?: boolean) => boolean,
   govLockSchema: S.Schema<GL>,
   dupGov: (raw: unknown) => ReadonlyArray<Sc.ContractLockFinding>
 ) => {
   const hasForbiddenManifest = (m: unknown): boolean =>
-    Gl.checkForbiddenManifestKey(m, hasForbiddenKey);
+    Gl.graphOps.checkForbiddenManifestKey(m, hasForbiddenKey);
   const hasForbiddenGateInput = (i: unknown): boolean =>
-    Gl.checkForbiddenGateInputKey(i, hasForbiddenKey, hasForbiddenManifest);
+    Gl.graphOps.checkForbiddenGateInputKey(
+      i,
+      hasForbiddenKey,
+      hasForbiddenManifest
+    );
   const govFindings = (
     raw: unknown,
     targetLabel: string
@@ -511,10 +516,10 @@ export const makeHub = <GL>(
   return { hasForbiddenManifest, hasForbiddenGateInput, govFindings };
 };
 
-export const gateDetail = (gate: Sc.WorkflowGateStepRule): string =>
+const gateDetail = (gate: Sc.WorkflowGateStepRule): string =>
   gate.stepName ?? gate.runIncludes ?? gate.usesPrefix ?? gate.job;
 
-export const finishEvaluateJson = <GI>(
+const finishEvaluateJson = <GI>(
   parsed: Result.Result<unknown, { readonly message: string }>,
   hub: {
     readonly hasForbiddenGateInput: (v: unknown) => boolean;
@@ -544,4 +549,28 @@ export const finishEvaluateJson = <GI>(
       `Invalid contract-lock gate input: ${decoded.failure.message}`
     );
   return evaluate(decoded.success);
+};
+
+export const reporterOps = {
+  checkConcurrencyBlock,
+  checkOtherWfDiffs,
+  checkPermMapEntries,
+  diffReporter,
+  finishDecodeManifest,
+  finishEvaluateJson,
+  forEachStepUses,
+  gateDetail,
+  gateReporter,
+  gateStepMatched,
+  headMaps,
+  indexObserved,
+  jobPermBase,
+  makeHub,
+  makeManifestDecoder,
+  pushMissingPerm,
+  pushPermEsc,
+  pushPermMono,
+  sha256Hex,
+  wfPermInput,
+  wfReporter,
 };

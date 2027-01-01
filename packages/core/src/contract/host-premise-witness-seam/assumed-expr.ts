@@ -6,15 +6,17 @@ import {
   ASSUMED_CMP_RE,
   ASSUMED_IN_RE,
   BARE_SCALAR_STR_RE,
+  constantOps,
   type ExactRational,
-  parseQuotedStringScalar,
   sortStrings,
   splitCommaRespectingQuotes,
   stripBalancedOuterParens,
 } from "./constants.ts";
 import type { HostPremiseShape, ParamVal } from "./constraints.ts";
 
-export const makeAssumedExprChecker = (
+const { parseQuotedStringScalar } = constantOps;
+
+const makeAssumedExprChecker = (
   parseExactRational: (raw: string) => ExactRational | null,
   compareRationals: (a: ExactRational, b: ExactRational) => number,
   hostValuesEqual: (a: ParamVal, b: ParamVal) => boolean,
@@ -179,3 +181,5 @@ export const makeAssumedExprChecker = (
     return `assumedExpression '${hp.assumedExpression}' is not a recognized constraint expression`;
   };
 };
+
+export const assumedExprOps = { makeAssumedExprChecker };

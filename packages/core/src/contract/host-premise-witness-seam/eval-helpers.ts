@@ -17,16 +17,17 @@ import type { LeanProofDecl } from "./lean-parser.ts";
 import {
   buildVerdict,
   extractSeamId,
-  formatCanonicalSchemaError,
   type HostPremiseWitnessFinding,
   type HostPremiseWitnessSource,
   type HostPremiseWitnessViolationCode,
   refuseHostPremiseWitness,
-  refuseWithSeamId,
+  schemaOps,
   type VerdictShape,
 } from "./schema.ts";
 
-export const pushV = (
+const { formatCanonicalSchemaError, refuseWithSeamId } = schemaOps;
+
+const pushV = (
   violations: Array<HostPremiseWitnessFinding>,
   code: HostPremiseWitnessViolationCode,
   theorem: string,
@@ -36,7 +37,7 @@ export const pushV = (
   violations.push({ code, theorem, subject, message });
 };
 
-export const groupByKey = <T>(
+const groupByKey = <T>(
   items: ReadonlyArray<T>,
   keyOf: (item: T) => string
 ): Map<string, Array<T>> => {
@@ -50,7 +51,7 @@ export const groupByKey = <T>(
   return groups;
 };
 
-export const buildCatalogIndex = (
+const buildCatalogIndex = (
   sortedCatalog: ReadonlyArray<CatalogEntryShape>,
   violations: Array<HostPremiseWitnessFinding>
 ) => {
@@ -77,7 +78,7 @@ export const buildCatalogIndex = (
   return { catalogMap, duplicateCatalogIds, checkedCatalogIds };
 };
 
-export const pushEvalOutcomeViolation = (
+const pushEvalOutcomeViolation = (
   evalRes: ConstraintEvalOutcome,
   tName: string,
   hpId: string,
@@ -107,7 +108,7 @@ export const pushEvalOutcomeViolation = (
   return true;
 };
 
-export const nonStandardAxioms = (
+const nonStandardAxioms = (
   axioms: ReadonlyArray<string>
 ): ReadonlyArray<string> =>
   sortStrings(
@@ -120,10 +121,10 @@ export const nonStandardAxioms = (
     )
   );
 
-export const hasSorryAxiomFn = (axioms: ReadonlyArray<string>): boolean =>
+const hasSorryAxiomFn = (axioms: ReadonlyArray<string>): boolean =>
   Arr.some(axioms, (ax) => ax === "sorryAx" || ax === "admit");
 
-export const evalReporter = (violations: Array<HostPremiseWitnessFinding>) => ({
+const evalReporter = (violations: Array<HostPremiseWitnessFinding>) => ({
   emptyTheorems: () =>
     pushV(
       violations,
@@ -342,14 +343,14 @@ export const evalReporter = (violations: Array<HostPremiseWitnessFinding>) => ({
   }),
 });
 
-export const hasFreshnessBound = (
+const hasFreshnessBound = (
   input: InputShape,
   fixtures: ReadonlyArray<FixtureShape>
 ): boolean =>
   input.maxFixtureAgeSlots !== undefined ||
   Arr.some(fixtures, (f) => f.maxAgeSlots !== undefined);
 
-export const runVerifySources = (args: {
+const runVerifySources = (args: {
   readonly theorems: ReadonlyArray<TheoremEntryShape>;
   readonly catalog: ReadonlyArray<CatalogEntryShape>;
   readonly sources: ReadonlyArray<HostPremiseWitnessSource>;
@@ -414,7 +415,7 @@ export const runVerifySources = (args: {
   for (const c of args.catalog) checkOne(c.theorem, c.sourcePath);
 };
 
-export const sourceUnwired = (
+const sourceUnwired = (
   violations: Array<HostPremiseWitnessFinding>,
   theorem: string,
   sourcePath: string
@@ -427,7 +428,7 @@ export const sourceUnwired = (
     `Lean theorem/lemma declaration ${theorem} not found outside comments and strings in ${sourcePath}`
   );
 
-export const sourceSorry = (
+const sourceSorry = (
   violations: Array<HostPremiseWitnessFinding>,
   theorem: string,
   sourcePath: string
@@ -449,7 +450,7 @@ export interface EvalCounters {
   targetsIntact: number;
 }
 
-export const newCounters = (): EvalCounters => ({
+const newCounters = (): EvalCounters => ({
   hostPremises: 0,
   witnessedHostPremises: 0,
   completenessPremises: 0,
@@ -458,7 +459,7 @@ export const newCounters = (): EvalCounters => ({
   targetsIntact: 0,
 });
 
-export const forEachUnique = <T>(
+const forEachUnique = <T>(
   items: ReadonlyArray<T>,
   keyOf: (item: T) => string,
   onDup: (id: string) => void,
@@ -474,7 +475,7 @@ export const forEachUnique = <T>(
   }
 };
 
-export const finishVerdict = (args: {
+const finishVerdict = (args: {
   readonly input: InputShape;
   readonly inputDigest: H;
   readonly sources: ReadonlyArray<HostPremiseWitnessSource> | undefined;
@@ -501,22 +502,22 @@ export const finishVerdict = (args: {
     violations: args.violations,
   });
 
-export const makeEntrypoints = <I>(args: {
-  readonly schema: S.Schema<I>;
+const makeEntrypoints = <A, I>(args: {
+  readonly schema: S.Codec<A, I>;
   readonly decodeStrictFn: (
     raw: unknown
-  ) => Result.Result<I, { readonly message: string }>;
+  ) => Result.Result<A, { readonly message: string }>;
   readonly canonicalizePath: (text: string) => string;
   readonly checkGuard: (v: unknown, d: number, p: string) => string | null;
   readonly checkSources: (
     s: ReadonlyArray<HostPremiseWitnessSource>
   ) => string | null;
   readonly evaluateDecoded: (
-    input: I,
+    input: A,
     sources?: ReadonlyArray<HostPremiseWitnessSource>
   ) => VerdictShape;
 }) => {
-  const decodeCanonical = (raw: unknown): Result.Result<I, string> => {
+  const decodeCanonical = (raw: unknown): Result.Result<A, string> => {
     const decoded = args.decodeStrictFn(raw);
     if (Result.isSuccess(decoded)) return Result.succeed(decoded.success);
     const allDecoded = S.decodeUnknownResult(args.schema)(raw, {
@@ -530,7 +531,7 @@ export const makeEntrypoints = <I>(args: {
       formatCanonicalSchemaError(rawMessage, args.canonicalizePath)
     );
   };
-  const decodeJson = (raw: string): Result.Result<I, string> => {
+  const decodeJson = (raw: string): Result.Result<A, string> => {
     const parsed = parseStrictJson(raw);
     if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
     const guardErr = args.checkGuard(parsed.success, 0, "$");
@@ -592,4 +593,22 @@ export const makeEntrypoints = <I>(args: {
     evaluateSeamJson,
     evaluateSeamWithSources,
   };
+};
+
+export const evalOps = {
+  buildCatalogIndex,
+  evalReporter,
+  finishVerdict,
+  forEachUnique,
+  groupByKey,
+  hasFreshnessBound,
+  hasSorryAxiomFn,
+  makeEntrypoints,
+  newCounters,
+  nonStandardAxioms,
+  pushEvalOutcomeViolation,
+  pushV,
+  runVerifySources,
+  sourceSorry,
+  sourceUnwired,
 };

@@ -198,12 +198,14 @@ export interface Breach {
   readonly actual: string;
 }
 
-export const breach = (
+const breach = (
   code: AdversarialSeamViolationCode,
   target: string,
   expected: string,
   actual: string
 ): Breach => ({ code, target, expected, actual });
+
+export const schemaOps = { breach };
 
 export const PENDING: Attempt = {
   phase: "pending",

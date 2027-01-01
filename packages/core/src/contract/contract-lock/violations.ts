@@ -16,7 +16,7 @@ const { sortBy } = kit;
 const { Struct: St, Array: A, Literal: L, optionalKey: Opt } = S;
 const { Record: R } = S;
 
-export const vMsg = {
+const vMsg = {
   missingPerm: (scopeLabel: string) =>
     `${scopeLabel} missing explicit permissions declaration`,
   invalidPermMapping: (scopeLabel: string) =>
@@ -100,7 +100,7 @@ export const vMsg = {
   govMissing: (path: string) => `Locked governance file missing: ${path}`,
 };
 
-export const pushFinding = (
+const pushFinding = (
   violations: Array<Sc.ContractLockFinding>,
   code: Sc.ContractLockViolationCode,
   target: string,
@@ -125,7 +125,7 @@ type WfShape = {
     | undefined;
 };
 
-export const makeGateInputSchema = <M extends T, GP extends T, GS extends T>(
+const makeGateInputSchema = <M extends T, GP extends T, GS extends T>(
   manifest: M,
   govPath: GP,
   govStatus: GS
@@ -142,7 +142,7 @@ export const makeGateInputSchema = <M extends T, GP extends T, GS extends T>(
     governanceFileStatuses: Opt(R(govPath, govStatus)),
   });
 
-export const computeDigestFromParts = <W, G extends GovEntry>(
+const computeDigestFromParts = <W, G extends GovEntry>(
   input: {
     readonly schemaVersion: typeof Gl.CONTRACT_LOCK_SCHEMA_VERSION;
     readonly workflows: ReadonlyArray<W>;
@@ -167,7 +167,7 @@ export const computeDigestFromParts = <W, G extends GovEntry>(
       : [Arr.map(input.governanceFiles, (g) => [g.path, g.sha256])]),
   ]);
 
-export const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
+const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
   input: {
     readonly workflows?: ReadonlyArray<
       Omit<W, "requiredJobs" | "requiredConcurrencyGroupPatterns"> & {
@@ -216,12 +216,12 @@ export const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
   );
 };
 
-export const orderDetail = (
+const orderDetail = (
   job: string,
   sequence: ReadonlyArray<StepSelector>
 ) => `${job}: ${Arr.join(Arr.map(sequence, Sc.describeSelector), " -> ")}`;
 
-export const checkNonAnchoredInvDiff = (
+const checkNonAnchoredInvDiff = (
   bi: Sc.LockedInvariantEntry,
   hi: Sc.LockedInvariantEntry,
   violations: Array<Sc.ContractLockFinding>
@@ -242,7 +242,7 @@ export const checkNonAnchoredInvDiff = (
     );
 };
 
-export const checkNonAnchoredObsInv = (
+const checkNonAnchoredObsInv = (
   locked: Sc.LockedInvariantEntry,
   obs: Sc.ObservedInvariant,
   violations: Array<Sc.ContractLockFinding>
@@ -267,7 +267,7 @@ type GateManifestPrecheckResult<M> =
   | { readonly ok: true; readonly manifest: M }
   | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict };
 
-export const checkGateManifestPrecheck = <M>(args: {
+const checkGateManifestPrecheck = <M>(args: {
   readonly input: { readonly manifest: unknown };
   readonly hasForbiddenGateInput: (v: unknown) => boolean;
   readonly govFindings: (
@@ -280,7 +280,7 @@ export const checkGateManifestPrecheck = <M>(args: {
     f: ReadonlyArray<Sc.ContractLockFinding>
   ) => Sc.ContractLockVerdict;
 }): GateManifestPrecheckResult<M> => {
-  const err = Gl.graphLimitError(args.input, "ContractLockGateInput");
+  const err = Gl.graphOps.graphLimitError(args.input, "ContractLockGateInput");
   if (err !== undefined)
     return { ok: false, verdict: args.invalidVerdict("<manifest>", err) };
   if (args.hasForbiddenGateInput(args.input))
@@ -291,7 +291,7 @@ export const checkGateManifestPrecheck = <M>(args: {
         "ContractLockGateInput contains forbidden key"
       ),
     };
-  if (Gl.manifestSizeExceeded(args.input.manifest))
+  if (Gl.graphOps.manifestSizeExceeded(args.input.manifest))
     return {
       ok: false,
       verdict: args.invalidVerdict("<manifest>", Gl.manifestTooLargeMessage()),
@@ -322,16 +322,17 @@ export const checkGateManifestPrecheck = <M>(args: {
   return { ok: true, manifest: dec.success };
 };
 
-export const checkNonAnchoredManifestPrecheck = (
+const checkNonAnchoredManifestPrecheck = (
   value: unknown,
   hasForbiddenManifest: (v: unknown) => boolean,
   govEntryFindings: (v: unknown) => ReadonlyArray<Sc.ContractLockFinding>
 ): string | undefined => {
-  const graphError = Gl.graphLimitError(value);
+  const graphError = Gl.graphOps.graphLimitError(value);
   if (graphError !== undefined) return graphError;
   if (hasForbiddenManifest(value))
     return "ContractLockManifest contains forbidden key";
-  if (Gl.manifestSizeExceeded(value)) return Gl.manifestTooLargeMessage();
+  if (Gl.graphOps.manifestSizeExceeded(value))
+    return Gl.manifestTooLargeMessage();
   const govFindings = govEntryFindings(value);
   if (govFindings.length > 0)
     return Arr.join(
@@ -341,7 +342,7 @@ export const checkNonAnchoredManifestPrecheck = (
   return undefined;
 };
 
-export const extractConcurrencyGroup = (
+const extractConcurrencyGroup = (
   concurrency: S.Json | undefined,
   path: string,
   target: string,
@@ -371,7 +372,7 @@ export const extractConcurrencyGroup = (
   return { present: true, groupVal };
 };
 
-export const extractWorkflowJobs = (
+const extractWorkflowJobs = (
   doc: S.JsonObject,
   path: string,
   target: string,
@@ -390,7 +391,7 @@ export const extractWorkflowJobs = (
   return jobs;
 };
 
-export const jobPermBound = (
+const jobPermBound = (
   jobMaxPermissions: Rec.ReadonlyRecord<string, Sc.PermissionMap> | undefined,
   maxPermissions: Sc.PermissionMap,
   jobId: string
@@ -399,7 +400,7 @@ export const jobPermBound = (
     ? (jobMaxPermissions[jobId] ?? maxPermissions)
     : maxPermissions;
 
-export const checkGateStepMissingJob = (
+const checkGateStepMissingJob = (
   jobs: S.JsonObject,
   gateJob: string,
   path: string,
@@ -420,7 +421,7 @@ export const checkGateStepMissingJob = (
   return jobVal;
 };
 
-export const checkDroppedGateSteps = (
+const checkDroppedGateSteps = (
   bwId: string,
   bwGates: ReadonlyArray<Sc.WorkflowGateStepRule> | undefined,
   hwGates: ReadonlyArray<Sc.WorkflowGateStepRule> | undefined,
@@ -438,7 +439,7 @@ export const checkDroppedGateSteps = (
       );
 };
 
-export const pushPinFindings = (
+const pushPinFindings = (
   path: string,
   target: string,
   findings: ReadonlyArray<{
@@ -458,7 +459,7 @@ export const pushPinFindings = (
     );
 };
 
-export const pushLoosenedPinFindings = (
+const pushLoosenedPinFindings = (
   bwId: string,
   loosened: ReadonlyArray<string>,
   violations: Array<Sc.ContractLockFinding>
@@ -471,4 +472,24 @@ export const pushLoosenedPinFindings = (
       `Pinned ${detail} dropped or changed in ${bwId}`,
       detail
     );
+};
+
+export const violationOps = {
+  buildManifestResult,
+  checkDroppedGateSteps,
+  checkGateManifestPrecheck,
+  checkGateStepMissingJob,
+  checkNonAnchoredInvDiff,
+  checkNonAnchoredManifestPrecheck,
+  checkNonAnchoredObsInv,
+  computeDigestFromParts,
+  extractConcurrencyGroup,
+  extractWorkflowJobs,
+  jobPermBound,
+  makeGateInputSchema,
+  orderDetail,
+  pushFinding,
+  pushLoosenedPinFindings,
+  pushPinFindings,
+  vMsg,
 };

@@ -3,14 +3,16 @@ import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
 import {
+  constantOps,
   hasLeanProofBody,
   LEAN_IDENT_CHAR_RE,
   LEAN_NON_PROOF_DECL_KINDS,
   LEAN_QUALIFIED_NAME_RE,
   LEAN_SORRY_RE,
   stripLeanAttributesAndModifiers,
-  tryConsumeLeanCharLiteral,
 } from "./constants.ts";
+
+const { tryConsumeLeanCharLiteral } = constantOps;
 
 export interface LeanProofDecl {
   readonly qualifiedName: string;
@@ -18,7 +20,7 @@ export interface LeanProofDecl {
   readonly hasSorry: boolean;
 }
 
-export const stripLeanStep = (
+const stripLeanStep = (
   content: string,
   checkBlockDepth: (blockDepth: number) => boolean
 ): string => {
@@ -106,7 +108,7 @@ export const stripLeanStep = (
   return Arr.join(out, "");
 };
 
-export const walkLeanDecls = (
+const walkLeanDecls = (
   sanitized: string,
   classifyProof: (kw: string) => boolean,
   isNamespace: (kw: string) => boolean
@@ -231,3 +233,5 @@ export const walkLeanDecls = (
   }
   return finalized;
 };
+
+export const leanParserOps = { stripLeanStep, walkLeanDecls };

@@ -623,10 +623,18 @@ export const replaySeamWitness = <E = never, R = never>({
 
 export const standardAdversarialScenarios = (
   seamId: string
-): ReadonlyArray<Scen> => {
-  const [s3Extra, s5Extra] = [
-    deliver(10_000, 2, "invoice", 1),
-    deliver(10_000, 1, "invoice", 1),
-  ];
-  return eo.buildStandardScenarios(seamId, s3Extra, s5Extra);
-};
+): ReadonlyArray<Scen> =>
+  eo.buildStandardScenarios(
+    seamId,
+    [
+      deliver(10_000, 3, "order", 1),
+      deliver(10_999, 3, "order", 1),
+      deliver(10_000, 5, "order", 2),
+      deliver(10_000, 2, "invoice", 1),
+    ],
+    [
+      deliver(10_000, 5, "order", 1),
+      deliver(10_000, 1, "invoice", 1),
+      deliver(10_000, 2, "refund", 1),
+    ]
+  );

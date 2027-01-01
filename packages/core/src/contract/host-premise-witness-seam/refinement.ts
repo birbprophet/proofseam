@@ -29,7 +29,7 @@ export interface DischargeClosureReport {
   readonly badAxioms: ReadonlyArray<readonly [string, ReadonlyArray<string>]>;
 }
 
-export const walkRawValueGuard = (
+const walkRawValueGuard = (
   value: unknown,
   depth: number,
   pathLabel: string,
@@ -91,7 +91,7 @@ export const walkRawValueGuard = (
   }
 };
 
-export const walkSourcesBounds = (
+const walkSourcesBounds = (
   sources: ReadonlyArray<HostPremiseWitnessSource>,
   formatMessages: (messages: ReadonlyArray<string>) => string,
   onPath: (
@@ -139,7 +139,7 @@ export const walkSourcesBounds = (
   return errors.length === 0 ? null : formatMessages(errors);
 };
 
-export const walkDischargeClosure = (
+const walkDischargeClosure = (
   startTheorem: string,
   refinementTheorem: string,
   catalogMap: ReadonlyMap<string, CatalogEntryShape>,
@@ -226,7 +226,7 @@ export const walkDischargeClosure = (
   };
 };
 
-export const checkLhsExprDetails = (
+const checkLhsExprDetails = (
   theoremName: string,
   expectedLoweredVar: string,
   abstractVar: string,
@@ -290,7 +290,7 @@ export const checkLhsExprDetails = (
   return false;
 };
 
-export const checkRhsExprDetails = (
+const checkRhsExprDetails = (
   theoremName: string,
   abstractVar: string,
   observedLhs: RefinementObservationSpec | undefined,
@@ -358,7 +358,7 @@ export const checkRhsExprDetails = (
   return intact;
 };
 
-export const checkConclusionTail = (args: {
+const checkConclusionTail = (args: {
   readonly theoremName: string;
   readonly abstractVar: string;
   readonly observedLhs: RefinementObservationSpec | undefined;
@@ -473,7 +473,7 @@ export const checkConclusionTail = (args: {
   return intact;
 };
 
-export const refReporter = (
+const refReporter = (
   violations: Array<HostPremiseWitnessFinding>,
   theoremName: string
 ) => ({
@@ -555,3 +555,13 @@ export const refReporter = (
       message: `Conclusion LHS drops 'after' phase ('view ${vmVar} ${vmPhase}')`,
     }),
 });
+
+export const refinementOps = {
+  checkConclusionTail,
+  checkLhsExprDetails,
+  checkRhsExprDetails,
+  refReporter,
+  walkDischargeClosure,
+  walkRawValueGuard,
+  walkSourcesBounds,
+};
