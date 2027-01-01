@@ -2572,7 +2572,9 @@ const routeFiles = (
       f === "packages/ops/src/arena-kcheck.ts" ||
       (below(f, "packages/ops/src/arena-kcheck") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/kcheck-bench.ts" ||
+      (below(f, "packages/ops/src/kcheck-bench") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/bug-replay.ts" ||
+      (below(f, "packages/ops/src/bug-replay") && CODE_FILE.test(f)) ||
       f === "packages/ops/src/bug-replay.manifest.json"
     ) {
       add("packages");
