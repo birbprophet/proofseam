@@ -220,6 +220,12 @@ export default defineConfig({
   fmt: fmt({ ignores }),
   lint: lint({
     ignores,
-    scriptFiles: ["packages/ops/src/select-shards.ts"],
+    scriptFiles: [
+      "packages/ops/src/select-shards.ts",
+      "packages/ops/src/select-shards-lib/weights.ts",
+      "packages/ops/src/select-shards-lib/specs.ts",
+      "packages/ops/src/select-shards-lib/imports.ts",
+      "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+    ],
   }),
 });

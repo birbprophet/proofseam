@@ -468,12 +468,12 @@
     },
     {
       "path": "SECURITY.md",
-      "sha256": "7027cb18a9d7565b4262f49d0325c8d2466e9c19d001f42170126fea70982ed8"
+      "sha256": "b7385d8b18e92e45cf509741ea68a8bbfd1cb7b05389125a20b8c1413091943b"
     },
     {
       "path": "skills/proofseam/SKILL.md",
       "sha256": "36c1723770949010bec87837cf4857b7dc21e6ff36bc88ad0e4512a2149055a2"
     }
   ],
-  "manifestDigest": "sha256:124a6a916472ad230730485a5c1522eb0512076b8edf620271ab1f448ec2770b"
+  "manifestDigest": "sha256:cce6ddfffb82c60a8a6295faabb692dde6f4d70bbfa99667a2d5aa686deb70fc"
 }

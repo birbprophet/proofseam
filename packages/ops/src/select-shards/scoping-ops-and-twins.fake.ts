@@ -256,7 +256,8 @@ const checkOpsScopingAndDogfoodArgs = ({
       [...files],
       (file) =>
         Str.startsWith("packages/ops/src/")(file) &&
-        file !== "packages/ops/src/select-shards.ts"
+        file !== "packages/ops/src/select-shards.ts" &&
+        !Str.startsWith("packages/ops/src/select-shards-lib/")(file)
     );
     assert.isAbove(opsFiles.length, 0);
     for (const opsFile of opsFiles) {

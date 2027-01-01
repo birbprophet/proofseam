@@ -15,8 +15,9 @@ import {
   execFileAsync,
   FIXTURE_TSCONFIG,
   readPath,
-  readSelectShardsSource,
+  readSelectShardsSources,
   SCRIPT,
+  SCRIPT_FILES,
   WITNESS,
 } from "./shared.fake.ts";
 
@@ -63,7 +64,7 @@ export const runPushAndNonDiffCases = () =>
         "tsconfig.json": FIXTURE_TSCONFIG,
         "docs/a.md": "a\n",
         "docs/b.md": "b\n",
-        [SCRIPT]: readSelectShardsSource(),
+        ...readSelectShardsSources(),
         [suite("wide")]: 'import "./h.js";\n',
         [`${WITNESS}/h.js`]: "export {};\n",
         [`${WITNESS}/h.ts`]: "export {};\n",
@@ -127,7 +128,7 @@ export const runPushAndNonDiffCases = () =>
         "set",
         "--no-cone",
         "specs.json",
-        SCRIPT
+        ...SCRIPT_FILES
       );
       yield* git(sparse, "checkout", "-q", "main");
 
