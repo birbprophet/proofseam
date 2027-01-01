@@ -3,100 +3,67 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-interface Token {
-  readonly text: string;
-  readonly literal: string;
-  readonly holes: ReadonlyArray<ReadonlyArray<Token>>;
-  readonly kind: "word" | "string" | "char" | "symbol";
-  readonly line: number;
-  readonly column: number;
-}
+import type { Finding, Lexeme, Place, Token } from "./scan-tokens.ts";
+import {
+  ABORTS,
+  AUDITED,
+  AUDITED_FORMS,
+  BLOCK_LEADS,
+  BOUND,
+  BRANCH_LEADS,
+  CLOSE,
+  CLOSER,
+  DECIMAL,
+  DECLARATIONS,
+  DECLARED,
+  OPEN,
+  PLACEHOLDER,
+  PROTECTED,
+  RAW_STRING_Y,
+  scanTokenOps,
+  STATE_SEARCH,
+  SWALLOWERS,
+  TARGET_STOPS,
+  TYPE_STOPS,
+  WORD_Y,
+} from "./scan-tokens.ts";
 
-interface Span {
-  readonly start: number;
-  readonly end: number;
-}
-
-interface Lexeme {
-  readonly kind: Token["kind"];
-  readonly end: number;
-  readonly holes?: ReadonlyArray<Span>;
-}
-
-interface Place {
-  readonly index: number;
-  readonly line: number;
-  readonly lineStart: number;
-  readonly lineAscii: boolean;
-}
-
-interface Finding {
-  readonly line: number;
-  readonly declaration: string;
-  readonly reason: string;
-}
+const {
+  groupEnd,
+  groupStart,
+  hasSibling,
+  headerEnds,
+  isBlank,
+  isFirstOnLine,
+  isLookupFallback,
+  isPlainField,
+  isResultChecked,
+  lastName,
+  matchAt,
+  matchesAt,
+  moveTo,
+  outsideHoles,
+  readInterpolated,
+  stepBack,
+  stringEnd,
+  zoneEnd,
+} = scanTokenOps;
 
 const WORD =
   /^(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*)(?:\.(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*))*/u;
-const WORD_Y =
-  /(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*)(?:\.(?:«[^«»\n]+»|[\p{L}_][\p{L}\p{N}_'!?₀-₉]*))*/uy;
 export const isLeanWord = (text: string): boolean =>
   WORD.exec(text)?.[0] === text;
 const CHAR_Y = /'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|[\\'"nrt])|[^\\'\n])'/uy;
-const RAW_STRING_Y = /r(#*)"/uy;
 const REFUSED = /^(?:--|\/-|\s)/u;
 const NUMBER_Y = /\d[\p{L}\p{N}_]*/uy;
-const DECIMAL = /^\d[\d_]*$/u;
 const SYMBOL_Y = /(?:<\|>|<\|\||<\|(?!\|)|\|>|=>|:=|::|←|->)/uy;
 const CATCHING = /catch/iu;
-const SWALLOWERS: ReadonlySet<string> = new Set([
-  "observing",
-  "observing?",
-  "commitIfNoEx",
-  "commitIfNoEx?",
-  "commitWhenSome?",
-  "commitWhenSomeNoEx?",
-  "toIO'",
-  "toBaseIO",
-  "toOption",
-  "orElse",
-  "orElse'",
-  "orElseLazy",
-  "orelse",
-  "firstM",
-  "isDefEqGuarded",
-  "isExprDefEqGuarded",
-  "isTypeCorrect",
-  "optional",
-  "unsafeIO",
-  "unsafeEIO",
-  "unsafeBaseIO",
-]);
 const INTERPOLATES = /(?:^|[^\p{L}\p{N}_'!?.»])[fms]!$/u;
 const UNSUPPORTED: ReadonlySet<string> = new Set(
   Str.split(" ")(
     "Prop Sort StateRefT add_decl_doc assert! assert_not_exists assert_not_imported at axiom bif binder_predicate builtin_cbv_simproc builtin_cbv_simproc_decl builtin_dsimproc builtin_dsimproc_decl builtin_grind_propagator builtin_initialize builtin_simproc builtin_simproc_decl by by? by_elab calc cbv_eval cbv_simproc cbv_simproc_decl class coinductive coinductive_fixpoint dbg_trace debug_assert! declare_bitwise_int_theorems declare_bitwise_uint_theorems declare_command_config_elab declare_command_config_elab_legacy declare_config_elab declare_config_elab_legacy declare_core_config_elab declare_decidable_int_quantifiers declare_decidable_uint_quantifiers declare_eval_bin declare_eval_bin_bitwise declare_eval_bin_bool_pred declare_int_theorems declare_simp_like_tactic declare_sint_simprocs declare_syntax_cat declare_term_config_elab declare_uint_simprocs declare_uint_theorems decreasing_by def_eval_config_item deprecated_module deprecated_syntax docs_to_verso dsimproc dsimproc_decl elab_rules elab_stx_quot eval_prec eval_prio example exists export extends finally forall from generalizing grind_annotated grind_pattern grind_propagator have haveI hiding idbg include include_str inductive_fixpoint inferInstanceAs infix infixl infixr init_grind_norm init_quot initialize leading_parser letI let_delayed let_expr let_fun let_tmp logNamedError logNamedErrorAt logNamedWarning logNamedWarningAt macro macro_rules match_expr max_prec meta mod_cast monotonicity_by namespace nat_lit no_index nofun nomatch noncomputable nonrec norm_cast_add_elim notation omit opaque panic! partial_fixpoint postfix prefix println! protected public recall recall? recommended_spelling register_builtin_option register_error_explanation register_grind_attr register_label_attr register_linter_set register_option register_parser_alias register_simp_attr register_sym_dsimp register_sym_simp register_sym_simp_attr register_tactic_tag register_try?_tactic renaming reportDbgIssue! reportEMatchIssue! reportIssue! reprove run_cmd run_elab run_meta seal section set_library_suggestions set_option show show_panel_widgets show_term show_term_elab simproc simproc_decl sorry suffices syntax tactic_alt tactic_extension tactic_name tactic_tag termination_by termination_by? test_extern theorem throwErrorAt throwNamedError throwNamedErrorAt trailing_parser unif_hint universe unlock_limits unreachable! unseal until using using! variable with_annotate_term with_weak_namespace without_expected_type ∀ ∃ ↦"
   )
 );
-const CLOSER: ReadonlyMap<string, string> = new Map([
-  ["(", ")"],
-  ["[", "]"],
-  ["{", "}"],
-  ["⟨", "⟩"],
-  ["⦃", "⦄"],
-  ["‹", "›"],
-]);
-const OPEN: ReadonlySet<string> = new Set(CLOSER.keys());
-const CLOSE: ReadonlySet<string> = new Set(CLOSER.values());
-const PROTECTED: ReadonlySet<string> = new Set([
-  "die",
-  "unresolved",
-  "throw",
-  "pure",
-  "saveState",
-]);
-const DECLARED: ReadonlySet<string> = new Set([":=", "where", "|"]);
-const BOUND: ReadonlySet<string> = new Set([":=", "←", "|"]);
 const BINDING_ENDS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ...Arr.map(
     ["def", "abbrev", "instance", "structure", "inductive", "rec", "where"],
@@ -122,35 +89,6 @@ const STATEMENTS: ReadonlySet<string> = new Set([
   "break",
   "continue",
 ]);
-const DECLARATIONS: ReadonlySet<string> = new Set([
-  "def",
-  "abbrev",
-  "instance",
-  "structure",
-  "inductive",
-]);
-const STATE_SEARCH = "splitAndRefute";
-const ABORTS: ReadonlyMap<string, ReadonlyArray<string>> = new Map([
-  [
-    "die",
-    Str.split(" ")("def die ( s : String ) : IO α := throw <| IO.userError s"),
-  ],
-  [
-    "unresolved",
-    [
-      ...Str.split(" ")(
-        "def unresolved ( what : String ) : Meta.MetaM α := throw <| Exception.error . missing <| . tagged ` runtime.maxHeartbeats m!"
-      ),
-      '"{what} unresolved"',
-    ],
-  ],
-]);
-const RESULT_MATCH = Str.split(" ")(
-  "with | . ok ( ( v , _ ) , _ ) => pure v | . error e => die ( ← e.toMessageData.toString )"
-);
-const COMMAND_MATCH = Str.split(" ")(
-  "with | . error e => die ( ← e.toMessageData.toString ) |"
-);
 const PATTERN_ENDS: ReadonlySet<string> = new Set([
   "=>",
   ":=",
@@ -158,93 +96,12 @@ const PATTERN_ENDS: ReadonlySet<string> = new Set([
   "|",
   ...STATEMENTS,
 ]);
-const SAME_CHECK = Str.split(" ")(
-  "unless same matches . ok true do throw <| IO.userError"
-);
-
-const AUDITED_FORMS: ReadonlyArray<ReadonlyArray<string>> = [
-  [
-    "elab",
-    '"import_state% "',
-    ...Str.split(" ")(
-      "n : ident : term => Term.mkConst ( mkPrivateNameCore ` Lean.Environment n.getId )"
-    ),
-  ],
-  Str.split(" ")(
-    "private local instance : MonadEnv ( ReaderT Environment IO ) := ⟨ read , fun _ => pure ( ) ⟩"
-  ),
-  ["open", "Lean"],
-  ["open", "Lean", "Elab"],
-  ...Arr.map(
-    ["checkEntries", "checkSimpEntries", "checkGeneratedEntries", "codeRecord"],
-    (name) => ["attribute", "[", "implemented_by", `${name}Unsafe`, "]", name]
-  ),
-];
-const TARGET_STOPS: ReadonlySet<string> = new Set([
-  ",",
-  ";",
-  ":=",
-  "=>",
-  "←",
-  "|",
-  ...OPEN,
-]);
-const TYPE_STOPS: ReadonlySet<string> = new Set([
-  ",",
-  ";",
-  "=>",
-  "←",
-  "|",
-  ":",
-]);
-const BLOCK_LEADS: ReadonlySet<string> = new Set([
-  "do",
-  "where",
-  "try",
-  "repeat",
-]);
-const BRANCH_LEADS: ReadonlySet<string> = new Set([
-  ";",
-  "=>",
-  "then",
-  "else",
-  "with",
-]);
-const SIBLING_ENDS: ReadonlySet<string> = new Set([
-  ",",
-  "def",
-  "partial",
-  "unsafe",
-  "private",
-  "abbrev",
-  "structure",
-  "inductive",
-  "attribute",
-  "open",
-  "elab",
-  "mutual",
-  "end",
-]);
-const PLACEHOLDER = "\u{E000}";
-
-const stringEnd = (source: string, start: number): number => {
-  let index = start + 1;
-  while (index < source.length) {
-    if (source[index] === "\\") index += 2;
-    else if (source[index] === '"') return index + 1;
-    else index += 1;
-  }
-  return -1;
-};
 
 const nest = (expected: Array<string>, text: string): boolean => {
   const closer = CLOSER.get(text);
   if (closer !== undefined) expected.push(closer);
   return !CLOSE.has(text) || expected.pop() === text;
 };
-
-const isBlank = (char: string | undefined): boolean =>
-  char === " " || char === "\n";
 
 const holeEnd = (source: string, start: number): number => {
   const expected = ["}"];
@@ -257,33 +114,12 @@ const holeEnd = (source: string, start: number): number => {
   return -1;
 };
 
-const readInterpolated = (source: string, start: number): Lexeme => {
-  const holes: Array<Span> = [];
-  let index = start + 1;
-  while (index >= 0 && index < source.length) {
-    if (source[index] === "\\") index += 2;
-    else if (source[index] === '"')
-      return { kind: "string", end: index + 1, holes };
-    else if (source[index] === "{") {
-      const end = holeEnd(source, index + 1);
-      holes.push({ start: index + 1, end: end - 1 });
-      index = end;
-    } else index += 1;
-  }
-  return { kind: "string", end: -1, holes: [] };
-};
-
 const readString = (source: string, start: number): Lexeme => {
-  const read = readInterpolated(source, start);
+  const read = readInterpolated(source, start, holeEnd);
   return INTERPOLATES.test(Str.slice(Math.max(0, start - 3), start)(source)) ||
     read.end === stringEnd(source, start)
     ? read
     : { ...read, end: -1 };
-};
-
-const matchAt = (re: RegExp, source: string, index: number) => {
-  re.lastIndex = index;
-  return re.exec(source);
 };
 
 const tokenAt = (source: string, index: number): Lexeme => {
@@ -333,35 +169,6 @@ const tokenAt = (source: string, index: number): Lexeme => {
   };
 };
 
-const moveTo = (source: string, from: Place, index: number): Place => {
-  let { line, lineStart, lineAscii } = from;
-  for (let at = from.index; at < index; at += 1) {
-    const ch = source[at];
-    if (ch === "\n") {
-      line += 1;
-      lineStart = at + 1;
-      lineAscii = true;
-    } else if (ch !== undefined && ch >= "\x80") {
-      lineAscii = false;
-    }
-  }
-  return { index, line, lineStart, lineAscii };
-};
-
-const outsideHoles = (
-  source: string,
-  span: Span,
-  holes: ReadonlyArray<Span>
-): string =>
-  holes.length === 0
-    ? Str.slice(span.start, span.end)(source)
-    : Arr.join(
-        Arr.map([...holes, { start: span.end, end: 0 }], ({ start }, nth) =>
-          Str.slice(holes[nth - 1]?.end ?? span.start, start)(source)
-        ),
-        " "
-      );
-
 const lexLean = (
   source: string,
   from: Place = { index: 0, line: 1, lineStart: 0, lineAscii: true },
@@ -405,59 +212,13 @@ const lexLean = (
   return Result.succeed(tokens);
 };
 
-const lastName = (text: string): string =>
-  Str.replaceAll(/[«»]/gu, "")(Str.split(".")(text).at(-1) ?? text);
+const patternEnd = (tokens: ReadonlyArray<Token>, start: number): number =>
+  scanTokenOps.patternEnd(tokens, start, PATTERN_ENDS);
 
-const matchesAt = (
+const definesArguments = (
   tokens: ReadonlyArray<Token>,
-  start: number,
-  expected: ReadonlyArray<string>
-): boolean =>
-  start >= 0 &&
-  Arr.every(expected, (text, offset) => tokens[start + offset]?.text === text);
-
-const groupEnd = (tokens: ReadonlyArray<Token>, start: number): number => {
-  if (!OPEN.has(tokens[start]?.text ?? "")) return start + 1;
-  let depth = 0;
-  for (let at = start; at < tokens.length; at += 1) {
-    const text = tokens[at]?.text ?? "";
-    if (OPEN.has(text)) depth += 1;
-    if (CLOSE.has(text)) depth -= 1;
-    if (depth === 0) return at + 1;
-  }
-  return -1;
-};
-
-const groupStart = (tokens: ReadonlyArray<Token>, end: number): number => {
-  let depth = 0;
-  for (let at = end; at >= 0; at -= 1) {
-    const text = tokens[at]?.text ?? "";
-    if (CLOSE.has(text)) depth += 1;
-    if (OPEN.has(text)) depth -= 1;
-    if (depth === 0) return at;
-  }
-  return -1;
-};
-
-const zoneEnd = (
-  tokens: ReadonlyArray<Token>,
-  start: number,
-  ends: ReadonlySet<string>
-): number => {
-  let at = start;
-  while (at < tokens.length) {
-    const text = tokens[at]?.text ?? "";
-    if (ends.has(text) || CLOSE.has(text)) return at;
-    at = groupEnd(tokens, at);
-    if (at < 0) return tokens.length;
-  }
-  return at;
-};
-
-const patternEnd = (tokens: ReadonlyArray<Token>, start: number): number => {
-  const end = zoneEnd(tokens, start, PATTERN_ENDS);
-  return tokens[end]?.text === "=>" ? end : start;
-};
+  start: number
+): boolean => scanTokenOps.definesArguments(tokens, start, STATEMENTS);
 
 const generatorStart = (tokens: ReadonlyArray<Token>, end: number): number => {
   let at = end;
@@ -468,46 +229,6 @@ const generatorStart = (tokens: ReadonlyArray<Token>, end: number): number => {
   }
   return 0;
 };
-
-const definesArguments = (
-  tokens: ReadonlyArray<Token>,
-  start: number
-): boolean => {
-  let at = start;
-  while (at >= 0 && at < tokens.length) {
-    const token = tokens[at];
-    const text = token?.text ?? "";
-    if (text === ":" || text === ":=" || text === "←" || text === "@")
-      return true;
-    if (
-      STATEMENTS.has(text) ||
-      token?.kind === "string" ||
-      (token?.kind === "symbol" && !OPEN.has(text))
-    )
-      return false;
-    at = groupEnd(tokens, at);
-  }
-  return false;
-};
-
-const headerEnds = (
-  tokens: ReadonlyArray<Token>,
-  isLead: (text: string) => boolean
-): ReadonlySet<number> =>
-  new Set(
-    Arr.flatMap(tokens, ({ text }, at) => {
-      const ends = BINDING_ENDS.get(text);
-      return ends === undefined || !isLead(text)
-        ? []
-        : [zoneEnd(tokens, at + 1, ends)];
-    })
-  );
-
-const isFirstOnLine = (tokens: ReadonlyArray<Token>, at: number): boolean =>
-  (tokens[at - 1]?.line ?? 0) < (tokens[at]?.line ?? 0);
-
-const stepBack = (tokens: ReadonlyArray<Token>, at: number): number =>
-  OPEN.has(tokens[at - 1]?.text ?? "") ? at - 1 : groupStart(tokens, at - 1);
 
 const isClosedType = (
   tokens: ReadonlyArray<Token>,
@@ -540,10 +261,6 @@ const isInsideType = (
   }
   return true;
 };
-
-const isPlainField = (tokens: ReadonlyArray<Token>, at: number): boolean =>
-  tokens[at]?.kind === "word" &&
-  (tokens[at + 1]?.text === ":" || tokens[at + 1]?.text === ":=");
 
 const startsLine = (tokens: ReadonlyArray<Token>, start: number): boolean => {
   if (!isFirstOnLine(tokens, start)) return false;
@@ -611,9 +328,6 @@ const isPlainTarget = (
   }
   return false;
 };
-
-const hasSibling = (tokens: ReadonlyArray<Token>, at: number): boolean =>
-  tokens[zoneEnd(tokens, at + 1, SIBLING_ENDS)]?.text === ",";
 
 const mayBind = (text: string): boolean =>
   PROTECTED.has(lastName(text)) || Str.includes(PLACEHOLDER)(text);
@@ -705,44 +419,7 @@ const isCatchClosed = (
 const isRuntimeCatchClosed = (
   tokens: ReadonlyArray<Token>,
   at: number
-): boolean => {
-  const handler = groupEnd(tokens, at + 1);
-  const binder = tokens[handler + 2];
-  if (
-    handler < 0 ||
-    binder?.kind !== "word" ||
-    !matchesAt(tokens, handler, ["(", "fun", binder.text, "=>"])
-  )
-    return false;
-  const body = handler + 4;
-  const failing = failingBodyLength(tokens, body, binder.text);
-  return failing > 0 && tokens[body + failing]?.text === ")";
-};
-
-const isResultChecked = (tokens: ReadonlyArray<Token>, at: number): boolean => {
-  if (tokens[at]?.text === "EIO.toIO'")
-    return matchesAt(tokens, groupEnd(tokens, at + 1), COMMAND_MATCH);
-  if (tokens[at]?.text !== "toIO'" || tokens[at - 1]?.text !== ".")
-    return false;
-  const start = groupStart(tokens, at - 2);
-  return (
-    (matchesAt(tokens, start - 2, ["match", "←"]) &&
-      matchesAt(tokens, at + 1, RESULT_MATCH)) ||
-    (matchesAt(tokens, start - 3, ["let", "same", "←"]) &&
-      matchesAt(tokens, at + 1, SAME_CHECK))
-  );
-};
-
-const isLookupFallback = (tokens: ReadonlyArray<Token>, at: number): boolean =>
-  matchesAt(tokens, at - 2, ["locals.find?", "name"]) &&
-  matchesAt(tokens, at + 1, ["env.find?", "name"]);
-
-const AUDITED: ReadonlySet<string> = new Set([
-  "elab",
-  "open",
-  "instance",
-  "attribute",
-]);
+): boolean => scanTokenOps.isRuntimeCatchClosed(tokens, at, failingBodyLength);
 
 const isAuditedForm = (tokens: ReadonlyArray<Token>, at: number): boolean =>
   Arr.some(AUDITED_FORMS, (form) => {
@@ -796,9 +473,10 @@ const scanTokens = (
   const tries: Array<{ readonly at: number; readonly depth: number }> = [];
   const expected: Array<string> = [];
   const sites = bindingSites(tokens);
-  const headers = headerEnds(tokens, () => true);
+  const headers = headerEnds(tokens, BINDING_ENDS, () => true);
   const types = headerEnds(
     tokens,
+    BINDING_ENDS,
     (text) => text === "structure" || text === "inductive"
   );
   let declaration = owner;
