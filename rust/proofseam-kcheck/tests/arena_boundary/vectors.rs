@@ -59,8 +59,7 @@ pub(crate) fn replay_dag_vector(tokens: &mut Tokens<'_>, expected: bool) -> Resu
 
 pub(crate) fn replay_nat_limb_vector(
     tokens: &mut Tokens<'_>,
-    expected_canonical: bool) -> Result<(,
-)> {
+    expected_canonical: bool) -> Result<()> {
     let raw = tokens.u64_list()?;
     let expected_trimmed = tokens.u64_list()?;
     let raw_is_canonical = raw.last() != Some(&0);

@@ -175,8 +175,7 @@ pub(crate) fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> R
 }
 
 pub(crate) fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     accept(NESTED_320)?;
     reject(
         FORGED_NESTED_320,
@@ -200,8 +199,7 @@ pub(crate) fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativ
 }
 
 pub(crate) fn rejects_large_elimination_around_small_eliminating_containers(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     accept(NESTED_ELIM_320)?;
     reject(
         FORGED_NESTED_ELIM_320,
@@ -210,8 +208,7 @@ pub(crate) fn rejects_large_elimination_around_small_eliminating_containers(
 }
 
 pub(crate) fn rejects_families_declared_predicative_around_impredicative_ones(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     accept(PARAMETER_ONLY_320)?;
     reject(
         FORGED_NESTED_IMPREDICATIVE_320,

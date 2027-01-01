@@ -384,8 +384,7 @@ impl Quotient {
     pub(crate) fn declare(
         &self,
         k: &mut Kernel,
-        ty: ExprId) -> std::result::Result<(,
-    ), KernelError> {
+        ty: ExprId) -> std::result::Result<(), KernelError> {
         let mut header = header(self.name, ty);
         header.level_params = self.params.iter().map(|&name| name.into()).collect();
         k.insert(Declaration::Quot {

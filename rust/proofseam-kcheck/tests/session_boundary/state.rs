@@ -122,8 +122,7 @@ impl State {
 
     pub(crate) fn check_insert(
         &mut self,
-        decl: Declaration) -> std::result::Result<(,
-    ), KernelError> {
+        decl: Declaration) -> std::result::Result<(), KernelError> {
         let source = mirror::Source {
             names: &self.names,
             levels: &self.levels,

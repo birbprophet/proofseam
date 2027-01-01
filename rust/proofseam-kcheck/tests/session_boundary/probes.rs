@@ -309,8 +309,7 @@ pub(crate) fn populate_cache_entries(
 
 pub(crate) fn assert_all_cached_zero_step(
     tc: &mut TypeChecker<'_>,
-    entries: &SessionCaches) -> Result<(,
-)> {
+    entries: &SessionCaches) -> Result<()> {
     for &(expr, expected) in &entries.whnf {
         assert_eq!(tc.whnf(expr)?, expected);
     }

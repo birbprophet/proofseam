@@ -23,8 +23,7 @@ pub(crate) struct ArenaCoverage {
 pub(crate) fn check_name_table_limits(
     seed: u32,
     rng: &mut Rng,
-    cov: &mut ArenaCoverage) -> Result<(,
-)> {
+    cov: &mut ArenaCoverage) -> Result<()> {
     let name_cap = rng.below(16).saturating_add(8);
     let mut names = NameTable::with_max_bytes(name_cap);
     let mut kept_names = Vec::new();

@@ -268,8 +268,7 @@ impl Kernel {
 
     pub(crate) fn check(
         &mut self,
-        block: Vec<Declaration>) -> std::result::Result<(,
-    ), KernelError> {
+        block: Vec<Declaration>) -> std::result::Result<(), KernelError> {
         let before = self.snapshot();
         let verdict = check_and_insert_inductive(
             &mut self.env,

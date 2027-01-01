@@ -12,8 +12,7 @@ use super::{
 
 #[cfg(unix)]
 pub(crate) fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     let failed = |err: std::io::Error| err.to_string();
     let dir = std::env::temp_dir().join(format!("proofseam-kcheck-pipe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(failed)?;
@@ -136,8 +135,7 @@ pub(crate) fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
 }
 
 pub(crate) fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     let out = run_cli(&["--strict-axioms", "-"], FAMILIES)?;
     assert!(
         out.status.success(),
@@ -238,8 +236,7 @@ pub(crate) fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<()
 }
 
 pub(crate) fn rejects_k_transport_when_indices_are_not_definitionally_equal(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     altered(
         r#""arg":663,"fn":664"#,
         r#""arg":8,"fn":664"#,
@@ -309,8 +306,7 @@ pub(crate) fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> 
     Ok(())
 }
 pub(crate) fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component(
-    ) -> Result<(,
-), String> {
+    ) -> Result<(), String> {
     let stream = [
         meta_line("3.1.0"),
         String::from(r#"{"in":1,"str":{"pre":0,"str":"Classical.choice"}}"#),
