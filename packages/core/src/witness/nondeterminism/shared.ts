@@ -55,20 +55,16 @@ export const makeChainPreds = (sources: Chains) => {
   return { isSource, withoutSources };
 };
 
-export const specLocal = (
-  specifier: unknown,
-  rk: KeyOfFn
-): string | undefined => (isNode(specifier) ? rk(specifier["local"], false) : undefined);
+const specLocal = (specifier: unknown, rk: KeyOfFn): string | undefined =>
+  isNode(specifier) ? rk(specifier["local"], false) : undefined;
 
-export const anyParam = (
-  node: Node,
-  pred: (t: unknown) => boolean
-): boolean => A.some(list(node["params"]), pred);
+const anyParam = (node: Node, pred: (t: unknown) => boolean): boolean =>
+  A.some(list(node["params"]), pred);
 
 export const declOf = (statement: unknown): unknown =>
   isNode(statement) ? statement["declaration"] : undefined;
 
-export const hasHoisted = (
+const hasHoisted = (
   node: Node,
   ownsVars: (n: Node) => boolean,
   collectNodes: (r: unknown, closed?: (n: Node) => boolean) => Nodes,
@@ -77,10 +73,8 @@ export const hasHoisted = (
   ownsVars(node) &&
   A.some(collectNodes(node["body"], ownsVars), (v) => varsBind(v, true));
 
-export const withKey = (
-  key: string | undefined,
-  fn: (k: string) => Chains
-): Chains => (key === undefined ? [] : fn(key));
+const withKey = (key: string | undefined, fn: (k: string) => Chains): Chains =>
+  key === undefined ? [] : fn(key);
 
 export const makeCollectAliases =
   (hub: HubDeps) =>
@@ -105,7 +99,7 @@ export const isNode = (v: unknown): v is Node =>
 export const nodeType = (v: Node): string =>
   typeof v["type"] === "string" ? v["type"] : "";
 
-export const text = (v: unknown, key: string): string | undefined => {
+const text = (v: unknown, key: string): string | undefined => {
   const value = isNode(v) ? v[key] : undefined;
   return typeof value === "string" ? value : undefined;
 };
@@ -113,14 +107,14 @@ export const text = (v: unknown, key: string): string | undefined => {
 export const list = (v: unknown): ReadonlyArray<unknown> =>
   A.isArray(v) ? v : [];
 
-export const startsWith = (chain: Chain, prefix: Chain): boolean =>
+const startsWith = (chain: Chain, prefix: Chain): boolean =>
   prefix.length <= chain.length &&
   A.every(prefix, (part, i) => chain[i] === part);
 
-export const sameChain = (a: Chain, b: Chain): boolean =>
+const sameChain = (a: Chain, b: Chain): boolean =>
   a.length === b.length && startsWith(a, b);
 
-export const hasAny = (
+const hasAny = (
   nodes: ReadonlySet<string>,
   names: ReadonlyArray<string>
 ): boolean => A.some(names, (name) => nodes.has(name));
@@ -131,7 +125,7 @@ export const isBinaryAdd = (v: Node): boolean =>
 export const isNonEmptyTemplate = (v: Node): boolean =>
   v["type"] === "TemplateLiteral" && list(v["expressions"]).length > 0;
 
-export const addRight = (
+const addRight = (
   left: string | undefined,
   right: () => string | undefined
 ): string | undefined => {
@@ -140,7 +134,7 @@ export const addRight = (
   return r === undefined ? undefined : left + r;
 };
 
-export const makeModuleChains =
+const makeModuleChains =
   (
     modules: ReadonlyMap<string, string>,
     resolveString: (v: unknown, consts?: Consts) => string | undefined,
@@ -151,7 +145,7 @@ export const makeModuleChains =
     return name === undefined ? [] : [[name]];
   };
 
-export const resolveMember = (
+const resolveMember = (
   v: Node,
   rk: KeyOfFn,
   resolve: Res,
@@ -163,7 +157,7 @@ export const resolveMember = (
     : A.flatMap(resolve(v["object"]), (c) => extend(c, key));
 };
 
-export const isComputedMember = (
+const isComputedMember = (
   node: Node,
   written: NodeSet,
   resolveKey: KeyOfFn
@@ -173,7 +167,7 @@ export const isComputedMember = (
   !written.has(node) &&
   resolveKey(node["property"], true) === undefined;
 
-export const addWrittenMembers = (written: Set<Node>, targets: Nodes): void => {
+const addWrittenMembers = (written: Set<Node>, targets: Nodes): void => {
   for (const t of targets)
     if (t["type"] === "MemberExpression") written.add(t);
 };
@@ -183,7 +177,7 @@ export const caseConsequents = (node: Node): ReadonlyArray<unknown> =>
     isNode(b) ? list(b["consequent"]) : []
   );
 
-export const forObjectProps = (
+const forObjectProps = (
   pattern: Node,
   onProp: (property: Node) => void
 ): void => {
@@ -192,23 +186,23 @@ export const forObjectProps = (
   }
 };
 
-export const isReflectMethod = (callee: Chains, method: string): boolean =>
+const isReflectMethod = (callee: Chains, method: string): boolean =>
   A.some(callee, (c) => sameChain(c, ["Reflect", method]));
 
-export const isDateMethod = (
+const isDateMethod = (
   callee: Chains,
   check: (chain: Chain) => boolean
 ): boolean =>
   A.some(callee, (c) => c.length === 2 && c[0] === "Date" && check(c));
 
-export const propKey = (
+const propKey = (
   property: Node,
   bind: BindFn,
   fallback: KeyOfFn
 ): string | undefined =>
   (bind.keyOf ?? fallback)(property["key"], property["computed"] === true);
 
-export const isUnresolvedProp = (
+const isUnresolvedProp = (
   property: Node,
   chains: Chains,
   wrappers: ReadonlySet<string>
@@ -225,7 +219,7 @@ export type NodeCheck = (
   offsets: Array<number>
 ) => void;
 
-export const isStaticNonStringKey = (
+const isStaticNonStringKey = (
   v: unknown,
   wrappers: ReadonlySet<string>
 ): boolean => {
@@ -235,7 +229,7 @@ export const isStaticNonStringKey = (
   return v["type"] === "Literal" && typeof v["value"] !== "string";
 };
 
-export const unwrap = (
+const unwrap = (
   v: unknown,
   wrappers: ReadonlySet<string>
 ): Node | undefined => {
@@ -248,7 +242,7 @@ export const unwrap = (
 export const offsetOf = (node: Node): number =>
   typeof node["start"] === "number" ? node["start"] : 0;
 
-export const joinTemplate = (
+const joinTemplate = (
   v: Node,
   partAt: (
     expressions: ReadonlyArray<unknown>,
@@ -272,7 +266,7 @@ export const joinTemplate = (
   return out;
 };
 
-export const NONDETERMINISM_CLASSIFICATION = classifyWithPreset({
+const NONDETERMINISM_CLASSIFICATION = classifyWithPreset({
   extraProvenInert: ["Import"],
   handled: [
     ...TS_JS_WALKER_PRESET.traverseChildren,
@@ -290,7 +284,7 @@ export const NONDETERMINISM_CLASSIFICATION = classifyWithPreset({
   preset: TS_JS_WALKER_PRESET,
 });
 
-export const walkJsRoot = (
+const walkJsRoot = (
   root: unknown,
   onStep: (v: unknown, cont: () => void) => void,
   onUnhandled: (
@@ -327,7 +321,7 @@ export const walkJsRoot = (
 export const isLoaderName = (node: Node): boolean =>
   node["type"] === "Identifier" && node["name"] === LOADER;
 
-export const makeBind = (
+const makeBind = (
   fn: (pattern: Node, chains: Chains) => void,
   resolveKey: KeyOfFn,
   onUnresolved?: (node: Node) => void
@@ -339,7 +333,7 @@ export const makeBind = (
       : { keyOf: resolveKey, onUnresolved }
   );
 
-export const nextFresh = (
+const nextFresh = (
   aliases: Map<string, Chains>,
   pattern: Node,
   chains: Chains,
@@ -371,7 +365,7 @@ const markAmbiguous = (
   }
 };
 
-export const constStringsOf = (
+const constStringsOf = (
   nodes: Nodes,
   deps: {
     readonly functions: ReadonlySet<string>;
@@ -449,7 +443,7 @@ export const constStringsOf = (
   return values;
 };
 
-export const isFixedDateArgList = (
+const isFixedDateArgList = (
   v: unknown,
   wrappers: ReadonlySet<string>
 ): boolean => {
@@ -464,10 +458,10 @@ export const isFixedDateArgList = (
   );
 };
 
-export const isDateTarget = (v: unknown, resolve: Res): boolean =>
+const isDateTarget = (v: unknown, resolve: Res): boolean =>
   A.some(resolve(v), (c) => sameChain(c, ["Date"]));
 
-export const collectSeenTokens = (
+const collectSeenTokens = (
   nodes: Nodes
 ): { readonly seen: ReadonlySet<string>; readonly hasComputed: boolean } => {
   const seen = new Set<string>();
@@ -493,7 +487,7 @@ export const collectSeenTokens = (
   return { hasComputed, seen };
 };
 
-export const mergeUniqueOffsets = (
+const mergeUniqueOffsets = (
   offsets: Array<number>,
   extra: ReadonlyArray<number>
 ): void => {
@@ -507,25 +501,41 @@ export const mergeUniqueOffsets = (
   }
 };
 
+type AliasesOfFn = (
+  nodes: Nodes,
+  shadowed: NodeSet,
+  consts: Consts
+) => AliasMap;
+type AnalyzeEffectRunnersFn = (
+  nodes: Nodes,
+  resolve: Res
+) => ReadonlyArray<number>;
+type BindingsOfFn = (
+  node: Node,
+  resolve: Res,
+  consts?: Consts
+) => ReadonlyArray<Binding>;
+type HasPotentialFn = (
+  seen: ReadonlySet<string>,
+  hasComputed: boolean
+) => boolean;
+type MakeResolverFn = (
+  aliases: AliasMap,
+  shadowed: NodeSet,
+  consts?: Consts
+) => Res;
+
 export interface HubDeps {
-  readonly aliasesOf: (nodes: Nodes, shadowed: NodeSet, consts: Consts) => AliasMap;
-  readonly analyzeEffectRunners: (nodes: Nodes, resolve: Res) => ReadonlyArray<number>;
-  readonly bindingsOf: (
-    node: Node,
-    resolve: Res,
-    consts?: Consts
-  ) => ReadonlyArray<Binding>;
+  readonly aliasesOf: AliasesOfFn;
+  readonly analyzeEffectRunners: AnalyzeEffectRunnersFn;
+  readonly bindingsOf: BindingsOfFn;
   readonly collectNodes: (root: unknown) => Nodes;
   readonly functions: ReadonlySet<string>;
   readonly globals: ReadonlySet<string>;
-  readonly hasPotential: (seen: ReadonlySet<string>, hasComputed: boolean) => boolean;
+  readonly hasPotential: HasPotentialFn;
   readonly keyOf: KeyOfFn;
   readonly makeKeyOf: (consts?: Consts) => KeyOfFn;
-  readonly makeResolver: (
-    aliases: AliasMap,
-    shadowed: NodeSet,
-    consts?: Consts
-  ) => Res;
+  readonly makeResolver: MakeResolverFn;
   readonly ownsVars: (node: Node) => boolean;
   readonly resolveString: (v: unknown, consts?: Consts) => string | undefined;
   readonly shadowedLoaders: (nodes: Nodes) => NodeSet;
@@ -536,13 +546,13 @@ export interface HubDeps {
   readonly writtenMembers: (nodes: Nodes) => NodeSet;
 }
 
-export const collectAliasesFor = (program: unknown, hub: HubDeps): AliasMap => {
+const collectAliasesFor = (program: unknown, hub: HubDeps): AliasMap => {
   const nodes = hub.collectNodes(program);
   const consts = constStringsOf(nodes, hub);
   return hub.aliasesOf(nodes, hub.shadowedLoaders(nodes), consts);
 };
 
-export const runPotentialAndScan = (
+const runPotentialAndScan = (
   nodes: Nodes,
   unhandled: ReadonlyArray<UnhandledAstNode<JsNode>>,
   unhandledOffsets: ReadonlyArray<number>,
@@ -583,4 +593,34 @@ export const runPotentialAndScan = (
   }
   mergeUniqueOffsets(offsets, hub.analyzeEffectRunners(nodes, resolve));
   return { offsets, unhandled };
+};
+
+export const ndSharedOps = {
+  addRight,
+  addWrittenMembers,
+  anyParam,
+  forObjectProps,
+  hasAny,
+  hasHoisted,
+  isComputedMember,
+  isDateMethod,
+  isDateTarget,
+  isFixedDateArgList,
+  isReflectMethod,
+  isStaticNonStringKey,
+  isUnresolvedProp,
+  joinTemplate,
+  makeBind,
+  makeModuleChains,
+  nextFresh,
+  propKey,
+  resolveMember,
+  runPotentialAndScan,
+  sameChain,
+  specLocal,
+  startsWith,
+  text,
+  unwrap,
+  walkJsRoot,
+  withKey,
 };

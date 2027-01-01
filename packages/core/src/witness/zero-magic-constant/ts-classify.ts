@@ -19,30 +19,34 @@ import {
   enumMembers,
   type ExprClass,
   HEX_BIN_OCT_RE,
-  inferCategory,
-  isCanonicalOne,
-  isCanonicalZero,
   isRec,
   LEADING_ZERO_INT_RE,
-  listProp,
-  makeSpanFromOffsets,
   NODE_MODULE,
-  numProp,
   SCI_RE,
   stripJsGlobal,
-  strProp,
   TS_COERCE_CALLEES,
   TS_FOLD_OPS,
   TS_FUNCTIONS,
   TS_WRAPPERS,
   tsMemberChain,
-  tsNumericRaw,
-  tsRootIdent,
   tsStaticString,
   unwrapTs,
+  zmcSharedOps,
 } from "./shared.ts";
 
-export interface TsClassifyDeps {
+const {
+  inferCategory,
+  isCanonicalOne,
+  isCanonicalZero,
+  listProp,
+  makeSpanFromOffsets,
+  numProp,
+  strProp,
+  tsNumericRaw,
+  tsRootIdent,
+} = zmcSharedOps;
+
+interface TsClassifyDeps {
   readonly file: string;
   readonly source: string;
   readonly policy: C.ResolvedZeroMagicConstantPolicy;

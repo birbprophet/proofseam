@@ -78,7 +78,7 @@ export const rustSpan = (node: RustNode): C.ZeroMagicConstantSpan => ({
   endColumn: node.endPosition.column + 1,
 });
 
-export const findFirstRustError = (node: RustNode): RustNode | undefined => {
+const findFirstRustError = (node: RustNode): RustNode | undefined => {
   if (node.isError || node.isMissing) return node;
   for (const child of node.children) {
     const found = findFirstRustError(child);
@@ -136,9 +136,10 @@ export const rustRootIdent = (node: RustNode | null): string | undefined => {
   return undefined;
 };
 
-export const isRustConstantName = (name: string): boolean => /^[A-Z]/u.test(name);
+export const isRustConstantName = (name: string): boolean =>
+  /^[A-Z]/u.test(name);
 
-export const rustPatternNames = (
+const rustPatternNames = (
   node: RustNode | null,
   out: Array<string>
 ): void => {
@@ -237,7 +238,7 @@ export const isRustStringLit = (node: RustNode | null): boolean => {
   );
 };
 
-export const rustParseErrorFinding = (
+const rustParseErrorFinding = (
   file: string,
   root: RustNode
 ): ReadonlyArray<C.ZeroMagicConstantFinding> => {
@@ -256,3 +257,5 @@ export const rustParseErrorFinding = (
     },
   ];
 };
+
+export const rustAstOps = { rustParseErrorFinding, rustPatternNames };

@@ -15,10 +15,12 @@ import {
   isRustStringLit,
   RUST_COERCE_ASSOC,
   RUST_FOLD_METHODS,
-  rustPatternNames,
+  rustAstOps,
   rustRootIdent,
 } from "./rust-ast.ts";
 import { clipExpr, type ExprClass } from "./shared.ts";
+
+const { rustPatternNames } = rustAstOps;
 
 export interface RustInspectDeps {
   readonly policy: C.ResolvedZeroMagicConstantPolicy;
@@ -68,7 +70,7 @@ export interface RustInspectDeps {
   ) => void;
 }
 
-export const inspectRustDecl = (
+const inspectRustDecl = (
   deps: RustInspectDeps,
   node: RustNode,
   ctxName: string | undefined
@@ -168,7 +170,8 @@ export const inspectRustDecl = (
   if (node.type === "block" || node.type === "declaration_list") {
     deps.scopes.push();
     deps.prebindRustItems(rustChildren(node));
-    for (const child of rustChildren(node)) deps.inspectRustNode(child, ctxName);
+    for (const child of rustChildren(node))
+      deps.inspectRustNode(child, ctxName);
     deps.scopes.pop();
     return true;
   }
@@ -194,7 +197,7 @@ export const inspectRustDecl = (
   return false;
 };
 
-export const inspectRustUnaryNegLiteral = (
+const inspectRustUnaryNegLiteral = (
   deps: RustInspectDeps,
   node: RustNode,
   ctxName: string | undefined
@@ -212,7 +215,7 @@ export const inspectRustUnaryNegLiteral = (
   }
 };
 
-export const inspectRustUnaryRest = (
+const inspectRustUnaryRest = (
   deps: RustInspectDeps,
   node: RustNode,
   op: string,
@@ -234,7 +237,7 @@ export const inspectRustUnaryRest = (
   deps.inspectRustNode(arg, ctxName);
 };
 
-export const inspectRustLiteral = (
+const inspectRustLiteral = (
   deps: RustInspectDeps,
   node: RustNode,
   ctxName: string | undefined
@@ -261,7 +264,7 @@ export const inspectRustLiteral = (
   return false;
 };
 
-export const inspectRustFoldMethodCall = (
+const inspectRustFoldMethodCall = (
   deps: RustInspectDeps,
   node: RustNode,
   recv: RustNode | null,
@@ -302,7 +305,7 @@ export const inspectRustFoldMethodCall = (
   return true;
 };
 
-export const inspectRustScopedCallRest = (
+const inspectRustScopedCallRest = (
   deps: RustInspectDeps,
   node: RustNode,
   fnName: string,
@@ -349,7 +352,7 @@ export const inspectRustScopedCallRest = (
   return false;
 };
 
-export const checkRustFieldBinding = (
+const checkRustFieldBinding = (
   deps: RustInspectDeps,
   node: RustNode,
   valueNode: RustNode | null,
@@ -379,7 +382,7 @@ export const checkRustFieldBinding = (
   return false;
 };
 
-export const checkRustScopedBinding = (
+const checkRustScopedBinding = (
   deps: RustInspectDeps,
   node: RustNode,
   pathText: string,
@@ -425,4 +428,15 @@ export const checkRustScopedBinding = (
       `Aliased magic constant ${clipExpr(node.text)} used in declared money/risk math path`
     );
   }
+};
+
+export const rustInspectOps = {
+  checkRustFieldBinding,
+  checkRustScopedBinding,
+  inspectRustDecl,
+  inspectRustFoldMethodCall,
+  inspectRustLiteral,
+  inspectRustScopedCallRest,
+  inspectRustUnaryNegLiteral,
+  inspectRustUnaryRest,
 };

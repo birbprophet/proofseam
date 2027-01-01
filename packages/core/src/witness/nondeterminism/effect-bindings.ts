@@ -7,14 +7,13 @@ import {
   isNode,
   type KeyOfFn,
   list,
+  ndSharedOps,
   type Node,
-  sameChain,
-  startsWith,
-  text,
-  unwrap,
 } from "./shared.ts";
 
-export const EFFECT_MODULE_CHAINS = new Map<string, Chain>([
+const { sameChain, startsWith, text, unwrap } = ndSharedOps;
+
+const EFFECT_MODULE_CHAINS = new Map<string, Chain>([
   ["effect", ["effect"]],
   ["effect/Effect", ["effect", "Effect"]],
   ["effect/Clock", ["effect", "Clock"]],
@@ -29,7 +28,7 @@ export const EFFECT_MODULE_CHAINS = new Map<string, Chain>([
   ["node:fs/promises", ["fs"]],
 ]);
 
-export const EFFECT_RUNNERS = new Set([
+const EFFECT_RUNNERS = new Set([
   "runSync",
   "runPromise",
   "runFork",
@@ -38,7 +37,7 @@ export const EFFECT_RUNNERS = new Set([
   "runCallback",
 ]);
 
-export const EFFECT_RUNNERS_WITH = new Set([
+const EFFECT_RUNNERS_WITH = new Set([
   "runSyncWith",
   "runPromiseWith",
   "runForkWith",
@@ -100,7 +99,7 @@ export const EFFECT_COMBINATORS = new Set([
 
 export const EFFECT_RUNNER_NAMES = [...EFFECT_RUNNERS, ...EFFECT_RUNNERS_WITH];
 
-export const collectsEffectImports = (
+const collectsEffectImports = (
   nodes: ReadonlyArray<Node>,
   staticString: (v: unknown) => string | undefined
 ): boolean =>
@@ -122,7 +121,7 @@ export const collectsEffectImports = (
     return false;
   });
 
-export const collectEffectImportMap = (
+const collectEffectImportMap = (
   nodes: ReadonlyArray<Node>,
   staticString: (v: unknown) => string | undefined,
   keyOf: KeyOfFn
@@ -188,7 +187,7 @@ const blockScopes = new Set([
   "ClassExpression",
 ]);
 
-export const effectBindings = (
+const effectBindings = (
   root: Node | undefined,
   deps: {
     readonly ownsVars: (node: Node) => boolean;
@@ -275,10 +274,7 @@ export interface ProvideFlags {
   readonly randomFixed: boolean;
 }
 
-export const mergeProvide = (
-  a: ProvideFlags,
-  b: ProvideFlags
-): ProvideFlags => ({
+const mergeProvide = (a: ProvideFlags, b: ProvideFlags): ProvideFlags => ({
   clockFixed: a.clockFixed || b.clockFixed,
   randomFixed: a.randomFixed || b.randomFixed,
 });
@@ -288,16 +284,12 @@ export const NO_PROVIDE: ProvideFlags = {
   randomFixed: false,
 };
 
-export const isChainMatch = (
-  chain: Chain,
-  prefix: Chain,
-  member: string
-): boolean =>
+const isChainMatch = (chain: Chain, prefix: Chain, member: string): boolean =>
   chain.length === prefix.length + 1 &&
   startsWith(chain, prefix) &&
   chain[prefix.length] === member;
 
-export const isEffectMethod = (chain: Chain, name: string): boolean =>
+const isEffectMethod = (chain: Chain, name: string): boolean =>
   isChainMatch(chain, ["effect", "Effect"], name);
 
 export const isPipeChain = (chain: Chain): boolean =>
@@ -436,4 +428,13 @@ export const makeProvidesHelpers = (deps: {
   };
 
   return { provideEffectFromStage, providesFromExpr };
+};
+
+export const ndEffectBindOps = {
+  collectEffectImportMap,
+  collectsEffectImports,
+  effectBindings,
+  isChainMatch,
+  isEffectMethod,
+  mergeProvide,
 };

@@ -20,14 +20,15 @@ import {
   type ScopeStack,
   unrawRust,
 } from "../zero-magic-provenance.ts";
-import {
-  RUST_VALUE_WRAPPERS,
-  rustRootIdent,
-  unwrapRust,
-} from "./rust-ast.ts";
+import { RUST_VALUE_WRAPPERS, rustRootIdent, unwrapRust } from "./rust-ast.ts";
 import { clipExpr, type ExprClass, RUST_BASE10_RE } from "./shared.ts";
 
-export const rustUnavailableFinding = (
+interface RustItemDecl {
+  readonly name: string;
+  readonly init: RustNode | null;
+}
+
+const rustUnavailableFinding = (
   file: string,
   refusal: string
 ): ReadonlyArray<C.ZeroMagicConstantFinding> => [
@@ -109,8 +110,7 @@ export const prebindRustItems = (deps: {
     kind: isTrustedRoot({ name, policy }) ? "shadowed-config" : "magic",
     prov: "input",
   });
-  const decls: Array<{ readonly name: string; readonly init: RustNode | null }> =
-    [];
+  const decls: Array<RustItemDecl> = [];
   for (const item of items) {
     if (item.type === "const_item" || item.type === "static_item") {
       const nm = item.childForFieldName("name");
@@ -358,7 +358,7 @@ export const inspectRustMatchArm = (deps: {
   deps.scopes.pop();
 };
 
-export const inspectRustEnumVariant = (
+const inspectRustEnumVariant = (
   variant: RustNode,
   enumName: string | undefined,
   inspectRustNode: (node: RustNode | null, ctxName: string | undefined) => void
@@ -424,7 +424,7 @@ export const inspectRustTypePrefix = (deps: {
   return false;
 };
 
-export const isRustTokenIdentUnverified = (
+const isRustTokenIdentUnverified = (
   node: RustNode,
   name: string,
   valueOf: (n: string) => Binding | undefined,
@@ -568,3 +568,9 @@ export interface RustDriverHooks {
   ) => void;
   readonly fi: (node: RustNode, ctxName: string | undefined) => void;
 }
+
+export const rustEngineOps = {
+  inspectRustEnumVariant,
+  isRustTokenIdentUnverified,
+  rustUnavailableFinding,
+};

@@ -1,22 +1,14 @@
 import * as A from "effect/Array";
 
 import * as E from "./nondeterminism/effect-bindings.ts";
-import { runEffectAnalysis } from "./nondeterminism/effect-runners.ts";
+import { ndEffectRunOps } from "./nondeterminism/effect-runners.ts";
 import * as S from "./nondeterminism/shared.ts";
 
 export type { NondeterminismAnalysis } from "./nondeterminism/shared.ts";
 
-const {
-  DATE_INVOKE_METHODS,
-  isDateTarget,
-  isLoaderName,
-  isNode,
-  list,
-  LOADER,
-  offsetOf,
-  sameChain,
-  text,
-} = S;
+const O = S.ndSharedOps;
+const { DATE_INVOKE_METHODS, isLoaderName, isNode, list, LOADER, offsetOf } = S;
+const { isDateTarget, sameChain, text } = O;
 const { CLOCK_MEMBERS, DATETIME_UNSAFE_MEMBERS, RANDOM_MEMBERS } = E;
 
 const NAMED_SOURCES: S.Chains = [
@@ -68,8 +60,8 @@ const LOGICAL_ASSIGNMENTS = new Set(["??=", "||=", "&&="]);
 const distinct = (chains: S.Chains) => A.dedupeWith(chains, sameChain);
 const { isSource, withoutSources } = S.makeChainPreds(NAMED_SOURCES);
 const isStaticNonStringKey = (v: unknown) =>
-  S.isStaticNonStringKey(v, WRAPPERS);
-const isFixedDateArgList = (v: unknown) => S.isFixedDateArgList(v, WRAPPERS);
+  O.isStaticNonStringKey(v, WRAPPERS);
+const isFixedDateArgList = (v: unknown) => O.isFixedDateArgList(v, WRAPPERS);
 
 const extend = (chain: S.Chain, key: string): S.Chains => {
   const [root] = chain;
@@ -86,7 +78,7 @@ const extend = (chain: S.Chain, key: string): S.Chains => {
     (root === "module" && key === LOADER)
       ? [key]
       : [...chain, key];
-  return A.some(TRACKED, (s) => S.startsWith(s, next)) ? [next] : [];
+  return A.some(TRACKED, (s) => O.startsWith(s, next)) ? [next] : [];
 };
 
 const staticString = (v: unknown): string | undefined => {
@@ -95,14 +87,14 @@ const staticString = (v: unknown): string | undefined => {
   if (v["type"] === "Literal") return text(v, "value");
   if (S.isBinaryAdd(v)) {
     const left = staticString(v["left"]);
-    return S.addRight(left, () => staticString(v["right"]));
+    return O.addRight(left, () => staticString(v["right"]));
   }
   if (v["type"] !== "TemplateLiteral") return undefined;
   if (list(v["expressions"]).length === 0) {
     const [quasi] = list(v["quasis"]);
     return isNode(quasi) ? text(quasi["value"], "cooked") : undefined;
   }
-  return S.joinTemplate(v, (expressions, i) => {
+  return O.joinTemplate(v, (expressions, i) => {
     const part = staticString(expressions[i]);
     return part;
   });
@@ -119,10 +111,10 @@ const resolveString = (v: unknown, consts?: S.Consts): string | undefined => {
   }
   if (S.isBinaryAdd(v)) {
     const left = resolveString(v["left"], consts);
-    return S.addRight(left, () => resolveString(v["right"], consts));
+    return O.addRight(left, () => resolveString(v["right"], consts));
   }
   if (S.isNonEmptyTemplate(v))
-    return S.joinTemplate(v, (expressions, i) => {
+    return O.joinTemplate(v, (expressions, i) => {
       const part = resolveString(expressions[i], consts);
       return part;
     });
@@ -140,7 +132,7 @@ const walkJsNodes = (
   isClosed: (n: S.Node) => boolean = () => false
 ) => {
   const out: Array<S.Node> = [];
-  const unhandled = S.walkJsRoot(
+  const unhandled = O.walkJsRoot(
     root,
     (v, cont) => {
       if (!isNode(v) || v["declare"] === true) return;
@@ -237,7 +229,7 @@ const bindsLoaderInScope = (node: S.Node) => {
       );
     case "FunctionDeclaration":
     case "ArrowFunctionExpression":
-      return S.anyParam(node, bindsLoader);
+      return O.anyParam(node, bindsLoader);
     case "ClassExpression":
       return bindsLoader(node["id"]);
     case "CatchClause":
@@ -269,7 +261,12 @@ const replacedLoaderRegions = (program: S.Node) => {
   });
 };
 const shadowedRegions = (node: S.Node) => {
-  const hoists = S.hasHoisted(node, ownsVars, collectNodes, variablesBindLoader);
+  const hoists = O.hasHoisted(
+    node,
+    ownsVars,
+    collectNodes,
+    variablesBindLoader
+  );
   return [
     ...(node["type"] === "Program" ? replacedLoaderRegions(node) : []),
     ...(hoists ? [node["body"]] : []),
@@ -292,7 +289,7 @@ const makeResolver = (
   consts?: S.Consts
 ) => {
   const rk = makeKeyOf(consts);
-  const moduleChains = S.makeModuleChains(MODULES, resolveString, consts);
+  const moduleChains = O.makeModuleChains(MODULES, resolveString, consts);
   const resolve = (v: unknown): S.Chains => distinct(alt(v));
   const alt = (v: unknown): S.Chains => {
     if (!isNode(v)) return [];
@@ -307,9 +304,9 @@ const makeResolver = (
         ];
       }
       case "MemberExpression":
-        return S.resolveMember(v, rk, resolve, extend);
+        return O.resolveMember(v, rk, resolve, extend);
       case "TSQualifiedName":
-        return S.withKey(rk(v["right"], false), (key) =>
+        return O.withKey(rk(v["right"], false), (key) =>
           A.flatMap(resolve(v["left"]), (chain) => extend(chain, key))
         );
       case "SequenceExpression":
@@ -347,7 +344,7 @@ const makeResolver = (
 
 const bindingsOf = (node: S.Node, resolve: S.Res, consts?: S.Consts) => {
   const rk = makeKeyOf(consts);
-  const mc = S.makeModuleChains(MODULES, resolveString, consts);
+  const mc = O.makeModuleChains(MODULES, resolveString, consts);
   const held = (v: unknown) => withoutSources(resolve(v));
   switch (S.nodeType(node)) {
     case "VariableDeclarator":
@@ -381,7 +378,7 @@ const bindingsOf = (node: S.Node, resolve: S.Res, consts?: S.Consts) => {
       const chains = mc(node["source"]);
       if (node["exportKind"] === "type") return [];
       return A.flatMap(list(node["specifiers"]), (specifier) => {
-        const local = S.specLocal(specifier, rk);
+        const local = O.specLocal(specifier, rk);
         return !isNode(specifier) ||
           specifier["exportKind"] === "type" ||
           local === undefined
@@ -410,12 +407,12 @@ const spread = (binding: S.Binding, bind: S.BindFn): void => {
   else if (type === "AssignmentPattern")
     spread({ pattern: pattern["left"], chains }, bind);
   else if (type === "ObjectPattern")
-    S.forObjectProps(pattern, (property) => {
+    O.forObjectProps(pattern, (property) => {
       if (property["type"] === "RestElement") {
         spread({ pattern: property["argument"], chains }, bind);
         return;
       }
-      const key = S.propKey(property, bind, keyOf);
+      const key = O.propKey(property, bind, keyOf);
       if (key !== undefined)
         spread(
           {
@@ -424,7 +421,7 @@ const spread = (binding: S.Binding, bind: S.BindFn): void => {
           },
           bind
         );
-      else if (S.isUnresolvedProp(property, chains, WRAPPERS))
+      else if (O.isUnresolvedProp(property, chains, WRAPPERS))
         bind.onUnresolved?.(property);
     });
 };
@@ -440,8 +437,8 @@ const aliasesOf = (nodes: S.Nodes, shadowed: S.NodeSet, consts: S.Consts) => {
       for (const b of bindingsOf(node, resolve, consts))
         spread(
           b,
-          S.makeBind((p, cs) => {
-            const h = S.nextFresh(aliases, p, cs, withoutSources, distinct);
+          O.makeBind((p, cs) => {
+            const h = O.nextFresh(aliases, p, cs, withoutSources, distinct);
             if (h === undefined) return;
             const [name, known, fresh] = h;
             if (fresh.length === 0) return;
@@ -468,13 +465,13 @@ const readsWallClock = (node: S.Node, resolve: S.Res) => {
     return true;
   if (built) return false;
   if (
-    S.isDateMethod(callee, (chain) => DATE_INVOKE_METHODS.has(chain[1] ?? ""))
+    O.isDateMethod(callee, (chain) => DATE_INVOKE_METHODS.has(chain[1] ?? ""))
   )
     return true;
   const [target, argList] = list(node["arguments"]);
-  if (S.isReflectMethod(callee, "construct"))
+  if (O.isReflectMethod(callee, "construct"))
     return isDateTarget(target, resolve) && !isFixedDateArgList(argList);
-  if (S.isReflectMethod(callee, "apply")) return isDateTarget(target, resolve);
+  if (O.isReflectMethod(callee, "apply")) return isDateTarget(target, resolve);
   return false;
 };
 
@@ -485,7 +482,7 @@ const hasUnresolvedComputedMember = (
   written: S.NodeSet
 ) => {
   return (
-    S.isComputedMember(node, written, rk) &&
+    O.isComputedMember(node, written, rk) &&
     !isStaticNonStringKey(node["property"]) &&
     resolve(node["object"]).length > 0
   );
@@ -499,16 +496,16 @@ const writtenMembers = (nodes: S.Nodes) => {
       node["type"] === "ForOfStatement" ||
       node["type"] === "ForInStatement"
     )
-      S.addWrittenMembers(written, targetsOf(node["left"]));
+      O.addWrittenMembers(written, targetsOf(node["left"]));
   return written;
 };
 
 const collectsEffectImports = (nodes: S.Nodes) =>
-  E.collectsEffectImports(nodes, staticString);
+  E.ndEffectBindOps.collectsEffectImports(nodes, staticString);
 
 const analyzeEffectRunners = (nodes: S.Nodes, baseResolve: S.Res) => {
   if (!collectsEffectImports(nodes)) return [];
-  return runEffectAnalysis(nodes, baseResolve, hub, {
+  return ndEffectRunOps.runEffectAnalysis(nodes, baseResolve, hub, {
     bind: (bindingOf) => (node) => {
       const binding = bindingOf(node);
       return binding;
@@ -539,16 +536,16 @@ const hasNondeterminismPotentialImpl = (
   nodes.has("Date") ||
   nodes.has("Reflect") ||
   nodes.has("globalThis") ||
-  S.hasAny(nodes, S.GLOBAL_OTHER) ||
+  O.hasAny(nodes, S.GLOBAL_OTHER) ||
   (nodes.has("Math") && nodes.has("random")) ||
-  (S.hasAny(nodes, S.PERF_MODS) &&
+  (O.hasAny(nodes, S.PERF_MODS) &&
     (nodes.has("now") || nodes.has("timeOrigin"))) ||
-  (S.hasAny(nodes, S.PROC_MODS) && nodes.has("hrtime")) ||
-  (S.hasAny(nodes, S.CRYPTO_MODS) &&
-    (S.hasAny(nodes, S.CRYPTO_OTHER) ||
+  (O.hasAny(nodes, S.PROC_MODS) && nodes.has("hrtime")) ||
+  (O.hasAny(nodes, S.CRYPTO_MODS) &&
+    (O.hasAny(nodes, S.CRYPTO_OTHER) ||
       nodes.has("randomInt") ||
       nodes.has("generateKeySync"))) ||
-  S.hasAny(nodes, E.EFFECT_RUNNER_NAMES);
+  O.hasAny(nodes, E.EFFECT_RUNNER_NAMES);
 
 export const hasNondeterminismPotential = S.makePotentialCheck(
   hasNondeterminismPotentialImpl
@@ -592,7 +589,7 @@ export const analyzeNondeterminism = (
     )
       offsets.push(offsetOf(node));
   };
-  return S.runPotentialAndScan(
+  return O.runPotentialAndScan(
     nodes,
     unhandled,
     unhandledOffsets,

@@ -25,8 +25,8 @@ import {
   RUST_FOLD_OPS,
   RUST_TYPE_CONTAINERS,
   RUST_UNWRAPPERS,
+  rustAstOps,
   rustBinaryOp,
-  rustPatternNames,
   rustPlaceRoot,
   rustRootIdent,
   rustSpan,
@@ -37,14 +37,15 @@ import {
   clipExpr,
   type ExprClass,
   HEX_BIN_OCT_RE,
-  inferCategory,
-  isCanonicalOne,
-  isCanonicalZero,
   LEADING_ZERO_INT_RE,
   SCI_RE,
+  zmcSharedOps,
 } from "./shared.ts";
 
-export interface RustClassifyDeps {
+const { rustPatternNames } = rustAstOps;
+const { inferCategory, isCanonicalOne, isCanonicalZero } = zmcSharedOps;
+
+interface RustClassifyDeps {
   readonly file: string;
   readonly policy: C.ResolvedZeroMagicConstantPolicy;
   readonly findings: Array<C.ZeroMagicConstantFinding>;
@@ -258,10 +259,7 @@ export const makeRustClassifyHelpers = (deps: RustClassifyDeps) => {
         else inspectRustPattern(child, ctxName);
       return;
     }
-    if (
-      node.type !== "identifier" ||
-      isRustConstantName(unrawRust(node.text))
-    )
+    if (node.type !== "identifier" || isRustConstantName(unrawRust(node.text)))
       deps.inspectRustNode(node, ctxName);
   };
 

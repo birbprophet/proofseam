@@ -2,18 +2,14 @@ import * as A from "effect/Array";
 
 import { TS_JS_WALKER_PRESET } from "../ast-walker.ts";
 import {
-  collectEffectImportMap,
   EFFECT_COMBINATORS,
   type EffectBinding,
-  effectBindings,
   EXTRA_RNG_CRYPTO_MEMBERS,
-  isChainMatch,
-  isEffectMethod,
   isPipeChain,
   isRunnerChain,
   isRunnerWithChain,
   makeProvidesHelpers,
-  mergeProvide,
+  ndEffectBindOps,
   NO_PROVIDE,
   type ProvideFlags,
 } from "./effect-bindings.ts";
@@ -23,12 +19,19 @@ import {
   type HubDeps,
   type KeyOfFn,
   list,
+  ndSharedOps,
   type Node,
   offsetOf,
-  sameChain,
-  text,
-  unwrap,
 } from "./shared.ts";
+
+const {
+  collectEffectImportMap,
+  effectBindings,
+  isChainMatch,
+  isEffectMethod,
+  mergeProvide,
+} = ndEffectBindOps;
+const { sameChain, text, unwrap } = ndSharedOps;
 
 type Mode =
   | "run"
@@ -38,19 +41,21 @@ type Mode =
   | "generator"
   | "returnEffect";
 
-export const runEffectAnalysis = (
+type BindingLookup = (node: Node) => EffectBinding | undefined;
+type BindResolveFn = (bindingOf: BindingLookup) => BindingLookup;
+type CheckServiceFn = (
+  svc: string,
+  mem: string,
+  flags: ProvideFlags
+) => boolean;
+
+const runEffectAnalysis = (
   nodes: ReadonlyArray<Node>,
   baseResolve: (v: unknown) => Chains,
   hub: HubDeps,
   callbacks: {
-    readonly bind: (
-      bindingOf: (node: Node) => EffectBinding | undefined
-    ) => (node: Node) => EffectBinding | undefined;
-    readonly check: (
-      svc: string,
-      mem: string,
-      flags: ProvideFlags
-    ) => boolean;
+    readonly bind: BindResolveFn;
+    readonly check: CheckServiceFn;
     readonly ignore: (name: string, run: boolean) => boolean;
   }
 ): ReadonlyArray<number> => {
@@ -72,17 +77,13 @@ export const runEffectAnalysis = (
   });
 };
 
-export interface EffectScanDeps {
+interface EffectScanDeps {
   readonly nodes: ReadonlyArray<Node>;
   readonly imports: ReadonlyMap<string, Chain>;
   readonly baseResolve: (v: unknown) => Chains;
-  readonly bindingOf: (node: Node) => EffectBinding | undefined;
-  readonly resolveBinding: (node: Node) => EffectBinding | undefined;
-  readonly checkServiceMember: (
-    svc: string,
-    mem: string,
-    flags: ProvideFlags
-  ) => boolean;
+  readonly bindingOf: BindingLookup;
+  readonly resolveBinding: BindingLookup;
+  readonly checkServiceMember: CheckServiceFn;
   readonly isIgnoredEffectMethod: (name: string, run: boolean) => boolean;
   readonly wrappers: ReadonlySet<string>;
   readonly globals: ReadonlySet<string>;
@@ -90,7 +91,7 @@ export interface EffectScanDeps {
   readonly keyOf: KeyOfFn;
 }
 
-export const runEffectScan = (deps: EffectScanDeps): ReadonlyArray<number> => {
+const runEffectScan = (deps: EffectScanDeps): ReadonlyArray<number> => {
   const {
     baseResolve,
     bindingOf,
@@ -200,7 +201,8 @@ export const runEffectScan = (deps: EffectScanDeps): ReadonlyArray<number> => {
   ): void => {
     const node = unwrap(root, wrappers);
     if (node === undefined || node["declare"] === true) return;
-    const context = `${mode}:${String(inInlineBody)}:${String(flags.clockFixed)}:${String(flags.randomFixed)}`;
+    const context =
+      `${mode}:${String(inInlineBody)}:${String(flags.clockFixed)}:${String(flags.randomFixed)}`;
     let visited = summaries.get(context);
     if (visited === undefined) {
       visited = new Set<Node>();
@@ -499,3 +501,5 @@ export const runEffectScan = (deps: EffectScanDeps): ReadonlyArray<number> => {
   }
   return offsets;
 };
+
+export const ndEffectRunOps = { runEffectAnalysis };

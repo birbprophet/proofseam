@@ -9,7 +9,7 @@ import {
   resolveJsxFallback,
 } from "../js-parse.ts";
 import {
-  isTrustedRoot,
+  type BindingKind,
   type LoaderRole,
   meetAll,
   meetProvenance,
@@ -21,20 +21,18 @@ import {
   type ExprClass,
   isRec,
   lineStarts,
-  listProp,
   stripJsGlobal,
-  strProp,
   TS_BASE10_RE,
   TS_VALUE_GLOBALS,
   tsMemberChain,
   tsMutatedNames,
-  tsNumericRaw,
-  tsPatternNames,
-  tsRootIdent,
   tsStaticString,
-  unwrapTs,
+  zmcSharedOps,
 } from "./shared.ts";
 import * as TI from "./ts-inspect.ts";
+
+const { listProp, strProp, tsNumericRaw, tsPatternNames, tsRootIdent } =
+  zmcSharedOps;
 
 export interface TsEngineInput {
   readonly findings: Array<C.ZeroMagicConstantFinding>;
@@ -77,8 +75,15 @@ export const callProvTail = (deps: {
     path: ReadonlyArray<string>
   ) => Provenance;
 }): Provenance => {
-  const { args, callee, chain, checkLive, nameProvenance, provenanceOf, scopes } =
-    deps;
+  const {
+    args,
+    callee,
+    chain,
+    checkLive,
+    nameProvenance,
+    provenanceOf,
+    scopes,
+  } = deps;
   if (chain === undefined)
     return isRec(callee) && callee["type"] === "MemberExpression"
       ? meetProvenance(["input", provenanceOf(callee["object"])])
@@ -148,7 +153,7 @@ export const emitTsIdentFinding = (deps: {
   return false;
 };
 
-export const tsAuditHandlers = (
+const tsAuditHandlers = (
   language: "typescript" | "javascript",
   emit: (
     node: AstNode,
@@ -274,7 +279,7 @@ export const checkTsCalleeRoot = (deps: {
   if (!callable) deps.inspectExpr(deps.callee, deps.ctxName);
 };
 
-export const isTsForwardedFactory = (
+const isTsForwardedFactory = (
   callee: unknown,
   method: string | undefined,
   inner: LoaderRole | undefined,
@@ -290,26 +295,7 @@ export const isTsForwardedFactory = (
 export const makeTsInspectDeps = (deps: TI.TsInspectDeps): TI.TsInspectDeps =>
   deps;
 
-export const isTrustedOrExternal = (
-  name: string,
-  policy: C.ResolvedZeroMagicConstantPolicy,
-  isExternal: (n: string) => boolean
-): boolean => isExternal(name) && !isTrustedRoot({ name, policy });
-
-export const tsUnwrappedCall = (node: AstNode): {
-  readonly callee: unknown;
-  readonly method: string | undefined;
-  readonly inner: unknown;
-} => {
-  const callee = unwrapTs(node["callee"]);
-  return {
-    callee,
-    inner: isRec(callee) ? callee["object"] : undefined,
-    method: undefined,
-  };
-};
-
-export const inspectTsVarDecls = (
+const inspectTsVarDecls = (
   stmt: AstNode,
   ctxName: string | undefined,
   onDecl: (d: AstNode, init: unknown, nameHint: string | undefined) => void
@@ -368,7 +354,7 @@ export const inspectTsAssign = (deps: {
     pat: unknown,
     prov: Provenance
   ) => ReadonlyArray<readonly [string, Provenance]>;
-  readonly bindingKindForInit: (name: string, init: unknown) => "trivial" | "magic" | "shadowed-config" | "dynamic";
+  readonly bindingKindForInit: (name: string, init: unknown) => BindingKind;
   readonly inspectExpr: (node: unknown, ctx: string | undefined) => void;
 }): unknown => {
   const left = deps.node["left"];
@@ -387,7 +373,7 @@ export const inspectTsAssign = (deps: {
   return left;
 };
 
-export const inspectTsKey = (
+const inspectTsKey = (
   owner: AstNode,
   source: string,
   ctxName: string | undefined,
@@ -590,3 +576,10 @@ export interface TsDriverHooks {
     handlers: ReturnType<typeof tsAuditHandlers>
   ) => void;
 }
+
+export const tsEngineOps = {
+  inspectTsKey,
+  inspectTsVarDecls,
+  isTsForwardedFactory,
+  tsAuditHandlers,
+};

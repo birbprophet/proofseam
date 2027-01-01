@@ -9,12 +9,16 @@ import {
   enumMembers,
   type ExprClass,
   isRec,
-  listProp,
-  makeSpanFromOffsets,
-  strProp,
-  tsRootIdent,
   tsStaticString,
+  zmcSharedOps,
 } from "./shared.ts";
+
+const { listProp, makeSpanFromOffsets, strProp, tsRootIdent } = zmcSharedOps;
+
+interface ParseErrorFirst {
+  readonly pos?: number;
+  readonly message: string;
+}
 
 export interface TsInspectDeps {
   readonly file: string;
@@ -64,7 +68,7 @@ export const tsParseErrorFinding = (input: {
   readonly source: string;
   readonly language: "typescript" | "javascript";
   readonly starts: ReadonlyArray<number>;
-  readonly first: { readonly pos?: number; readonly message: string } | undefined;
+  readonly first: ParseErrorFirst | undefined;
 }): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const pos = input.first?.pos ?? 0;
   const span = makeSpanFromOffsets(
@@ -87,7 +91,7 @@ export const tsParseErrorFinding = (input: {
   ];
 };
 
-export const inspectTsNumericLiteral = (
+const inspectTsNumericLiteral = (
   deps: TsInspectDeps,
   node: AstNode,
   rawNum: string,
@@ -111,7 +115,7 @@ export const inspectTsNumericLiteral = (
   }
 };
 
-export const inspectTsUnaryNegLiteral = (
+const inspectTsUnaryNegLiteral = (
   deps: TsInspectDeps,
   node: AstNode,
   ctxName: string | undefined
@@ -129,7 +133,7 @@ export const inspectTsUnaryNegLiteral = (
   }
 };
 
-export const inspectTsUnaryRest = (
+const inspectTsUnaryRest = (
   deps: TsInspectDeps,
   node: AstNode,
   op: string,
@@ -151,7 +155,7 @@ export const inspectTsUnaryRest = (
   deps.inspectExpr(arg, ctxName);
 };
 
-export const inspectTsBinaryRemainder = (
+const inspectTsBinaryRemainder = (
   deps: TsInspectDeps,
   node: AstNode,
   op: string,
@@ -162,7 +166,7 @@ export const inspectTsBinaryRemainder = (
   else deps.inspectExpr(node["right"], ctxName);
 };
 
-export const inspectTsFoldOperands = (
+const inspectTsFoldOperands = (
   deps: TsInspectDeps,
   node: AstNode,
   l: ExprClass,
@@ -183,7 +187,7 @@ export const inspectTsFoldOperands = (
     deps.inspectExpr(node["right"], ctxName);
 };
 
-export const inspectTsCoerceFirst = (
+const inspectTsCoerceFirst = (
   deps: TsInspectDeps,
   node: AstNode,
   first: unknown,
@@ -209,7 +213,7 @@ export const inspectTsCoerceFirst = (
   return false;
 };
 
-export const inspectTsMathCall = (
+const inspectTsMathCall = (
   deps: TsInspectDeps,
   node: AstNode,
   calleeName: string,
@@ -240,7 +244,7 @@ export const tsMemberPropName = (node: AstNode): string | undefined => {
   return undefined;
 };
 
-export const inspectTsMemberRest = (
+const inspectTsMemberRest = (
   deps: TsInspectDeps,
   node: AstNode,
   ctxName: string | undefined
@@ -255,7 +259,8 @@ export const inspectTsMemberRest = (
         ctxName ?? deps.textOf(node),
         `Property read ${deps.textOf(node)} from locally shadowed config/state object`
       );
-      if (node["computed"] === true) deps.inspectExpr(node["property"], ctxName);
+      if (node["computed"] === true)
+        deps.inspectExpr(node["property"], ctxName);
       return;
     }
     if (b === "magic") {
@@ -265,7 +270,8 @@ export const inspectTsMemberRest = (
         ctxName ?? deps.textOf(node),
         `Property read ${deps.textOf(node)} from local magic-constant binding`
       );
-      if (node["computed"] === true) deps.inspectExpr(node["property"], ctxName);
+      if (node["computed"] === true)
+        deps.inspectExpr(node["property"], ctxName);
       return;
     }
   }
@@ -273,7 +279,7 @@ export const inspectTsMemberRest = (
   if (node["computed"] === true) deps.inspectExpr(node["property"], ctxName);
 };
 
-export const inspectTsExprTail = (
+const inspectTsExprTail = (
   deps: TsInspectDeps,
   node: AstNode,
   t: string,
@@ -326,7 +332,7 @@ export const inspectTsExprTail = (
   for (const child of jsChildren(node)) deps.inspectExpr(child, ctxName);
 };
 
-export const inspectTsEnum = (
+const inspectTsEnum = (
   deps: TsInspectDeps,
   stmt: AstNode,
   ctxName: string | undefined
@@ -343,7 +349,7 @@ export const inspectTsEnum = (
   }
 };
 
-export const inspectTsStmtTail = (
+const inspectTsStmtTail = (
   deps: TsInspectDeps,
   stmt: AstNode,
   t: string,
@@ -396,7 +402,7 @@ export const inspectTsStmtTail = (
   deps.inspectExpr(stmt, ctxName);
 };
 
-export const refuseProps = (
+const refuseProps = (
   pat: AstNode,
   role: LoaderRole | undefined,
   ctxName: string | undefined,
@@ -417,7 +423,7 @@ export const refuseProps = (
   }
 };
 
-export const patRoleRest = (
+const patRoleRest = (
   pat: AstNode,
   t: string | undefined,
   role: LoaderRole | undefined,
@@ -436,4 +442,20 @@ export const patRoleRest = (
     if (prop["type"] === "RestElement") return pr(prop, role);
     return onProp(prop);
   });
+};
+
+export const tsInspectOps = {
+  inspectTsBinaryRemainder,
+  inspectTsCoerceFirst,
+  inspectTsEnum,
+  inspectTsExprTail,
+  inspectTsFoldOperands,
+  inspectTsMathCall,
+  inspectTsMemberRest,
+  inspectTsNumericLiteral,
+  inspectTsStmtTail,
+  inspectTsUnaryNegLiteral,
+  inspectTsUnaryRest,
+  patRoleRest,
+  refuseProps,
 };

@@ -13,7 +13,11 @@ import { makeTsClassifyHelpers } from "./ts-classify.ts";
 import * as TE from "./ts-engine.ts";
 import * as TI from "./ts-inspect.ts";
 
-export const runTsDriver = (
+const { listProp, strProp, tsNumericRaw } = S.zmcSharedOps;
+const TEO = TE.tsEngineOps;
+const TIO = TI.tsInspectOps;
+
+const runTsDriver = (
   input: TE.TsEngineInput,
   base: {
     readonly classifyNumericRaw: (
@@ -32,25 +36,33 @@ export const runTsDriver = (
 ): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const { file, findings, language, policy, source } = input;
   const st = TE.initTsState(input);
-  const { attempt, emitted, mutated, program, scopes, settled, starts, walked } =
-    st;
+  const {
+    attempt,
+    emitted,
+    mutated,
+    program,
+    scopes,
+    settled,
+    starts,
+    walked,
+  } = st;
 
   const loaderRole = (node: unknown): LoaderRole | undefined => {
     const cur = S.unwrapTs(node);
     if (!S.isRec(cur)) return undefined;
-    const t = S.strProp(cur, "type");
+    const t = strProp(cur, "type");
     if (t === "ChainExpression") return loaderRole(cur["expression"]);
     if (t === "AwaitExpression") return loaderRole(cur["argument"]);
     if (t === "ImportExpression") return base.loaderModuleRole(cur["source"]);
-    if (t === "Identifier") return hooks.il(S.strProp(cur, "name") ?? "");
+    if (t === "Identifier") return hooks.il(strProp(cur, "name") ?? "");
     if (t === "MemberExpression") {
       const key = base.tsPropertyName(cur);
-      const host = S.strProp(S.unwrapTs(cur["object"]), "name") ?? "";
+      const host = strProp(S.unwrapTs(cur["object"]), "name") ?? "";
       return hooks.ml(cur, key, host);
     }
     if (t !== "CallExpression") return undefined;
     if (tc.isRequireCallee(cur["callee"]))
-      return base.loaderModuleRole(S.listProp(cur, "arguments")[0]);
+      return base.loaderModuleRole(listProp(cur, "arguments")[0]);
     const callee = S.unwrapTs(cur["callee"]);
     const method = base.tsPropertyName(callee);
     const inner = S.isRec(callee) ? loaderRole(callee["object"]) : undefined;
@@ -59,7 +71,7 @@ export const runTsDriver = (
 
   const callProvenance = (node: S.AstNode): Provenance => {
     const callee = S.unwrapTs(node["callee"]);
-    const args = S.listProp(node, "arguments");
+    const args = listProp(node, "arguments");
     const chain = S.tsMemberChain(callee);
     if (tc.isRequireCallee(callee)) {
       const loader = A.join(S.stripJsGlobal(chain ?? []), ".");
@@ -131,7 +143,7 @@ export const runTsDriver = (
   const isUnverifiedRoot = (name: string) => hooks.iu(name);
 
   const inspectKey = (owner: S.AstNode, ctxName: string | undefined) =>
-    TE.inspectTsKey(owner, source, ctxName, inspectExpr);
+    TEO.inspectTsKey(owner, source, ctxName, inspectExpr);
 
   const inspectPattern = (root: unknown, ctxName: string | undefined): void => {
     for (const { node: pat, part } of jsPatternParts(root))
@@ -154,7 +166,7 @@ export const runTsDriver = (
   const inspectLoad = (node: unknown, ctxName: string | undefined): void => {
     const cur = S.unwrapTs(node);
     if (!S.isRec(cur)) return;
-    const t = S.strProp(cur, "type") ?? "";
+    const t = strProp(cur, "type") ?? "";
     if (t === "Identifier") return;
     if (t === "AwaitExpression") inspectLoad(cur["argument"], ctxName);
     else if (t === "ChainExpression") inspectLoad(cur["expression"], ctxName);
@@ -200,65 +212,65 @@ export const runTsDriver = (
 
   const inspectExpr = (node: unknown, ctxName: string | undefined): void => {
     if (!S.isRec(node)) return;
-    const t = S.strProp(node, "type") ?? "";
+    const t = strProp(node, "type") ?? "";
     if (JS_TYPE_ONLY.has(t)) return;
     if (S.TS_WRAPPERS.has(t)) {
       inspectExpr(node["expression"], ctxName);
       return;
     }
-    const rawNum = S.tsNumericRaw(node, source);
+    const rawNum = tsNumericRaw(node, source);
     if (rawNum !== undefined) {
-      TI.inspectTsNumericLiteral(tsDeps, node, rawNum, ctxName);
+      TIO.inspectTsNumericLiteral(tsDeps, node, rawNum, ctxName);
       return;
     }
     if (hooks.ce(node, ctxName)) return;
     if (t === "UnaryExpression") {
-      const op = S.strProp(node, "operator") ?? "";
+      const op = strProp(node, "operator") ?? "";
       const arg = node["argument"];
-      const hasNum = S.tsNumericRaw(arg, source) !== undefined;
+      const hasNum = tsNumericRaw(arg, source) !== undefined;
       if (op === "-" && hasNum) {
         hooks.sn(op, arg, hasNum);
-        TI.inspectTsUnaryNegLiteral(tsDeps, node, ctxName);
+        TIO.inspectTsUnaryNegLiteral(tsDeps, node, ctxName);
         return;
       }
-      TI.inspectTsUnaryRest(tsDeps, node, op, arg, ctxName);
+      TIO.inspectTsUnaryRest(tsDeps, node, op, arg, ctxName);
       return;
     }
     if (t === "BinaryExpression") {
-      const op = S.strProp(node, "operator") ?? "";
+      const op = strProp(node, "operator") ?? "";
       if (
         hooks.cb(node, op, ctxName, (l, r) =>
-          TI.inspectTsFoldOperands(tsDeps, node, l, r, ctxName)
+          TIO.inspectTsFoldOperands(tsDeps, node, l, r, ctxName)
         )
       )
         return;
-      TI.inspectTsBinaryRemainder(tsDeps, node, op, ctxName);
+      TIO.inspectTsBinaryRemainder(tsDeps, node, op, ctxName);
       return;
     }
     if (t === "CallExpression") {
       const calleeName = tc.globalCallee(node["callee"]);
-      const args = S.listProp(node, "arguments");
+      const args = listProp(node, "arguments");
       const isPow =
         calleeName === "Math.pow" &&
         args.length === 2 &&
         isAllowedBase10LivePow(args[0], args[1]);
-      const isCoerce =
-        S.TS_COERCE_CALLEES.has(calleeName) && args.length >= 1;
+      const isCoerce = S.TS_COERCE_CALLEES.has(calleeName) && args.length >= 1;
       if (isPow) inspectExpr(args[1], ctxName);
       if (
         (isPow || isCoerce) &&
         hooks.cc(node, args, ctxName, isPow, isCoerce, (first) =>
-          TI.inspectTsCoerceFirst(tsDeps, node, first, ctxName)
+          TIO.inspectTsCoerceFirst(tsDeps, node, first, ctxName)
         )
       )
         return;
-      if (TI.inspectTsMathCall(tsDeps, node, calleeName, args, ctxName)) return;
+      if (TIO.inspectTsMathCall(tsDeps, node, calleeName, args, ctxName))
+        return;
       inspectCallee(node["callee"], ctxName);
       for (const a of args) inspectExpr(a, ctxName);
       return;
     }
     if (t === "Identifier") {
-      const name = S.strProp(node, "name") ?? "";
+      const name = strProp(node, "name") ?? "";
       if (
         !TE.emitTsIdentFinding({
           ctxName,
@@ -275,7 +287,7 @@ export const runTsDriver = (
     if (t === "MemberExpression") {
       const propName = TI.tsMemberPropName(node);
       if (hooks.clen(node, propName, ctxName)) return;
-      TI.inspectTsMemberRest(tsDeps, node, ctxName);
+      TIO.inspectTsMemberRest(tsDeps, node, ctxName);
       return;
     }
     if (t === "AssignmentExpression") {
@@ -291,7 +303,7 @@ export const runTsDriver = (
       hooks.fa(left, ctxName);
       return;
     }
-    TI.inspectTsExprTail(tsDeps, node, t, ctxName);
+    TIO.inspectTsExprTail(tsDeps, node, t, ctxName);
   };
 
   const inspectTypeKeys = (root: S.AstNode): void => {
@@ -308,13 +320,13 @@ export const runTsDriver = (
 
   const inspectFunction = (fn: S.AstNode, fnName: string | undefined): void => {
     scopes.push();
-    const selfName = S.strProp(fn["id"], "name");
+    const selfName = strProp(fn["id"], "name");
     if (selfName !== undefined && fn["type"] === "FunctionExpression")
       scopes.set(selfName, { kind: "dynamic", prov: "input" });
     const body = fn["body"];
     hooks.fn(fn, fnName, body, tc.declarePattern);
     if (S.isRec(body) && body["type"] === "BlockStatement")
-      inspectStatements(S.listProp(body, "body"), fnName);
+      inspectStatements(listProp(body, "body"), fnName);
     else inspectExpr(body, fnName);
     leaveScope(fn);
   };
@@ -324,18 +336,18 @@ export const runTsDriver = (
     ctxName: string | undefined
   ): void => {
     if (!S.isRec(stmt)) return;
-    const t = S.strProp(stmt, "type") ?? "";
+    const t = strProp(stmt, "type") ?? "";
     if (JS_TYPE_ONLY.has(t)) return;
     if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration") {
       inspectStatement(stmt["declaration"], ctxName);
       return;
     }
     if (t === "TSEnumDeclaration") {
-      TI.inspectTsEnum(tsDeps, stmt, ctxName);
+      TIO.inspectTsEnum(tsDeps, stmt, ctxName);
       return;
     }
     if (t === "VariableDeclaration") {
-      TE.inspectTsVarDecls(stmt, ctxName, (d, init, nameHint) => {
+      TEO.inspectTsVarDecls(stmt, ctxName, (d, init, nameHint) => {
         if (init !== null && init !== undefined) {
           if (tc.isExternalLoad(init) || loaderRole(init) !== undefined) {
             hooks.vi(d, init, nameHint, bindPattern, tc.declarePattern);
@@ -355,14 +367,14 @@ export const runTsDriver = (
     }
     if (hooks.fd(t)) {
       const fnName = S.isRec(stmt["id"])
-        ? S.strProp(stmt["id"], "name")
+        ? strProp(stmt["id"], "name")
         : ctxName;
       inspectFunction(stmt, fnName);
       return;
     }
     if (t === "ClassDeclaration" || t === "ClassExpression") {
       const clsName = S.isRec(stmt["id"])
-        ? S.strProp(stmt["id"], "name")
+        ? strProp(stmt["id"], "name")
         : ctxName;
       hooks.cu(stmt, clsName);
       TE.inspectTsClassBody({
@@ -432,12 +444,12 @@ export const runTsDriver = (
       if (S.isRec(body) && body["type"] === "TSModuleBlock") {
         scopes.push();
         hooks.mi(body);
-        inspectStatements(S.listProp(body, "body"), ctxName);
+        inspectStatements(listProp(body, "body"), ctxName);
         leaveScope(body);
       } else inspectStatement(body, ctxName);
       return;
     }
-    TI.inspectTsStmtTail(tsDeps, stmt, t, ctxName);
+    TIO.inspectTsStmtTail(tsDeps, stmt, t, ctxName);
   };
 
   const inspectStatements = (
@@ -516,6 +528,8 @@ export const runTsDriver = (
   scopes.push();
   inspectStatements(program.body, undefined);
   const root = asJsNode({ ...program });
-  hooks.au(root, TE.tsAuditHandlers(language, tc.emit, tc.textOf));
+  hooks.au(root, TEO.tsAuditHandlers(language, tc.emit, tc.textOf));
   return findings;
 };
+
+export const tsDriverOps = { runTsDriver };

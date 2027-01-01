@@ -52,7 +52,7 @@ const embeddedAsset = (file: string): EmbeddedFile | undefined => {
   return undefined;
 };
 
-export const loadWasm = async (
+const loadWasm = async (
   pkg: string,
   file: string
 ): Promise<Uint8Array> => {
@@ -77,7 +77,7 @@ export const isParserRuntimeReady = (): boolean => {
   }
 };
 
-export const withRustTree = <T>(
+const withRustTree = <T>(
   parser: Parser,
   src: string,
   fn: (tree: Tree) => T
@@ -94,19 +94,19 @@ export const withRustTree = <T>(
 export const isRec = (v: unknown): v is AstNode =>
   typeof v === "object" && v !== null && !A.isArray(v);
 
-export const strProp = (v: unknown, k: string): string | undefined => {
+const strProp = (v: unknown, k: string): string | undefined => {
   if (!isRec(v)) return undefined;
   const x = v[k];
   return typeof x === "string" ? x : undefined;
 };
 
-export const numProp = (v: unknown, k: string): number | undefined => {
+const numProp = (v: unknown, k: string): number | undefined => {
   if (!isRec(v)) return undefined;
   const x = v[k];
   return typeof x === "number" ? x : undefined;
 };
 
-export const listProp = (v: unknown, k: string): ReadonlyArray<unknown> => {
+const listProp = (v: unknown, k: string): ReadonlyArray<unknown> => {
   if (!isRec(v)) return [];
   const x = v[k];
   return A.isArray(x) ? x : [];
@@ -120,7 +120,7 @@ export const lineStarts = (src: string): ReadonlyArray<number> => {
   return starts;
 };
 
-export const posAt = (
+const posAt = (
   starts: ReadonlyArray<number>,
   offset: number
 ): { readonly line: number; readonly column: number } => {
@@ -136,7 +136,7 @@ export const posAt = (
   return { line: lo + 1, column: clamped - lineStart + 1 };
 };
 
-export const makeSpanFromOffsets = (
+const makeSpanFromOffsets = (
   starts: ReadonlyArray<number>,
   rawStart: number,
   rawEnd: number
@@ -163,7 +163,7 @@ export const clipExpr = (text: string): string => {
     : `${Str.slice(0, 117)(normalized)}...`;
 };
 
-export const inferCategory = (
+const inferCategory = (
   contextName: string | undefined,
   exprText: string
 ): C.ZeroMagicConstantCategory => {
@@ -255,15 +255,15 @@ export const LEADING_ZERO_INT_RE =
   /^0[0-9_]+(?:n|[ui](?:8|16|32|64|128|size))?$/u;
 export const OBFUSCATED_TRIVIAL_FLOAT_RE =
   /^(?:0|1|2)\.0(?:0+|_0+)(?:_?(?:f32|f64))?$/u;
-export const TS_TRIVIAL_RE = /^(0|1|2)(?:n|\.0)?$/u;
-export const RUST_TRIVIAL_INT_RE =
+const TS_TRIVIAL_RE = /^(0|1|2)(?:n|\.0)?$/u;
+const RUST_TRIVIAL_INT_RE =
   /^(0|1|2)(?:_?(?:u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize))?$/u;
-export const RUST_TRIVIAL_FLOAT_RE = /^(0|1|2)\.0(?:_?(?:f32|f64))?$/u;
+const RUST_TRIVIAL_FLOAT_RE = /^(0|1|2)\.0(?:_?(?:f32|f64))?$/u;
 export const TS_BASE10_RE = /^10n?$/u;
 export const RUST_BASE10_RE =
   /^10(?:_?(?:u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize|f32|f64))?(?:\.0(?:_?(?:f32|f64))?)?$/u;
 
-export const isCanonicalOne = (raw: string, lang: "ts" | "rust"): boolean => {
+const isCanonicalOne = (raw: string, lang: "ts" | "rust"): boolean => {
   const trimmed = Str.trim(raw);
   if (lang === "ts")
     return trimmed === "1" || trimmed === "1n" || trimmed === "1.0";
@@ -274,7 +274,7 @@ export const isCanonicalOne = (raw: string, lang: "ts" | "rust"): boolean => {
   );
 };
 
-export const isCanonicalZero = (raw: string, lang: "ts" | "rust"): boolean => {
+const isCanonicalZero = (raw: string, lang: "ts" | "rust"): boolean => {
   const trimmed = Str.trim(raw);
   if (lang === "ts")
     return trimmed === "0" || trimmed === "0n" || trimmed === "0.0";
@@ -319,7 +319,11 @@ export const TS_COERCE_CALLEES = new Set([
 ]);
 
 export const NODE_MODULE = new Set(["module", "node:module"]);
-export const NODE_MODULE_SELF = new Set(["Module", "default", "module.exports"]);
+export const NODE_MODULE_SELF = new Set([
+  "Module",
+  "default",
+  "module.exports",
+]);
 export const LOADER_HOSTS = new Set([
   "global",
   "globalThis",
@@ -388,7 +392,7 @@ export const tsStaticString = (node: unknown): string | undefined => {
   return undefined;
 };
 
-export const tsNumericRaw = (
+const tsNumericRaw = (
   node: unknown,
   source: string
 ): string | undefined => {
@@ -451,7 +455,7 @@ export const stripJsGlobal = (
     ? chain.slice(1)
     : chain;
 
-export const tsRootIdent = (
+const tsRootIdent = (
   node: unknown,
   isGlobal: (name: string) => boolean = () => true
 ): string | undefined => {
@@ -476,7 +480,7 @@ export const tsRootIdent = (
   return undefined;
 };
 
-export const tsPatternNames = (pat: unknown, out: Array<string>): void => {
+const tsPatternNames = (pat: unknown, out: Array<string>): void => {
   if (!isRec(pat)) return;
   const t = strProp(pat, "type");
   if (t === "Identifier") {
@@ -562,7 +566,7 @@ export const needsRustAnalyzer = (input: {
   );
 };
 
-export const matchTrivial = (
+const matchTrivial = (
   trimmed: string,
   lang: "ts" | "rust",
   allowed: ReadonlySet<C.TrivialMathIdentity>
@@ -586,23 +590,39 @@ export const OBF = "obfuscated-constant-expression" as const;
 export const UNV = "untrusted-config-source" as const;
 export const OBF_RES: ExprClass = { code: OBF, kind: "magic" };
 
-export const msgFold = (expr: string): string =>
+const msgFold = (expr: string): string =>
   `Constant-folded expression ${expr} in declared money/risk math path`;
-export const msgRustFold = (expr: string): string =>
+const msgRustFold = (expr: string): string =>
   `Constant-folded Rust expression ${expr} in declared money/risk math path`;
-export const msgLen = (expr: string): string =>
+const msgLen = (expr: string): string =>
   `Constant length expression ${expr} in declared money/risk math path`;
-export const msgParse = (expr: string): string =>
+const msgParse = (expr: string): string =>
   `String-parsed numeric constant ${expr} in declared money/risk math path`;
 export const mu = (name: string): string =>
   `Config/state binding ${name} has no governed import or live-state call provenance`;
-export const mf = (t: (n: AstNode) => string, n: AstNode): string =>
-  msgFold(t(n));
-export const mtl = (t: (n: AstNode) => string, n: AstNode): string =>
-  msgLen(t(n));
+const mf = (t: (n: AstNode) => string, n: AstNode): string => msgFold(t(n));
+const mtl = (t: (n: AstNode) => string, n: AstNode): string => msgLen(t(n));
 export const mrf = (n: { readonly text: string }): string =>
   msgRustFold(clipExpr(n.text));
 export const mp = (n: { readonly text: string }): string =>
   msgParse(clipExpr(n.text));
 export const mrl = (n: { readonly text: string }): string =>
   msgLen(clipExpr(n.text));
+
+export const zmcSharedOps = {
+  inferCategory,
+  isCanonicalOne,
+  isCanonicalZero,
+  listProp,
+  loadWasm,
+  makeSpanFromOffsets,
+  matchTrivial,
+  mf,
+  mtl,
+  numProp,
+  strProp,
+  tsNumericRaw,
+  tsPatternNames,
+  tsRootIdent,
+  withRustTree,
+};

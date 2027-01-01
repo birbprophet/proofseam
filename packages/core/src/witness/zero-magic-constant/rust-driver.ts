@@ -22,7 +22,16 @@ import * as RE from "./rust-engine.ts";
 import * as RI from "./rust-inspect.ts";
 import * as S from "./shared.ts";
 
-export const runRustDriver = (
+const { rustParseErrorFinding, rustPatternNames } = RA.rustAstOps;
+const {
+  inspectRustEnumVariant,
+  isRustTokenIdentUnverified,
+  rustUnavailableFinding,
+} = RE.rustEngineOps;
+const RIO = RI.rustInspectOps;
+const { withRustTree } = S.zmcSharedOps;
+
+const runRustDriver = (
   input: {
     readonly file: string;
     readonly source: string;
@@ -41,8 +50,8 @@ export const runRustDriver = (
   makeHooks: (ctx: RE.RustDriverCtx) => RE.RustDriverHooks
 ): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const { file, parser, policy, refusal, source } = input;
-  if (parser === undefined) return RE.rustUnavailableFinding(file, refusal);
-  return S.withRustTree(parser, source, (tree) => {
+  if (parser === undefined) return rustUnavailableFinding(file, refusal);
+  return withRustTree(parser, source, (tree) => {
     const root = tree.rootNode;
     const findings: Array<C.ZeroMagicConstantFinding> = [];
     const emitted = new Set<string>();
@@ -129,7 +138,11 @@ export const runRustDriver = (
       )
         return;
       if (node.type === "array_type")
-        inspectRustType(node.childForFieldName("element"), ctxName, inExpression);
+        inspectRustType(
+          node.childForFieldName("element"),
+          ctxName,
+          inExpression
+        );
       if (hooks.ty(node, ctxName, inExpression)) return;
       rc.emit(
         node,
@@ -261,12 +274,12 @@ export const runRustDriver = (
         inspectRustType(node, ctxName, true);
         return;
       }
-      if (RI.inspectRustDecl(rustDeps, node, ctxName)) return;
-      if (RI.inspectRustLiteral(rustDeps, node, ctxName)) return;
+      if (RIO.inspectRustDecl(rustDeps, node, ctxName)) return;
+      if (RIO.inspectRustLiteral(rustDeps, node, ctxName)) return;
       if (node.type === "let_declaration") {
         const pattern = node.childForFieldName("pattern");
         const bound: Array<string> = [];
-        RA.rustPatternNames(pattern, bound);
+        rustPatternNames(pattern, bound);
         const val = node.childForFieldName("value");
         const type = node.childForFieldName("type");
         const nameHint = bound[0] ?? ctxName;
@@ -313,7 +326,7 @@ export const runRustDriver = (
         const body = node.childForFieldName("body");
         if (body !== null)
           hooks.va(body, enumName, (variant) =>
-            RE.inspectRustEnumVariant(variant, enumName, inspectRustNode)
+            inspectRustEnumVariant(variant, enumName, inspectRustNode)
           );
         return;
       }
@@ -331,10 +344,10 @@ export const runRustDriver = (
           (arg.type === "integer_literal" || arg.type === "float_literal")
         ) {
           hooks.nl(op, arg);
-          RI.inspectRustUnaryNegLiteral(rustDeps, node, ctxName);
+          RIO.inspectRustUnaryNegLiteral(rustDeps, node, ctxName);
           return;
         }
-        RI.inspectRustUnaryRest(rustDeps, node, op, arg, ctxName);
+        RIO.inspectRustUnaryRest(rustDeps, node, op, arg, ctxName);
         return;
       }
       if (node.type === "binary_expression") {
@@ -363,7 +376,7 @@ export const runRustDriver = (
           if (isPow) inspectRustNode(args[0] ?? null, ctxName);
           if (hooks.mc(node, recv, method, args, ctxName, isPow)) return;
           if (
-            RI.inspectRustFoldMethodCall(
+            RIO.inspectRustFoldMethodCall(
               rustDeps,
               node,
               recv,
@@ -386,7 +399,7 @@ export const runRustDriver = (
             return;
           }
           if (
-            RI.inspectRustScopedCallRest(rustDeps, node, fnName, args, ctxName)
+            RIO.inspectRustScopedCallRest(rustDeps, node, fnName, args, ctxName)
           )
             return;
         }
@@ -397,7 +410,7 @@ export const runRustDriver = (
       if (node.type === "field_expression") {
         const valueNode = node.childForFieldName("value");
         const fieldNode = node.childForFieldName("field");
-        if (RI.checkRustFieldBinding(rustDeps, node, valueNode, ctxName))
+        if (RIO.checkRustFieldBinding(rustDeps, node, valueNode, ctxName))
           return;
         inspectRustNode(valueNode, ctxName);
         hooks.fm(fieldNode, ctxName);
@@ -413,18 +426,24 @@ export const runRustDriver = (
           valueOf(pathText)?.kind !== "magic" &&
           valueOf(pathText)?.kind !== "shadowed-config";
         if (hooks.sc(node, pathNode, canExt, ctxName)) return;
-        RI.checkRustScopedBinding(rustDeps, node, pathText, name, ctxName);
+        RIO.checkRustScopedBinding(rustDeps, node, pathText, name, ctxName);
         return;
       }
       if (node.type === "identifier") {
         const name = unrawRust(node.text);
         if (
-          RE.emitRustIdentBinding({ ctxName, emit: rc.emit, name, node, valueOf })
+          RE.emitRustIdentBinding({
+            ctxName,
+            emit: rc.emit,
+            name,
+            node,
+            valueOf,
+          })
         )
           return;
         const token = node.parent?.type === "token_tree";
         const path = token ? RA.rustTokenPath(node) : [name];
-        const unvOk = RE.isRustTokenIdentUnverified(node, name, valueOf, names);
+        const unvOk = isRustTokenIdentUnverified(node, name, valueOf, names);
         hooks.id(
           node,
           name,
@@ -470,7 +489,7 @@ export const runRustDriver = (
     });
 
     if (hooks.ce(root)) {
-      return RA.rustParseErrorFinding(file, root);
+      return rustParseErrorFinding(file, root);
     }
 
     prebindRustItems(rustChildren(root));
@@ -484,3 +503,5 @@ export const runRustDriver = (
     return findings;
   });
 };
+
+export const rustDriverOps = { runRustDriver };
