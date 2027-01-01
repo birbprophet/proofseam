@@ -2,6 +2,8 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { canonicalJson } from "../receipt.ts";
+import { isNonBlankWellFormed } from "../seam-value.ts";
 import {
   extFail,
   type ExtractionError,
@@ -488,9 +490,27 @@ export const extractJsonPath = (
   source: string,
   selector: string,
   ordered: boolean,
-  wireEnum: boolean
+  wireEnum: boolean,
+  hooks: {
+    readonly isDepthExceeded: (depth: number) => boolean;
+    readonly checkDupJsonKey: (
+      seen: ReadonlySet<string>,
+      key: string
+    ) => Result.Result<void, ExtractionError>;
+    readonly handleSelectorKey: (
+      key: string,
+      ch: string | undefined,
+      segs: Array<PathSegment>,
+      i: number
+    ) => Result.Result<SelectorKeyStep, ExtractionError>;
+    readonly stringEnum: (
+      resolvedDeclId: string,
+      named: boolean,
+      members: ReadonlyArray<readonly [string | undefined, string | undefined]>
+    ) => Result.Result<ExtractedBinding, ExtractionError>;
+  }
 ): Result.Result<ExtractedBinding, ExtractionError> => {
-  const segsRes = parseJsonPathSelector(selector);
+  const segsRes = parseJsonPathSelector(selector, hooks.handleSelectorKey);
   if (Result.isFailure(segsRes)) return Result.fail(segsRes.failure);
   const resolvedDeclId = `$${Arr.join(
     Arr.map(segsRes.success, (seg) =>
@@ -500,7 +520,7 @@ export const extractJsonPath = (
     ),
     ""
   )}`;
-  const docRes = parseExactJsonDocument(source);
+  const docRes = parseExactJsonDocument(source, hooks);
   if (Result.isFailure(docRes)) return Result.fail(docRes.failure);
   let cur: ExactJsonNode = docRes.success;
   for (const seg of segsRes.success) {
@@ -543,7 +563,7 @@ export const extractJsonPath = (
         )
       );
     if (cur.kind === "object")
-      return stringEnum(
+      return hooks.stringEnum(
         resolvedDeclId,
         true,
         Arr.map(

@@ -3,6 +3,7 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
+import { canonicalJson } from "../receipt.ts";
 import type {
   GlobalOrMockMutationKind,
   TeardownHookKind,

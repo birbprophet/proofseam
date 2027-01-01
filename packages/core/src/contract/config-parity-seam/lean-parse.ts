@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { isNonBlankWellFormed } from "../seam-value.ts";
 import {
   decodeCommonEscape,
   extFail,

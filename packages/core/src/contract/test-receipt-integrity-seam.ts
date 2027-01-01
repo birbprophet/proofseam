@@ -14,12 +14,8 @@ import {
 } from "./test-receipt-integrity-seam/ast-helpers.ts";
 import * as Ev from "./test-receipt-integrity-seam/eval-helpers.ts";
 import * as Msg from "./test-receipt-integrity-seam/receipt-messages.ts";
-import {
-  isSavedOriginalRestore,
-} from "./test-receipt-integrity-seam/saved-originals.ts";
-import {
-  scanTestSourceHygieneWithHooks,
-} from "./test-receipt-integrity-seam/scanner-core.ts";
+import { isSavedOriginalRestore } from "./test-receipt-integrity-seam/saved-originals.ts";
+import { scanTestSourceHygieneWithHooks } from "./test-receipt-integrity-seam/scanner-core.ts";
 import * as Sch from "./test-receipt-integrity-seam/schema.ts";
 import { digestOf, type Sha256Digest as H, kit, sha256Digest } from "./text.ts";
 

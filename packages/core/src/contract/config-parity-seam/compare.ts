@@ -49,17 +49,28 @@ export const wireValues = (value: ParityValue): ParityValue => {
     : value;
 };
 
+export interface CompareHooks {
+  readonly isIntMismatch: (
+    e: Result.Result<bigint, string>,
+    a: Result.Result<bigint, string>
+  ) => boolean;
+  readonly computeUseOrdered: (
+    ordered: boolean,
+    expected: { readonly ordered?: boolean },
+    actual: { readonly ordered?: boolean }
+  ) => boolean;
+  readonly typeMismatchResult: (
+    expected: ParityValue,
+    actual: ParityValue
+  ) => CompareResult;
+}
+
 export const compareParityValues = (
   expected: ParityValue,
   actual: ParityValue,
-  ordered: boolean
-):
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly code: "type-mismatch" | "value-mismatch";
-      readonly message: string;
-    } => {
+  ordered: boolean,
+  hooks: CompareHooks
+): CompareResult => {
   if (expected.kind === "int" && actual.kind === "int") {
     const e = parseExactIntBigInt(expected.value, false);
     const a = parseExactIntBigInt(actual.value, false);
@@ -188,7 +199,7 @@ export const compareParityValues = (
             message: `Table key order mismatch at index ${String(i)}: expected ${ee.key}, got ${ae.key}`,
           };
         }
-        const cmp = compareParityValues(ee.value, ae.value, false);
+        const cmp = compareParityValues(ee.value, ae.value, false, hooks);
         if (!cmp.ok) {
           return {
             ok: false,

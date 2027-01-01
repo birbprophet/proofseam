@@ -3,6 +3,7 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { isNonBlankWellFormed } from "../seam-value.ts";
 import {
   extFail,
   type ExtractionError,
@@ -32,9 +33,20 @@ import {
   parseExactIntValue,
 } from "./value-canon.ts";
 
+export type IsUnsafeTsIntFn = (
+  signedNum: number,
+  parsedInt: { readonly success: bigint }
+) => boolean;
+
+export interface TsValueHooks {
+  readonly isUnsafeTsInt: IsUnsafeTsIntFn;
+  readonly isComputedProp: (prop: AstNode) => boolean;
+}
+
 export const parseTsNumericNode = (
   node: AstNode,
-  signPrefix: string
+  signPrefix: string,
+  isUnsafeTsInt: IsUnsafeTsIntFn
 ): Result.Result<ParityScalarValue, ExtractionError> => {
   const nodeType = node["type"];
   if (nodeType === "BigIntLiteral") {
@@ -121,7 +133,8 @@ export const parseTsNumericNode = (
 
 export const parseTsScalar = (
   rawNode: unknown,
-  allowObjectFreeze: boolean
+  allowObjectFreeze: boolean,
+  isUnsafeTsInt: IsUnsafeTsIntFn
 ): Result.Result<ParityScalarValue, ExtractionError> => {
   const unwrapped = unwrapTsExpr(rawNode, allowObjectFreeze);
   if (Result.isFailure(unwrapped)) return Result.fail(unwrapped.failure);
@@ -160,7 +173,7 @@ export const parseTsScalar = (
     );
   }
   if (t === "NumericLiteral" || t === "BigIntLiteral")
-    return parseTsNumericNode(node, "");
+    return parseTsNumericNode(node, "", isUnsafeTsInt);
   if (
     t === "UnaryExpression" &&
     (node["operator"] === "-" || node["operator"] === "+") &&
@@ -178,7 +191,11 @@ export const parseTsScalar = (
           "unparseable-expression",
           "Unary '+' is invalid on TypeScript BigInt literals"
         );
-      return parseTsNumericNode(arg, node["operator"] === "-" ? "-" : "+");
+      return parseTsNumericNode(
+        arg,
+        node["operator"] === "-" ? "-" : "+",
+        isUnsafeTsInt
+      );
     }
     return extFail(
       "unparseable-expression",
@@ -195,7 +212,8 @@ export const parseTsScalar = (
 export const parseTsValue = (
   rawNode: unknown,
   ordered: boolean,
-  allowObjectFreeze: boolean
+  allowObjectFreeze: boolean,
+  hooks: TsValueHooks
 ): Result.Result<ParityValue, ExtractionError> => {
   const unwrapped = unwrapTsExpr(rawNode, allowObjectFreeze);
   if (Result.isFailure(unwrapped)) return Result.fail(unwrapped.failure);
@@ -250,7 +268,11 @@ export const parseTsValue = (
           `Duplicate TS table key: ${key}`
         );
       seen.add(key);
-      const valRes = parseTsScalar(prop["value"], allowObjectFreeze);
+      const valRes = parseTsScalar(
+        prop["value"],
+        allowObjectFreeze,
+        hooks.isUnsafeTsInt
+      );
       if (Result.isFailure(valRes)) return valRes;
       entries.push({ key, value: valRes.success });
     }
@@ -260,7 +282,7 @@ export const parseTsValue = (
       canonicalParityValue({ kind: "table", entries }, ordered)
     );
   }
-  return parseTsScalar(node, allowObjectFreeze);
+  return parseTsScalar(node, allowObjectFreeze, hooks.isUnsafeTsInt);
 };
 
 export const TS_MIN_SAFE_BIGINT = -9007199254740991n;
@@ -269,7 +291,8 @@ export const TS_MAX_SAFE_BIGINT = 9007199254740991n;
 export const parseTsEnumNode = (
   enumNode: AstNode,
   selector: string,
-  allowObjectFreeze: boolean
+  allowObjectFreeze: boolean,
+  isUnsafeTsInt: IsUnsafeTsIntFn
 ): Result.Result<ParityValue, ExtractionError> => {
   const members = isRecordNode(enumNode["body"])
     ? enumNode["body"]["members"]
@@ -312,7 +335,7 @@ export const parseTsEnumNode = (
     seen.add(name);
     const init = member["initializer"];
     if (init !== null && init !== undefined) {
-      const valRes = parseTsScalar(init, allowObjectFreeze);
+      const valRes = parseTsScalar(init, allowObjectFreeze, isUnsafeTsInt);
       if (Result.isFailure(valRes)) return valRes;
       if (valRes.success.kind === "int") {
         const val = BigInt(valRes.success.value);

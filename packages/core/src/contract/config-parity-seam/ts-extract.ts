@@ -5,6 +5,7 @@ import * as Result from "effect/Result";
 import { extFail, type ExtractionError } from "./lex-common.ts";
 import { type ExtractedBinding, FORBIDDEN_KEYS } from "./schema.ts";
 import {
+  type AstNode,
   hasDynamicEvaluation,
   hasTopLevelObjectBinding,
   hasUnsafeIdentifierReference,
@@ -12,13 +13,25 @@ import {
   isRecordNode,
   TS_PARSER_OPTIONS,
 } from "./ts-safety.ts";
-import { nodeStartOffset, parseTsEnumNode, parseTsValue } from "./ts-values.ts";
+import {
+  nodeStartOffset,
+  parseTsEnumNode,
+  parseTsValue,
+  type TsValueHooks,
+} from "./ts-values.ts";
 
 export const extractTsExport = (
   source: string,
   selector: string,
   ordered: boolean,
-  wireEnum: boolean
+  wireEnum: boolean,
+  hooks: TsValueHooks & {
+    readonly tsWireEnum: (
+      program: ReturnType<typeof parse>["program"],
+      selector: string
+    ) => Result.Result<ExtractedBinding, ExtractionError>;
+    readonly isNonConstDecl: (decl: AstNode) => boolean;
+  }
 ): Result.Result<ExtractedBinding, ExtractionError> => {
   if (
     !/^[A-Za-z_$][A-Za-z0-9_$]*$/u.test(selector) ||
@@ -31,7 +44,7 @@ export const extractTsExport = (
   let ast: unknown;
   try {
     const parsed = parse(source, TS_PARSER_OPTIONS);
-    if (wireEnum) return tsWireEnum(parsed.program, selector);
+    if (wireEnum) return hooks.tsWireEnum(parsed.program, selector);
     ast = parsed;
   } catch (err) {
     return extFail(
@@ -97,7 +110,12 @@ export const extractTsExport = (
           const declaratorNode = d;
           const resolvedDeclId = `${selector}@${nodeStartOffset(declaratorNode)}`;
           hits.push(() => {
-            const parsed = parseTsValue(init, ordered, allowObjectFreeze);
+            const parsed = parseTsValue(
+              init,
+              ordered,
+              allowObjectFreeze,
+              hooks
+            );
             if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
             if (
               parsed.success.kind === "table" &&
@@ -131,7 +149,12 @@ export const extractTsExport = (
         const enumNode = decl;
         const resolvedDeclId = `${selector}@${nodeStartOffset(enumNode)}`;
         hits.push(() => {
-          const parsed = parseTsEnumNode(enumNode, selector, allowObjectFreeze);
+          const parsed = parseTsEnumNode(
+            enumNode,
+            selector,
+            allowObjectFreeze,
+            hooks.isUnsafeTsInt
+          );
           if (Result.isFailure(parsed)) return Result.fail(parsed.failure);
           if (
             enumNode["const"] !== true &&

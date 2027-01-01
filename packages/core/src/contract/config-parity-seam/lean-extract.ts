@@ -30,7 +30,15 @@ export interface LeanMatch {
 export const extractLeanConst = (
   source: string,
   selector: string,
-  ordered: boolean
+  ordered: boolean,
+  hooks: {
+    readonly isNestedBlockOpen: (src: string, i: number) => boolean;
+    readonly isWhereStop: (rhsStop: LeanToken | undefined) => boolean;
+    readonly checkAmbiguous: (
+      matches: ReadonlyArray<LeanMatch>,
+      selector: string
+    ) => Result.Result<void, ExtractionError>;
+  }
 ): Result.Result<ExtractedBinding, ExtractionError> => {
   if (
     !/^[A-Za-z_][A-Za-z0-9_'!?]*(?:\.[A-Za-z_][A-Za-z0-9_'!?]*)*$/u.test(
@@ -41,7 +49,7 @@ export const extractLeanConst = (
       "invalid-selector",
       `Invalid Lean constant selector: ${selector}`
     );
-  const tokRes = tokenizeLean(source);
+  const tokRes = tokenizeLean(source, hooks.isNestedBlockOpen);
   if (Result.isFailure(tokRes)) return Result.fail(tokRes.failure);
   const tokens = tokRes.success;
   const scopeStack: Array<{

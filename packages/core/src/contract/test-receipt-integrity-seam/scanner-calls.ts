@@ -91,6 +91,9 @@ export interface ScanCtx {
     target: string | null,
     line: number,
     suitePath: string,
+    hook: TeardownHookKind | null,
+    ctx: ExecCtx,
+    insideDeferredFn: boolean,
     hookResets: Array<ScopedResetHit> | null
   ) => void;
   readonly recordReset: (

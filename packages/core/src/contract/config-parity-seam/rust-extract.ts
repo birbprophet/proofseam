@@ -36,14 +36,25 @@ export interface RustConstMatch {
 
 export const extractRustConst = (
   source: string,
-  selector: string
+  selector: string,
+  hooks: {
+    readonly isBlockCommentStart: (
+      c: number,
+      src: string,
+      i: number
+    ) => boolean;
+    readonly checkAmbiguous: (
+      matches: ReadonlyArray<RustConstMatch>,
+      selector: string
+    ) => Result.Result<void, ExtractionError>;
+  }
 ): Result.Result<ExtractedBinding, ExtractionError> => {
   if (!isRustSelectorValid(selector))
     return extFail(
       "invalid-selector",
       `Invalid Rust const selector: ${selector}`
     );
-  const tokRes = tokenizeRust(source);
+  const tokRes = tokenizeRust(source, hooks.isBlockCommentStart);
   if (Result.isFailure(tokRes)) return Result.fail(tokRes.failure);
   const tokens = tokRes.success;
   const scopesRes = analyzeRustScopes(tokens);
