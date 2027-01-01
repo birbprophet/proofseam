@@ -1,0 +1,838 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/refusal-message.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/types.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "SEAM|THM|DEF)",
+          "replace": "SEAM)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "INSPECT_ERR_RE.exec(detail)?.[1]",
+          "replace": "INSPECT_ERR_RE.exec(c)?.[1]",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "msg: readable(detail), code",
+          "replace": "msg: c, code",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "if (done !== undefined) built.add(done);",
+          "replace": "",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "    at += line.length;\n",
+          "replace": "    at += line.length;\n    break;\n",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF)",
+          "replace": "(?:MODLOC)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "PREM|VAC|DEFMETA|FORBID|SEAM",
+          "replace": "VAC|DEFMETA",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "const c = typeof raw === \"string\" ? detail : raw;",
+          "replace": "const c = raw;",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "detail === \"\" ? \"no diagnostic output\" : detail",
+          "replace": "detail",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "msg: readable(c), code: failure.value",
+          "replace": "msg: c, code: failure.value",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "Str.slice(-4000)(readable(c))",
+          "replace": "Str.slice(-4000)(c)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox.ts",
+          "find": "Arr.findFirst(closure, (m) => !built.has(m))",
+          "replace": "Arr.head(closure)",
+          "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        }
+      ]
+    },
+    "packages/core/src/verifier/decidable-audit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-4.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    checkGeneratedEntries \"input\" part (full.setExporting false)\n",
+          "replace": "",
+          "killedBy": "refuses a pinned olean whose instance entry was forged, in a module audit and alone"
+        }
+      ]
+    },
+    "packages/core/src/verifier/decidable-audit-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/decidable-audit.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-3.mbt.test.ts",
+        "packages/core/src/verifier/decidable-audit-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "wrapInspectErr({ mod, lbl, ms, closure: local.closure })",
+          "replace": "wrapInspectErr({ mod, lbl, ms })",
+          "killedBy": "inspecting statements refuses an unbounded option with the same message"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "| none => matchesDecidableInst locals e g",
+          "replace": "| none => e.priority == 0",
+          "killedBy": "wide derived equality and bounded options verify, and refusals name the module and cause"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "if isSameCtorHet nm && matchesSameCtor locals indNames nm then none",
+          "replace": "if vals.isEmpty then none",
+          "killedBy": "wide derived equality and bounded options verify, and refusals name the module and cause"
+        }
+      ]
+    },
+    "packages/core/src/verifier/olean-parts.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-parts-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "for part in parts do inspected := (ms, part) :: inspected",
+          "replace": "inspected := (ms, data) :: inspected",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "  for part in parts do\n    checkSimpEntries \"input\" part",
+          "replace": "  for part in [data] do\n    checkSimpEntries \"input\" part",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "isAuxThm && (isDefLike || k == \"theorem\")",
+          "replace": "isAuxThm && isDefLike",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        }
+      ]
+    },
+    "packages/core/src/verifier/olean-parts-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-parts.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "    checkSimpEntries \"input\" part (full.setExporting false)\n",
+          "replace": "",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "return parts.map (·.1)",
+          "replace": "return #[priv]",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "isAuxThm && (isDefLike || k == \"theorem\")",
+          "replace": "isAuxThm && k == \"theorem\"",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "then impl :: helpers else helpers",
+          "replace": "then helpers else helpers",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "else if ext == \\`Lean.Compiler.implementedByAttr then",
+          "replace": "else if false then",
+          "killedBy": "every part of a multipart olean is rebuilt by the inspector and the audit driver"
+        }
+      ]
+    },
+    "packages/core/src/verifier/meta-policy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/types.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/verifier/statement-immutability/helpers.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (meta === true) metaRoots.add(root);",
+          "replace": "",
+          "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "...sortStr(Arr.map([...metaRoots], (root) => `meta:${root}`)),",
+          "replace": "",
+          "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (found.length !== 0 && found.length !== files.length)",
+          "replace": "if (false)",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (file !== realpathSync(file))",
+          "replace": "if (false)",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))",
+          "replace": "if (isLibraryToolchain(imp))",
+          "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))",
+          "replace": "if (underMeta(metaRoots, importer))",
+          "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "spf(`External companion changed during verification: ${moduleName}`);",
+          "replace": "void moduleName;",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`companion:${moduleName}\\0${c.suffix}\\0${c.sha256}`",
+          "replace": "`companion:${moduleName}\\0${c.suffix}`",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "return own.length === 0 ? [] :",
+          "replace": "return false ? [] :",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "? readCompanions({ dir, moduleName })",
+          "replace": "? []",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "  metaRoots.size === 0\n    ? source",
+          "replace": "  true\n    ? source",
+          "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (!metaDeps.modules.includes(ms) || audited.has(ms))",
+          "replace": "if (false)",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (audited.size !== metaDeps.modules.length)",
+          "replace": "if (false)",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (badAx(ax)) axErr(`Library module",
+          "replace": "if (false) axErr(`Library module",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "if (metaDeps.record !== \"\" && !closureSet.has(m) && isLibraryToolchain(m))",
+          "replace": "if (!closureSet.has(m) && isLibraryToolchain(m))",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "reused-loc=unmeasured${metaDeps.record}",
+          "replace": "reused-loc=unmeasured",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "const LIBRARY_TOOLCHAIN = sp(\"Init Std Lean\");",
+          "replace": "const LIBRARY_TOOLCHAIN = sp(\"Init Std Lean Lake\");",
+          "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "find": "reused = `${seg}; ${next}`;",
+          "replace": "reused = seg;",
+          "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "find": "if (META_DEPS_RE.test(next))",
+          "replace": "if (Str.startsWith(\"meta-deps=\")(next))",
+          "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": ": refuseCompanions({ dir, moduleName }),",
+          "replace": ": [],",
+          "killedBy": "refuses a plain module beside any companion file before staging it"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(dir, companionRel(moduleName, suffix))))",
+          "replace": "if (suffix !== \".ir\" && present(P.join(dir, companionRel(moduleName, suffix))))",
+          "killedBy": "refuses a plain module beside any companion file before staging it"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (false)",
+          "killedBy": "refuses every import path that leads from a plain root to a meta root or to Lean"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (underMeta(metaRoots, imp))",
+          "killedBy": "refuses every import path that leads from a plain root to a meta root or to Lean"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "find": ": [C.reusedOleansEvidence(receipt.reusedOleans)]),",
+          "replace": ": []),",
+          "killedBy": "compares the reused oleans of a receipt whatever it claims"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "metaRoots: metaDeps.roots,",
+          "replace": "metaRoots: [],",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "r.metaRoots.length === 0 ? \"\" :",
+          "replace": "true ? \"\" :",
+          "killedBy": "compares the reused oleans of a receipt whatever it claims"
+        }
+      ]
+    },
+    "packages/core/src/verifier/module-workers.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/module-workers.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (stamps.get(rel) !== stampOf(P.join(stageDir, rel)))",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (found.length !== stamps.size)",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "        checkStamps({ stageDir, stamps });\n",
+          "replace": "",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true)",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (built.tcbLoc !== tcbLoc + row[0])",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "      String(tcbLoc),\n",
+          "replace": "      \"0\",\n",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "i.stdRoot ? \"std\" : \"partial\"",
+          "replace": "\"partial\"",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "[`${relOf(moduleName)}.olean`, ...companions],",
+          "replace": "[`${relOf(moduleName)}.olean`],",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (!parents.has(moduleName)) return i.checker(moduleName);",
+          "replace": "if (true) return i.checker(moduleName);",
+          "killedBy": "replays a module with submodules alone and trusts only a completed replay"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "Arr.join(Arr.take(parts, n), \".\")",
+          "replace": "Arr.join(Arr.take(parts, n + 1), \".\")",
+          "killedBy": "replays a module with submodules alone and trusts only a completed replay"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (out !== `${nonce}:REPLAYED:${moduleName}\\n`)",
+          "replace": "if (false)",
+          "killedBy": "replays a module with submodules alone and trusts only a completed replay"
+        }
+      ]
+    },
+    "packages/core/src/verifier/module-graph.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/module-graph-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "discard <| env.toKernelEnv.replay added",
+          "replace": "let _ := (env, added)",
+          "killedBy": "refuses a forged module whether or not it has submodules"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "driver: (nonce, m) => runD(\"kernel replay\", \"replay\", nonce, [m]),",
+          "replace": "driver: (nonce, m) => Effect.succeed(`${nonce}:REPLAYED:${m}\\n`),",
+          "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "(if isMetaModule name then inert else parts)",
+          "replace": "parts",
+          "killedBy": "strips executable entries only from modules under a declared meta root"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "(if isMetaModule name then inert else parts) #[] (",
+          "replace": "(if isMetaModule name then inert else parts) ((import_state% Lean.ImportedModule.irParts) m) (",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "let imported := withoutLibraryCode loaded",
+          "replace": "let imported := loaded",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
+          "replace": "for ax in ([] : List Name) do found := found.insert ax",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "spf(`Unexpected or changed build output: ${rel}`);",
+          "replace": "void rel;",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "unless split == base.isModule do",
+          "replace": "unless split || true do",
+          "killedBy": "refuses a meta library whose companion files do not match its module header"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-stage.ts",
+          "find": "metaRoots: i.metaRoots,\n      seeds",
+          "replace": "seeds",
+          "killedBy": "refuses a meta library whose companion files do not match its module header"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-inert.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "allowedEntries.contains entry.1 && !(\\`Lean.IR).isPrefixOf entry.1 &&",
+          "replace": "allowedEntries.contains entry.1 &&",
+          "killedBy": "leaves the audit environment no compiled code of a meta library to run"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "{ d with entries := d.entries.filter inertEntry }",
+          "replace": "d",
+          "killedBy": "leaves the audit environment no compiled code of a meta library to run"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-source.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-source-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver.ts",
+          "find": "unreachable! by_elab scoped",
+          "replace": "unreachable! scoped",
+          "killedBy": "allows toolchain imports for meta roots without relaxing project syntax"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "!metaRoots.isEmpty && isToolchainModule m",
+          "replace": "false && isToolchainModule m",
+          "killedBy": "allows toolchain imports for meta roots without relaxing project syntax"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-source-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-source.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "let cSet := nameSet allConsts",
+          "replace": "let cSet := nameSet modConsts",
+          "killedBy": "counts an axiom that a meta library brings to a witness"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "(mods.filter fun ms => !isMetaModule ms.toName)",
+          "replace": "mods",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "if isMetaModule mn then continue",
+          "replace": "if false then continue",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
+          "replace": "true",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, \"Lean\"]",
+          "replace": "STD_ALLOWED",
+          "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
+          "replace": "",
+          "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-provenance-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "...(oleans.length === 0\n        ? {}\n        : {\n            reusedOleans: {",
+          "replace": "...(oleans.length === 0 || theoremCount === 0\n        ? {}\n        : {\n            reusedOleans: {",
+          "killedBy": "records a changed or relabelled library in receipts that claim no theorem"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-provenance-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-provenance.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "denyImport(`Plain external module ${importer} imports ${imp}`);",
+          "replace": "void importer;",
+          "killedBy": "refuses a real plain library that reaches Lean through a pinned meta library"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

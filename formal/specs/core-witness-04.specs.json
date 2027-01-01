@@ -1,0 +1,701 @@
+{
+  "mbt": {
+    "packages/core/src/witness/obligation-tautology-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology/obligations.ts",
+        "packages/core/src/witness/obligation-tautology/heap.ts",
+        "packages/core/src/witness/obligation-tautology/expr.ts",
+        "packages/core/src/witness/obligation-tautology/calls.ts",
+        "packages/core/src/witness/obligation-tautology/env.ts",
+        "packages/core/src/witness/obligation-tautology/functions.ts",
+        "packages/core/src/witness/obligation-tautology/exec.ts",
+        "packages/core/src/witness/obligation-tautology/apis.ts",
+        "packages/core/src/witness/obligation-tautology/shared.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return known === (op === \"and\") ? credit(b, a) : a;",
+          "replace": "return b;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "(w) => inside(b.scopeNode, w) && w.fnNode !== b.fnNode",
+          "replace": "() => false",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return contradicts(op, args) ? decisive : undefined;",
+          "replace": "return contradicts(op, args) ? !decisive : undefined;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return known === false || isSame(a, b) ? a : term(\"??\", [a, b]);",
+          "replace": "return known === false ? a : term(\"??\", [a, b]);",
+          "killedBy": "resolves values that double in size at every step within a work limit that grows linearly"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return term(strict ? \"eq\" : \"loose\", ordered(a, b));",
+          "replace": "return term(strict ? \"eq\" : \"loose\", [a, b]);",
+          "killedBy": "treats a proven comparison and a plain literal alike under every operator and allocation order"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (op === \"typeof\" && isBoolean(v)) return lit(\"boolean\");",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return isIdentity(v) || isBoolean(v) ? false : undefined;",
+          "replace": "return isIdentity(v) ? false : undefined;",
+          "killedBy": "claims a Boolean expression only when its truth table is constantly true, and keeps claims through identities"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "agreed ? lost.value : undefined",
+          "replace": "undefined",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "strange ||= v.tag !== \"obj\" || cellOf(st, v).escaped;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "convert(st, ...vals);",
+          "replace": "live += 0;",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (v.tag !== \"fn\") {\n      record(\"unresolved\", call);",
+          "replace": "if (v.tag !== \"fn\") {",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (open && (assertion !== undefined || GUARDS.has(path)))",
+          "replace": "if (false)",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "if (proven.has(pair)) return true;",
+          "replace": "if (proven.size > 0) return true;",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "String(values.keyOf(p))",
+          "replace": "String(p.id)",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "if (direct !== undefined) return direct;",
+          "replace": "",
+          "killedBy": "claims a Boolean expression only when its truth table is constantly true, and keeps claims through identities"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "return differs ? \"constant-obligation\" :",
+          "replace": "return false ? \"constant-obligation\" :",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/calls.ts",
+          "find": "const { base, target } = evalCallee(st, env, n[\"tag\"]);",
+          "replace": "const { base, target } = evalCallee(st, env, n[\"tag\"]);\n    evaluate(st, env, n[\"tag\"]);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "if (!X.comparesValues(n) && !values.isCompared(v)) return;",
+          "replace": "if (!X.comparesValues(n)) return;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "if (target === globals.get(\"Proxy\")) markShaped(st, made);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "v.tag === \"opaque\" ? v.roams : v.tag !== \"api\";",
+          "replace": "true;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "if (op === \"+\" || op === \"-\" || op === \"~\") convert(st, operand);",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (cell.fields.has(\"toString\") || cell.fields.has(\"valueOf\"))\n        return false;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/functions.ts",
+          "find": "if (cannotMutate(st, fn)) return fresh(undefined, true);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/functions.ts",
+          "find": "if (type === \"AssignmentExpression\" && !isOwn(n[\"left\"])) return false;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/exec.ts",
+          "find": "guardLoss(test, outcome, consequent, alternate);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (values.isRoaming(base)) wander(st, key);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "const place = placeOf(st, env, inner);\n    const v = get();\n    place(st, hasDefault ? withDefault(st, env, v, p[\"right\"]) : v);",
+          "replace": "const v = get();\n    const w = hasDefault ? withDefault(st, env, v, p[\"right\"]) : v;\n    placeOf(st, env, inner)(st, w);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "access(st, base, reachable(cell, hit.bodies));",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/functions.ts",
+          "find": "args === null ? fresh() : arrayOf(st, args.slice(i))",
+          "replace": "fresh()",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "recall(cell);\n    cell.fields.delete(key);",
+          "replace": "recall(cell);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "[arg, fresh(), fresh()]",
+          "replace": "[arg]",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "anywhere ? variant : variant.slice(0, 1)",
+          "replace": "variant.slice(0, 1)",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "if (p.tag === \"choice\") for (const o of p.options) checkProperty(o);",
+          "replace": "if (p.tag === \"choice\") return;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "A.map(parts, (p) => String(values.keyOf(p))),",
+          "replace": "[] as Array<string>,",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "unknownCall(st, [target, ...(base === undefined ? [] : [base]), ...vals]);",
+          "replace": "{\n    const callback = A.findFirst(vals, isCallable);\n    unknownCall(st, [target, ...vals]);\n    return callback._tag === \"Some\" ? values.wrapped(callback.value) : fresh();\n  };",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "item?.open === true ? explicitIn(st, path, variant) : [item]",
+          "replace": "[item]",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "Number(k) >= size)",
+          "replace": "Number(k) > size)",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "if (size.value > MAX_ELEMENTS) return undefined;",
+          "replace": "if (size.value > MAX_ELEMENTS) return [];",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/shared.ts",
+          "find": "if (source === \"effect\" && name === \"Effect\") return \"Effect\";",
+          "replace": "if (false) return \"Effect\";",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "if (v !== undef && !(values.isBoolean(v) && falsifiable)) check(v);",
+          "replace": "if (values.isTracked(v)) check(v);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/witness/obligation-tautology-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology/heap.ts",
+        "packages/core/src/witness/obligation-tautology/env.ts",
+        "packages/core/src/witness/obligation-tautology/expr.ts",
+        "packages/core/src/witness/obligation-tautology/calls.ts",
+        "packages/core/src/witness/obligation-tautology/functions.ts",
+        "packages/core/src/witness/obligation-tautology/exec.ts",
+        "packages/core/src/witness/obligation-tautology/obligations.ts",
+        "packages/core/src/witness/obligation-tautology/apis.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return contradicts(op, args) ? decisive : undefined;",
+          "replace": "return undefined;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (v.tag === \"term\" && v.op === op) for (const a of v.args) seen.add(a);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (!distinct.has(keyOf(v))) distinct.set(keyOf(v), v);",
+          "replace": "distinct.set(v.id, v);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "const values = makeValues((work) => charge(work));",
+          "replace": "const values = makeValues(() => {});",
+          "killedBy": "resolves values that double in size at every step within a work limit that grows linearly"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "COMMUTATIVE.has(op) ? ordered(a, b) : [a, b]",
+          "replace": "ordered(a, b)",
+          "killedBy": "treats a proven comparison and a plain literal alike under every operator and allocation order"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (strict && cannotEqual(a, b)) return lit(false);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "const args = Arr.map(operands, plain);",
+          "replace": "const args = operands;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "else if (dependsOnErased(first)) record(\"unresolved\", call);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "unknownCall(st, [...vals.slice(1), ...held], true);",
+          "replace": "unknownCall(st, vals.slice(1), true);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (shaped.has(base)) return true;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "holders.has(key) || holders.has(null)",
+          "replace": "key !== \"\"",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (special) specialized.add(v);",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "return keys.includes(\"gen\") && keys.includes(\"prop\");",
+          "replace": "return false;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (open && RUNNERS.has(path)) within(() => record(\"unresolved\", call));",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (index.writtenLater(b, fnNode)) out.vars.delete(b);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "`${String(values.keyOf(x))}:${String(values.keyOf(y))}`",
+          "replace": "`${String(x.id)}:${String(y.id)}`",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "if (joined.tag !== \"opaque\" || !dependsOnErased(test)) return joined;",
+          "replace": "return joined;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "convert(st, cur);\n    const old",
+          "replace": "const old",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/calls.ts",
+          "find": "return inline(st, env, target, vals, n, base);",
+          "replace": "return inline(st, env, target, vals, n);",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "      disturb(st, base);\n    }\n    const kept",
+          "replace": "    }\n    const kept",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "convert(st, cur, operand);",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "if (values.isTracked(v) && elementsOf(st, v) === undefined)",
+          "replace": "if (false)",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (cell === undefined || !cell.complete || shaped.has(v) || depth > 8)\n        return false;",
+          "replace": "if (cell === undefined) return false;",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/functions.ts",
+          "find": "if (recursive) exposeEverything(st);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/functions.ts",
+          "find": "if (!safe) return false;",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (nested === undefined) {\n        nested = index.writtenInClosure(b);",
+          "replace": "if (nested === undefined) {\n        nested = false;",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (values.isRoaming(base)) wander(st, key);",
+          "replace": "if (base.tag === \"opaque\" && base.roams) wander(st, key);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/exec.ts",
+          "find": "type === \"ForOfStatement\" &&\n        over.tag === \"obj\" &&",
+          "replace": "over.tag === \"obj\" &&",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "for (const body of v.bodies) escape(st, body);",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/exec.ts",
+          "find": "if (completes(s, outer, finalizer)) frame.exits.push({ state: s, value });",
+          "replace": "frame.exits.push({ state: s, value });",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/expr.ts",
+          "find": "havoc(st, node, mine);\n    invalidate(st);",
+          "replace": "invalidate(st);",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "if (spec.tag !== \"obj\") {\n      record(\"unresolved\", call);",
+          "replace": "if (spec.tag !== \"obj\") {",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "if (known === undefined) record(\"unresolved\", call);",
+          "replace": "if (known === undefined) return;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "const made = values.either([x, y]);",
+          "replace": "const made = fresh();",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "return known === undefined",
+          "replace": "return true",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "if (TAPES.has(path)) return isTapeSpec(st, value);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "cell.complete &&= size !== undefined;",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "if (a.isArray !== b.isArray) return false;",
+          "replace": "",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/apis.ts",
+          "find": "out.length * options.length <= MAX_VARIANTS;",
+          "replace": "true;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "const falsifiable = stated || values.truth(v) !== true;",
+          "replace": "const falsifiable = true;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/witness/obligation-tautology-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-values.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/obligation-tautology.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-2.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-4.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/witness/obligation-tautology-3.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+        "packages/core/src/witness/obligation-controls.fake.ts",
+        "packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+        "packages/core/src/witness/obligation-tautology/env.ts",
+        "packages/core/src/witness/obligation-tautology/shared.ts",
+        "packages/core/src/witness/obligation-tautology/heap.ts",
+        "packages/core/src/witness/obligation-tautology/obligations.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "return asJsx.errors.length === 0 ? asJsx : parsed;",
+          "replace": "return parsed;",
+          "killedBy": "honours the work limit, script flavours, and imported tape wrappers at every nesting depth"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (parsed.errors.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on unparsable and over-budget obligation files and gates analyze runs"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "runPredicate(st, v.body, args, false, call);",
+          "replace": "runPredicate(st, v.body, null, false, call);",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"circular-alias\": \"PROOFSEAM_CIRCULAR_OBLIGATION\"",
+          "replace": "\"circular-alias\": \"PROOFSEAM_VACUOUS_OBLIGATION\"",
+          "killedBy": "honours the work limit, script flavours, and imported tape wrappers at every nesting depth"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "if (!checkConjuncts(argument, true, true, false))",
+          "replace": "if (!checkConjuncts(argument, true, false, false))",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return size >>> 0 === size ? size >>> 0 : undefined;",
+          "replace": "return size >>> 0 === size ? size : undefined;",
+          "killedBy": "follows JavaScript when an array, a record, or an unknown value has its length assigned"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (nullish(known) === true && isIdentity(other)) return lit(false);",
+          "replace": "",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "if (isMutable(a) || isMutable(b)) return success();\n    return term(strict",
+          "replace": "return term(strict",
+          "killedBy": "honours the work limit, script flavours, and imported tape wrappers at every nesting depth"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-values.ts",
+          "find": "return v.tag === \"term\" && SELECTORS.has(v.op) ? v.args : [];",
+          "replace": "return [];",
+          "killedBy": "keeps an alias claim after an assertion only when running that assertion changes no state"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"holder\"] === \"record\"\n            ? Effect.void",
+          "killedBy": "follows JavaScript when an array, a record, or an unknown value has its length assigned"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "if (!hidden) return;",
+          "replace": "if (hidden) return;",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/shared.ts",
+          "find": "[\"assert.isTrue\", \"true\"]",
+          "replace": "[\"assert.isTrue\", \"truthy\"]",
+          "killedBy": "accepts falsifiable obligations that share the syntax of a tautology"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "return isArray || exact ? size : undefined;",
+          "replace": "return exact ? size : undefined;",
+          "killedBy": "follows JavaScript when an array, a record, or an unknown value has its length assigned"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/obligations.ts",
+          "find": "(kind === \"equal\" && values.isBoolean(a))",
+          "replace": "false",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (v.tag === \"opaque\" || v.tag === \"fn\") return false;",
+          "replace": "if (v.tag === \"fn\") return false;",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "hide(cell, v);\n",
+          "replace": "\n",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (key !== null) hide(cell, cell.fields.get(key));",
+          "replace": "",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "cell.hides ||= laden.has(v);",
+          "replace": "",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/env.ts",
+          "find": "cell === undefined || cell.escaped || cell.hides)",
+          "replace": "cell === undefined || cell.escaped)",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "hides: false,\n      traps: NO_TRAPS,\n      memos: new Map(),\n      unsure: new Set(),\n      jumbled: false,\n    });",
+          "replace": "hides: true,\n      traps: NO_TRAPS,\n      memos: new Map(),\n      unsure: new Set(),\n      jumbled: false,\n    });",
+          "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology/heap.ts",
+          "find": "if (held === undefined && !known && cell.traps.size > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

@@ -106,8 +106,9 @@ const MALFORMED = {
   )(GOOD_TEXT),
   "unknown manifest key": Str.replace(
     '{"mbt"',
-    '{"includes":[],"mbt"'
+    '{"unknown":[],"mbt"'
   )(GOOD_TEXT),
+  "string includes": Str.replace('{"mbt"', '{"includes":"","mbt"')(GOOD_TEXT),
   "model without covers": Str.replace(
     '{"mbt"',
     '{"specs":{"a.spock":{"mode":"gate"}},"mbt"'

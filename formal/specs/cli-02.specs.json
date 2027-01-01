@@ -1,0 +1,666 @@
+{
+  "mbt": {
+    "packages/cli/src/empty-run-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/cli/src/empty-run.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit.ts",
+          "find": "(t) => !t.isDerived).length",
+          "replace": "() => true).length",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "{if derivedSet.contains c then 1 else 0}\"\n        else if isDefLike",
+          "replace": "0\"\n        else if isDefLike",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
+        }
+      ]
+    },
+    "packages/cli/src/empty-check.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (cfg.show && cfg.allowEmpty)",
+          "replace": "if (false)",
+          "killedBy": "check and watch refuse a run in which no tier executes"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (tiers.length === 0 && verdicts.length === 0)",
+          "replace": "if (input.strict && tiers.length === 0 && verdicts.length === 0)",
+          "killedBy": "check and watch refuse a run in which no tier executes"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (choiceError !== undefined) return yield* choiceError;",
+          "replace": "",
+          "killedBy": "check refuses a Classical.choice specification named as an emitter target"
+        }
+      ]
+    },
+    "packages/cli/src/watch-cache-hmac.mbt.test.ts": {
+      "covers": ["packages/cli/src/tui.ts", "packages/cli/src/cache.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "        ...hmac.value,\n",
+          "replace": "",
+          "killedBy": "shows a cached hit only for an entry that lookup accepts under the active key"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "if (R.isFailure(found) || found.success._tag !== \"Hit\") continue;",
+          "replace": "if (R.isFailure(found)) continue;",
+          "killedBy": "shows a cached hit only for an entry that lookup accepts under the active key"
+        }
+      ]
+    },
+    "packages/cli/src/base-statements.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/cli/src/base-statements-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "              ? { includeImports: true }\n",
+          "replace": "              ? {}\n",
+          "killedBy": "diffs a module and its project imports against base statements and refuses every weakening"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/runtime-loading.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/compile-native.ts",
+        "packages/cli/src/runtime.ts",
+        "packages/cli/package.json",
+        "packages/cli/vite.config.ts",
+        "packages/cli/tsconfig.json",
+        "tsconfig.json",
+        "packages/cli/src/cli.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/witness-cli.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/tui.ts",
+        "packages/cli/src/tui-host.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/driver.lean",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain",
+        "packages/core/package.json",
+        "packages/core/tsconfig.json",
+        "package.json",
+        "bun.lock",
+        "bunfig.toml"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui-host.ts",
+          "find": "  Tui.prepareTerminal();\n",
+          "replace": "",
+          "killedBy": "terminal preflight rejects each failed binding before host startup"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "  loader.filename = file;\n",
+          "replace": "",
+          "killedBy": "terminal modules resolve synchronously from the component"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "const delegateLock = Semaphore.makeUnsafe(1);",
+          "replace": "const delegateLock = Semaphore.makeUnsafe(2);",
+          "killedBy": "formal delegates restore the caller status across generated interleavings"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "if (found !== supported[name])",
+          "replace": "if (false)",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    flags[\"Z3_L_FALSE\"] !== -1 ||\n",
+          "replace": "",
+          "killedBy": "only the installed pins and documented solver ABI are accepted"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "if (status !== Z3_lbool.Z3_L_TRUE)\n          return yield* E.fail(fail(\"Z3 unknown\"));",
+          "replace": "if (status !== Z3_lbool.Z3_L_TRUE) return null;",
+          "killedBy": "only explicit Z3 false establishes unsatisfiability"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "R.isSuccess(parsed) && parsed.success.values.help === true",
+          "replace": "false",
+          "killedBy": "formal help selection agrees with the installed parser across flag combinations"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "const version = Sh.isRec(versions) ? versions[name] : undefined;",
+          "replace": "const version = Sh.isRec(versions) ? versions[name] ?? supported[name] : undefined;",
+          "killedBy": "native runtime records require each supported version"
+        },
+        {
+          "file": "packages/cli/package.json",
+          "find": "\"default\": \"./dist/index.mjs\"",
+          "replace": "\"default\": \"./dist/contract.mjs\"",
+          "killedBy": "packed CLI runs lightweight commands and refuses missing formal"
+        }
+      ]
+    },
+    "packages/cli/src/formal-runner.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "typeof arg === \"string\" ? resolveProverEntry(arg) : arg",
+          "replace": "arg",
+          "killedBy": "formal and check run arithmetic proofs from the packaged prover entry"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": "return existsSync(source) ? source : entry;",
+          "replace": "return source;",
+          "killedBy": "redirects only an absent dist prover that has a source twin"
+        },
+        {
+          "file": "packages/cli/src/formal-runner.ts",
+          "find": " || existsSync(entry))",
+          "replace": ")",
+          "killedBy": "redirects only an absent dist prover that has a source twin"
+        }
+      ]
+    },
+    "packages/cli/src/verify-refusal.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/verify-refusal-2.mbt.test.ts",
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  i.json\n    ? encRefusal(",
+          "replace": "  !i.json\n    ? encRefusal(",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": ": encImmutabilityRefusal({\n            ...verdict,",
+          "replace": ": encImmutability({\n            ...verdict,",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/verify-refusal-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/split-suite.fake.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/verify-refusal-2.mbt.test.ts",
+        "packages/cli/src/verify-refusal.mbt.test.ts",
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "...(ok\n          ? {}\n          : {",
+          "replace": "...(ok || assayTargets.length === 0\n          ? {}\n          : {",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "Arr.flatMap(wanted, (name)",
+          "replace": "Arr.flatMap(wanted.slice(0, 1), (name)",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/verify-refusal-4.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/verify-refusal-2.mbt.test.ts",
+        "packages/cli/src/verify-refusal.mbt.test.ts",
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "i.reports.length === 0\n    ? `${i.moduleName} has",
+          "replace": "i.reports.length < 0\n    ? `${i.moduleName} has",
+          "killedBy": "a refusal that carries a verdict or an Assay report still states ok false and why"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/verify-refusal-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/verify-refusal.mbt.test.ts",
+        "packages/cli/src/verify-refusal-3.mbt.test.ts",
+        "packages/cli/src/verify-refusal-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "json: cfg.json,\n        moduleName: mod,",
+          "replace": "json: false,\n        moduleName: mod,",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const projectDir = path.join(cwd, root);",
+          "replace": "const projectDir = path.join(cwd, \"lean\");",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(results, (r) => r.ok),\n        A.every(results, (r) => r.ok) ? 0 : 2,",
+          "replace": "true,\n        0,",
+          "killedBy": "every verify refusal is one JSON document under --json and text otherwise"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/check-config.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/cli/vite.config.ts",
+        "packages/core/src/verifier/types.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(leanRoots, (r) => r.found) || cfg?.verifier !== undefined",
+          "replace": "A.every(leanRoots, (r) => r.found)",
+          "killedBy": "a declared Lean project or crate list that is absent never passes check"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "realize: cfg?.realize !== undefined,",
+          "replace": "realize: (cfg?.realize?.crates.length ?? 0) > 0,",
+          "killedBy": "a declared Lean project or crate list that is absent never passes check"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "(v.audit ?? v.verify)?.ok === true && v.exitCode === 0",
+          "replace": "v.exitCode === 0",
+          "killedBy": "realize verify fails check unless the request realizes the declared crate"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "repoDir(path.posix.join(workspace, root)) !== repoDir(crate.path)",
+          "replace": "false",
+          "killedBy": "realize verify fails check unless the request realizes the declared crate"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (cfg.check !== \"verify\") return [audit];",
+          "replace": "if (cfg.check !== undefined) return [audit];",
+          "killedBy": "realize verify fails check unless the request realizes the declared crate"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(request !== undefined) === (check === \"verify\") &&",
+          "replace": "(request === undefined || check === \"verify\") &&",
+          "killedBy": "the config admits confined Lean roots and requests only in verify mode"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(workspace === undefined || check === \"verify\")",
+          "replace": "true",
+          "killedBy": "the config admits confined Lean roots and requests only in verify mode"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "leanRoots: Opt(S.NonEmptyArray(RepoPath)),",
+          "replace": "leanRoots: Opt(A(RepoPath)),",
+          "killedBy": "the config admits confined Lean roots and requests only in verify mode"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "leanRoots: Opt(S.NonEmptyArray(RepoPath)),",
+          "replace": "leanRoots: Opt(S.NonEmptyArray(NE)),",
+          "killedBy": "the config admits confined Lean roots and requests only in verify mode"
+        },
+        {
+          "file": "packages/cli/vite.config.ts",
+          "find": "{ from: \"../../lean/lean-toolchain\", to: \"dist/assay\" },",
+          "replace": "",
+          "killedBy": "the published package copies every Assay project file the build needs"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "!Sh.isRec(lib) || !isLibName(lib[\"name\"])",
+          "replace": "!Sh.isRec(lib)",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(roots, isLibName)",
+          "replace": "A.some(roots, isLibName)",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const roots = lib[\"roots\"] ?? [lib[\"name\"]];",
+          "replace": "const roots = A.isArray(lib[\"roots\"]) ? lib[\"roots\"] : [lib[\"name\"]];",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (malformed.length > 0)",
+          "replace": "if (malformed.length === parsed.length)",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "typeof v === \"string\" && V.isAuditableModuleName(v)",
+          "replace": "typeof v === \"string\" && v !== \"\" && T.trim(v) === v",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "MOD_RE.test(name) && !RES_ROOTS.has(",
+          "replace": "!RES_ROOTS.has(",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "MOD_RE.test(name) && !RES_ROOTS.has(Str.split(\".\")(name)[0])",
+          "replace": "MOD_RE.test(name)",
+          "killedBy": "one malformed library declaration refuses the whole Lean project"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "fields: ProofseamConfigRaw.fields,",
+          "replace": "fields: {},",
+          "killedBy": "published config fields and mapFields derive structs while direct decoding keeps prechecks"
+        }
+      ]
+    },
+    "packages/cli/src/lock-command.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/lock-command.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (!cfg.update && exists)",
+          "replace": "if (false)",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (rule.pins !== undefined && !replaced) {",
+          "replace": "if (!replaced) {",
+          "killedBy": "update adds workflows, scripts, and first pins without touching other entries"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (rule.pins !== undefined && !replaced) {",
+          "replace": "if (false) {",
+          "killedBy": "a generated lock is accepted by its own check and by the gate, and every tampering is refused until replaced"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (refusals.length === 0)\n",
+          "replace": "if (true)\n",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const refusals = describe(violations);",
+          "replace": "const refusals = describe(Arr.filter(violations, (v) => v.code !== \"locked-invariant-missing\"));",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const refusals = describe(violations);",
+          "replace": "const refusals: ReadonlyArray<string> = [];",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (unknown.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (cfg.check && cfg.update)",
+          "replace": "if (false)",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (O.isSome(cfg.baseManifest))\n",
+          "replace": "if (false)\n",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const exitCode = report.ok ? 0 : 2;",
+          "replace": "const exitCode = 0;",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "Arr.filter(given, (o) => !own.has(o.id))",
+          "replace": "[]",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "return R.isSuccess(locked) ? [locked.success.observed] : [];",
+          "replace": "return [];",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "? { baseManifest: base.value.success }",
+          "replace": "? {}",
+          "killedBy": "a generated lock is accepted by its own check and by the gate, and every tampering is refused until replaced"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "replace": "!Arr.contains(cfg.replace, i.id)",
+          "killedBy": "replacing a workflow or script keeps every other invariant, even one with the same id"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "C.lockedScriptName(i) === undefined || !Arr.contains(cfg.replace, i.id)",
+          "replace": "true",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (ambiguous.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "replacing a workflow or script keeps every other invariant, even one with the same id"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (taken.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "localFiles: loadLocalFiles({ cwd, workflows: [...workflows.values()] }),",
+          "replace": "",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "sourcePaths: Arr.filter(named, (file) =>\n      R.isSuccess(readConfinedBytes(cwd, file))\n    ),",
+          "replace": "",
+          "killedBy": "the gate reads source files and local actions from disk, whatever the envelope claims"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (entry.isDirectory()) queue.push(file);",
+          "replace": "if (entry.isDirectory()) continue;",
+          "killedBy": "the gate reads source files and local actions from disk, whatever the envelope claims"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "else return [];",
+          "replace": "else continue;",
+          "killedBy": "the gate reads source files and local actions from disk, whatever the envelope claims"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.category === \"workflow\" &&",
+          "replace": "",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.sourcePath === \"package.json\" &&",
+          "replace": "",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.minAssertions === 1 &&",
+          "replace": "",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "invariant.description === scriptDescription(name)",
+          "replace": "true",
+          "killedBy": "only an entry shaped like a generated script lock is observed or replaced as one"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "requirePinnedActionShas: false }",
+          "replace": "requirePinnedActionShas: true }",
+          "killedBy": "lock refuses workflows that its lock could not hold, and pins the rest with a note"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "violations.length > 0 || locked === undefined",
+          "replace": "locked === undefined",
+          "killedBy": "lock refuses workflows that its lock could not hold, and pins the rest with a note"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "DISCLOSED.has(v.code)",
+          "replace": "false",
+          "killedBy": "lock refuses workflows that its lock could not hold, and pins the rest with a note"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "if (replaced) {\n        governanceEntries.push(yield* lockGovernanceFile(cwd, entry.path));",
+          "replace": "if (true) {\n        governanceEntries.push(yield* lockGovernanceFile(cwd, entry.path));",
+          "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "const governanceIds = Arr.map(\n      before?.governanceFiles ?? [],\n      (g) => `${GOVERNANCE_PREFIX}${g.path}`\n    );",
+          "replace": "const governanceIds: ReadonlyArray<string> = [];",
+          "killedBy": "governance edits preserve every unrelated workflow and invariant"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (st.isSymbolicLink())\n      return {\n        status: \"symlink-escape\",",
+          "replace": "if (st.isSymbolicLink())\n      return {\n        status: \"missing\",",
+          "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "...(input.manifest.governanceFiles === undefined\n      ? {}\n      : { governanceFileStatuses: Rec.fromEntries(govStatuses) }),",
+          "replace": "",
+          "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (dupGovernance.length > 0) {\n          const verdict = C.evaluateContractLockJson(raw.success);",
+          "replace": "if (false) {\n          const verdict = C.evaluateContractLockJson(raw.success);",
+          "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "cfg.governance.length +",
+          "replace": "",
+          "killedBy": "lock pins governance files by SHA-256, rejects drift and symlinks on disk, and requires explicit --replace governance:PATH"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
+          "find": "governanceEdit && !replaced &&",
+          "replace": "false &&",
+          "killedBy": "governance edits preserve every unrelated workflow and invariant"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "? readRegularFile(abs)\n    : R.fail(`Parent",
+          "replace": "? R.try({\n        try: () => fs.readFileSync(abs, \"utf8\"),\n        catch: () => \"Unable to read file\",\n      })\n    : R.fail(`Parent",
+          "killedBy": "lock never overwrites a lock by accident and rejects misused options"
+        }
+      ]
+    }
+  }
+}

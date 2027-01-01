@@ -1,0 +1,588 @@
+{
+  "mbt": {
+    "packages/core/src/contract/adversarial-revert-cost-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/adversarial-revert-cost-seam.ts"],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "if (!UINT_RE.test(s)) return \"amount must be a canonical unsigned integer\";",
+          "replace": "if (false) return \"amount must be a canonical unsigned integer\";",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "return BigInt(s) <= MAX_U128 || \"amount exceeds u128 maximum\";",
+          "replace": "return true || \"amount exceeds u128 maximum\";",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);\n  if (Result.isFailure(parsed))\n    return refuseAdversarialRevertCost(parsed.failure.message);",
+          "replace": "const parsed = Result.try({ try: () => JSON.parse(raw) as unknown, catch: (e) => ({ message: String(e) }) });\n  if (Result.isFailure(parsed))\n    return refuseAdversarialRevertCost(parsed.failure.message);",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "identities: sortStrings(input.identities),",
+          "replace": "identities: [...input.identities],",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  for (let idx = 0; idx < content.length; idx += 1) {\n    units.push(Option.getOrElse(Str.charCodeAt(idx)(content), () => -1));\n  }",
+          "replace": "  for (const unit of Array.from(content, (_, idx) => Option.getOrElse(Str.charCodeAt(idx)(content), () => -1))) {\n    units.push(unit);\n  }",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      if (\n        effectiveIdTracked + id.reserved + checks.idCost >\n        caps.maxDailyCostPerIdentity\n      ) {",
+          "replace": "      if (\n        effectiveIdTracked + checks.idCost >\n        caps.maxDailyCostPerIdentity\n      ) {",
+          "killedBy": "accepts sound revert-cost accounting under 100% revert and mixed schedules"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      if (\n        state.trackedGlobalSpent + state.globalReserved + checks.globalCost >\n        caps.globalDailyBudget\n      ) {",
+          "replace": "      if (\n        state.trackedGlobalSpent + checks.globalCost >\n        caps.globalDailyBudget\n      ) {",
+          "killedBy": "accepts sound revert-cost accounting under 100% revert and mixed schedules"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      } else if (settlement.perIdentityOnRevert === \"retain\") {\n        trackedSpent += pricing.identityRevertCharge;",
+          "replace": "      } else if (settlement.perIdentityOnRevert === \"retain\") {\n        trackedSpent = 0n;",
+          "killedBy": "accepts sound revert-cost accounting under 100% revert and mixed schedules"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    } else if (settlement.globalOnRevert === \"charge\") {\n      trackedGlobalSpent += pricing.workerRevertCost;",
+          "replace": "    } else if (settlement.globalOnRevert === \"charge\") {\n      trackedGlobalSpent += 0n;",
+          "killedBy": "accepts sound revert-cost accounting under 100% revert and mixed schedules"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  const dropStale =\n    tx.epoch !== state.epoch &&\n    settlement.crossEpochSettlement === \"drop-stale\";",
+          "replace": "  const dropStale = false;",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (id.actualCost > cfg.caps.maxDailyCostPerIdentity) {",
+          "replace": "    if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (state.actualWorkerSpent > cfg.caps.globalDailyBudget) {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (state.actualWorkerSpent > cfg.caps.maxGlobalDailyDrain) {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    actual.code === expected.code &&",
+          "replace": "    actual.code !== expected.code &&",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      if (nextDepth > cfg.limits.maxSteps) {",
+          "replace": "      if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      if (visited.size >= cfg.limits.maxStates) {",
+          "replace": "      if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, true);",
+          "replace": "        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, false);",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      } else if (revWitnessLen > 2) {\n        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, true, revWitnessLen - 1);",
+          "replace": "      } else if (false) {\n        checkedSchedules.push(\"adversary-mixed-fault\");\n        const mixedRes = runModelBfs(cfg, true, revWitnessLen - 1);",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (pricing.workerSuccessCost === 0n && pricing.workerRevertCost === 0n) {",
+          "replace": "  if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (settlement.perIdentityOnRevert === \"reset-to-zero\") {",
+          "replace": "  if (pricing.workerRevertCost > 0n && settlement.perIdentityOnRevert === \"reset-to-zero\") {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  } else if (settlement.perIdentityOnRevert === \"refund\") {\n    violations.push({\n      code: \"per-identity-revert-refund\",",
+          "replace": "  } else if (pricing.workerRevertCost > 0n && settlement.perIdentityOnRevert === \"refund\") {\n    violations.push({\n      code: \"per-identity-revert-refund\",",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  } else if (pricing.identityRevertCharge < pricing.workerRevertCost) {",
+          "replace": "  } else if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (\n    settlement.globalOnRevert === \"refund\" ||\n    (pricing.workerRevertCost > 0n && settlement.globalOnRevert !== \"charge\")\n  ) {",
+          "replace": "  if (pricing.workerRevertCost > 0n && settlement.globalOnRevert !== \"charge\") {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (settlement.retryAccounting !== \"accumulate\") {",
+          "replace": "  if (pricing.workerRevertCost > 0n && settlement.retryAccounting !== \"accumulate\") {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (\n    !settlement.perIdentityCapEnforcedOnAdmit ||\n    !settlement.globalCapEnforcedOnAdmit\n  ) {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (\n    (settlement.reservationMode !== \"reserve-before-submit\" &&\n      settlement.maxConcurrentInFlight > 1) ||\n    (settlement.reservationMode === \"reserve-before-submit\" &&\n      pricing.reservationAmount < maxWorkerCost)\n  ) {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (epochs > 1 && settlement.epochRolloverResets !== \"both\") {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (epochs > 1 && settlement.crossEpochSettlement === \"drop-stale\") {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (uniqueIds.length !== sortedRawIds.length) {",
+          "replace": "  if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (p.length > MAX_REVERT_COST_SOURCE_PATH_LENGTH)\n      return `path length must not exceed ${String(MAX_REVERT_COST_SOURCE_PATH_LENGTH)} characters`;",
+          "replace": "    if (false)\n      return `path length must not exceed ${String(MAX_REVERT_COST_SOURCE_PATH_LENGTH)} characters`;",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (s[\"path\"].length > MAX_REVERT_COST_SOURCE_PATH_LENGTH) {",
+          "replace": "    if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  const violations =\n    sortedViolations.length > MAX_REVERT_COST_TOTAL_DIAGNOSTICS\n      ? Arr.take(MAX_REVERT_COST_TOTAL_DIAGNOSTICS)(sortedViolations)\n      : sortedViolations;",
+          "replace": "  const violations = sortedViolations;",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    while (j >= 0 && isAsciiHex(s[j])) {",
+          "replace": "    while (j >= 0 && hexCount < 32 && isAsciiHex(s[j])) {",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (\n      isTs &&\n      ch === \"/\" &&\n      (regexAllowed ||\n        (sawLineTerminator && hasSameLineRegexClose(content, i + 1)))\n    ) {",
+          "replace": "    if (false) {",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "(sawLineTerminator && hasSameLineRegexClose(content, i + 1))",
+          "replace": "false",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "(sawLineTerminator && hasSameLineRegexClose(content, i + 1))",
+          "replace": "sawLineTerminator",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (inCharClass) {\n      if (c === \"]\") inCharClass = false;\n      j += 1;\n      continue;\n    }",
+          "replace": "    if (false && inCharClass) {\n      if (c === \"]\") inCharClass = false;\n      j += 1;\n      continue;\n    }",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "          if (isTs && isTsLineTerminator(content[i])) {\n            sawLineTerminator = true;\n          }",
+          "replace": "          if (false) {\n            sawLineTerminator = true;\n          }",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "          isFfi &&\n          isSlashLineComment &&\n          c === \"\\\\\" &&",
+          "replace": "          false &&\n          isSlashLineComment &&\n          c === \"\\\\\" &&",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "          if (content[i + 1] === \"\\r\" && content[i + 2] === \"\\n\") {\n            pushBlank(\"\\r\");\n            pushBlank(\"\\n\");\n            i += 3;\n          } else {\n            pushBlank(content[i + 1]);\n            i += 2;\n          }\n          continue;\n        }\n        if (c === '\"') {",
+          "replace": "          pushBlank(content[i + 1]);\n          i += 2;\n          continue;\n        }\n        if (c === '\"') {",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "        if (isRustLike && content[i] === \"/\" && content[i + 1] === \"*\") {",
+          "replace": "        if (false) {",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (idIdx === undefined) {\n      violations.push({\n        code: \"unknown-schedule-identity\",",
+          "replace": "    if (false && idIdx === undefined) {\n      violations.push({\n        code: \"unknown-schedule-identity\",",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      if (isRetry && (idState === undefined || !canRetry(cfg, idState))) {",
+          "replace": "      if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (id.trackedSpent + id.reserved > MAX_U128) {",
+          "replace": "    if (false) {",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "const fmtAmount = (n: bigint): RevertCostObservedAmount => String(n);",
+          "replace": "const fmtAmount = (n: bigint): RevertCostObservedAmount => String(n > MAX_U128 ? MAX_U128 : n);",
+          "killedBy": "rejects broken revert rollback, undercharging, concurrency, retry, rollover, mixed, and sybil drains with replayable shortest witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "      idCost: bigMax(\n        pricing.identityRevertCharge,\n        pricing.identitySuccessCharge\n      ),",
+          "replace": "      idCost: pricing.identityRevertCharge,",
+          "killedBy": "accepts sound revert-cost accounting under 100% revert and mixed schedules"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (duplicatePaths.size > 0) {",
+          "replace": "  if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (s.content !== null && !s.content.isWellFormed()) {",
+          "replace": "    if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (!s.path.isWellFormed()) {",
+          "replace": "    if (false) {",
+          "killedBy": "produces permutation-invariant digests including conflicting duplicates and exact UTF-16 source digests"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (checkedSpecs.has(specKey)) continue;",
+          "replace": "    if (false) continue;",
+          "killedBy": "verifies source guard symbols lexically across Rust, TypeScript, Wasm, and FFI"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  if (sources.length > MAX_REVERT_COST_SOURCES) {",
+          "replace": "  if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "    if (\n      typeof s[\"content\"] === \"string\" &&\n      s[\"content\"].length > MAX_REVERT_COST_SOURCE_CHARS\n    ) {",
+          "replace": "    if (false) {",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-revert-cost-seam.ts",
+          "find": "  const accepted = violations.length === 0;\n  const sealed = {\n    schemaVersion: ADVERSARIAL_REVERT_COST_SCHEMA_VERSION,",
+          "replace": "  const accepted = true;\n  const sealed = {\n    schemaVersion: ADVERSARIAL_REVERT_COST_SCHEMA_VERSION,",
+          "killedBy": "fails closed on vacuous, duplicate, limit-exhausted, malformed, and invalid-schedule inputs"
+        }
+      ]
+    },
+    "packages/core/src/contract/shell-scan-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/shell-scan.ts",
+        "packages/core/src/contract/shell-scan.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "at > 0 ? insideCompound(command) : command",
+          "replace": "command",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.total && !frame.falls) leave(\"succeed\", 1);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "leave(succeeds ? \"succeed\" : \"fail\");",
+          "replace": "top().dead = true;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.kind === \"(\" || frame.defines) return;",
+          "replace": "if (frame.kind === \"(\" || frame.lost) return;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (!balanced || frames.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", negated)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", operators.length > 0)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "frameOf(kind, lost || inFunction, inFunction)",
+          "replace": "frameOf(kind, lost)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && ended)",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "root.dead ||= /exit(?:_|$)/u.test(command);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "startsCommand({ run, required, from, element }) &&",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (COMPOUND.test(rest) || /^!(?:\\s|$)/u.test(rest)) {",
+          "replace": "while (COMPOUND.test(rest)) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "endsWord({ run, required, from, data }) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end] !== true && ",
+          "replace": "return ",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (run[end] === \"\\\\\" && run[end + 1] === \"\\n\") end += 2;",
+          "replace": "",
+          "killedBy": "required text counts only as whole words that bash hands to the command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (/\\\\\\s?$/u.test(required)) return false;",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end - 1] === false;",
+          "replace": "return false;",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "element.external &&",
+          "replace": "true &&",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "true &&",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "/\\s$/u.test(words) &&",
+          "killedBy": "required text counts only as whole words that bash hands to the command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "true",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "!/[<>]$/u.test(Str.trimEnd(words))",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (redirect === undefined) {",
+          "replace": "if (true) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (kept !== \"\" && !operand) words.push(kept);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "operand = /[<>][|&]?$/u.test(redirect);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!SETUP.has(nameOf(name)) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!TESTS.has(nameOf(name)) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!BUILTINS.has(nameOf(name)),",
+          "replace": "true,",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(e.enforced && !e.setup)",
+          "replace": "e.enforced",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "for (const element of previous) element.enforced = false;",
+          "replace": "for (const element of previous) void element;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (ch === \"(\" && (!starts || next === \"(\")) {",
+          "replace": "if (false) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "ansi = ch === \"'\" && Str.endsWith(\"$\")(source);",
+          "replace": "ansi = false;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (quote !== \"'\" && ch === \"{\" && before === \"$\") {",
+          "replace": "if (false) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(backtickEnd(text, at));",
+          "replace": "hide(Math.max(at + 1, indexFrom(text, \"`\", at + 1) + 1));",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "tabs: heredoc[1] === \"-\",",
+          "replace": "tabs: true,",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (arg === \"--\" || arg === \"-\") ended = true;",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && (frames.length > 0 || operators.length > 0))",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!LOOKUP.test(command) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!VARIABLE.test(name) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "else source += /[A-Za-z0-9]/u.test(next) ? next : \"_\";",
+          "replace": "else source += \"_\";",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(afterHeredoc(text, at, delimiter));",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes)",
+          "replace": "true",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        }
+      ]
+    }
+  }
+}

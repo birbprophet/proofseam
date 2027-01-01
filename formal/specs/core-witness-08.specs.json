@@ -1,0 +1,493 @@
+{
+  "mbt": {
+    "packages/core/src/witness/ast-walker.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/obligation-syntax.ts",
+        "packages/core/src/witness/obligation-helpers.ts",
+        "packages/core/src/witness/obligation-tautology.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (role === \"unhandled\") {",
+          "replace": "if (false) {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT agrees with an ancestor oracle on which nodes are unhandled or unreached"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (!reached) unreached(node);",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT agrees with an ancestor oracle on which nodes are unhandled or unreached"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "covered || settled.has(grammar.idOf(node))",
+          "replace": "settled.has(grammar.idOf(node))",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT agrees with an ancestor oracle on which nodes are unhandled or unreached"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return JS_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
+          "replace": "return \"structural\";",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT handles every JavaScript, TypeScript, and JSX form and refuses unknown kinds anywhere"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return RUST_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
+          "replace": "return \"structural\";",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "          { node: pattern, part: \"initializer\" },\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "          { node: pattern, part: \"key\" },\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "A.filter(listOf(pattern[\"decorators\"]), isJsNode)",
+          "replace": "[]",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return [{ node: pattern, part: \"expression\" }];",
+          "replace": "return [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "(child) => !isComment(child)",
+          "replace": "() => true",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT keeps comments out of Rust children and separates literals"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? \"type\"\n    : \"unhandled\"",
+          "replace": "? \"type\"\n    : \"inert\"",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"match_arm\",\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"TSParameterProperty\",\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT handles every JavaScript, TypeScript, and JSX form and refuses unknown kinds anywhere"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "grammar: JS_GRAMMAR,",
+          "replace": "grammar: { ...JS_GRAMMAR, roleOf: () => \"inert\" as const },",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          settled.add(arg);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        settled.add(node[\"left\"]);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        settled.add(args[0]);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(arg.id);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(recv?.id);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "            settled.add(args[0]?.id);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        else settled.add(length?.id);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        else settled.add(fieldNode?.id);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "return jsTypeExpressions(node).length > 0 ? \"structural\" : \"inert\";",
+          "replace": "return \"inert\";",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    inspectTypeKeys(owner);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "  inspectTypeKeys(root);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectTypeKeys(key);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "    for (const part of jsChildren(fn)) if (part !== body) inspectTypeKeys(part);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      if (isRec(subject)) inspectTypeKeys(subject);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "  \"TSMethodSignature\",\n  \"TSPropertySignature\",\n]);\n",
+          "replace": "  \"TSPropertySignature\",\n]);\n",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "kind === \"AssignmentPattern\" && child === node[\"right\"]",
+          "replace": "false",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const key of Rec.keys(node)) {",
+          "replace": "for (const key in node) {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT handles every JavaScript, TypeScript, and JSX form and refuses unknown kinds anywhere"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "    RUST_ATTRIBUTES.has(kind)\n",
+          "replace": "    false\n",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "item[\"type\"] === \"TSAbstractMethodDefinition\"",
+          "replace": "false",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": " || t === \"TSDeclareFunction\"",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "length.type !== \"integer_literal\"",
+          "replace": "length.type !== \"integer_literal\" && length.type !== \"scoped_identifier\"",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "A.flatMap(values, guarded) : values;",
+          "replace": "A.flatMap(values, guarded) : [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "guarded(token) : [token];",
+          "replace": "guarded(token) : [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (isInert(name)) return literalsIn(token);",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "if (isInert(name)) return A.flatMap(values, literalsIn);",
+          "replace": "if (isInert(name)) return [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "    : A.flatMap(rustChildren(node), literalsIn);",
+          "replace": "    : [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        bindImports(listProp(body, \"body\"));\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "token.startIndex < (commas[0]?.endIndex ?? 0)",
+          "replace": "false",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "!input.isShadowed(name)",
+          "replace": "true",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          inspectRustAttributes(arm, ctxName);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "              inspectRustAttribute(variant, enumName);\n",
+          "replace": "              void 0;\n",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustAttributes(node, ctxName);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "child.type !== \"visibility_modifier\"",
+          "replace": "true",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "    for (const u of walked.unhandled)\n      dynamicImports.push({ start: u.start ?? 0 });",
+          "replace": "    void walked.unhandled;",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in js-parse module and profile analyzers while preserving valid profile findings"
+        },
+        {
+          "file": "packages/core/src/witness/js-parse.ts",
+          "find": "  for (const u of walked.unhandled) {\n    diagnostics.push(",
+          "replace": "  for (const u of walked.unhandled.slice(0, 0)) {\n    diagnostics.push(",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in js-parse module and profile analyzers while preserving valid profile findings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  const unhandledOffsets = A.map(unhandled, (u) => u.start ?? 0);",
+          "replace": "  const unhandledOffsets: ReadonlyArray<number> = [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    for (const item of result.unhandled) unhandled.push(item);",
+          "replace": "    void result.unhandled;",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    if (scan.unhandled.length > 0) {",
+          "replace": "    if (false) {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    unhandled: result.unhandled,",
+          "replace": "    unhandled: [],",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes in nondeterminism and dx analyzers without weakening existing findings"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "    if (!result.ok) s.unhandled = true;",
+          "replace": "    void result.ok;",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-syntax.ts",
+          "find": "export const findUnhandledObligationNodes = (\n  program: AstNode\n): ReadonlyArray<UnhandledAstNode<JsNode>> =>\n  walkAst({\n    adapter: TS_JS_WALKER_PRESET.adapter,\n    classification: OBLIGATION_CLASSIFICATION,\n    root: program,\n  }).unhandled;",
+          "replace": "export const findUnhandledObligationNodes = (\n  _program: AstNode\n): ReadonlyArray<UnhandledAstNode<JsNode>> => [];",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-helpers.ts",
+          "find": "export const canTriggerObligation = (program: AstNode): boolean =>\n  X.findUnhandledObligationNodes(program).length > 0 ||",
+          "replace": "export const canTriggerObligation = (program: AstNode): boolean =>\n  false ||",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-helpers.ts",
+          "find": "  if (hasUnhandled) return new Set();",
+          "replace": "  if (false && hasUnhandled) return new Set();",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "find": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (unhandled.length > 0)",
+          "replace": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (false && unhandled.length > 0)",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "each(adapter.childrenOf(node))",
+          "replace": "each([...adapter.childrenOf(node)])",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "pending.push(frame);\n      visit(child.node, {",
+          "replace": "pending.push(frame);\n      if (child === undefined) continue;\n      visit(child.node, {",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = handlers?.[kind]?.(",
+          "replace": "const early = role === \"Handled\" ? handlers?.[kind] : undefined;\n    let context: WalkContext<N> | undefined;\n    if (onVisit) {\n      context = new WalkContext(kind, trail);\n      onVisit(node, role, context);\n    }\n    if (role === \"Handled\") {\n      handledCount += 1;\n      const control = early?.call(handlers,",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "const control = handlers?.[kind]?.(",
+          "replace": "const detached = handlers?.[kind];\n      const control = detached?.(",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  let step = iterator.next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = iterator.next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "for (const item of items) yield item;",
+          "replace": "const iterator = items[Symbol.iterator]();\n  const next = iterator.next.bind(iterator);\n  let step = next();\n  try {\n    while (!step.done) {\n      yield step.value;\n      step = next();\n    }\n  } finally {\n    if (!step.done) iterator.return?.();\n  }",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        },
+        {
+          "file": "packages/core/src/witness/ast-walker.ts",
+          "find": "? items : iterate(items)",
+          "replace": "? [...items] : iterate(items)",
+          "killedBy": "@proofseam/core shared fail-closed AST walker MBT matches recursive iteration on live children and late-bound handlers"
+        }
+      ]
+    },
+    "packages/core/src/witness/zero-magic-limits.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/zero-magic-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    if (isFileSpent()) return EXHAUSTED;\n",
+          "replace": "    if (isFileSpent()) return { kind: \"path\", path: [\"std\"] };\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant limits MBT reports every name once the resolver has spent its work for the file"
+        }
+      ]
+    },
+    "packages/core/src/witness/symlink-confinement.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/core.ts",
+        "packages/core/src/strict-utf8.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "        if (!inRoot(targetReal))\n          throw new Error(\n            `Symlinked ${st.isDirectory() ? \"directory\" : \"file\"} escapes root: ${toDisp(nextRel)}`\n          );",
+          "replace": "        if (false)",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);",
+          "replace": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootReal)(x);",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "        if (!inRoot(targetReal))\n          throw new Error(\n            `Symlinked ${st.isDirectory() ? \"directory\" : \"file\"} escapes root: ${disp}`\n          );",
+          "replace": "        if (false)",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootPre)(x);",
+          "replace": "const inRoot = (x: string) => x === rootReal || Str.startsWith(rootReal)(x);",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const SOURCE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const SOURCE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/strict-utf8.ts",
+          "find": "const OPEN_NOFOLLOW =\n  constants.O_RDONLY |\n  constants.O_NOFOLLOW |",
+          "replace": "const OPEN_NOFOLLOW =\n  constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/strict-utf8.ts",
+          "find": "    if (!fstatSync(fd).isFile()) throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false) throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  unlinkedPath(p.dirname(absolute));",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files via O_NOFOLLOW and fstat regular-file checks"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"walker\"] === \"analyze\"\n            ? Effect.void",
+          "killedBy": "refuses any symlinked source file whose resolved target leaves the root"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

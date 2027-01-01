@@ -1,0 +1,84 @@
+{
+  "mbt": {
+    "packages/core/src/harness/split-suite.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/split-suite.fake.ts",
+        "packages/core/src/exhaustive.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "let failed = false;",
+          "replace": "let failed = true;",
+          "killedBy": "stopping at the first failure never changes whether a check passes or which case it blames"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "                    failed = true;\n",
+          "replace": "                    failed = false;\n",
+          "killedBy": "stopping at the first failure never changes whether a check passes or which case it blames"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "if (!offered.has(name))",
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "if (registered.has(name))",
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "if (!Arr.isReadonlyArrayNonEmpty(kept))",
+          "replace": "if (kept === undefined)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "  } finally {\n    current = undefined;\n  }",
+          "replace": "  } finally {\n    void current;\n  }",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "  } finally {\n    current = undefined;\n  }",
+          "replace": "  } finally {\n    selection.registered.size;\n  }\n  current = undefined;",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "    registered: new Map(),",
+          "replace": "    registered: ((globalThis as { r?: Map<string, Register> }).r ??= new Map<string, Register>()),",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "    offered: new Set(),",
+          "replace": "    offered: ((globalThis as { o?: Set<string> }).o ??= new Set<string>()),",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "if (names.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "if (new Set(names).size !== names.length)",
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        },
+        {
+          "file": "packages/core/src/split-suite.fake.ts",
+          "find": "if (current !== undefined)",
+          "replace": "if (false)",
+          "killedBy": "a split selects or refuses the same way whatever the split before it did"
+        }
+      ]
+    }
+  }
+}

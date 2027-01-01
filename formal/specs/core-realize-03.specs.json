@@ -1,0 +1,749 @@
+{
+  "mbt": {
+    "packages/core/src/realize/vector-policy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/src/realize/tiny-crate.fake.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "const vectorPolicy = req.vectorPolicy ?? \"required\";",
+          "replace": "const vectorPolicy = req.vectorPolicy ?? (req.vectors.length === 0 ? \"none\" : \"required\");",
+          "killedBy": "vector policy refuses empty, duplicate, and contradictory vector lists before any toolchain runs"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "if (R.isFailure(vd)) return vd.failure;",
+          "replace": "",
+          "killedBy": "vector policy refuses empty, duplicate, and contradictory vector lists before any toolchain runs"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "return vectors.length === 0\n      ? R.succeed(undefined)",
+          "replace": "return true\n      ? R.succeed(undefined)",
+          "killedBy": "vector policy refuses empty, duplicate, and contradictory vector lists before any toolchain runs"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "inputJson: C.canonicalJson({ args: v.args, fnName: v.fnName }),",
+          "replace": "inputJson: C.canonicalJson({ args: v.args }),",
+          "killedBy": "vector digests and crate spec hashes bind every vector field and the policy"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "i.vectorPolicy === undefined || i.vectorPolicy === \"required\"",
+          "replace": "true",
+          "killedBy": "vector digests and crate spec hashes bind every vector field and the policy"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": ":= _root_.rfl`",
+          "replace": ":= by sorry`",
+          "killedBy": "kernel vector audits restate every vector and pin the exact theorem count and axioms"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "_root_.Int.negSucc (nat_lit ${String(-n - 1n)})",
+          "replace": "_root_.Int.negSucc (nat_lit ${String(-n)})",
+          "killedBy": "kernel vector modules render every value as a raw Lean literal and check it by reflexivity"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "return `(${ty}.ofNat (nat_lit ${String(n)}))`;",
+          "replace": "return `(${ty}.ofNat ${String(n)})`;",
+          "killedBy": "kernel vector modules render every value as a raw Lean literal and check it by reflexivity"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "markers.length === wanted.length &&\n    A.every(wanted, (line, k) => line === markers[k])",
+          "replace": "(markers.length === 0 ||\n      (markers.length === wanted.length &&\n        A.every(wanted, (line, k) => line === markers[k])))",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "A.every(wanted, (line, k) => line === markers[k])",
+          "replace": "true",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "markers.length === wanted.length &&",
+          "replace": "true &&",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "return count > 0 &&",
+          "replace": "return true &&",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!i.replayed.report.passed)",
+          "replace": "if (false)",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (i.audited.code !== 0 || i.audited.timedOut === true)",
+          "replace": "if (false)",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": ".const want []⟩, ti.value",
+          "replace": "ti.type⟩, ti.value",
+          "killedBy": "kernel vector audits restate every vector and pin the exact theorem count and axioms"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (modData.constNames.filter isThm).size != ${count} then",
+          "replace": "if false then",
+          "killedBy": "kernel vector audits restate every vector and pin the exact theorem count and axioms"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "passed: i.chk.code === 0 && !timedOut && named === 1,",
+          "replace": "passed: i.chk.code === 0 && !timedOut,",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "passed: i.chk.code === 0 && !timedOut && named === 1,",
+          "replace": "passed: i.chk.code === 0 && !timedOut && named > 0,",
+          "killedBy": "leanchecker replay passes only when the process names the module it replayed"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "passed: i.chk.code === 0 && !timedOut && named === 1,",
+          "replace": "passed: !timedOut && named === 1,",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "(line) => Str.trim(line) === marker",
+          "replace": "(line) => Str.startsWith(marker)(line)",
+          "killedBy": "leanchecker replay passes only when the process names the module it replayed"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "[\"-v\", i.moduleName]",
+          "replace": "[i.moduleName]",
+          "killedBy": "leanchecker replay passes only when the process names the module it replayed"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest",
+          "replace": "false",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest",
+          "replace": "i.compiledDigest !== i.checkedDigest",
+          "killedBy": "kernel vector replay needs a marker for every checked theorem, not only a clean exit"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": ".Slice.from ${list} (by scalar_tac))",
+          "replace": ".Array.from ${list} _root_.rfl)",
+          "killedBy": "kernel vector modules render every value as a raw Lean literal and check it by reflexivity"
+        }
+      ]
+    },
+    "packages/core/src/realize/rust-realize-vectors.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/realize/rust-crate-prepare.ts",
+        "packages/core/src/realize/rust-toolchain.ts",
+        "packages/core/src/realize/tiny-crate.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-prepare.ts",
+          "find": "if (R.isSuccess(digest)) return R.succeed(digest.success);",
+          "replace": "if (vectors.length === 0 || R.isSuccess(digest)) return R.succeed(undefined);",
+          "killedBy": "realize verify runs or kernel-checks vectors and refuses wrong values, wrong pins, and empty lists"
+        }
+      ]
+    },
+    "packages/core/src/realize/proc-staging.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/src/staged-harness.fake.ts",
+        "packages/core/src/realize/proc-staging-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "i.identity === \"fresh\"",
+          "replace": "false",
+          "killedBy": "runs a command only when its bytes match the identity the caller asked for"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "i.identity === \"fresh\"",
+          "replace": "true",
+          "killedBy": "pins the tool that toolchain resolution returned until it is resolved again"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "call === undefined ? [i.cmd, i.args] : [BWRAP, call.args]",
+          "replace": "[i.cmd, i.args]",
+          "killedBy": "runs a command only when its bytes match the identity the caller asked for"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    ...(path === target ? [] : [\"--argv0\", input.cmd]),\n",
+          "replace": "",
+          "killedBy": "plans the same private view on every host without starting a process"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "[\"--remount-ro\", sealed]",
+          "replace": "[]",
+          "killedBy": "plans the same private view on every host without starting a process"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "command: system ? top : target,",
+          "replace": "command: top,",
+          "killedBy": "plans the same private view on every host without starting a process"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "path === \"/dev\" ? \"--dev-bind\" : \"--bind\"",
+          "replace": "\"--bind\"",
+          "killedBy": "plans the same private view on every host without starting a process"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "alias: HOST_ALIAS, mentions }",
+          "replace": "alias: HOST_ALIAS, mentions: \"\" }",
+          "killedBy": "plans the same private view on every host without starting a process"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "      E.andThen(E.sleep(ms)),\n",
+          "replace": "",
+          "killedBy": "runs a command only when its bytes match the identity the caller asked for"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "      isRunnable\n",
+          "replace": "      () => true\n",
+          "killedBy": "plans the same private view on every host without starting a process"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "    identity: \"fresh\",\n",
+          "replace": "",
+          "killedBy": "re-resolves trace commands per run and pins provenance-checked tools"
+        },
+        {
+          "file": "packages/core/src/staged-harness.fake.ts",
+          "find": "? [\"staged\", \"direct\"] :",
+          "replace": "? [\"direct\"] :",
+          "killedBy": "holds one executable identity through every launch of an invocation"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/realize/proc-staging-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/src/staged-harness.fake.ts",
+        "packages/core/src/realize/proc-staging.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-guard.ts",
+          "find": "R.isSuccess(resolveStagedExec(resolve(p)))",
+          "replace": "true",
+          "killedBy": "pins the tool that toolchain resolution returned until it is resolved again"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "if (fits(inline))",
+          "replace": "if (true)",
+          "killedBy": "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    \"0500\",\n    FILL_DONE,\n",
+          "replace": "    \"0500\",\n    FILL_DIR,\n",
+          "killedBy": "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    ...seal.slice(at),\n",
+          "replace": "    ...seal.slice(at + 2),\n",
+          "killedBy": "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "Stream.fromEffectDrain(Def.await(filled))",
+          "replace": "Stream.empty",
+          "killedBy": "runs a command only when its bytes match the identity the caller asked for"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "links: i.links })",
+          "replace": "links: [] })",
+          "killedBy": "runs the verified bytes in one sealed view beside more siblings than bwrap accepts arguments for"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    if (info === \"\") return yield* E.fail(LOST_VIEW.unreported);\n",
+          "replace": "    if (info === \"\") return;\n",
+          "killedBy": "reports a setup without a usable view as a staging error and stops its runner"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "    if (reached !== \"held\") return yield* E.fail(LOST_VIEW.gone);\n",
+          "replace": "    if (reached !== \"held\") return;\n",
+          "killedBy": "reports a setup without a usable view as a staging error and stops its runner"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "Def.succeed(printed, text)",
+          "replace": "Def.succeed(printed, \"\")",
+          "killedBy": "separates a failed oversized setup from a command that exits with the same code"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(1))",
+          "replace": "S.Int",
+          "killedBy": "reports a setup without a usable view as a staging error and stops its runner"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "duration: i.limitMs ?? SETUP_LIMIT_MS,",
+          "replace": "duration: STAGE_LIMIT_MS,",
+          "killedBy": "reports a setup without a usable view as a staging error and stops its runner"
+        },
+        {
+          "file": "packages/core/src/realize/proc.ts",
+          "find": "orElse: () => E.fail(LOST_VIEW.late),",
+          "replace": "orElse: () => E.void,",
+          "killedBy": "reports a setup without a usable view as a staging error and stops its runner"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/realize/rust-syntax-lazy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-syntax.ts",
+        "packages/core/src/realize/crate-audit.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/contract/parser-runtime.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "throw unavailable(\"unprepared\", \"run prepareRustSyntax first\");",
+          "replace": "return parser as never;",
+          "killedBy": "refuses every parser use until one shared load succeeds and retries after a failure"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "              pending = undefined;\n",
+          "replace": "              pending = pending;\n",
+          "killedBy": "refuses every parser use until one shared load succeeds and retries after a failure"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "(pending ??= startParser(load)",
+          "replace": "(pending = startParser(load)",
+          "killedBy": "refuses every parser use until one shared load succeeds and retries after a failure"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "    parser === undefined\n      ?",
+          "replace": "    parser !== null\n      ?",
+          "killedBy": "refuses every parser use until one shared load succeeds and retries after a failure"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "if (!isRuntimeReady()) await Parser.init({ wasmBinary: runtime });",
+          "replace": "await Parser.init({ wasmBinary: new Uint8Array(runtime.length) });",
+          "killedBy": "refuses every parser use until one shared load succeeds and retries after a failure"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "started.setLanguage(await Language.load(grammar));",
+          "replace": "await Language.load(grammar);",
+          "killedBy": "refuses every parser use until one shared load succeeds and retries after a failure"
+        },
+        {
+          "file": "packages/core/src/realize/crate-audit.ts",
+          "find": "E.mapError((e) => aErr(\"parser\", e.message))",
+          "replace": "E.mapError((e) => aErr(\"stage\", e.message))",
+          "killedBy": "turns an unavailable parser into a structured refusal at each crate entry point"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-exec.ts",
+          "find": "codeDiag({ code: \"CRATE_TOOLCHAIN_UNAVAILABLE\", message }),",
+          "replace": "codeDiag({ code: \"CRATE_INVALID_REQUEST\", message }),",
+          "killedBy": "turns an unavailable parser into a structured refusal at each crate entry point"
+        },
+        {
+          "file": "packages/core/src/contract/parser-runtime.ts",
+          "find": "(pending ??= start()",
+          "replace": "(pending = start()",
+          "killedBy": "starts one cold WASM runtime for simultaneous realize and witness callers and retries a failed start"
+        },
+        {
+          "file": "packages/core/src/contract/parser-runtime.ts",
+          "find": "    pending = undefined;\n",
+          "replace": "    pending = pending;\n",
+          "killedBy": "starts one cold WASM runtime for simultaneous realize and witness callers and retries a failed start"
+        },
+        {
+          "file": "packages/core/src/realize/rust-syntax.ts",
+          "find": "await startParserRuntime(async () => {",
+          "replace": "await ((start: () => Promise<void>) => start())(async () => {",
+          "killedBy": "starts one cold WASM runtime for simultaneous realize and witness callers and retries a failed start"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "await startParserRuntime(async () => {",
+          "replace": "await ((start: () => Promise<void>) => start())(async () => {",
+          "killedBy": "starts one cold WASM runtime for simultaneous realize and witness callers and retries a failed start"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/realize/wasm-abi.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/wasm-abi.ts",
+        "packages/core/src/contract/wasm-abi.ts",
+        "packages/core/src/realize/rust-crate-exec.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "code: \"duplicate-import\" as const,",
+          "replace": "code: \"undeclared-import\" as const,",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "i.abi?.imports ?? []",
+          "replace": "imports",
+          "killedBy": "generated modules that match their closed ABI pass and agree with the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "...(i.abi === undefined",
+          "replace": "...(i.abi !== undefined",
+          "killedBy": "generated modules that match their closed ABI pass and agree with the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (expected !== actual)",
+          "replace": "if (wanted !== undefined && expected !== actual)",
+          "killedBy": "generated modules that match their closed ABI pass and agree with the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "wanted === undefined ? \"absent\" : renderType(wanted)",
+          "replace": "wanted === undefined ? \"absent\" : renderType(type)",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (!observed.has(symbol))",
+          "replace": "if (false)",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "accepted: findings.length === 0,",
+          "replace": "accepted: true,",
+          "killedBy": "generated modules that match their closed ABI pass and agree with the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "func(${Arr.join(type.params, \",\")})->(",
+          "replace": "func()->(",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "->(${Arr.join(type.results, \",\")})",
+          "replace": "->()",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "type.mutable ? \"mut \" : \"\"",
+          "replace": "\"\"",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "for (let i = 0; i < 5; i += 1) {",
+          "replace": "for (let i = 0; i < 6; i += 1) {",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (i === last && sign !== 0 && sign !== 0x7f >> signBit)",
+          "replace": "if (false)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (count > end - pos) fail(\"truncated input\");",
+          "replace": "if (false) fail(\"truncated input\");",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (size > bytes.length - pos) {",
+          "replace": "if (false) {",
+          "killedBy": "truncating or corrupting a module never yields a contract match the engine refuses"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (pos !== end) fail(\"section size mismatch\");",
+          "replace": "",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (next <= rank)",
+          "replace": "if (next < 0)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (bodies !== definedFuncs)",
+          "replace": "if (false)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (exports.has(symbol))",
+          "replace": "if (false)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (minimum > maximum)",
+          "replace": "if (false)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (flag > 1)",
+          "replace": "if (false)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (mutability > 1)",
+          "replace": "if (false)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (stack.length !== 1 || stack[0] !== expected)",
+          "replace": "if (stack.length !== 1)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "source?.mutable === false ? source.value",
+          "replace": "source !== undefined ? source.value",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "fatal: true, ignoreBOM: true",
+          "replace": "fatal: true, ignoreBOM: false",
+          "killedBy": "generated modules that match their closed ABI pass and agree with the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "fatal: true, ignoreBOM: true",
+          "replace": "fatal: false, ignoreBOM: true",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (start?.params.length !== 0 || start.results.length !== 0)",
+          "replace": "if (start === undefined)",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/contract/wasm-abi.ts",
+          "find": "isUnique(Arr.map(xs, wasmImportSymbol))",
+          "replace": "true",
+          "killedBy": "realize refuses an open or ambiguous ABI contract before it runs"
+        },
+        {
+          "file": "packages/core/src/contract/wasm-abi.ts",
+          "find": "isUnique(Arr.map(xs, (x) => x.name))",
+          "replace": "true",
+          "killedBy": "realize refuses an open or ambiguous ABI contract before it runs"
+        },
+        {
+          "file": "packages/core/src/contract/wasm-abi.ts",
+          "find": "v.accepted === (v.findings.length === 0)",
+          "replace": "true",
+          "killedBy": "every perturbation fails closed and refutes exactly the gate that ignores it"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-exec.ts",
+          "find": ": C.decodeWasmAbiSpec(i.wasmAbi);",
+          "replace": ": R.succeed(undefined);",
+          "killedBy": "realize refuses an open or ambiguous ABI contract before it runs"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "[10, () => vector(codeBody)],",
+          "replace": "[10, () => { bodies = u32(); pos = end; }],",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "if (bytes[end - 1] !== 0x0b) fail(\"unterminated code body\");",
+          "replace": "",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        },
+        {
+          "file": "packages/core/src/realize/wasm-abi.ts",
+          "find": "    vector(() => {\n      u32();\n      valueType();\n    });\n",
+          "replace": "",
+          "killedBy": "malformed, unsupported, and out-of-bounds binaries fail closed like the engine"
+        }
+      ]
+    },
+    "packages/core/src/realize/trace-revisit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/trace-audit.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "if (requireRevisit && div === null && idx >= min && !bothRevisited) {",
+          "replace": "if (false) {",
+          "killedBy": "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "if (prevSeenTick !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "trace-diff enforces coverage.requireStateRevisit while remaining backwards-compatible when omitted or false"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "hasForbiddenTraceProtoKey(rO.value) ||\n      hasForbiddenTraceProtoKey(pO.value)",
+          "replace": "false",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "if (cov === undefined)",
+          "replace": "if (false)",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "!cov.requireStateRevisit ||\n      !cov.stateRevisited ||\n      cov.revisitCount < 1",
+          "replace": "!cov.stateRevisited || cov.revisitCount < 1",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "c.uniqueStates + c.revisitCount !== r.ticksChecked,",
+          "replace": "false,",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "if (s.coverage?.requireStateRevisit === false)",
+          "replace": "if (false)",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "const sortedRefusals = A.sort(refusals, byRefusalOrder);",
+          "replace": "const sortedRefusals = refusals;",
+          "killedBy": "trace-audit enforces coverage.requireStateRevisit, rejects tampering, weakening, and prototype pollution with order-invariant refusals"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "          ...(cfg.requireStateRevisit\n            ? { coverage: { requireStateRevisit: true } }\n            : {}),",
+          "replace": "",
+          "killedBy": "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "Res.mapError(C.parseStrictJson(text), (e) => e.message),",
+          "replace": "C.decodeTraceJson(text),",
+          "killedBy": "realize CLI trace-diff --require-state-revisit and trace-audit enforce coverage end-to-end"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "!within(root, file) || file === root",
+          "replace": "file === root",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "linked || fs.realpathSync.native(anchor) !== dir",
+          "replace": "false",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "open(path.join(anchor, path.basename(file)), OPEN_FLAGS)",
+          "replace": "open(path.join(anchor, path.basename(file)), fs.constants.O_RDONLY)",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "!fs.fstatSync(fd).isFile()",
+          "replace": "false",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "sha256Digest(fs.readFileSync(fd))",
+          "replace": "sha256Digest(fs.readFileSync(file))",
+          "killedBy": "binds only regular workspace entry points through their open descriptors"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "searchOnly | OPEN_FLAGS | fs.constants.O_DIRECTORY",
+          "replace": "OPEN_FLAGS | fs.constants.O_DIRECTORY",
+          "killedBy": "checks regular entries through search-only parents without following links"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "path.basename(file)), OPEN_FLAGS",
+          "replace": "path.basename(file)), OPEN_FLAGS & ~fs.constants.O_NOFOLLOW",
+          "killedBy": "checks regular entries through search-only parents without following links"
+        }
+      ]
+    }
+  }
+}

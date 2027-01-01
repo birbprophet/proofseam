@@ -1,0 +1,562 @@
+{
+  "mbt": {
+    "packages/ops/src/tcb-manifest-guard.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/tcb-manifest-guard/tcb.manifest.json",
+        "packages/ops/src/tcb-manifest-guard.ts",
+        "packages/ops/src/tcb-manifest-guard/schema.ts",
+        "packages/ops/src/tcb-manifest-guard/scan.ts",
+        "packages/ops/src/tcb-manifest-guard/check.ts",
+        "packages/core/src/verifier/lean-driver.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "      if (FORBIDDEN_KEYS.has(key)) {\n        fail(`forbidden key '${key}'`);\n      }",
+          "replace": "      if (false && FORBIDDEN_KEYS.has(key)) {\n        fail(`forbidden key '${key}'`);\n      }",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "      if (seen.has(key)) {\n        fail(`duplicate key '${key}'`);\n      }",
+          "replace": "      if (false && seen.has(key)) {\n        fail(`duplicate key '${key}'`);\n      }",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "    if (segment === \".\" || segment === \"..\") {\n      return Result.fail(\n        `path traversal segment '${segment}' rejected: ${raw}`\n      );\n    }",
+          "replace": "    if (false && (segment === \".\" || segment === \"..\")) {\n      return Result.fail(\n        `path traversal segment '${segment}' rejected: ${raw}`\n      );\n    }",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "  const controlIdx = findControlCharIndex(raw);\n  if (controlIdx !== undefined) {",
+          "replace": "  const controlIdx = findControlCharIndex(raw);\n  if (false && controlIdx !== undefined) {",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "        if (seenPaths.has(validPath)) {\n          problems.push(`${pathLabel}: duplicate manifest path`);\n        } else {",
+          "replace": "        if (false && seenPaths.has(validPath)) {\n          problems.push(`${pathLabel}: duplicate manifest path`);\n        } else {",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "    if (!allowed.has(key)) {\n      problems.push(`${context}: unexpected property '${key}'`);\n    }",
+          "replace": "    if (false && !allowed.has(key)) {\n      problems.push(`${context}: unexpected property '${key}'`);\n    }",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/schema.ts",
+          "find": "        !Str.endsWith(validPath, EXT_BY_LANGUAGE[validLanguage])",
+          "replace": "        false",
+          "killedBy": "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/scan.ts",
+          "find": "    if (src[i] === openFirst && src[i + 1] === openSecond) {\n      depth += 1;",
+          "replace": "    if (false && src[i] === openFirst && src[i + 1] === openSecond) {\n      depth += 1;",
+          "killedBy": "detects every executable marker across lean, rust, and ts while ignoring comments and strings and blocking evasion"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/scan.ts",
+          "find": "        if (ch === \"{\") {\n          maskRange(chars, j, j + 1);\n          j = scan(j + 1, true, 1);\n          continue;\n        }",
+          "replace": "        if (ch === \"{\") {\n          if (chars[j] !== \"\\n\") chars[j] = \" \";\n          j += 1;\n          continue;\n        }",
+          "killedBy": "detects every executable marker across lean, rust, and ts while ignoring comments and strings and blocking evasion"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/scan.ts",
+          "find": "      language === \"lean\" &&\n      Str.startsWith(masked, \"attribute\", i) &&",
+          "replace": "      false &&\n      language === \"lean\" &&\n      Str.startsWith(masked, \"attribute\", i) &&",
+          "killedBy": "detects every executable marker across lean, rust, and ts while ignoring comments and strings and blocking evasion"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/scan.ts",
+          "find": "  if (embeddedLanguage === \"lean\") {",
+          "replace": "  if (false && embeddedLanguage === \"lean\") {",
+          "killedBy": "detects every executable marker across lean, rust, and ts while ignoring comments and strings and blocking evasion"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/check.ts",
+          "find": "          if (stat.isSymbolicLink()) {\n            return Result.fail(`${relPath}: symbolic link is not allowed`);\n          }",
+          "replace": "          if (false && stat.isSymbolicLink()) {\n            return Result.fail(`${relPath}: symbolic link is not allowed`);\n          }",
+          "killedBy": "refuses missing, unreadable, oversized, unpinned trust-root, directory, invalid-UTF8, and symlinked TCB files and refutes weakened guard variants"
+        },
+        {
+          "file": "packages/ops/src/tcb-manifest-guard/check.ts",
+          "find": "    if (actual > allowed) {",
+          "replace": "    if (false && actual > allowed) {",
+          "killedBy": "refuses missing, unreadable, oversized, unpinned trust-root, directory, invalid-UTF8, and symlinked TCB files and refutes weakened guard variants"
+        }
+      ]
+    },
+    "packages/ops/src/lean-check.mbt.test.ts": {
+      "covers": ["packages/ops/src/lean-check.ts"],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "process.stdout.write(await capture(pbt, [], undefined, 60_000));",
+          "replace": "void pbt;",
+          "killedBy": "lean:check propagates property program failures after normal and prebuilt builds"
+        },
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "actualHash !== trace.outputs",
+          "replace": "readFileSync(`${pbt}.hash`, \"utf8\") !== trace.outputs",
+          "killedBy": "lean:check rejects a restored passing binary after a failing rebuild in both modes"
+        }
+      ]
+    },
+    "packages/ops/src/bug-replay.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/bug-replay.ts",
+        "packages/ops/src/kcheck-bench.ts",
+        "packages/ops/src/bug-replay.manifest.json"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "recorded !== row.actualOutcome",
+          "replace": "recorded === \"killed\" && recorded !== row.actualOutcome",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!digestsEqualConstantTime(manifestSha256, expectedSha256)",
+          "replace": "false",
+          "killedBy": "private holdout hook verifies and replays temp manifests with and without SHA-256 pin and refuses bad digests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicIds.has(entry.id)) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (publicMutations.has(mutationSignature(entry))) {",
+          "replace": "if (false) {",
+          "killedBy": "private holdout hook fails closed when an entry ID or mutation overlaps the public corpus"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, sourceRootReal)",
+          "replace": "false",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "isPathInsideRoot(resolvedCandidate, repoRootReal) ||",
+          "replace": "false ||",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { rows: rawReport.rows } : {}),",
+          "replace": "rows: rawReport.rows,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...(showDetails ? { results: replay.results } : {}),",
+          "replace": "results: replay.results,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "redactErrors: !showDetails,",
+          "replace": "redactErrors: false,",
+          "killedBy": "private holdout hook redacts all entry details from output, errors, and receipts unless --holdout-details is set and restores files byte for byte"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected.has(row.id)",
+          "replace": "row.id.length > 0",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === expected.size",
+          "replace": "ids.size <= expected.size",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "ids.size === rows.length",
+          "replace": "ids.size <= rows.length",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": ": replay.killed === replay.total)",
+          "replace": ": replay.killed === replay.total && changedOutcomes.length === 0)",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "yield* run(initial);",
+          "replace": "if (input.projected !== undefined) yield* run(initial);",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "encodeEvidence([entry.ladder, entry.oracle])",
+          "replace": "encodeEvidence([entry.ladder, \"wrong\"])",
+          "killedBy": "runBugReplay and runBugReplayCli isolate mutations, enforce exact restoration, and account kills by ladder"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (cancellation.aborted) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "if (timedOut || cancellation.aborted) stop();",
+          "replace": "if (timedOut) stop();",
+          "killedBy": "check cancellation stops the process group across every registration order"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.drop(input.entries, 2)",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "Arr.drop(input.entries, 1)",
+          "replace": "Arr.filter(Arr.drop(input.entries, 1), (e) => e.id !== \"pr590-fit-bvar-ignore-none\")",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "...Arr.map(Arr.drop(input.entries, 1), project),",
+          "replace": "...Arr.map(Arr.drop(input.entries, 1), project), { ...project(first), id: \"new626\" },",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "expected: options.compareRecorded\n          ? recordedOutcomes",
+          "replace": "expected: options.compareRecorded\n          ? new Map(Arr.map(prepared.projected.mutations, (e) => [e.id,e] as const))",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "oracle: S.NonEmptyString.check(S.isPattern(/\\S/u))",
+          "replace": "oracle: S.NonEmptyString",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\"])",
+          "replace": "ladder: S.Literals([\"WontCompile\", \"WontLint\", \"WontHold\", \"WontRun\"])",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "rows: replay.results",
+          "replace": "rows: prepared.projected.mutations",
+          "killedBy": "comparison checks projected and completed membership independently of totals"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "check.exitCode !== 1",
+          "replace": "check.exitCode < 1",
+          "killedBy": "direct and exported checks require named stages and exit one with exact evidence"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "installCheckStop({ cancellation, stop, timedOut });",
+          "replace": "cancellation.stop = stop;",
+          "killedBy": "runner stops a child when interruption precedes stop registration"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "if (options.compareRecorded && !matchesRecordedProjection(projected))",
+          "replace": "if (false)",
+          "killedBy": "comparison rejects projection drift before invoking the baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "reason.length >= 120 &&",
+          "replace": "reason.length >= 1 &&",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "equivalent !== recordedEquivalentCount ||",
+          "replace": "false ||",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "!recordedEquivalentIds.has(row.id) || row.actualOutcome === \"survived\"",
+          "replace": "!recordedEquivalentIds.has(row.id) || row.exitCode !== null",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "entry.label === undefined && actualOutcome === \"killed\"",
+          "replace": "actualOutcome === \"killed\"",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/kcheck-bench.ts",
+          "find": "`equivalent=${String(summary.equivalent)}`",
+          "replace": "`equivalent=0`",
+          "killedBy": "equivalent edits require reviewed evidence and exact membership before baseline"
+        },
+        {
+          "file": "packages/ops/src/bug-replay.ts",
+          "find": "HoldoutEntrySchema = S.Struct(BugReplayEntryCoreFields)",
+          "replace": "HoldoutEntrySchema = S.Struct({ ...BugReplayEntryCoreFields, ...EquivalenceFields })",
+          "killedBy": "private holdout hook fails closed on inside-repo paths, symlinks, bad files, duplicate or unknown keys, and empty manifests"
+        }
+      ]
+    },
+    "packages/ops/src/select-shards-runtime.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "packages/ops/src/select-shards-lib/runtime-and-packing.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "    for (const match of source.matchAll(includePattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "    for (const match of source.matchAll(modPattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "return names.split(/\\s+/u);",
+          "replace": "return names.split(/\\s+/u).slice(0,1);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "        (file.startsWith(\"packages/core/src/verifier/\") &&\n          file.endsWith(\".ts\") &&",
+          "replace": "        (false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      file.startsWith(\"packages/core/src/\") &&\n      CODE_FILE.test(file) &&",
+          "replace": "      false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      CONTRACT_LOCK_PATH,\n      \"governanceFiles\"",
+          "replace": "      CONTRACT_LOCK_PATH,\n      \"missingGovernanceFiles\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      BUG_REPLAY_MANIFEST_PATH,\n      \"mutations\",\n      \"file\"",
+          "replace": "      BUG_REPLAY_MANIFEST_PATH,\n      \"missingMutations\",\n      \"file\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "  addDirect(\n    SPECS_PATH,",
+          "replace": "  addDirect(\n    \"disabled-specs.json\",",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "(PKG_CODE.test(file) &&",
+          "replace": "(false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "!file.includes(\"/\") || /^(?:\\.github|apps|packages)\\//u.test(file)",
+          "replace": "!file.includes(\"/\") || /^(?:\\.github|packages)\\//u.test(file)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "  const includeFormalTargets =\n    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&\n    !flags.fullFormal;",
+          "replace": "  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (/\\binclude(?:_str|_bytes)?\\b/u.test(rest))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      file.startsWith(\"rust/proofseam-kcheck/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-kcheck/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"rust/proofseam-kcheck-core/src/\") &&",
+          "replace": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"unrelated/proofseam-kcheck-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      file.startsWith(\"rust/proofseam-core/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (selected.has(\"formal\") && !flags.fullFormal) {",
+          "replace": "if (false) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!triggers.has(f)) reverseOnly = true;",
+          "replace": "reverseOnly = false;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "!suite.inputs.has(input)",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (!/\\bimport\\b/u.test(line)) return [];",
+          "replace": "if (!/^import\\b/u.test(line)) return [];",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "mod|nested_mod|path)",
+          "replace": "mod|nested_mod)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (match[1] === undefined) enqueue(path);",
+          "replace": "if (false) enqueue(path);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "tree.files.has(dir + \"/build.rs\") ||",
+          "replace": "false ||",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "dirs.add(posix.join(dir, dep, \"src\"));",
+          "replace": "dirs.add(root);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (!/\\bpath\\b/u.test(line)) continue;",
+          "replace": "continue;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (/\\bbuild\\b|\\\\/u.test(line))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "    \"select-shards-imports-walk\",\n    (file) =>\n      CODE_FILE.test(file) &&",
+          "replace": "    \"select-shards-imports-walk\",\n    (file) =>",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "[\"packages/cli/src/runtime-loading.mbt.test.ts\"]",
+          "replace": "[]",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "file.startsWith(\"rust/.cargo/\")",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`missing Lean import ${dep} in ${file}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`missing Lean root ${rootFile}`);",
+          "replace": "return found;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`unresolved Lean import in ${file}`);",
+          "replace": "return [];",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`unresolved Rust module ${stem}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (tree.symlinks.has(file))\n      throw new Error(`symlinked Cargo manifest ${file}`);",
+          "replace": "if (tree.symlinks.has(file)) continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "(?:mod|nested_mod|path)",
+          "replace": "(?:nested_mod|path)",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "const base = bases.get(file);",
+          "replace": "const base = bases.get(file) ?? dir;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "\\bmod\\s+(?:r#)?(\\w+)\\s*;",
+          "replace": "\\bmod\\s+(\\w+)\\s*;",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "const source = rustTokens(tree.read(file), file);",
+          "replace": "const source = tree.read(file);",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "present([arithmetic])",
+          "replace": "present([])",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "enqueue(hits[0], stem);",
+          "replace": "enqueue(hits[0], posix.dirname(hits[0]));",
+          "killedBy": "follows Rust module directories past decoy siblings at every depth"
+        }
+      ]
+    }
+  }
+}

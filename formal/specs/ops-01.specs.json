@@ -1,0 +1,752 @@
+{
+  "mbt": {
+    "packages/ops/src/protocols.mbt.test.ts": {
+      "covers": [
+        "formal/contract-lock-approval.jsonl",
+        "formal/contract-lock-approval.spock",
+        "formal/seam-resume-recovery.jsonl",
+        "formal/seam-resume-recovery.spock",
+        "formal/seam-run.jsonl",
+        "formal/seam-run.spock",
+        "packages/ops/src/merge-base.ts",
+        "packages/ops/src/specs-anchor-spock.ts",
+        "packages/ops/src/workflow-lock.ts",
+        "packages/core/src/contract/trajectory.ts",
+        "packages/core/src/contract/adversarial-seam-harness.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "Result.succeed(text)",
+          "replace": "Result.succeed(text || undefined)",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.wrote || idOf(step.durable) !== idOf(node.durable)",
+          "replace": "idOf(step.durable) !== idOf(node.durable)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "attempt.outcome === \"accepted\" && matches(request)",
+          "replace": "attempt.outcome !== null && matches(request)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "S.Int.check(S.isGreaterThanOrEqualTo(n))",
+          "replace": "S.Number.check(S.isGreaterThanOrEqualTo(n))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 1 && now.governance.epoch !== 0)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if ((gate.exitCode !== 0 || !verdict.accepted) && !(relocked && (loaded.manifest.governanceFiles?.length ?? 0) > 0))",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "[\"rev-parse\", \"HEAD^\"]",
+          "replace": "[\"rev-parse\", \"HEAD\"]",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "r.candidatesBefore <= cap(i)",
+          "replace": "(cap(i) === 1 || r.candidatesBefore <= cap(i))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (declarations.length > 1) return [name];",
+          "replace": "if (declarations.length > 2) return [name];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (replies > 2)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lost: a.wrote",
+          "replace": "lost: false",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (merged !== head) return Result.succeed(\"origin/main\");",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "last === 1",
+          "replace": "(last === 1 || (last === 2 && t.initialCandidates === 4 && rs.length === 2))",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "if (own === undefined) return [name];",
+          "replace": "if (own === undefined) return [];",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-spock.ts",
+          "find": "!passing.has(parent)",
+          "replace": "!bodies.has(parent)",
+          "killedBy": "checks explicit Spock expectations across inheritance"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "base.success.manifestDigest === input.approved.base",
+          "replace": "input.base !== undefined",
+          "killedBy": "replays approval across Git bases and disk changes"
+        },
+        {
+          "file": "packages/core/src/contract/trajectory.ts",
+          "find": "(t.outcome === \"sealed\") === (t.sealedSpecHash !== null)",
+          "replace": "(t.outcome !== \"sealed\" || t.sealedSpecHash === null)",
+          "killedBy": "replays narrowing and sealing against trajectory"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "observationKey(after.success) === observationKey(seen.success)",
+          "replace": "observationKey(after.success) === observationKey(after.success)",
+          "killedBy": "replays crash recovery and rejects incomplete witnesses"
+        }
+      ]
+    },
+    "packages/ops/src/select-shards.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "specs.json",
+        "packages/ops/src/select-shards-lib/specs.ts",
+        "packages/ops/src/select-shards-lib/runtime-and-packing.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!Array.isArray(files) || files.length === 0) return [...ALL_SHARDS];",
+          "replace": "if (!Array.isArray(files)) return [...ALL_SHARDS];",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "FAIL_BASENAME.test(f) ||",
+          "replace": "false ||",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "else if (under(f, \"lean\")) add(\"lean\", \"packages\", \"core-mbt\");",
+          "replace": "else if (under(f, \"lean\")) add(\"lean\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "under(f, \"docs\") ||",
+          "replace": "false ||",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (below(f, \"rust/proofseam-kcheck/vectors/conformance\")) add(\"lean\");",
+          "replace": "if (false) add(\"lean\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "else if (under(f, \"rust/proofseam-core/src\")) add(\"core-mbt\");",
+          "replace": "else if (false) add(\"core-mbt\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (under(f, \"rust/proofseam-core\")) add(\"packages\", \"lean\");",
+          "replace": "if (false) add(\"packages\", \"lean\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/specs.ts",
+          "find": "if (typeof p !== \"string\" || isUnsafePath(p) || BAD_GLOB.test(p))",
+          "replace": "if (typeof p !== \"string\" || BAD_GLOB.test(p))",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const has_shards = matrix.length > 0;",
+          "replace": "const has_shards = matrix.length >= 0;",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/specs.ts",
+          "find": "killedBy.trim() === \"\"",
+          "replace": "killedBy === \"\"",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!PROOF_SOURCE.test(f)) add(\"packages\");",
+          "replace": "add(\"packages\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (below(f, \"rust/proofseam-kcheck/vectors\")) add(\"core-mbt\");",
+          "replace": "if (false) add(\"core-mbt\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/tcb-manifest-guard/tcb.manifest.json\" ||",
+          "replace": "false ||",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (f === \"packages/ops/src/driver-catch-guard.ts\")\n          coreRoots.add(\"packages/ops/src/driver-catch-guard.mbt.test.ts\");",
+          "replace": "if (false)\n          coreRoots.add(\"packages/ops/src/driver-catch-guard.mbt.test.ts\");",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!fromClosure) add(\"lean\");",
+          "replace": "if (false) add(\"lean\");",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/kcheck-bench.ts\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "flags.fullDogfood = true;\n      flags.fullCore = true;",
+          "replace": "flags.fullCore = true;",
+          "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "workers: new Array<number>(0, 0, 0),",
+          "replace": "workers: new Array<number>(0, 0),",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "[...inputs].some((input) => !closure.has(input))",
+          "replace": "false",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "closure === undefined ||\n            !closure.has(path) ||",
+          "replace": "closure !== undefined && !closure.has(path) || closure !== undefined &&",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "new Set(suites.map((suite) => suite.path)).size !== suites.length",
+          "replace": "false",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (missing !== undefined) return `unmatched target ${missing}`;",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (formalTargets?.length === 0) return \"empty targets\";",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (reached.length === 0) return \"no reached suites\";",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (!allTargetsSafe) return \"unsafe target\";",
+          "replace": "",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/specs.ts",
+          "find": "breaks: Array.isArray(breaks) ? breaks.length : 0",
+          "replace": "breaks: Array.isArray(breaks) ? Math.min(1, breaks.length) : 0",
+          "killedBy": "selects every break of a split family when its original, split, or helper file changes"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "path.replace(SPLIT_SUFFIX, \"\")",
+          "replace": "path",
+          "killedBy": "selects every break of a split family when its original, split, or helper file changes"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "FIXED_NON_SHARD_JOBS = 7",
+          "replace": "FIXED_NON_SHARD_JOBS = 8",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "full (${fallback})",
+          "replace": "full",
+          "killedBy": "partitions every scoped and full formal slot across contiguous shards"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "const lightest = bins.reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
+          "replace": "const lightest = (count === MAX_FORMAL_SHARDS && bins[0]?.seconds ? bins.slice(1) : bins).reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "Math.ceil(work / targetSeconds)",
+          "replace": "Math.floor(work / targetSeconds)",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "const limit = maxShards === undefined ? desired : bounded;",
+          "replace": "const limit = work > 8500 ? 26 : maxShards === undefined ? desired : bounded;",
+          "killedBy": "packs every generated manifest into balanced shards that run each slot once"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.ts\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "f === \"packages/ops/src/bug-replay.manifest.json\"",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "under(f, \"rust/.cargo\")",
+          "replace": "false",
+          "killedBy": "scopes specs.json, contract/*, core MBT, and dogfood soundly and fails closed on every unsafe input"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (twins.has(file))",
+          "replace": "if (twins.has(\"\"))",
+          "killedBy": "selects required projects for affected Spock twins across scoped changes"
+        }
+      ]
+    },
+    "packages/ops/src/select-shards-imports.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "specs.json",
+        "packages/ops/src/select-shards-lib/imports.ts",
+        "packages/ops/src/select-shards-lib/specs.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "for (const file of closure)\n",
+          "replace": "for (const file of [...closure])\n",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    throw new Error(`unresolved local import ${specifier} in ${importer}`);",
+          "replace": "    return undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "throw new Error(`missing source file: ${importer}`);",
+          "replace": "return [];",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "formal_scoped: scoped,",
+          "replace": "formal_scoped: !fullFormal,",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const numbered = scoped ? affected : suites;",
+          "replace": "const numbered = affected;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "const aliased = resolveAlias(specifier, aliases);",
+          "replace": "const aliased: string | undefined = undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "      !PRODUCTION_SOURCE.test(file) &&\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (!PRODUCTION_SOURCE.test(target)) closure.add(target);",
+          "replace": "closure.add(target);",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
+          "replace": "const masked = code;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (parsed.error !== \"\") throw new Error(`${importer}: ${parsed.error}`);",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "new Set(moduleRequests.map(({ specifier }) => specifier));",
+          "replace": "new Set(moduleRequests.slice(1).map(({ specifier }) => specifier));",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));",
+          "replace": "if (!parsesAsModule(masked) && !/\\/\\s*\\[/u.test(code.slice(0, index)))\n      found.add(callSpecifier(code, open));",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "literal === \"\" || !/[),]/u.test(next)",
+          "replace": "literal === \"\"",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  /\\/\\*[\\s\\S]*?\\*\\//uy,",
+          "replace": "  /\\/\\*[\\s\\S]*\\*\\//uy,",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  return request.specifier;\n",
+          "replace": "  return quoted.slice(1, -1);\n",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (erased !== undefined) found.add(erased);",
+          "replace": "if (erased !== undefined) continue;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (token === \"\") throw new Error(`unsupported type import at ${start}`);",
+          "replace": "if (token === \"\") return undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "/[{*]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
+          "replace": "/[{]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  return candidates;\n",
+          "replace": "  return candidates.filter((candidate) => files.has(candidate));\n",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  if (files.has(`${base}/package.json`))",
+          "replace": "  if (false)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "(tree.files.has(file) || suite.inputs.has(file))",
+          "replace": "tree.files.has(file)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (word === \"require\" && code.startsWith(\"?.\", open))",
+          "replace": "if (word === \"require\" && code.startsWith(\"?.\", open)) continue;\n    if (false)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "(candidate) => files.has(candidate) && !FOLLOWED_FILE.test(candidate)",
+          "replace": "(candidate) =>\n      files.has(candidate) && /\\.(?:txt|css)$/u.test(candidate)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "      throw new Error(`unsupported escaped name at ${index}`);",
+          "replace": "      continue;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  if (/[?#%\\\\]/u.test(specifier))",
+          "replace": "  if (false)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    PACKAGE_IMPORT.test(specifier) &&",
+          "replace": "    !specifier.startsWith(\"./\") &&\n    !specifier.startsWith(\"../\") &&",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  for (const candidate of candidates) refuseSymlink(candidate, symlinks);\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    for (const input of suite.inputs) refuseSymlink(input, tree.symlinks);\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "[\\w.+-]+)*$/u;",
+          "replace": "[^\\\\?#%]*)*$/u;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/specs.ts",
+          "find": "part === \"\" || part === \".\" || part === \"..\"",
+          "replace": "part === \"..\"",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    throw new Error(`unsupported package path ${specifier} in ${importer}`);\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "/^\\.{1,2}\\//u",
+          "replace": "/^\\.{1,2}(?:\\/|$)/u",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "(?!.*\\.(?:test|fake)\\.)/u;",
+          "replace": "/u;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "(?!ops\\/)",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "reached.length !== declared.length",
+          "replace": "false",
+          "killedBy": "runs every slot for mixed specs and undeclared dependencies"
+        }
+      ]
+    },
+    "packages/ops/src/select-shards-git.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "packages/ops/src/select-shards-lib/imports.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
+          "replace": "triggers: loadSpecsTriggers(),",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "        suites = closed;\n",
+          "replace": "",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
+          "replace": "const partial = git([\"version\"]);",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
+          "replace": "const code = stripTypeScriptTypes(source);",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    if (link !== undefined) symlinks.add(link);\n",
+          "replace": "",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "if (event === \"push\") git([\"merge-base\", \"--is-ancestor\", base, \"HEAD\"]);",
+          "replace": "if (false) git([\"merge-base\", \"--is-ancestor\", base, \"HEAD\"]);",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "(event === \"pull_request\" || event === \"push\") &&",
+          "replace": "(event === \"pull_request\" || event === \"push\" || event === \"schedule\") &&",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "    !mainPush &&",
+          "replace": "",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards.ts",
+          "find": "field === \"D\"",
+          "replace": "false",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        }
+      ]
+    },
+    "packages/ops/src/rust-realize-kcheck.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "  ok: bad.length === 0,",
+          "replace": "  ok: bad.length !== 0,",
+          "killedBy": "realizes the pure kcheck-core modules and refuses an untranslatable claim"
+        }
+      ]
+    },
+    "packages/ops/src/kcheck-realize.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "packages/ops/src/kcheck-realize-2.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-3.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-4.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-5.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-6.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-7.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "ok: checks.length > 0 && Arr.every(checks, (c) => c.ok),",
+          "replace": "ok: checks.length > 0,",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "if (hasErrors || translated.crate_name !== CRATE) return undefined;",
+          "replace": "if (translated.crate_name !== CRATE) return undefined;",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!extraction.ok)",
+          "replace": "if (false)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "decl.name === name &&",
+          "replace": "true &&",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "scoped: scopes.length === 1 && scopes[0] === CRATE,",
+          "replace": "scoped: true,",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "return shape !== undefined && shape(value[tag], scope);",
+          "replace": "return shape === undefined || shape(value[tag], scope);",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Number.isSafeInteger(value) && Number(value) >= 0;",
+          "replace": "Number.isSafeInteger(value);",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "  Assign: tuple(place, rvalue),",
+          "replace": "  Assign: tuple(place, isObject),",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "for (const scope of Arr.drop(stack, kept.length))",
+          "replace": "for (const scope of Arr.filter(Arr.drop(stack, kept.length), (each) => each.kind !== \"section\"))",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Arr.every(value[\"locals\"], isNumbered) &&",
+          "replace": "true &&",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "if (!pure && body !== \"malformed\") continue;",
+          "replace": "if (!pure) continue;",
+          "killedBy": "registers shared identifiers only from checked crate positions"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
+          "replace": "if (false)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
+        }
+      ]
+    }
+  }
+}

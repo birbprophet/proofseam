@@ -1,0 +1,807 @@
+{
+  "mbt": {
+    "packages/core/src/witness/dx.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/dx.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const interp = scanLeanInterp(i.source);",
+          "replace": "const interp = base;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev.text === \"throwError\"",
+          "replace": "prev.text === \"message\"",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "depth === frame.depth + 1",
+          "replace": "depth === frame.depth + 2",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "else i += 2;",
+          "replace": "else i += 1;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const [, parts] = splitLeanSegs(text);",
+          "replace": "const parts = [text];",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"native_decide\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"bv_decide\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "i.source[pos - 1] !== \"`\"",
+          "replace": "i.source[pos - 1] !== \"#\"",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"sorryAx\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"ofReduceBool\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"ofReduceNat\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "  \"trustCompiler\",",
+          "replace": "  \"otherName\",",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "RESERVED.has(part)",
+          "replace": "RESERVED.has(text)",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "INTERPOLATORS.has(bang.text)",
+          "replace": "true",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (frame.expand) push(\"\", \"str\", line, col, i);",
+          "replace": "if (frame.expand) literal = false;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"println\",",
+          "replace": "\"print\",",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev?.text === \"dbg_trace\"",
+          "replace": "prev?.text === \"trace\"",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"throwErrorAt\",",
+          "replace": "\"errorAt\",",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "\"trace\", \"trace_goal\"",
+          "replace": "\"tracing\", \"trace_goal\"",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "messages.get(t.text)",
+          "replace": "messages.get(t.kind)",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "Rename local uses",
+          "replace": "Review local uses",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (need !== undefined) return args === need;",
+          "replace": "if (need !== undefined) return true;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (atLineStart) return false;",
+          "replace": "if (false) return false;",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (c === '\"' && (bang !== undefined || expand)) {",
+          "replace": "if (c === '\"' && expand) {",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "leanAdmitTacticLines(base.tokens)",
+          "replace": "leanAdmitTacticLines(interp.tokens)",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "prev.col + 1 === startCol",
+          "replace": "true",
+          "killedBy": "Lean diagnostics match generated expression positions across nested interpolated strings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "const pos = tok.offset;",
+          "replace": "const pos = (lineOffsets(i.source)[tok.line - 1] ?? 0) + tok.col;",
+          "killedBy": "reserved Lean components are reported independently of scope"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "for (const tok of base.tokens) {",
+          "replace": "for (const tok of [] as ReadonlyArray<LeanToken>) {",
+          "killedBy": "unexpanded Lean token findings are always a subset of diagnostics"
+        }
+      ]
+    },
+    "packages/core/src/witness/witness-staging.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/sandbox-env.ts",
+        "packages/core/src/witness/runtime.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/staged-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  for (const n of [\"lean\", \"lake\"]) resolveStagedExec(j(bD, n));\n",
+          "replace": "",
+          "killedBy": "refuses swapped lean, lake, and driver executables before the sandbox starts"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "E.fromResult(readPinnedExec(cmd))",
+          "replace": "E.fromResult(resolveStagedExec(cmd))",
+          "killedBy": "refuses swapped lean, lake, and driver executables before the sandbox starts"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "!fresh && known !== undefined",
+          "replace": "false",
+          "killedBy": "refuses swapped lean, lake, and driver executables before the sandbox starts"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "StagedExecError: identityErr,",
+          "replace": "StagedExecError: () => E.succeed(\"\"),",
+          "killedBy": "propagates a lake identity refusal, tolerates a lake failure, and refuses staged commands"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "WitnessError: () => E.succeed(\"\"),",
+          "replace": "WitnessError: E.fail,",
+          "killedBy": "propagates a lake identity refusal, tolerates a lake failure, and refuses staged commands"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "!isBelow({ root: rp(wD), path: exe.path })",
+          "replace": "true",
+          "killedBy": "propagates a lake identity refusal, tolerates a lake failure, and refuses staged commands"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "command: i.command,",
+          "replace": "command: root,",
+          "killedBy": "keeps the verified driver mounted when the host copy is swapped mid-run"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "const rd0 = [rt.sr, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];",
+          "replace": "const rd0 = [rt.sr, rt.bC, rSt, ...A.flatMap(ro ?? [], (x) => [x, rp(x)])];",
+          "killedBy": "omits driver cache siblings from Linux bwrap mounts under concurrent build churn"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "...(inCache ? [drvPath] : []),",
+          "replace": "",
+          "killedBy": "runs the verified driver through lake resolveDeps without exposing driver cache siblings"
+        },
+        {
+          "file": "packages/core/src/sandbox-env.ts",
+          "find": "const args = [\"--clearenv\"];",
+          "replace": "const args: Array<string> = [];",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/sandbox-env.ts",
+          "find": "    Order.String",
+          "replace": "    Order.flip(Order.String)",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "env: MIN_ENV,",
+          "replace": "env: innerEnv,",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "PATH ELAN_HOME ELAN_TOOLCHAIN LEAN_SYSROOT LEAN_PATH",
+          "replace": "PATH ELAN_HOME ELAN_TOOLCHAIN LEAN_SYSROOT LEAN_PATH UNLISTED",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "(literal ${quotePath(file)})",
+          "replace": "(subpath ${quotePath(file)})",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "else if (dir !== sysroot && entry.isDirectory()) pending.push(file);",
+          "replace": "",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--ro-bind\", \"/dev/null\", file);",
+          "replace": "masks.push(\"--ro-bind\", file, file);",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "driver: driver?.bytes",
+          "replace": "driver: driver ? exe.bytes : undefined",
+          "killedBy": "keeps checked query driver bytes through Lake startup"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--tmpfs\", dir, \"--remount-ro\", dir);",
+          "replace": "",
+          "killedBy": "hides unlistable Lake directories and reports missing required inputs"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "masks.push(\"--tmpfs\", dir, \"--remount-ro\", dir);",
+          "replace": "masks.push(\"--tmpfs\", p.dirname(dir), \"--remount-ro\", p.dirname(dir));",
+          "killedBy": "hides unlistable Lake directories and reports missing required inputs"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "fs.unlinkSync(path)",
+          "replace": "fs.statSync(path).size === bytes.length && fs.unlinkSync(path)",
+          "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "fs.openSync(path, \"wx\", 0o500)",
+          "replace": "fs.openSync(path, \"w\", 0o500)",
+          "killedBy": "removes scoped query copies after success or partial writes and preserves existing files"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "A.some(search, (entry) => inPath({ root: dir, x: entry }))",
+          "replace": "false",
+          "killedBy": "refuses unlistable module search paths and parents while hiding unrelated directories"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "(deny file-read* (regex #\"/[.]git(/|$)\"))",
+          "replace": "",
+          "killedBy": "compares witness environment, process and workspace visibility with verifier staging"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "else throw new Error(\"Unsupported Git metadata entry\");",
+          "replace": "",
+          "killedBy": "refuses unsupported Git metadata entries and control characters in sandbox environment"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "if (/[\\0\\r\\n]/u.test(value))\n          throw new Error(\"Invalid environment value\");",
+          "replace": "",
+          "killedBy": "refuses unsupported Git metadata entries and control characters in sandbox environment"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "const df = j(st, \"driver.lean\");\n    yield* wr({ f: df, c: src });",
+          "replace": "const df = DRIVER;",
+          "killedBy": "compiles the hashed driver source from a private staging copy"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "      phase: \"resolve-deps\",\n      driver,",
+          "replace": "      phase: \"resolve-deps\",",
+          "killedBy": "keeps checked query driver bytes through Lake startup"
+        }
+      ]
+    },
+    "packages/core/src/witness/nondeterminism.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-3.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Date\", \"now\"],\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"Math\", \"random\"],\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"performance\", \"now\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"process\", \"hrtime\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"randomUUID\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"getRandomValues\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"globalThis\", \"window\", \"self\", \"global\"]",
+          "replace": "[\"globalThis\", \"window\", \"self\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"globalThis\", \"window\", \"self\", \"global\"]",
+          "replace": "[\"globalThis\", \"self\", \"global\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"globalThis\", \"window\", \"self\", \"global\"]",
+          "replace": "[\"globalThis\", \"window\", \"global\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (root === undefined && GLOBALS.has(key)) return [[]];",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"node:crypto\", \"crypto\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"node:perf_hooks\", \"perf_hooks\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"node:process\", \"process\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"crypto\", \"crypto\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"perf_hooks\", \"perf_hooks\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  [\"process\", \"process\"],\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"ParenthesizedExpression\",\n",
+          "replace": "",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"ChainExpression\",\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"TSAsExpression\",\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"TSSatisfiesExpression\",\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  \"TSNonNullExpression\",\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(key === \"default\" ||",
+          "replace": "(false ||",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(root === \"crypto\" && key === \"webcrypto\")",
+          "replace": "false",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(root === \"perf_hooks\" && key === \"performance\") ||",
+          "replace": "false ||",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (v[\"type\"] === \"Literal\") return text(v, \"value\");",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (WRAPPERS.has(text(v, \"type\") ?? \"\")) return staticString(v[\"expression\"]);",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return isNode(quasi) ? text(quasi[\"value\"], \"cooked\") : undefined;",
+          "replace": "return undefined;",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "!computed && text(v, \"type\") === \"Identifier\"",
+          "replace": "text(v, \"type\") === \"Identifier\"",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "          ...(aliases.get(name) ?? []),\n",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "A.flatMap(resolve(v[\"left\"]), (chain) => extend(chain, key))",
+          "replace": "[]",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return resolve(list(v[\"expressions\"]).at(-1));",
+          "replace": "return [];",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return [...resolve(v[\"consequent\"]), ...resolve(v[\"alternate\"])];",
+          "replace": "return resolve(v[\"consequent\"]);",
+          "killedBy": "ignores a local function that only shares the loader's name"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return [...resolve(v[\"consequent\"]), ...resolve(v[\"alternate\"])];",
+          "replace": "return resolve(v[\"alternate\"]);",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return [...resolve(v[\"left\"]), ...resolve(v[\"right\"])];",
+          "replace": "return resolve(v[\"left\"]);",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return [...resolve(v[\"left\"]), ...resolve(v[\"right\"])];",
+          "replace": "return resolve(v[\"right\"]);",
+          "killedBy": "ignores a local function that only shares the loader's name"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "          ...resolve(v[\"right\"]),\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        }
+      ]
+    },
+    "packages/core/src/witness/nondeterminism-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "            ? resolve(v[\"left\"])\n",
+          "replace": "            ? []\n",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "LOGICAL_ASSIGNMENTS.has(text(v, \"operator\") ?? \"\")",
+          "replace": "true",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"||=\", \"&&=\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"??=\", \"&&=\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"??=\", \"||=\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return resolve(v[\"argument\"]);",
+          "replace": "return [];",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return moduleChains(v[\"expression\"]);",
+          "replace": "return [];",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return moduleChains(v[\"source\"]);",
+          "replace": "return [];",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (root === LOADER || key",
+          "replace": "if (key",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"AssignmentExpression\":\n    case \"AssignmentPattern\":\n      return [{",
+          "replace": "    case \"AssignmentPattern\":\n      return [{",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"AssignmentExpression\":\n    case \"AssignmentPattern\":\n      return [{",
+          "replace": "    case \"AssignmentExpression\":\n      return [{",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "{ pattern: node[\"id\"], chains: resolve(node[\"moduleReference\"]) },",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      if (node[\"importKind\"] === \"type\") return [];\n      return A.flatMap(",
+          "replace": "      return A.flatMap(",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "!isNode(specifier) || specifier[\"importKind\"] === \"type\"",
+          "replace": "!isNode(specifier)",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (node[\"exportKind\"] === \"type\") return [];",
+          "replace": "",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "          specifier[\"exportKind\"] === \"type\" ||\n",
+          "replace": "",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "chains: A.flatMap(chains, (chain) => extend(chain, local)),",
+          "replace": "chains: [],",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "chains: A.flatMap(chains, (chain) => extend(chain, key)),",
+          "replace": "chains: [],",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "imported === undefined\n                ? chains\n",
+          "replace": "imported === undefined\n                ? []\n",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  if (WRAPPERS.has(type))\n    spread({ pattern: pattern[\"expression\"], chains }, bind);\n  else if",
+          "replace": "  if",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "        spread({ pattern: property[\"argument\"], chains }, bind);\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "          grew = true;\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "A.dedupeWith(chains, sameChain)",
+          "replace": "chains",
+          "killedBy": "holds each reachable global once however many equivalent alternatives lead to it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (fresh.length === 0) return;",
+          "replace": "if (fresh.length === 0 || known.length > 0) return;",
+          "killedBy": "holds each reachable global once however many equivalent alternatives lead to it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(!built ||\n      A.every(",
+          "replace": "(!built ||\n      A.some(",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    (!built ||\n",
+          "replace": "    (built ||\n",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(arg) => text(arg, \"type\") === \"SpreadElement\"",
+          "replace": "() => false",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!built && node[\"type\"] !== \"CallExpression\") return false;",
+          "replace": "if (!built) return false;",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      readsWallClock(node, resolve) ||\n",
+          "replace": "      false ||\n",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(node[\"type\"] === \"MemberExpression\" &&\n        !written.has(node) &&\n        A.some(resolve(node), isSource))",
+          "replace": "false",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "        !written.has(node) &&\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(node[\"type\"] === \"AssignmentExpression\" && node[\"operator\"] === \"=\")",
+          "replace": "node[\"type\"] === \"AssignmentExpression\"",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(node[\"type\"] === \"AssignmentExpression\" && node[\"operator\"] === \"=\") ||\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      node[\"type\"] === \"ForOfStatement\" ||\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": " ||\n      node[\"type\"] === \"ForInStatement\"",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  if (WRAPPERS.has(type)) return targetsOf(target[\"expression\"]);\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        }
+      ]
+    }
+  }
+}

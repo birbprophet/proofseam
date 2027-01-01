@@ -39,6 +39,7 @@ jobs:
           sparse-checkout: |
             package.json
             specs.json
+            formal/specs/
             packages/ops/src/select-shards.ts
             packages/ops/src/select-shards-lib/weights.ts
             packages/ops/src/select-shards-lib/specs.ts

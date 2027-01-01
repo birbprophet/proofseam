@@ -1,0 +1,259 @@
+{
+  "mbt": {
+    "packages/core/src/witness/zero-magic-constant.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/zero-magic-constant.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/witness/zero-magic-harness.fake.ts",
+        "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "if (input.language !== undefined && input.language !== inferred)\n    return undefined;",
+          "replace": "if (input.language !== undefined && input.language !== inferred)\n    return inferred;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "!Arr.some(input.files, (file) => matchesSourceGlob({ glob, file }))",
+          "replace": "input.files.length === 0",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "part !== \"\" && part !== \".\" && part !== \"..\"",
+          "replace": "part !== \"\"",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT enforces strict contract decoding, fail-closed invalid JSON, and order-independent verdict digests"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "verdict.accepted === (verdict.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT enforces strict contract decoding, fail-closed invalid JSON, and order-independent verdict digests"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "kit.uniqueBy(input.files, (file) => file.path)",
+          "replace": "true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT enforces strict contract decoding, fail-closed invalid JSON, and order-independent verdict digests"
+        },
+        {
+          "file": "packages/core/src/contract/zero-magic-constant.ts",
+          "find": "const checkedFiles = sortedUnique(input.checkedFiles);",
+          "replace": "const checkedFiles = input.checkedFiles;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT enforces strict contract decoding, fail-closed invalid JSON, and order-independent verdict digests"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "HEX_BIN_OCT_RE.test(trimmed) ||",
+          "replace": "false ||",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "SCI_RE.test(trimmed) ||",
+          "replace": "false ||",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "OBFUSCATED_TRIVIAL_FLOAT_RE.test(trimmed)",
+          "replace": "false",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (attempt.parsed.errors.length > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (root.hasError) {",
+          "replace": "if (false) {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (op === \"**\" && isAllowedBase10LivePow(node[\"left\"], node[\"right\"])) {\n        inspectExpr(node[\"right\"], ctxName);",
+          "replace": "if (false) {\n        inspectExpr(node[\"right\"], ctxName);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT accepts versioned governed config, live chain state, and explicit trivial identities in TS/JS and Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (TS_FOLD_OPS.has(op)) {\n        const l = classifyExpr(node[\"left\"]);\n        const r = classifyExpr(node[\"right\"]);\n        if (\n          (l.kind === \"trivial\" || l.kind === \"magic\") &&\n          (r.kind === \"trivial\" || r.kind === \"magic\")\n        ) {\n          emit(",
+          "replace": "if (false) {\n        const l = classifyExpr(node[\"left\"]);\n        const r = classifyExpr(node[\"right\"]);\n        if (\n          (l.kind === \"trivial\" || l.kind === \"magic\") &&\n          (r.kind === \"trivial\" || r.kind === \"magic\")\n        ) {\n          emit(",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (RUST_FOLD_OPS.has(op)) {\n          const l = classifyRustExpr(left);\n          const r = classifyRustExpr(right);\n          if (\n            (l.kind === \"trivial\" || l.kind === \"magic\") &&\n            (r.kind === \"trivial\" || r.kind === \"magic\")\n          ) {\n            emit(",
+          "replace": "if (false) {\n          const l = classifyRustExpr(left);\n          const r = classifyRustExpr(right);\n          if (\n            (l.kind === \"trivial\" || l.kind === \"magic\") &&\n            (r.kind === \"trivial\" || r.kind === \"magic\")\n          ) {\n            emit(",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial Rust AST magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (tsStaticString(first) !== undefined) {\n          emit(\n            node,\n            \"obfuscated-constant-expression\",\n            ctxName,\n            `String-coerced numeric constant",
+          "replace": "if (false) {\n          emit(\n            node,\n            \"obfuscated-constant-expression\",\n            ctxName,\n            `String-coerced numeric constant",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (method === \"parse\" && isRustStringLit(recv)) {\n            emit(",
+          "replace": "if (false) {\n            emit(",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial Rust AST magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return isTrustedRoot({ name, policy }) ? \"shadowed-config\" : \"magic\";\n    }\n    return \"dynamic\";\n  };",
+          "replace": "return \"magic\";\n    }\n    return \"dynamic\";\n  };",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return isTrustedRoot({ name, policy }) ? \"shadowed-config\" : \"magic\";\n      }\n      return \"dynamic\";\n    };",
+          "replace": "return \"magic\";\n      }\n      return \"dynamic\";\n    };",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial Rust AST magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (propName === \"length\") {\n        const obj = unwrapTs(node[\"object\"]);\n        if (\n          tsStaticString(obj) !== undefined ||\n          (isRec(obj) && obj[\"type\"] === \"ArrayExpression\")\n        ) {\n          emit(",
+          "replace": "if (false) {\n        const obj = unwrapTs(node[\"object\"]);\n        if (\n          tsStaticString(obj) !== undefined ||\n          (isRec(obj) && obj[\"type\"] === \"ArrayExpression\")\n        ) {\n          emit(",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (\n            method === \"len\" &&\n            args.length === 0 &&\n            (isRustStringLit(recv) ||\n              unwrapRust(recv)?.type === \"array_expression\")\n          ) {\n            emit(",
+          "replace": "if (false) {\n            emit(",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial Rust AST magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (target === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "files: checkedFiles,",
+          "replace": "files: policy.mathPaths,",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "!C.isMathPathMatch({ mathPaths: i.mathPaths, file: i.filename })",
+          "replace": "true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT fails closed on unparseable files, unsupported targets, empty math scope, and restricted trivial policies"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectPattern(param, fnName);",
+          "replace": "      ",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectPattern(d[\"id\"], nameHint);",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectPattern(stmt[\"handler\"][\"param\"], ctxName);",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectPattern(left, ctxName);\n        for (const [name, prov]",
+          "replace": "        for (const [name, prov]",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectPattern(left, ctxName);\n      return;",
+          "replace": "      return;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "inspectExpr(pat[\"right\"], names[0] ?? ctxName);",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT catches every adversarial TypeScript/JavaScript magic constant and bypass with exact witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectKey(pat, ctxName);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectKey(item, clsName);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      inspectCallee(stmt[\"superClass\"], clsName);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects defaults and computed keys in every binding pattern position"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustType(fn.childForFieldName(\"type_arguments\"), ctxName, true);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects const generic arguments in every Rust type position and refuses unsupported ones"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustType(pathNode, ctxName, true);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects const generic arguments in every Rust type position and refuses unsupported ones"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustNode(node.childForFieldName(\"alternative\"), ctxName);\n        if (val === null)",
+          "replace": "        if (val === null)",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects const generic arguments in every Rust type position and refuses unsupported ones"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "          inExpression ||\n",
+          "replace": "          false ||\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects const generic arguments in every Rust type position and refuses unsupported ones"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "        inspectRustConstName(node, ctxName);\n        inspectRustType(node.childForFieldName(\"path\")",
+          "replace": "        inspectRustType(node.childForFieldName(\"path\")",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects const generic arguments in every Rust type position and refuses unsupported ones"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (RUST_NESTED_TYPES.has(node.type)) {",
+          "replace": "if (true) {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT inspects const generic arguments in every Rust type position and refuses unsupported ones"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isTrustedRoot({ name: root, policy }) &&\n      nameProvenance(root) === \"verified\"",
+          "replace": "isTrustedRoot({ name: root, policy })",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "isTrustedRoot({ name: rootName, policy }) &&\n        nameProvenance(rootName) === \"verified\"",
+          "replace": "isTrustedRoot({ name: rootName, policy })",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT requires governed import or live-state call provenance for trusted names"
+        }
+      ]
+    }
+  }
+}

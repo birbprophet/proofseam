@@ -1,0 +1,593 @@
+{
+  "mbt": {
+    "packages/core/src/contract/cross-target-oracle.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/cross-target-oracle.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (declaredTargets.length < 2) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT enforces fail-closed target completeness, step/event alignment, and runner error capture"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (!seenTraceTargets.has(target)) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT enforces fail-closed target completeness, step/event alignment, and runner error capture"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (status !== \"ok\") {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT enforces fail-closed target completeness, step/event alignment, and runner error capture"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (rawSteps.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT enforces fail-closed target completeness, step/event alignment, and runner error capture"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (requireMonotonicTicks && prevTick !== undefined && tick <= prevTick) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT enforces fail-closed target completeness, step/event alignment, and runner error capture"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (ls.events.length !== rs.events.length) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT enforces fail-closed target completeness, step/event alignment, and runner error capture"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (!hitNeg || !hitPos) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT catches -limit cross-target drift and multi-entity divergence and enforces boundary coverage checks"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (maxObserved < minCount) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT catches -limit cross-target drift and multi-entity divergence and enforces boundary coverage checks"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (pathTokens === null) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT catches -limit cross-target drift and multi-entity divergence and enforces boundary coverage checks"
+        },
+        {
+          "file": "packages/core/src/contract/cross-target-oracle.ts",
+          "find": "if (topology === \"all-pairs\") {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT accepts identical multi-target traces independent of trace ordering and matches runner and JSON entrypoints"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (nanPolicy === \"forbid\")",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (signedZeroPolicy === \"distinct\")",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (!Number.isFinite(fa) || !Number.isFinite(fb))",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right))\n      return {",
+          "replace": "  if (isPlainRecord(left) && isPlainRecord(right)) {\n    if (leftSeen.has(left) || rightSeen.has(right)) return undefined;\n    if (false)\n      return {",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (typeof bits !== \"string\" || !F64_HEX_RE.test(bits))",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (typeof bits !== \"string\" || !F32_HEX_RE.test(bits))",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "return `[\"ieee754\",\"${decoded.success.kind}\",\"${decoded.success.bits}\"]`;",
+          "replace": "return `[\"ieee754\",\"${decoded.success.kind}\",\"${decoded.success.bits}\",\"${decoded.success.display ?? \"\"}\"]`;",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (baseRes.success.mode !== \"exact\")",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (!isExactFieldKey(fieldKey))",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
+          "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field ulp tolerance`",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (reason === undefined)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
+          "replace": "if (false)\n      return Result.fail(\n        `${label}.reason is mandatory for per-field abs tolerance`",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsNanPolicy === \"forbid\")",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsNanPolicy === \"bit-identical\") {",
+          "replace": "if (false) {",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (bitsSignedZeroPolicy === \"distinct\")",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "    Rec.has(raw, \"signedZeroPolicy\") &&\n    raw[\"signedZeroPolicy\"] !== undefined &&\n    raw[\"signedZeroPolicy\"] !== \"distinct\"",
+          "replace": "    false",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "    Rec.has(raw, \"nanPolicy\") &&\n    raw[\"nanPolicy\"] !== undefined &&\n    raw[\"nanPolicy\"] !== \"forbid\"",
+          "replace": "    false",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "      (sz === \"equivalent\" ||\n        np === \"bit-identical\" ||\n        np === \"canonical-equal\") &&\n      reason === undefined",
+          "replace": "      false",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
+          "replace": "  const signedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =\n    hasRelaxReason && policy.signedZeroPolicy === \"equivalent\"\n      ? \"equivalent\"\n      : \"distinct\";",
+          "replace": "  const bitsSignedZeroPolicy: SeamSignedZeroPolicy =\n    policy.signedZeroPolicy === \"equivalent\" ? \"equivalent\" : \"distinct\";",
+          "killedBy": "cross-target differential seam oracle MBT preserves IEEE-754 f64/f32 bit patterns across JSON, ignores display in equality/hashing, rejects malformed hex, and emits actionable witnesses"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  return {\n    mode: \"exact\",\n    signedZeroPolicy: \"distinct\",\n    nanPolicy: \"forbid\",\n    infinityPolicy: policy.infinityPolicy ?? \"exact\",\n  };",
+          "replace": "  return policy;",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "if (nanPolicy === \"bit-identical\")",
+          "replace": "if (false)",
+          "killedBy": "cross-target differential seam oracle MBT enforces IEEE-754 edge semantics (NaN, ±Infinity, -0 vs +0, f32 overflow, all-pairs anti-widening) and prototype safety"
+        }
+      ]
+    },
+    "packages/core/src/contract/seek-equivalence.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/seek-equivalence.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (rawSchedule.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (maxTick !== undefined && (targetTick > maxTick || endTick > maxTick)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (input.requireDeterminismCheck !== false) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (expected.events.length !== observed.events.length) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT automatically catches lastEmittedTick unreset hidden state and shrinks failing schedule witness deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (observed.tick !== expectedTick) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (run === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "state: cloneSeamValue(obs.state),",
+          "replace": "state: obs.state,",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "input.shrinkWitness !== false",
+          "replace": "false",
+          "killedBy": "universal seek / state-reset equivalence law MBT automatically catches lastEmittedTick unreset hidden state and shrinks failing schedule witness deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (typeof engine.attemptFailedLoad !== \"function\") {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (!rejected) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (isFailedLoad && run.faultRejected !== true) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "code: sawFailedLoad ? \"post-failed-load-contamination\" : diff.code,",
+          "replace": "code: diff.code,",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(attempt)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(validatedRejection)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const seekPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const seekPolicy = policy;",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const stepPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const stepPolicy = policy;",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(rejRes)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const obsPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const obsPolicy = policy;",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        }
+      ]
+    },
+    "packages/core/src/contract/two-phase-oracle.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/two-phase-oracle.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (declared.size < 2) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (!declared.has(args.referenceTarget)) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (rawDigests.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (expectedTicks !== undefined && rawDigests.length < expectedTicks) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (tickVal <= prevTick) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (peerDigests.length !== refDigests.length) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (peerEntry.digest !== refEntry.digest) {",
+          "replace": "} else if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT scans multi-thousand-tick traces in phase 1 and pinpoints exact first diverging tick deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (p1TickRaw !== undefined && p1TickRaw !== meta.tick) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refEntities.size === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (entityMap.has(entName)) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refFields !== undefined && peerFields === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (\n    p1TickRaw !== undefined &&\n    violations.length === 0 &&\n    toleratedDeviations.length === 0\n  ) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "p1.ticksScanned < refLen",
+          "replace": "false",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (computedDigest !== expectedP1Digest) {",
+          "replace": "} else if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        snapDigest !== undefined &&\n        isSha256Digest(snapDigest) &&\n        computedDigest !== snapDigest",
+          "replace": "        false",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        ...(phase1TickDigests !== undefined ? { phase1TickDigests } : {}),",
+          "replace": "        ...(false ? { phase1TickDigests } : {}),",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "      suppliedVerdictDigest !== undefined &&\n      suppliedVerdictDigest !== p1.verdictDigest",
+          "replace": "      false",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\\.|(?=\\[))/u;",
+          "replace": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)\\.?/u;",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        }
+      ]
+    },
+    "packages/core/src/contract/policy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/policy.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/verifier/statement-immutability.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    p.maxTcbLoc,\n    Arr.map",
+          "replace": "    Arr.map",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "[d.root, d.sha256, d.meta]",
+          "replace": "[d.root, d.sha256]",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "[d.root, d.sha256, d.meta]",
+          "replace": "[d.root, d.meta]",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    p.sandboxMode,\n    [...p.allowAxioms],",
+          "replace": "    [...p.allowAxioms],",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    [...p.allowAxioms],\n    p.vacuityMode,",
+          "replace": "    p.vacuityMode,",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "    [...p.allowAxioms],\n    p.vacuityMode,",
+          "replace": "    [...p.allowAxioms],",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "p.policyDigest === digestParams(p) ||",
+          "replace": "p.policyDigest !== \"\" ||",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (!strictlySortedStrings(Arr.map(p.leanDeps, (d) => d.root)))",
+          "replace": "if (false)",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (!strictlySortedStrings(p.allowAxioms))",
+          "replace": "if (false)",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (base === undefined || head === undefined)\n    return [",
+          "replace": "if (base === undefined && head === undefined) return [];\n  if (base === undefined || head === undefined)\n    return [",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "...(base === undefined ? [\"Base receipt records no policy\"] : []),",
+          "replace": "",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "...(head === undefined ? [\"Head receipt records no policy\"] : []),",
+          "replace": "",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (SANDBOX_RANK[head.sandboxMode] < SANDBOX_RANK[base.sandboxMode])",
+          "replace": "if (false)",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "  auto: 1,\n",
+          "replace": "  auto: 2,\n",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (VACUITY_RANK[head.vacuityMode] < VACUITY_RANK[base.vacuityMode])",
+          "replace": "if (false)",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "if (!base.allowAxioms.includes(axiom))",
+          "replace": "if (base.allowAxioms.length === 0)",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "d.sha256 === dep.sha256 &&",
+          "replace": "true &&",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/policy.ts",
+          "find": "&& d.meta === dep.meta",
+          "replace": "",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "r.policy !== undefined && r.policy.maxTcbLoc !== r.deBruijnBudgetLoc",
+          "replace": "false",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/receipt.ts",
+          "find": "...(r.policy === undefined ? [] : [[\"policy\", r.policy.policyDigest]]),",
+          "replace": "",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "...(policyDigest === undefined ? [] : [`policy=${policyDigest}`]),",
+          "replace": "",
+          "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      for (const message of C.policyWeakenings({\n        base: base.policy,\n        head: head.policy,\n      })) {",
+          "replace": "      for (const message of C.policyWeakenings({\n        base: base.policy,\n        head: base.policy,\n      })) {",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "Arr.every(weakenings, (found) => found.length > 0)",
+          "replace": "false",
+          "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "(base) => head.deBruijnBudgetLoc <= base.deBruijnBudgetLoc",
+          "replace": "() => true",
+          "killedBy": "admits an added module only when one base module alone permits its whole policy"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "find": "      const weakenings = Arr.map(\n        affording.length === 0 ? baseReceipts : affording,\n        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n      );",
+          "replace": "      const found = Arr.map(\n        affording.length === 0 ? baseReceipts : affording,\n        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n      );\n      const weakenings = [Arr.filter(found[0] ?? [], (m) => Arr.every(found, (xs) => xs.includes(m)))];",
+          "killedBy": "admits an added module only when one base module alone permits its whole policy"
+        }
+      ]
+    }
+  }
+}

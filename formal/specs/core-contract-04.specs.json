@@ -1,0 +1,512 @@
+{
+  "mbt": {
+    "packages/core/src/contract/source-glob.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/source-glob.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "!Str.startsWith(\"/\")(p) &&",
+          "replace": "true &&",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "!Str.includes(\"\\\\\")(p) &&",
+          "replace": "true &&",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "!Str.includes(\"\\0\")(p) &&",
+          "replace": "true &&",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "!/^[A-Za-z]:/u.test(p) &&",
+          "replace": "true &&",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "!Arr.contains(Str.split(\"/\")(p), \"..\")",
+          "replace": "true",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "/[[\\]{}|]|^!|[?*+@!]\\(/u",
+          "replace": "/[[\\]{}|]|[?*+@!]\\(/u",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "/[[\\]{}|]|^!|[?*+@!]\\(/u",
+          "replace": "/[[\\]{}|]|^!/u",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "/[[\\]{}|]|^!|[?*+@!]\\(/u",
+          "replace": "/[[{}|]|^!|[?*+@!]\\(/u",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "/[[\\]{}|]|^!|[?*+@!]\\(/u",
+          "replace": "/[[\\]|]|^!|[?*+@!]\\(/u",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "/[[\\]{}|]|^!|[?*+@!]\\(/u",
+          "replace": "/[[\\]{}]|^!|[?*+@!]\\(/u",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "s === \"\" || s === \".\"",
+          "replace": "s === \".\"",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "s === \"\" || s === \".\"",
+          "replace": "s === \"\"",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "s !== \"**\" && Str.includes(\"**\")(s)",
+          "replace": "false",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "S.NonEmptyArray(SourceGlob)",
+          "replace": "S.Array(SourceGlob)",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "      mark = i;\n",
+          "replace": "      mark = 0;\n",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "return Arr.every(pattern.slice(p), (token) => token === many);",
+          "replace": "return p === pattern.length;",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "return Arr.every(pattern.slice(p), (token) => token === many);",
+          "replace": "return true;",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "token === \"?\" || token === char",
+          "replace": "token === char",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "token === \"?\" || token === char",
+          "replace": "token === \"?\"",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "many: \"**\",\n    one: matchSegment",
+          "replace": "many: \"*\",\n    one: matchSegment",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "one: matchSegment,",
+          "replace": "one: (pattern, segment) => pattern === segment,",
+          "killedBy": "matches paths exactly as the recursive definition of *, ?, and ** does"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "(scope.include === undefined || Arr.some(scope.include, hit)) &&",
+          "replace": "true &&",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "Arr.some(scope.include, hit)",
+          "replace": "Arr.every(scope.include, hit)",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "    !Arr.some(scope.exclude ?? [], hit)",
+          "replace": "    true",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "  if (idle.length > 0)",
+          "replace": "  if (false)",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "return Arr.some(files, (file) => isInSourceScope({ scope, file }))",
+          "replace": "return true",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "if (scope.include === undefined && scope.exclude === undefined)",
+          "replace": "if (scope.include === undefined)",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "if (scope.include === undefined && scope.exclude === undefined)",
+          "replace": "if (scope.exclude === undefined)",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "input.separator === \"\\\\\"",
+          "replace": "false",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/source-glob.ts",
+          "find": "input.separator === \"\\\\\"",
+          "replace": "true",
+          "killedBy": "names a file the same way on every platform and keeps a POSIX backslash"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      include: Opt(SourceGlobs),",
+          "replace": "      include: Opt(A(NE)),",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      exclude: Opt(SourceGlobs),",
+          "replace": "      exclude: Opt(A(NE)),",
+          "killedBy": "refuses escaping, absolute, and unsupported globs in proofseam.json"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "if (!isInSourceScope({ scope: i.scope ?? {}, file: e.file }))",
+          "replace": "if (false)",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      remaining.push(e);\n      continue;",
+          "replace": "      continue;",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const separator = i.separator ?? \"/\";",
+          "replace": "const separator = \"/\";",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);",
+          "replace": "addCodes(baseMap, e.file, e.codes);",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "addCodes(baseMap, toSourcePath({ path: e.file, separator }), e.codes);",
+          "replace": "baseMap.set(toSourcePath({ path: e.file, separator }), new Set(e.codes));",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "file: toSourcePath({ path: finding.file, separator }),",
+          "replace": "file: finding.file,",
+          "killedBy": "a scoped ratchet judges only files in scope and carries every other sealed entry over"
+        }
+      ]
+    },
+    "packages/core/src/contract/coverage-drop.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/coverage-drop.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "specs.json"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "b.find !== b.replace || \"mutation break changes nothing\"",
+          "replace": "true || \"mutation break changes nothing\"",
+          "killedBy": "@proofseam/core/contract coverage-drop gate refuses malformed, ambiguous, and unresolvable gate input"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "kit.uniqueBy(i.files, (f) => f.path) || \"coverage files must be unique\"",
+          "replace": "true",
+          "killedBy": "@proofseam/core/contract coverage-drop gate refuses malformed, ambiguous, and unresolvable gate input"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "!GLOB.test(p) &&",
+          "replace": "",
+          "killedBy": "@proofseam/core/contract coverage-drop gate refuses malformed, ambiguous, and unresolvable gate input"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (!isLive(suite)) continue;",
+          "replace": "",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "canonicalJson([b.find, b.replace, b.expectCompileError ?? null]);",
+          "replace": "canonicalJson([b.find, b.replace]);",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (headFiles.size === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "pool.splice(i.value, 1);",
+          "replace": "",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (baseCoverage.size === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (!files.has(path))",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (files.get(path)?.head === null)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (claim !== undefined)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "(b) => !recorded.has(editKey(b))",
+          "replace": "() => false",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (head === null || isTouched(path)) {",
+          "replace": "if (true) {",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "checkRecords(path, was.breaks, now.breaks);",
+          "replace": "if (!isTouched(path)) checkRecords(path, was.breaks, now.breaks);",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "      if (head === null) continue;\n",
+          "replace": "      if (true) continue;\n",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (kept !== undefined && kept.digest !== symbol.digest) continue;",
+          "replace": "if (kept !== undefined) continue;",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (kept === undefined && isTouched(path)) continue;",
+          "replace": "if (kept === undefined) continue;",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (emptied && base.exports.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (was.suites.size > 0 && now.suites.size === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (was.models.size > 0 && now.models.size === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (was.breaks.length > 0 && now.breaks.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (identities(base.exports) !== identities(head.exports))",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (symbol.suites.length > 0 && (kept?.suites.length ?? 0) === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (symbol.breaks.length > 0 && (kept?.breaks.length ?? 0) === 0)",
+          "replace": "if (false)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (disclosed) continue;",
+          "replace": "continue;",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (kept.has(test)) continue;",
+          "replace": "continue;",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "for (const d of disclosures)",
+          "replace": "for (const d of [] as typeof disclosures)",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "if (!isLive(file)) out.delete(file);",
+          "replace": "",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "    ...headFiles.keys(),\n    ...entriesOf(input.headManifest),\n  ]))\n    if (files.get",
+          "replace": "    ...entriesOf(input.headManifest),\n  ]))\n    if (files.get",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "    ...headFiles.keys(),\n    ...entriesOf(input.headManifest),\n  ]))\n    if (files.get",
+          "replace": "    ...headFiles.keys(),\n  ]))\n    if (files.get",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "killedBy: Opt(nonBlank(\"killedBy\")),",
+          "replace": "killedBy: Opt(S.Json),",
+          "killedBy": "@proofseam/core/contract coverage-drop gate refuses malformed, ambiguous, and unresolvable gate input"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "Str.trim(text) !== \"\"",
+          "replace": "text !== \"\"",
+          "killedBy": "@proofseam/core/contract coverage-drop gate refuses malformed, ambiguous, and unresolvable gate input"
+        },
+        {
+          "file": "packages/core/src/contract/coverage-drop.ts",
+          "find": "canonicalJson([b.find, b.replace, b.expectCompileError ?? null]);",
+          "replace": "canonicalJson([\n    b.find,\n    b.replace,\n    b.expectCompileError ?? null,\n    b.killedBy ?? null,\n  ]);",
+          "killedBy": "@proofseam/core/contract coverage-drop gate reports exactly the violation codes each coverage fault causes and accepts every preserving refactor"
+        }
+      ]
+    },
+    "packages/core/src/contract/abi-schema-digest.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/abi-schema-digest.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "return (b & (b - 1n)) === 0n;",
+          "replace": "return (n & (n - 1)) === 0;",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (requiredSet.size < 2)",
+          "replace": "if (requiredSet.size < 1)",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "else if (f.offset > cursor) {",
+          "replace": "else if (false && f.offset > cursor) {",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (cursor < s.totalSize) {",
+          "replace": "if (false && cursor < s.totalSize) {",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (f.signedness !== \"none\" && f.size > 1 && f.endianness === \"none\")",
+          "replace": "if (false && f.signedness !== \"none\" && f.size > 1 && f.endianness === \"none\")",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (tm.artifactDigest !== cert.digest)",
+          "replace": "if (false && tm.artifactDigest !== cert.digest)",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (prior !== undefined && prior !== e.name)",
+          "replace": "if (false && prior !== undefined && prior !== e.name)",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (d.tagHex !== undefined && d.tagHex !== derivedHex)",
+          "replace": "if (false && d.tagHex !== undefined && d.tagHex !== derivedHex)",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "if (minCmp === -1 || maxCmp === 1)",
+          "replace": "if (minCmp === -1 && maxCmp === 1)",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        },
+        {
+          "file": "packages/core/src/contract/abi-schema-digest.ts",
+          "find": "(obs.allowImplicitPadding ?? false) !==\n      (canon.allowImplicitPadding ?? false)",
+          "replace": "false",
+          "killedBy": "Cross-Language ABI & Config-Schema Digest Seam MBT fails closed with exact witnesses across every ABI, error, domain-tag, config-bound, and artifact fault"
+        }
+      ]
+    }
+  }
+}

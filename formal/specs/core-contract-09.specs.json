@@ -1,0 +1,529 @@
+{
+  "mbt": {
+    "packages/core/src/contract/reconciliation-convergence-seam-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/reconciliation-convergence-seam.ts",
+        "packages/core/src/contract/reconciliation-convergence-seam.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (node.nowMs < scenario.nowMs)",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "          String(nowMs),\n",
+          "replace": "",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "canonicalJson([n.nowMs, n.flips,",
+          "replace": "canonicalJson([n.flips,",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for settledLatch"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "at.witness.length < known.witness.length",
+          "replace": "at.witness.length > known.witness.length",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "? sameRan(first.success, again.success)",
+          "replace": "? true",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": ": Result.isSuccess(first) === Result.isSuccess(again)",
+          "replace": ": true",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for leaksPort"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "...(cacheKey === emptyKey",
+          "replace": "...(true",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const isSound = externalKey === desiredKey;",
+          "replace": "const isSound = true;",
+          "killedBy": "reconciliation convergence seam refutes a blind interval at any age and accepts only an empty one"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "        if (expected !== actual)\n          report(",
+          "replace": "        if (false)\n          report(",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "calm: fault === null ? null : ran.world,",
+          "replace": "calm: null,",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for createsBlind"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "else report(broken.failure, { _tag: \"tick\", cache, fault });",
+          "replace": "",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for malformedRetry"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Arr.cartesian(ages, scenario.states)",
+          "replace": "Arr.cartesian(ages, scenario.states.slice(0, 1))",
+          "killedBy": "reconciliation convergence seam names exactly the laws each broken reconciler violates with a minimal replayable witness for neverRemoves"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Arr.cartesian(ages, scenario.states)",
+          "replace": "Arr.cartesian(ages.slice(0, 1), scenario.states)",
+          "killedBy": "reconciliation convergence seam refutes a blind interval at any age and accepts only an empty one"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "horizonMs: S.Int.check(S.isGreaterThanOrEqualTo(2))",
+          "replace": "horizonMs: Pos",
+          "killedBy": "reconciliation convergence seam refuses malformed, vacuous, and unfinished scenarios"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "cacheKey: cacheKeyOf(cache)",
+          "replace": "cacheKey: canonicalJson(cache)",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const emptyKey = cacheKeyOf(empty.success);",
+          "replace": "const emptyKey = canonicalJson(empty.success);",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Object.is(v, -0) ? \"-0\" : String(v)",
+          "replace": "String(v)",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "? deliveredFault?.kind !== \"crash\"",
+          "replace": "? true",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": ": deliveredFault !== undefined &&\n      (deliveredFault.kind === \"crash\"",
+          "replace": ": fault !== null &&\n      (fault.kind === \"crash\"",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "? Cause.hasInterruptsOnly(exit.cause)",
+          "replace": "? true",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": ": isModeledAckLost(exit.cause, injectedAckLost)",
+          "replace": ": true",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "Cause.isFailReason(reason) && reason.error === expected",
+          "replace": "Cause.isFailReason(reason)",
+          "killedBy": "reconciliation convergence seam fails closed on unexpected worker failures, defects, and interruptions during faults"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "a.traceKey === b.traceKey &&",
+          "replace": "true &&",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "isStable && isDelivered",
+          "replace": "isStable",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "samePrefix(first.success.trace, cleanTrace, fault.op)",
+          "replace": "true",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "samePrefix(first.success.trace, cleanTrace, fault.op)",
+          "replace": "samePrefix(first.success.trace, cleanTrace, fault.op - 1)",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (Result.isSuccess(broken)) {\n                    counts.faultsInjected += 1;",
+          "replace": "counts.faultsInjected += 1;\n                  if (Result.isSuccess(broken)) {",
+          "killedBy": "reconciliation convergence seam refuses undelivered faults, diverged fault prefixes, and nondeterministic op order"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "const decodeCache = (value: S.Json) => cloneJsonTree(value);",
+          "replace": "const decodeCache = (value: S.Json) => Result.map(decodeStrict(S.Json)(value), (cache) => structuredClone(cache));",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "cache: copyJsonTree(cache),",
+          "replace": "cache,",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (nodes > MAX_CACHE_NODES)",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "proto === Object.prototype || proto === null",
+          "replace": "true",
+          "killedBy": "reconciliation convergence seam breaks shared-reference aliasing and fails closed on cyclic or oversized caches"
+        },
+        {
+          "file": "packages/core/src/contract/reconciliation-convergence-seam.ts",
+          "find": "if (key === \"__proto__\")",
+          "replace": "if (false)",
+          "killedBy": "reconciliation convergence seam distinguishes worker-observable cache representations without canonical collisions"
+        }
+      ]
+    },
+    "packages/core/src/contract/refinement-precondition-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/refinement-precondition-seam.ts"],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "decodeStrict(\n  RefinementPreconditionInput\n)",
+          "replace": "S.decodeUnknownResult(\n  RefinementPreconditionInput\n)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "s.length <= MAX_REFINEMENT_SYMBOL_LENGTH",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "(isConfinedPath(p) &&\n        Arr.every(Str.split(\"/\")(p), (part) => PATH_PART.test(part)))",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "requiredChecks: sortStrings(ob.requiredChecks),",
+          "replace": "requiredChecks: ob.requiredChecks,",
+          "killedBy": "accepts fully discharged transitions and preserves canonical digests under permutation"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "dischargedChecks: sortStrings(d.dischargedChecks),",
+          "replace": "dischargedChecks: d.dischargedChecks,",
+          "killedBy": "accepts fully discharged transitions and preserves canonical digests under permutation"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "canonicalJson([d.obligationId, canonicalJson(d)])",
+          "replace": "canonicalJson([d.obligationId, d.kind, d.status])",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (verifiedPairKeys.size === req.totalPairs) return [];",
+          "replace": "if (true) return [];",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "return collectMissingImplicitPairs(\n    req.uniqueAccounts,\n    verifiedPairKeys,\n    MAX_MISSING_DISJOINT_PAIRS\n  );",
+          "replace": "return collectMissingImplicitPairs(\n    req.uniqueAccounts,\n    verifiedPairKeys,\n    req.totalPairs\n  );",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "for (let idx = 0; idx < content.length; idx += 1) {\n    units.push(Option.getOrElse(Str.charCodeAt(idx)(content), () => -1));\n  }",
+          "replace": "for (const item of Array.from(content, (_, idx) =>\n    Option.getOrElse(Str.charCodeAt(idx)(content), () => -1)\n  )) {\n    units.push(item);\n  }",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (sources !== undefined && !kit.uniqueBy(sources, (s) => s.path))",
+          "replace": "if (false)",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!isNonBlankWellFormed(s.path) ||\n        (s.content !== null && !s.content.isWellFormed())",
+          "replace": "false",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (input.transitions.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (input.entrypoints.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (group.length > 1) {\n      duplicateTransitionIds.add(transitionName);",
+          "replace": "if (false) {\n      duplicateTransitionIds.add(transitionName);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (obGroup.length > 1) {\n        duplicateObligationIds.add(obId);",
+          "replace": "if (false) {\n        duplicateObligationIds.add(obId);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(ob.requiredChecks, (c) => c))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (ob.accounts !== undefined && !kit.uniqueBy(ob.accounts, (a) => a))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "ob.accounts === undefined || new Set(ob.accounts).size < 2",
+          "replace": "false",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(ob.disjointPairs, ([a, b]) => a === b))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(ob.disjointPairs, pairKey))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (epGroup.length > 1) {\n      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);",
+          "replace": "if (false) {\n      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (formal === undefined)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (dGroup.length > 1) {\n        duplicateDischargeIds.add(obId);",
+          "replace": "if (false) {\n        duplicateDischargeIds.add(obId);",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (duplicateDischargeIds.has(ob.id)) continue;",
+          "replace": "",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "dischargeMap.set(obId, d);\n      if (\n        !formal.obligations.has(obId) &&\n        !formal.duplicateObligationIds.has(obId)\n      )",
+          "replace": "dischargeMap.set(obId, d);\n      if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d === undefined) {\n        violations.push({\n          code: \"precondition-missing\",",
+          "replace": "if (false) {\n        violations.push({\n          code: \"precondition-missing\",",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.kind !== ob.kind)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.verifiedAccounts !== undefined &&\n        !kit.uniqueBy(d.verifiedAccounts, (a) => a)",
+          "replace": "false",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(d.verifiedAccounts, (a) => !declaredAccounts.has(a)))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(d.verifiedDisjointPairs, ([a, b]) => a === b))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(d.verifiedDisjointPairs, pairKey))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"missing\")",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"conditional\" || !d.unconditional)",
+          "replace": "if (!d.unconditional)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"conditional\" || !d.unconditional)",
+          "replace": "if (d.status === \"conditional\")",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (d.status === \"unverified\")",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!d.checkedAtEntrypoint)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          programIdMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch",
+          "killedBy": "fails closed on every discharge fault across all five obligation kinds and all handlers"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!handledTransitions.has(t.record.transition))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (sources !== undefined)\n    verifySources(sortedEntrypoints, sources, violations);",
+          "replace": "",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "const stripped = stripCommentsAndStrings(content, target);",
+          "replace": "const stripped = content;",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (isTs && ch === \"/\" && regexAllowed)",
+          "replace": "if (false)",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!isIdentChar(codePointAt(stripped, end))",
+          "replace": "true",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!Str.startsWith(\"\\\\u\", end)(stripped)",
+          "replace": "true",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "!hasTrailingUnicodeEscape(stripped, pos)",
+          "replace": "true",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "} else if (ep.symbol !== undefined) {",
+          "replace": "} else if (false) {",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (sp === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "verifies declared source paths and guard symbols outside comments, strings, and unicode escapes"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);\n  if (Result.isFailure(parsed))\n    return refuseRefinementPrecondition(parsed.failure.message);",
+          "replace": "const parsed = Result.try({\n    try: () => JSON.parse(raw),\n    catch: (e) => ({ message: String(e) }),\n  });\n  if (Result.isFailure(parsed))\n    return refuseRefinementPrecondition(parsed.failure.message);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        }
+      ]
+    }
+  }
+}

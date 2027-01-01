@@ -1,0 +1,683 @@
+{
+  "mbt": {
+    "packages/ops/src/driver-catch-guard.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/driver-catch-guard/scan.ts",
+        "packages/ops/src/driver-catch-guard/source.ts",
+        "packages/ops/src/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/ops/src/driver-catch-guard-2.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-3.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "head === \"throw\" && binder !== \"_\" && next?.text === binder",
+          "replace": "head === \"throw\"",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "[\".\", \"bad\"]) ? 3 : 0",
+          "replace": "[\".\", \"bad\"]) ? 3 : 2",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "    declaration === STATE_SEARCH &&\n",
+          "replace": "",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "next.column < body.column",
+          "replace": "true",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "next.text !== \"matches\" &&",
+          "replace": "true &&",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "opened.depth !== expected.length",
+          "replace": "false",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "for (const { at } of tries) report(at, \"try without a catch\");",
+          "replace": "",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "else if (!isCatchClosed(tokens, at, opened.at, declaration))",
+          "replace": "else if (false)",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "return isRuntimeCatchClosed(tokens, at)",
+          "replace": "return true",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "return isResultChecked(tokens, at)",
+          "replace": "return true",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "return isLookupFallback(tokens, at)",
+          "replace": "return true",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "(CATCHING.test(name) || SWALLOWERS.has(name))",
+          "replace": "CATCHING.test(name)",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "(CATCHING.test(name) || SWALLOWERS.has(name))",
+          "replace": "SWALLOWERS.has(name)",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "Arr.every(texts, (text) => text !== undefined)",
+          "replace": "true",
+          "killedBy": "fails closed on unreadable modules, missing programs, and handlers assembled from parts"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "? [fragments.failure]",
+          "replace": "? []",
+          "killedBy": "fails closed on unreadable modules, missing programs, and handlers assembled from parts"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "isProgram(input.composed[name]) ? []",
+          "replace": "true ? []",
+          "killedBy": "fails closed on unreadable modules, missing programs, and handlers assembled from parts"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "scanFragment(DRIVER_PATH, fragment)",
+          "replace": "[]",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "scanFragment(name, { line: 1, text })",
+          "replace": "[]",
+          "killedBy": "fails closed on unreadable modules, missing programs, and handlers assembled from parts"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "return [`${label} from line ${String(line)}: ${scanned.failure}`];",
+          "replace": "return [];",
+          "killedBy": "fails closed on unreadable modules, missing programs, and handlers assembled from parts"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/source.ts",
+          "find": "exitCode: 1,\n",
+          "replace": "exitCode: 0,\n",
+          "killedBy": "fails closed on unreadable modules, missing programs, and handlers assembled from parts"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard.ts",
+          "find": "composed: driver",
+          "replace": "composed: {}",
+          "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"args\": [\"run\", \"packages/ops/src/driver-catch-guard.ts\"]",
+          "replace": "\"args\": [\"--version\"]",
+          "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
+        }
+      ]
+    },
+    "packages/ops/src/driver-catch-guard-3.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/driver-catch-guard/scan.ts",
+        "packages/ops/src/driver-catch-guard/source.ts",
+        "packages/ops/src/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/ops/src/driver-catch-guard-2.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "catch _ => savedU.restore",
+          "replace": "catch _ => pure ()",
+          "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "(fun _ => unresolved \"inhabitation check\")",
+          "replace": "(fun _ => return true)",
+          "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "try m catch _ => unresolved \"inhabitation instance search\"",
+          "replace": "try m catch _ => pure true",
+          "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (isRebound(tokens, at, sites)) return `${name} is redefined`;",
+          "replace": "",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (abort === undefined) return sites.has(at);",
+          "replace": "if (abort === undefined) return false;",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (ends !== undefined) mark(at + 1, zoneEnd(tokens, at + 1, ends));",
+          "replace": "",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (text === \"|\") mark(at + 1, patternEnd(tokens, at + 1));",
+          "replace": "",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (mayBind(text) && definesArguments(tokens, at + 1))",
+          "replace": "if (false)",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (!nest(expected, token.text)) report(at, \"mismatched delimiter\");",
+          "replace": "nest(expected, token.text);",
+          "killedBy": "accepts a delimiter sequence exactly when every delimiter closes its own kind"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "return !CLOSE.has(text) || expected.pop() === text;",
+          "replace": "return !CLOSE.has(text) || expected.pop() !== undefined;",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "return !CLOSE.has(text) || expected.pop() === text;",
+          "replace": "expected.pop();\n  return true;",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (expected.length > 0) report(tokens.length - 1, \"unclosed delimiter\");",
+          "replace": "",
+          "killedBy": "accepts a delimiter sequence exactly when every delimiter closes its own kind"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (!nest(expected, source[index] ?? \"\")) return -1;",
+          "replace": "nest(expected, source[index] ?? \"\");",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(generatorStart(tokens, at), at);",
+          "replace": "",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "[\"catch\", new Set([\"=>\"])],",
+          "replace": "",
+          "killedBy": "refuses a placeholder in every position where a protected name would be bound"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(",
+          "replace": "if (text === \"in\" && Arr.filter(tokens.slice(0, at), (t) => t.text === \"in\").length !== 3) mark(",
+          "killedBy": "refuses a placeholder in every position where a protected name would be bound"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(",
+          "replace": "if (text === \"in\" && Arr.filter(tokens.slice(0, at), (t) => t.text === \"in\").length !== 4) mark(",
+          "killedBy": "refuses a placeholder in every position where a protected name would be bound"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (text === \"in\") mark(",
+          "replace": "if (text === \"in\" && Arr.filter(tokens.slice(0, at), (t) => t.text === \"in\").length !== 5) mark(",
+          "killedBy": "refuses a placeholder in every position where a protected name would be bound"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "scanTokens(hole, declaration)",
+          "replace": "[]",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "CATCHING.test(token.literal)",
+          "replace": "false",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "CATCHING.test(token.literal)",
+          "replace": "CATCHING.test(token.text)",
+          "killedBy": "judges a handler inside an interpolation hole exactly like one outside"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "INTERPOLATES.test(Str.slice(Math.max(0, start - 3), start)(source)) ||",
+          "replace": "true ||",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        }
+      ]
+    },
+    "packages/ops/src/driver-catch-guard-2.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/driver-catch-guard/scan.ts",
+        "packages/ops/src/driver-catch-guard/source.ts",
+        "packages/ops/src/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/ops/src/driver-catch-guard.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-3.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "(?:^|[^\\p{L}\\p{N}_'!?.»])[fms]!$/u",
+          "replace": "[fms]!$/u",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (end < 0) return Result.fail(`line ${String(line)}: unreadable token`);",
+          "replace": "if (end < 0) return Result.succeed(tokens);",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
+          "replace": "if (/[λΠΣ]/u.test(token.text))",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (UNSUPPORTED.has(token.text) || /[λΠΣ]/u.test(token.text))",
+          "replace": "if (UNSUPPORTED.has(token.text))",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": " by by? ",
+          "replace": " ",
+          "killedBy": "refuses every tactic block, whatever it binds and wherever it stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "DECIMAL.test(number) ? index + number.length : -1",
+          "replace": "index + number.length",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (token.text === \"@\" && tokens[at + 1]?.text === \"[\")",
+          "replace": "if (false)",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (AUDITED.has(token.text) && !isAuditedForm(tokens, at))",
+          "replace": "if (false)",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "end === \"def\"",
+          "replace": "true",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "end === \"def\"",
+          "replace": "!PROTECTED.has(end)",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "matchesAt(tokens, at - lead, form) &&",
+          "replace": "matchesAt(tokens, at - lead, form.slice(0, 3)) &&",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "matchesAt(tokens, at - lead, form) &&",
+          "replace": "",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "lead >= 0 &&",
+          "replace": "",
+          "killedBy": "refuses every other way to swallow an exception and every unreadable source"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "end === \"def\"",
+          "replace": "(end === \"def\" || end === PLACEHOLDER)",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "token.text === \"where\" && !types.has(at)",
+          "replace": "false",
+          "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "token.text === \"rec\" && hasSibling(tokens, at)",
+          "replace": "false",
+          "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "token.text === \"|\" && expected.at(-1) === \"}\"",
+          "replace": "false",
+          "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "INTERPOLATES.test(Str.slice(Math.max(0, start - 3), start)(source)) ||",
+          "replace": "",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "Str.includes(PLACEHOLDER)(token.text) && sites.has(at)",
+          "replace": "false",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "PROTECTED.has(lastName(text)) || Str.includes(PLACEHOLDER)(text);",
+          "replace": "PROTECTED.has(lastName(text));",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "PROTECTED.has(lastName(text)) || Str.includes(PLACEHOLDER)(text);",
+          "replace": "Str.includes(PLACEHOLDER)(text);",
+          "killedBy": "refuses a protected name bound inside any interpolation hole"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "Str.includes(PLACEHOLDER)(token.text) && sites.has(at)",
+          "replace": "token.text === PLACEHOLDER && sites.has(at)",
+          "killedBy": "never takes a template placeholder for the end of an audited command or for a bound name"
+        }
+      ]
+    },
+    "packages/ops/src/driver-catch-guard-4.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/driver-catch-guard/scan.ts",
+        "packages/ops/src/driver-catch-guard/source.ts",
+        "packages/ops/src/driver-catch-guard.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/ops/src/driver-catch-guard.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-2.mbt.test.ts",
+        "packages/ops/src/driver-catch-guard-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "!isPlainTarget(tokens, at, sites)",
+          "replace": "false",
+          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (!isFirstOnLine(tokens, start)) return false;",
+          "replace": "if (!isFirstOnLine(tokens, start)) return true;",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (text === \":\") return isName(start - 1);",
+          "replace": "if (text === \":\") return true;",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "|:=|::|←",
+          "replace": "|:=|←",
+          "killedBy": "runs in toolchain guard, passes on this tree, and refuses the driver after weakening any one handler"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "OPEN.has(text)) return at;\n    at = groupStart(tokens, at - 1);",
+          "replace": "OPEN.has(text)) return at;\n    at -= 1;",
+          "killedBy": "refuses a placeholder in every position where a protected name would be bound"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "(isLed || startsLine(tokens, start)) && !isInsideType(tokens, start, sites)",
+          "replace": "isLed || startsLine(tokens, start)",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "(isLed || startsLine(tokens, start)) && !isInsideType(tokens, start, sites)",
+          "replace": "isLed || (startsLine(tokens, start) && !isInsideType(tokens, start, sites))",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": " && !isClosedType(tokens, at, start))",
+          "replace": ")",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "!sites.has(at) && !isClosedType(tokens, at, start)",
+          "replace": "false",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "lead === \"where\" || lead === \"with\" || OPEN.has(lead)",
+          "replace": "lead === \"where\" || OPEN.has(lead)",
+          "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (STATEMENTS.has(text) || TYPE_STOPS.has(text)) return false;\n    at = groupEnd",
+          "replace": "at = groupEnd",
+          "killedBy": "refuses parameters in every sibling clause, whatever they are called and wherever the clause stands"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (!Arr.every(listed, isPlain)) return false;",
+          "replace": "",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (!Arr.every(listed, isPlain)) return false;",
+          "replace": "if (!BLOCK_LEADS.has(lead) && !Arr.every(listed, isPlain)) return false;",
+          "killedBy": "refuses a target below a comma-separated clause with parameters, whatever opens the block"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (tokens[at]?.text === \",\") listed.push(next);",
+          "replace": "",
+          "killedBy": "refuses a target that could still belong to an unfinished clause before it"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "? Arr.every(lines, isPlain)",
+          "replace": "? true",
+          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "lines.push(at);\n    first = at;",
+          "replace": "first = at;",
+          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (REFUSED.test(rest)) return { kind: \"symbol\", end: -1 };",
+          "replace": "",
+          "killedBy": "refuses comments and every blank other than a space or a line break"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "/^(?:--|\\/-|\\s)/u",
+          "replace": "/^(?:\\/-|\\s)/u",
+          "killedBy": "refuses comments and every blank other than a space or a line break"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "/^(?:--|\\/-|\\s)/u",
+          "replace": "/^(?:--|\\/-)/u",
+          "killedBy": "refuses comments and every blank other than a space or a line break"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "/^(?:--|\\/-|\\s)/u",
+          "replace": "/^(?:--|\\s)/u",
+          "killedBy": "refuses comments and every blank other than a space or a line break"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "Array.from(Str.slice(lineStart, index)(source)).length",
+          "replace": "index - lineStart",
+          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "if (Str.includes(PLACEHOLDER)(tokens[at]?.text ?? \"\")) return false;",
+          "replace": "",
+          "killedBy": "refuses a clause whose indentation a reader and Lean could count differently"
+        }
+      ]
+    },
+    "packages/ops/src/step-limit.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/ops/src/dogfood-self.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "{ defaultValue: () => 60_000 }",
+          "replace": "{ defaultValue: () => 600_000 }",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "        driverCache: DRIVER_CACHE,\n        timeoutMs,\n",
+          "replace": "        driverCache: DRIVER_CACHE,\n",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE, timeoutMs,",
+          "replace": "    V.runStrictLeanAudit({\n      config: { driverCache: DRIVER_CACHE,",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "      ...i,\n      config: { driverCache: DRIVER_CACHE, timeoutMs,",
+          "replace": "      ...i,\n      config: { driverCache: DRIVER_CACHE,",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "Effect.provideService(VerifyStepLimit, KERNEL_STEP_LIMIT_MS)",
+          "replace": "Effect.withSpan(\"verify\")",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "KERNEL_STEP_LIMIT_MS = 180_000;",
+          "replace": "KERNEL_STEP_LIMIT_MS = 60_000;",
+          "killedBy": "verify and check stop each step at the configured limit and refuse the module"
+        }
+      ]
+    },
+    "packages/ops/src/driver-keywords.mbt.test.ts": {
+      "covers": ["packages/ops/src/driver-catch-guard/scan.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": " suffices ",
+          "replace": " ",
+          "killedBy": "every reserved word of the pinned Lean is either audited or refused"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": " macro ",
+          "replace": " ",
+          "killedBy": "every reserved word of the pinned Lean is either audited or refused"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "UNSUPPORTED.has(token.text) ||",
+          "replace": "(UNSUPPORTED.has(token.text) && token.text.length < 9) ||",
+          "killedBy": "every reserved word of the pinned Lean is either audited or refused"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "WORD.exec(text)?.[0] === text;",
+          "replace": "/^[\\p{L}_]+[!?]?$/u.test(text);",
+          "killedBy": "takes for a word exactly what the scanner reads as one name, digits included"
+        },
+        {
+          "file": "packages/ops/src/driver-catch-guard/scan.ts",
+          "find": "WORD.exec(text)?.[0] === text;",
+          "replace": "WORD.test(text);",
+          "killedBy": "every reserved word of the pinned Lean is either audited or refused"
+        }
+      ]
+    },
+    "packages/ops/src/dogfood-mint-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/mint-binding.ts",
+        "packages/ops/src/dogfood-mint.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "if (receipts[0].policy?.policyDigest !== minted.policyDigest)",
+          "replace": "if (false)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        }
+      ]
+    }
+  }
+}
