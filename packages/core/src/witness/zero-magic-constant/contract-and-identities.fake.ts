@@ -8,13 +8,9 @@ import * as S from "effect/Schema";
 import { exhaustive } from "../../exhaustive.fake.ts";
 import * as W from "../zero-magic-constant.ts";
 import { assertValidVerdict } from "../zero-magic-harness.fake.ts";
-import {
-  codesOf,
-  defaultPolicy,
-  prepareRust,
-  runGate,
-  TIMEOUT,
-} from "./shared.fake.ts";
+import { codesOf, prepareRust, TIMEOUT, zmcOps } from "./shared.fake.ts";
+
+const { defaultPolicy, runGate } = zmcOps;
 
 export const registerContractAndIdentityTests = () => {
   it.effect(

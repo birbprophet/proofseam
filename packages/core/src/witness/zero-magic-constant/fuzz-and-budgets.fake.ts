@@ -10,7 +10,9 @@ import {
   checkImport,
   RS_FILE,
 } from "../zero-magic-harness.fake.ts";
-import { lines, prepareRust, runGate, TIMEOUT } from "./shared.fake.ts";
+import { prepareRust, TIMEOUT, zmcOps } from "./shared.fake.ts";
+
+const { lines, runGate } = zmcOps;
 
 export const registerFuzzAndBudgetTests = () => {
   it.effect(

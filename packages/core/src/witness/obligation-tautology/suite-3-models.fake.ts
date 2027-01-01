@@ -15,29 +15,34 @@ import { runAnalyze } from "../dx.ts";
 import {
   claimsEnd,
   coerces,
-  falsified,
-  fill,
+  hostileOps,
   LATE,
 } from "./hostile-fixtures.fake.ts";
 import {
-  applyMove,
   type Field,
   FIELDS,
+  interpreterOps,
   type Move,
   showMove,
   type World,
 } from "./interpreter.fake.ts";
 import { type Cell, COERCIBLES, LOOSE_CHECKS } from "./logic-mixed.fake.ts";
 import {
-  chain,
   CIRCULAR,
   IMPORTS,
   it,
   last,
   prop,
   scan,
+  sharedOps,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { chain } = sharedOps;
+
+const { applyMove } = interpreterOps;
+
+const { falsified, fill } = hostileOps;
 
 it.effect(
   "gates analyze runs on exactly the obligations whose alias chain is circular",

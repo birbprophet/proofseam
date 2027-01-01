@@ -58,7 +58,7 @@ type Stmt =
       readonly e: Expr;
     };
 
-export const genExpr = (t: Tape, depth: number): Expr => {
+const genExpr = (t: Tape, depth: number): Expr => {
   const k = t.int(0, depth > 0 ? 6 : 3);
   if (k <= 1) return { k: "var", n: t.int(0, 3) };
   if (k === 2)
@@ -71,7 +71,7 @@ export const genExpr = (t: Tape, depth: number): Expr => {
     b: genExpr(t, depth - 1),
   };
 };
-export const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
+const genBody = (t: Tape, depth: number): ReadonlyArray<Stmt> =>
   Arr.makeBy(t.int(1, 4), (): Stmt => {
     const k = t.int(0, depth > 0 ? 10 : 7);
     const e = genExpr(t, 1);
@@ -190,7 +190,7 @@ interface Box {
   p: bigint;
   q: bigint;
 }
-export const interpret = (
+const interpret = (
   body: ReadonlyArray<Stmt>,
   finals: readonly [Expr, Expr],
   seed: number
@@ -365,7 +365,7 @@ export const showMove = (m: Move): string => {
   const put = `out.${m.to} = ${rhs};`;
   return m.when === null ? put : `if (action === ${m.when}) { ${put} }`;
 };
-export const applyMove = (
+const applyMove = (
   m: Move,
   state: World,
   action: number,
@@ -378,3 +378,5 @@ export const applyMove = (
   else if (from.k === "num") out[m.to] = from.n;
   else out[m.to] = from.k === "action" ? action : 3 - action;
 };
+
+export const interpreterOps = { applyMove, genBody, genExpr, interpret };

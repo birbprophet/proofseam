@@ -5,16 +5,16 @@ import * as Effect from "effect/Effect";
 import { exhaustive } from "../../exhaustive.fake.ts";
 import { assertValidVerdict, RS_FILE } from "../zero-magic-harness.fake.ts";
 import {
-  checkExpectations,
   codesOf,
-  expecting,
   GOVERNED,
   prepareRust,
-  runGate,
   singlePolicy,
   TIMEOUT,
   TS_FILE,
+  zmcOps,
 } from "./shared.fake.ts";
+
+const { checkExpectations, expecting, runGate } = zmcOps;
 
 export const registerLoaderAndHopTests = () => {
   it.effect(

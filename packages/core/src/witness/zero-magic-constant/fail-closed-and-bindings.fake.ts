@@ -9,15 +9,14 @@ import { exhaustive } from "../../exhaustive.fake.ts";
 import * as W from "../zero-magic-constant.ts";
 import { assertValidVerdict, RS_FILE } from "../zero-magic-harness.fake.ts";
 import {
-  checkExpectations,
   codesOf,
-  defaultPolicy,
-  expecting,
   prepareRust,
-  runGate,
   TIMEOUT,
   TS_FILE,
+  zmcOps,
 } from "./shared.fake.ts";
+
+const { checkExpectations, defaultPolicy, expecting, runGate } = zmcOps;
 
 export const registerFailClosedAndBindingTests = () => {
   it.effect(

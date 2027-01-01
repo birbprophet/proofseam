@@ -4,9 +4,8 @@ import type { Html } from "effect/ui/html";
 
 import {
   block,
-  lake,
+  brandShared,
   meta,
-  opening,
   section,
   spread,
   toggle,
@@ -21,6 +20,8 @@ import {
   token,
 } from "./theme.ts";
 import { copyText, heading, mono, primary, rail, secondary } from "./ui.ts";
+
+const { lake, opening } = brandShared;
 
 const lowest = (min: number) =>
   Arr.reduce(

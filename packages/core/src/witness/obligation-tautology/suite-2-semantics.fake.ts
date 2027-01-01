@@ -11,7 +11,7 @@ import {
   ARRANGED,
   claimsEnd,
   FACTS,
-  falsified,
+  hostileOps,
   INHERITED,
   LOOKUPS,
   LOSSES,
@@ -31,29 +31,25 @@ import {
   ERASERS,
   FLAGS,
   FREE,
-  genLogic,
-  genMixed,
   HOLDERS,
   IDENTITIES,
   type Length,
-  type LengthCheck,
   LENGTH_CHECKS,
+  type LengthCheck,
   LENGTHS,
+  logicOps,
   LOOSE_CHECKS,
   LOOSE_FORMS,
-  mixedValue,
   OPERANDS,
   OPERATORS,
   ORDERS,
   PRIMITIVES,
-  resized,
   showLength,
   showLogic,
   showMixed,
   showPrimitive,
   STEADY,
   STRICT_FORMS,
-  truthOf,
 } from "./logic-mixed.fake.ts";
 import {
   CIRCULAR,
@@ -64,6 +60,10 @@ import {
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { genLogic, genMixed, mixedValue, resized, truthOf } = logicOps;
+
+const { falsified } = hostileOps;
 
 it.effect(
   "treats a proven comparison and a plain literal alike under every operator and allocation order",

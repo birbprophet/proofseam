@@ -15,12 +15,10 @@ import { registerLoaderAndRustScopeTests } from "./zero-magic-constant/loader-an
 import { registerLoaderAndHopTests } from "./zero-magic-constant/loaders-and-hops.fake.ts";
 import { registerProvenanceTests } from "./zero-magic-constant/provenance.fake.ts";
 import { registerRustImportTests } from "./zero-magic-constant/rust-imports.fake.ts";
-import {
-  codesOf,
-  runGate,
-  TIMEOUT,
-} from "./zero-magic-constant/shared.fake.ts";
+import { codesOf, zmcOps } from "./zero-magic-constant/shared.fake.ts";
 import { assertValidVerdict, RS_FILE } from "./zero-magic-harness.fake.ts";
+
+const { runGate } = zmcOps;
 
 describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () => {
   it.effect(
@@ -63,7 +61,7 @@ describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () =
         assert.deepStrictEqual(ready, { ready: true });
         assert.deepStrictEqual(refusal(), []);
       }),
-    TIMEOUT
+    { timeout: 30_000 }
   );
 });
 

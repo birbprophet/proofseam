@@ -10,13 +10,12 @@ import {
   shapeSection,
 } from "./brand-foundations.ts";
 import {
-  COMMAND,
   block,
+  brandShared,
+  COMMAND,
   decodeVerdict,
-  lake,
   left,
   meta,
-  opening,
   right,
   section,
   spread,
@@ -26,6 +25,8 @@ import { groups, labels } from "./lab.ts";
 import records from "./records.json" with { type: "json" };
 import { pixels, token } from "./theme.ts";
 import { heading, mono, rail } from "./ui.ts";
+
+const { lake, opening } = brandShared;
 
 const VOICE = [
   [

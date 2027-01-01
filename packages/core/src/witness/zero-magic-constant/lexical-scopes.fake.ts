@@ -2,7 +2,9 @@ import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 
 import { RS_FILE } from "../zero-magic-harness.fake.ts";
-import { checkExpectations, expecting, TIMEOUT } from "./shared.fake.ts";
+import { TIMEOUT, zmcOps } from "./shared.fake.ts";
+
+const { checkExpectations, expecting } = zmcOps;
 
 export const registerLexicalScopeTests = () => {
   it.effect(

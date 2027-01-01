@@ -9,30 +9,33 @@ import * as W from "../obligation-tautology.ts";
 import {
   claimsEnd,
   COPIES,
-  falsified,
+  hostileOps,
   SETTERS,
   SOURCES,
 } from "./hostile-fixtures.fake.ts";
 import {
-  genBody,
-  genExpr,
-  interpret,
+  interpreterOps,
   PRELUDE,
   showBody,
   showExpr,
 } from "./interpreter.fake.ts";
 import {
-  chain,
   CIRCULAR,
   IMPORTS,
   it,
   last,
   prop,
   scan,
-  tape,
+  sharedOps,
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { chain, tape } = sharedOps;
+
+const { genBody, genExpr, interpret } = interpreterOps;
+
+const { falsified } = hostileOps;
 
 it.effect(
   "never flags an equality that an independent interpreter can falsify, and always flags its alias chain",

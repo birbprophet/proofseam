@@ -1,4 +1,6 @@
-import { type Case, chain, last, model, prop, tape } from "./shared.fake.ts";
+import { type Case, last, model, prop, sharedOps } from "./shared.fake.ts";
+
+const { chain, tape } = sharedOps;
 
 export const NEGATIVE_B: ReadonlyArray<Case> = [
   () =>

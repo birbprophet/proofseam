@@ -2,11 +2,11 @@ import * as Arr from "effect/Array";
 import type { Html } from "effect/ui/html";
 
 import {
-  COMMAND,
   block,
+  brandShared,
+  COMMAND,
   comparison,
   control,
-  opening,
   section,
   toggle,
 } from "./brand-shared.ts";
@@ -33,6 +33,8 @@ import {
   swap,
   tab,
 } from "./ui.ts";
+
+const { opening } = brandShared;
 
 export const controlsSection = (h: Html.H<never>) =>
   h.section

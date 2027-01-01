@@ -17,7 +17,7 @@ import {
   CLONES,
   coerces,
   COPIED,
-  falsified,
+  hostileOps,
   PRESENCE,
   SURFACES,
 } from "./hostile-fixtures.fake.ts";
@@ -35,7 +35,6 @@ import { POSITIVE_A } from "./positive-a.fake.ts";
 import { POSITIVE_B } from "./positive-b.fake.ts";
 import { POSITIVE_C } from "./positive-c.fake.ts";
 import {
-  caseAt,
   CIRCULAR,
   IMPORTS,
   it,
@@ -43,10 +42,14 @@ import {
   OPEN_MARK,
   prop,
   scan,
-  steps,
+  sharedOps,
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { caseAt, steps } = sharedOps;
+
+const { falsified } = hostileOps;
 
 const POSITIVE = [...POSITIVE_A, ...POSITIVE_B, ...POSITIVE_C];
 const NEGATIVE = [...NEGATIVE_A, ...NEGATIVE_B];

@@ -12,14 +12,15 @@ import {
 import {
   CORS_HEADERS,
   EXAMPLE_LIST,
-  SECURITY_HEADERS,
-  formatSearchMarkdown,
   getExampleData,
   handleMcp,
-  jsonResponse,
   listExamplesData,
+  mcpResponse,
   runSearch,
+  SECURITY_HEADERS,
 } from "./worker-mcp.ts";
+
+const { formatSearchMarkdown, jsonResponse } = mcpResponse;
 
 interface AssetsFetcher {
   readonly fetch: (request: Request) => Promise<Response>;

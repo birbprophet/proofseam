@@ -9,7 +9,7 @@ import * as W from "../zero-magic-constant.ts";
 import { assertValidVerdict, RS_FILE } from "../zero-magic-harness.fake.ts";
 
 export const TIMEOUT = 60_000;
-export const defaultPolicy = (
+const defaultPolicy = (
   mathPaths: readonly [string, ...Array<string>] = [
     "src/math/**",
     "programs/**/math/*.rs",
@@ -27,7 +27,7 @@ export const singlePolicy = (
   return defaultPolicy([rust ? "programs/**/math/*.rs" : "src/math/**"]);
 };
 
-export const runGate = (
+const runGate = (
   files: ReadonlyArray<C.ZeroMagicConstantSource>,
   policy: C.ZeroMagicConstantPolicy = singlePolicy(files)
 ): C.ZeroMagicConstantVerdict =>
@@ -37,7 +37,7 @@ export const runGate = (
     files,
   });
 
-export const lines = (count: number, line: (k: string) => string) =>
+const lines = (count: number, line: (k: string) => string) =>
   Arr.join(
     Arr.makeBy(count, (k) => line(String(k))),
     "\n"
@@ -62,13 +62,13 @@ interface Expectation {
   readonly code: C.ZeroMagicConstantViolationCode | "accepted";
 }
 
-export const expecting =
+const expecting =
   (file: Expectation["file"], code: Expectation["code"]) =>
   (source: string): Expectation => ({ file, code, source });
 
 export const prepareRust = Effect.promise(() => W.prepareRustAnalyzer());
 
-export const checkExpectations = (
+const checkExpectations = (
   cases: ReadonlyArray<Expectation>,
   extra: Partial<C.ZeroMagicConstantPolicy> = {
     governedConfigModules: GOVERNED,
@@ -95,3 +95,11 @@ export const checkExpectations = (
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
   });
+
+export const zmcOps = {
+  checkExpectations,
+  defaultPolicy,
+  expecting,
+  lines,
+  runGate,
+};

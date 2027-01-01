@@ -110,7 +110,7 @@ const McpRequestSchema = Schema.Struct({
 });
 const decodeMcpRequest = Schema.decodeUnknownOption(McpRequestSchema);
 
-export const jsonResponse = (
+const jsonResponse = (
   data: unknown,
   status = 200,
   extra: Readonly<Record<string, string>> = {}
@@ -203,7 +203,7 @@ export const runSearch = (rawQuery: string): readonly SearchResult[] => {
   });
 };
 
-export const formatSearchMarkdown = (
+const formatSearchMarkdown = (
   query: string,
   results: readonly SearchResult[]
 ): string => {
@@ -441,3 +441,5 @@ export const handleMcp = async (request: Request): Promise<Response> => {
     error: { code: -32601, message: `Method not found: ${method}` },
   });
 };
+
+export const mcpResponse = { formatSearchMarkdown, jsonResponse };

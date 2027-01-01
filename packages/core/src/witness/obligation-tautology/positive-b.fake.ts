@@ -2,15 +2,17 @@ import * as Arr from "effect/Array";
 
 import {
   type Case,
-  chain,
   CIRCULAR,
   type Code,
   last,
   MANY_BRANCHES,
   prop,
+  sharedOps,
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { chain } = sharedOps;
 
 export const POSITIVE_B: ReadonlyArray<readonly [Code, Case]> = [
   [

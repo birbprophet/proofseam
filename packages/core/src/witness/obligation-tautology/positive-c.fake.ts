@@ -2,16 +2,17 @@ import * as Arr from "effect/Array";
 
 import {
   type Case,
-  chain,
   CIRCULAR,
   type Code,
   last,
   model,
   prop,
-  tape,
+  sharedOps,
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { chain, tape } = sharedOps;
 
 export const POSITIVE_C: ReadonlyArray<readonly [Code, Case]> = [
   [

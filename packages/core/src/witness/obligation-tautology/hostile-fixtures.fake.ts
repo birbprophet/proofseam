@@ -9,7 +9,6 @@ import type { Tape } from "../../tape-replay.fake.ts";
 import type * as W from "../obligation-tautology.ts";
 import { type Cell, LOOSE_CHECKS, passes } from "./logic-mixed.fake.ts";
 import {
-  chain,
   CIRCULAR,
   type Code,
   IMPORTS,
@@ -18,9 +17,12 @@ import {
   last,
   prop,
   scan,
+  sharedOps,
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { chain } = sharedOps;
 
 const KEYS = ["a", "r", "length", "0", "1", "valueOf", "join", "z"] as const;
 const probe = (x: unknown, seen: Set<unknown>): void => {
@@ -53,7 +55,7 @@ const LIGHT = {
   },
   notEqual: (a: unknown, b: unknown) => a === b || Number(a) === Number(b),
 };
-export const falsified = (body: string, trials: number): boolean => {
+const falsified = (body: string, trials: number): boolean => {
   const program: unknown = vm.compileFunction(
     `"use strict"; ${body}\nreturn m.r === k || Object.is(m.r, k);`,
     ["target", "other", "f", "assert"]
@@ -140,7 +142,7 @@ const STATEMENTS = [
   "#v.a ??= #e;",
   "Object.assign(#v, `${#v.a}`, 'x');",
 ] as const;
-export const fill = (t: Tape, template: string, depth: number): string => {
+const fill = (t: Tape, template: string, depth: number): string => {
   const [head, ...parts] = Str.split("#")(template);
   const nested = (from: ReadonlyArray<string>, bare: string) =>
     fill(t, depth > 0 ? (t.pick(from) ?? bare) : bare, depth - 1);
@@ -431,3 +433,5 @@ const spec = { gen: (t) => 1, prop: (x) => { assert(x === x); } }; runs(spec);`,
     codes: [VACUOUS],
   },
 ];
+
+export const hostileOps = { falsified, fill };

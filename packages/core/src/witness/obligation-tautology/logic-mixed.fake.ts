@@ -21,7 +21,7 @@ type Logic =
       readonly c: Logic;
     };
 export const FREE = 3;
-export const genLogic = (t: Tape, depth: number): Logic => {
+const genLogic = (t: Tape, depth: number): Logic => {
   const k = t.int(0, depth > 0 ? 10 : 3);
   if (k === 0) return { k: "same" };
   if (k === 1) return { k: "differ" };
@@ -59,7 +59,7 @@ export const showLogic = (e: Logic): string => {
       return `(${showLogic(e.a)} ? ${showLogic(e.b)} : ${showLogic(e.c)})`;
   }
 };
-export const truthOf = (e: Logic, row: number): boolean => {
+const truthOf = (e: Logic, row: number): boolean => {
   const at = (x: Logic) => truthOf(x, row);
   switch (e.k) {
     case "same":
@@ -177,7 +177,7 @@ type Mixed =
   | { readonly k: "not"; readonly a: Mixed }
   | { readonly k: "and" | "or"; readonly a: Mixed; readonly b: Mixed };
 export const FLAGS = ["(w0 < 1)", "(w1 instanceof f)", '("a" in w2)'] as const;
-export const genMixed = (t: Tape, depth: number, plain: boolean): Mixed => {
+const genMixed = (t: Tape, depth: number, plain: boolean): Mixed => {
   const k = t.int(0, depth > 0 ? 9 : 3);
   if (k === 0 || (k === 1 && !plain))
     return { k: plain ? "flag" : "value", n: t.int(0, 1) };
@@ -207,7 +207,7 @@ export const showMixed = (e: Mixed): string => {
       return `(${showMixed(e.a)} || ${showMixed(e.b)})`;
   }
 };
-export const mixedValue = (
+const mixedValue = (
   e: Mixed,
   row: ReadonlyArray<Operand>,
   flags: number
@@ -293,7 +293,7 @@ export const LENGTH_CHECKS = {
   "Object.is(xs.length, -0)": (xs) => Object.is(xs.length, -0),
   "xs[1] === undefined": (xs) => xs[1] === undefined,
 } satisfies Record<string, LengthCheck>;
-export const resized = (
+const resized = (
   make: () => Holder,
   size: Length
 ): Option.Option<Holder> =>
@@ -439,3 +439,5 @@ export const COERCIBLES = {
   "const o = { v: 1 };": () => ({ v: 1 }),
   "const o = () => 1;": () => () => 1,
 } satisfies Readonly<Record<string, (m: Cell) => unknown>>;
+
+export const logicOps = { genLogic, genMixed, mixedValue, resized, truthOf };

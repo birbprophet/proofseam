@@ -6,15 +6,14 @@ import * as Str from "effect/String";
 import { exhaustive } from "../../exhaustive.fake.ts";
 import { assertValidVerdict, RS_FILE } from "../zero-magic-harness.fake.ts";
 import {
-  checkExpectations,
   codesOf,
-  expecting,
-  lines,
   prepareRust,
-  runGate,
   TIMEOUT,
   TS_FILE,
+  zmcOps,
 } from "./shared.fake.ts";
+
+const { checkExpectations, expecting, lines, runGate } = zmcOps;
 
 export const registerGlobWorkAndPolicyTests = () => {
   it.effect(

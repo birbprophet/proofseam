@@ -5,7 +5,9 @@ import * as Effect from "effect/Effect";
 
 import { exhaustive } from "../../exhaustive.fake.ts";
 import { assertValidVerdict } from "../zero-magic-harness.fake.ts";
-import { runGate, TIMEOUT } from "./shared.fake.ts";
+import { TIMEOUT, zmcOps } from "./shared.fake.ts";
+
+const { runGate } = zmcOps;
 
 export const registerAdversarialTsTests = () => {
   it.effect(

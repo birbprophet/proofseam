@@ -26,9 +26,9 @@ export const UNRESOLVED = "PROOFSEAM_UNRESOLVED_OBLIGATION";
 
 export const prop = (body: string) =>
   `fc.assert(fc.property(fc.integer(), fc.integer(), (target, other) => {\n${body}\n}));`;
-export const tape = (gen: string, body: string) =>
+const tape = (gen: string, body: string) =>
   `checkTape({ gen: (t) => { ${gen} }, prop: (${body} });`;
-export const chain = (depth: number, from: string) =>
+const chain = (depth: number, from: string) =>
   Arr.join(
     Arr.makeBy(
       depth,
@@ -52,17 +52,19 @@ Verify.model({ spec: {
 } });`;
 
 export type Case = (depth: number) => string;
-export const steps = (count: number, step: string) =>
+const steps = (count: number, step: string) =>
   Arr.join(Arr.replicate(step, count), "\n");
 type Callable = (...args: ReadonlyArray<unknown>) => unknown;
 export const isCallable = (x: unknown): x is Callable =>
   typeof x === "function";
 export const isRecord = (x: unknown): x is Record<string, unknown> =>
   (typeof x === "object" && x !== null) || isCallable(x);
-export const caseAt = <T>(cases: ReadonlyArray<T>, run: number): T =>
+const caseAt = <T>(cases: ReadonlyArray<T>, run: number): T =>
   Arr.getUnsafe(cases, run % cases.length);
 export const scan = (source: string) =>
   Arr.map(
     collectDiagnostics({ source, filename: "suite.mbt.test.ts" }),
     ({ code, line }) => ({ code, line })
   );
+
+export const sharedOps = { caseAt, chain, steps, tape };

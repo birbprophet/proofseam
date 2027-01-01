@@ -47,7 +47,7 @@ export const COMMAND = "proofseam witness base.lean head.lean --gate";
 const controlRow = `${block} grid grid-cols-[13rem_1fr] gap-x-12 gap-y-5 border-t border-line py-8 max-wide:grid-cols-1`;
 const cluster = "flex min-w-0 flex-wrap items-center gap-x-5 gap-y-4";
 
-export const opening = (h: Html.H<never>, title: string, copy: string) =>
+const opening = (h: Html.H<never>, title: string, copy: string) =>
   h.div
     .class(`${spread} items-end gap-y-5 pb-14 max-phone:pb-9`)
     .children(
@@ -55,7 +55,7 @@ export const opening = (h: Html.H<never>, title: string, copy: string) =>
       h.p.class(`${copyText} ${right}`).children(copy)
     );
 
-export const lake = (
+const lake = (
   h: Html.H<never>,
   className: string,
   priority: "eager" | "lazy"
@@ -90,3 +90,5 @@ export const control = (
       ),
       h.div.class(cluster).children(...specimen)
     );
+
+export const brandShared = { lake, opening };

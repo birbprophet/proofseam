@@ -3,10 +3,12 @@ import {
   CIRCULAR,
   type Code,
   prop,
-  steps,
+  sharedOps,
   UNRESOLVED,
   VACUOUS,
 } from "./shared.fake.ts";
+
+const { steps } = sharedOps;
 
 export const POSITIVE_A: ReadonlyArray<readonly [Code, Case]> = [
   [
