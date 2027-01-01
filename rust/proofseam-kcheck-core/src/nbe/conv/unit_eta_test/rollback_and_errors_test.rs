@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use super::super::super::constant::{Constant, Kind, Proof};
+use super::super::super::constant::{Constant, Form, Kind, Proof};
 use super::super::super::fail::{Code, Fail};
 use super::super::super::model::script::{Made, Session};
 use super::super::super::state::{Core, Side, Switches};
@@ -65,6 +65,7 @@ fn cyclic_alias_exhausts_steps_without_poisoning_or_leaking() -> Made<()> {
                         proof: Proof::Never,
                         skip: 0,
                         pmask: 0,
+                        form: Form::plain(body),
                     });
                 }
                 let v1 = core.heap.make(Cell::Const {

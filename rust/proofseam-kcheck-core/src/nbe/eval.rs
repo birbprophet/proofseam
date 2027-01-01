@@ -1,10 +1,11 @@
 mod level_dag;
 mod shared;
 
-use super::constant::bit_set;
+use super::constant::{Form, bit_set};
 use super::fail::{Fail, Res};
+use super::machine::{Next, Pick};
 use super::recall::{Found, Key};
-use super::state::{Core, STRIDE_BITS, Side};
+use super::state::{Core, Mode, STRIDE_BITS, Side};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
@@ -723,6 +724,128 @@ impl Core<'_> {
         Ok(head)
     }
 
+    pub(super) fn expand(
+        &mut self,
+        name: NameId,
+        levels: u32,
+        value: TermId,
+        base: usize,
+        pick: Option<Pick>,
+    ) -> Res<Next> {
+        let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
+        let (params, arity, form) = (constant.params, constant.arity, constant.form);
+        let root = self.root_for(name, params, arity, levels)?;
+        let vars = self.heap.vars_len();
+        let mut frame = self.heap.root_frame(root)?;
+        let from = self.args.len().checked_sub(usize::from(form.binders));
+        let head = match from.filter(|&from| from >= base) {
+            Some(from) => {
+                let bound = self.args.get(from..).unwrap_or_default();
+                self.heap.grow_all(&mut frame, bound)?;
+                self.args.truncate(from);
+                self.descend(form.body, frame, base, pick, form)?
+            }
+            None => self.descend(value, frame, base, pick, form)?,
+        };
+        self.heap.truncate_vars(vars);
+        Ok(head)
+    }
+
+    pub(super) fn method(&mut self, at: Val, name: NameId, levels: u32, value: TermId) -> Res<Val> {
+        let known = self.caches.get(Side::Method, at);
+        if known != Val::NONE {
+            return Ok(known);
+        }
+        let result = self
+            .nested(|core, base| {
+                let head = if let Some(head) = core.selected(at, name, levels)? {
+                    head
+                } else {
+                    core.spread(at)?;
+                    core.expand(name, levels, value, base, None)?.value()
+                };
+                core.run(head, base, Mode::Core, None)
+            })?
+            .value();
+        self.caches.set(Side::Method, at, result);
+        Ok(result)
+    }
+
+    fn selected(&mut self, at: Val, name: NameId, levels: u32) -> Res<Option<Val>> {
+        let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
+        let (params, arity, form) = (constant.params, constant.arity, constant.form);
+        let &[subject, ..] = self.heap.args(at) else {
+            return Ok(None);
+        };
+        let Node::Proj {
+            name: induct,
+            idx,
+            value,
+        } = self.node(form.body)
+        else {
+            return Ok(None);
+        };
+        let count = self.arity(at);
+        if count != usize::from(form.binders) || self.node(value) != Node::BVar(0) {
+            return Ok(None);
+        }
+        self.walk(count)?;
+        self.root_for(name, params, arity, levels)?;
+        self.tick()?;
+        hit(Event::EvalProj);
+        self.enter()?;
+        let head = if self.outer_eval_frames < index(self.limits.max_nodes) {
+            self.projection(induct, idx, subject)
+        } else {
+            Err(Fail::Nodes.into())
+        };
+        self.leave();
+        head.map(Some)
+    }
+
+    pub(super) fn picked_from(
+        &mut self,
+        term: TermId,
+        pick: Pick,
+        form: Form,
+    ) -> Res<Option<TermId>> {
+        if !form.walked(term) {
+            return self.picked(term, pick);
+        }
+        let count = usize::from(form.spine);
+        self.strides(count)?;
+        Ok(self.pick_in(term, pick, (form.head, count, None)))
+    }
+
+    pub(super) fn opened_by(
+        &mut self,
+        at: Val,
+        name: NameId,
+        levels: u32,
+        value: TermId,
+        method: usize,
+    ) -> Res<Val> {
+        let (arity, base) = (self.arity(at), self.args.len());
+        if method == 0 || arity < method {
+            self.spread(at)?;
+            return Ok(self.expand(name, levels, value, base, None)?.value());
+        }
+        if arity == method {
+            self.walk(arity)?;
+            return self.method(at, name, levels, value);
+        }
+        self.spread(at)?;
+        self.args
+            .truncate(base.saturating_add(arity.wrapping_sub(method)));
+        let prefix = self.heap.prefix(at, method)?;
+        self.method(prefix, name, levels, value)
+    }
+
+    pub(super) fn reused(&self, from: usize, origin: Option<(Val, usize)>) -> Option<Val> {
+        let (at, _) = origin.filter(|&(_, len)| len == from)?;
+        matches!(self.heap.cell(at), Cell::App { .. }).then_some(at)
+    }
+
     #[inline]
     fn erase_const_args(&mut self, head: Val, base: usize) -> Res<()> {
         let count = self.args.len().saturating_sub(base);
@@ -881,7 +1004,17 @@ impl Core<'_> {
 
     pub(super) fn const_root(&mut self, name: NameId, list: u32) -> Res<u32> {
         let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
-        let (params, arity) = (constant.params, constant.arity);
+        self.root_for(name, constant.params, constant.arity, list)
+    }
+
+    #[inline]
+    pub(super) fn root_for(
+        &mut self,
+        name: NameId,
+        params: u32,
+        arity: usize,
+        list: u32,
+    ) -> Res<u32> {
         if list == 0 && arity == 0 {
             return Ok(0);
         }

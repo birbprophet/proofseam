@@ -1,7 +1,7 @@
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
-use super::constant::{Ctor, Kind, Proof};
+use super::constant::{Ctor, Form, Kind, Proof};
 use super::fail::{Fail, Res};
 use super::state::{Core, FrameDepth, Mode, STRIDE_BITS, Side};
 use super::table::{hash1, index};
@@ -240,7 +240,7 @@ impl Core<'_> {
                     }
                     let vars = self.heap.vars_len();
                     let frame = self.heap.frame(head)?;
-                    let next = self.descend(term, frame, base, pick)?;
+                    let next = self.descend(term, frame, base, pick, Form::plain(term))?;
                     self.heap.truncate_vars(vars);
                     let Next::Head(next) = next else {
                         return Ok(next);
@@ -262,7 +262,8 @@ impl Core<'_> {
                     origin = None;
                 }
                 Cell::Const { name, levels } => {
-                    let Some(next) = self.step_const(name, levels, base, mode, pick)? else {
+                    let Some(next) = self.step_const(name, levels, base, mode, pick, origin)?
+                    else {
                         break;
                     };
                     let Next::Head(next) = next else {
@@ -537,34 +538,43 @@ impl Core<'_> {
         result
     }
 
-    fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {
+    pub(super) fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {
         let (head, count, slot) = self.spine(term)?;
         let Node::Const { name, .. } = self.node(head) else {
             return Ok(None);
         };
-        let Some(Kind::Constructor(ctor)) = self.constant(name).map(|c| c.kind) else {
-            return Ok(None);
+        Ok(self.pick_in(term, pick, (name, count, slot)))
+    }
+
+    pub(super) fn pick_in(
+        &self,
+        term: TermId,
+        pick: Pick,
+        (name, count, slot): (NameId, usize, Option<usize>),
+    ) -> Option<TermId> {
+        let Kind::Constructor(ctor) = self.constant(name)?.kind else {
+            return None;
         };
         let at = index(pick.idx);
         if ctor.induct != pick.name
             || at >= ctor.fields
             || count != ctor.params.saturating_add(ctor.fields)
         {
-            return Ok(None);
+            return None;
         }
         let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
         if let Some(slot) = slot {
-            return Ok(self.heap.spines.field(term, slot, at));
+            return self.heap.spines.field(term, slot, at);
         }
         let mut term = term;
         while let Node::App(f, x) = self.node(term) {
             if at == 0 {
-                return Ok(Some(x));
+                return Some(x);
             }
             at = at.saturating_sub(1);
             term = f;
         }
-        Ok(None)
+        None
     }
 
     fn spine(&mut self, term: TermId) -> Res<(TermId, usize, Option<usize>)> {
@@ -589,14 +599,21 @@ impl Core<'_> {
         Ok((head, count, Some(slot)))
     }
 
-    fn strides(&mut self, count: usize) -> Res<()> {
+    pub(super) fn strides(&mut self, count: usize) -> Res<()> {
         let ticks = u64::try_from(count.wrapping_shr(STRIDE_BITS)).unwrap_or(u64::MAX);
         let room = self.ceiling.saturating_sub(self.steps);
         self.steps = self.steps.saturating_add(ticks.min(room));
         if ticks <= room { Ok(()) } else { self.tick() }
     }
 
-    fn descend(&mut self, at: TermId, frame: Frame, base: usize, pick: Option<Pick>) -> Res<Next> {
+    pub(super) fn descend(
+        &mut self,
+        at: TermId,
+        frame: Frame,
+        base: usize,
+        pick: Option<Pick>,
+        form: Form,
+    ) -> Res<Next> {
         let (mut term, mut frame, mut passed) = (at, frame, 0_usize);
         let terms = self.heap.terms.base();
         loop {
@@ -610,7 +627,7 @@ impl Core<'_> {
                 Node::App(f, x) => {
                     if let Some(pick) = pick
                         && self.args.len() == base
-                        && let Some(field) = self.picked(term, pick)?
+                        && let Some(field) = self.picked_from(term, pick, form)?
                     {
                         return self.eval(field, frame.scope()).map(Next::Field);
                     }
@@ -640,8 +657,10 @@ impl Core<'_> {
         base: usize,
         mode: Mode,
         pick: Option<Pick>,
+        origin: Option<(Val, usize)>,
     ) -> Res<Option<Next>> {
-        let kind = self.constant(name).ok_or(Fail::Unknown(name))?.kind;
+        let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
+        let (kind, pmask) = (constant.kind, constant.pmask);
         match kind {
             Kind::Definition {
                 value,
@@ -656,9 +675,17 @@ impl Core<'_> {
                     self.args.truncate(base);
                     return Ok(Some(Next::Head(result)));
                 }
+                let method = usize::from(method);
                 if method != 0 && self.args.len().saturating_sub(base) >= method {
-                    let at = self.heap.make(Cell::Const { name, levels })?;
-                    let at = self.wrap(at, self.args.len().saturating_sub(method))?;
+                    let from = self.args.len().saturating_sub(method);
+                    let known = self.reused(from, origin).filter(|_| pmask == 0);
+                    let at = if let Some(at) = known {
+                        at
+                    } else {
+                        let head = self.heap.make(Cell::Const { name, levels })?;
+                        self.wrap(head, from)?
+                    };
+                    self.args.truncate(from);
                     let head = self.method(at, name, levels, value)?;
                     return Ok(Some(Next::Head(head)));
                 }
@@ -679,38 +706,6 @@ impl Core<'_> {
             }
             _ => Ok(None),
         }
-    }
-
-    pub(super) fn expand(
-        &mut self,
-        name: NameId,
-        levels: u32,
-        value: TermId,
-        base: usize,
-        pick: Option<Pick>,
-    ) -> Res<Next> {
-        let root = self.const_root(name, levels)?;
-        let vars = self.heap.vars_len();
-        let frame = self.heap.root_frame(root)?;
-        let head = self.descend(value, frame, base, pick)?;
-        self.heap.truncate_vars(vars);
-        Ok(head)
-    }
-
-    pub(super) fn method(&mut self, at: Val, name: NameId, levels: u32, value: TermId) -> Res<Val> {
-        let known = self.caches.get(Side::Method, at);
-        if known != Val::NONE {
-            return Ok(known);
-        }
-        let result = self
-            .nested(|core, base| {
-                core.spread(at)?;
-                let head = core.expand(name, levels, value, base, None)?.value();
-                core.run(head, base, Mode::Core, None)
-            })?
-            .value();
-        self.caches.set(Side::Method, at, result);
-        Ok(result)
     }
 
     pub(super) fn spread(&mut self, at: Val) -> Res<Val> {
@@ -953,5 +948,7 @@ impl Core<'_> {
     }
 }
 
+#[cfg(test)]
+mod fused_test;
 #[cfg(test)]
 mod proj_spine_test;

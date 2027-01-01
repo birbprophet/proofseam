@@ -129,7 +129,7 @@ pub(super) fn kind_of(draft: &mut Draft<'_>, body: Body) -> Kind {
             value,
             rank: rank(hint),
             native: None,
-            method: method_arity(draft, value),
+            method: u16::try_from(method_arity(draft, value)).unwrap_or(0),
         },
         Body::Theorem(value) => Kind::Theorem { value },
         Body::Opaque(_) => Kind::Opaque,

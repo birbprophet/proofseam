@@ -6,7 +6,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::constant::{Constant, Inductive, Kind, Native, Proof, Recursor};
+use super::constant::{Constant, Form, Inductive, Kind, Native, Proof, Recursor};
 use super::fail::{Code, Fail, Res};
 use super::source::Source;
 use super::table::{index, stacked};
@@ -366,8 +366,7 @@ impl Draft<'_> {
             (0, 0, Proof::Always, None)
         } else {
             let (skip, non_dep, proof, target) = self.proofs(ty, &mut domains);
-            let pmask = self.erasure_mask(kind, non_dep);
-            (skip, pmask, proof, target)
+            (skip, self.erasure_mask(kind, non_dep), proof, target)
         };
         self.affordable()?;
         Ok(Made {
@@ -381,6 +380,7 @@ impl Draft<'_> {
                 proof,
                 skip,
                 pmask,
+                form: Form::of(self.source, value),
             },
         })
     }

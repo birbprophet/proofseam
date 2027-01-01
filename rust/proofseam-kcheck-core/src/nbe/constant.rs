@@ -1,10 +1,12 @@
 mod fit;
+mod form;
 mod proj_cache;
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 pub(super) use self::fit::{Fit, Place, fits_ready};
+pub(super) use self::form::Form;
 pub(super) use self::proj_cache::{PROJ_CACHE_VALS, ProjAnchor, ProjCache, ProjEntry};
 use super::fail::{Fail, Res};
 use super::table::{hash1, index, pair};
@@ -28,7 +30,7 @@ pub(super) enum Kind {
         value: TermId,
         rank: u64,
         native: Option<Native>,
-        method: usize,
+        method: u16,
     },
     Theorem {
         value: TermId,
@@ -150,6 +152,7 @@ pub(super) struct Constant {
     pub(super) proof: Proof,
     pub(super) skip: u64,
     pub(super) pmask: u64,
+    pub(super) form: Form,
 }
 
 #[inline]

@@ -1,4 +1,4 @@
-use super::super::super::constant::Constant;
+use super::super::super::constant::{Constant, Form};
 use super::super::super::state::Switches;
 use super::super::super::term::Node;
 use super::super::{
@@ -29,6 +29,7 @@ fn erased(c: &mut Core<'_>, (first, second): Pair) -> Res<Pair> {
         proof: Proof::Never,
         skip: 0,
         pmask: 0,
+        form: Form::plain(value),
     });
     let erase = c.heap.make(Cell::Const { name, levels: 0 })?;
     Ok((

@@ -24,7 +24,7 @@ enum ErasedLets {
 }
 
 fn erased_let_pair(core: &mut Core<'_>, shape: ErasedLets) -> Res<(Val, Val)> {
-    use super::super::super::constant::{Constant, Kind, Proof};
+    use super::super::super::constant::{Constant, Form, Kind, Proof};
     let zero = core.levels.zero();
     let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
     let prop = core.make(Node::Sort(zero))?;
@@ -70,6 +70,7 @@ fn erased_let_pair(core: &mut Core<'_>, shape: ErasedLets) -> Res<(Val, Val)> {
         proof: Proof::Never,
         skip: 0,
         pmask: 0,
+        form: Form::plain(value),
     });
     let erase = core.heap.make(Cell::Const { name, levels: 0 })?;
     Ok((

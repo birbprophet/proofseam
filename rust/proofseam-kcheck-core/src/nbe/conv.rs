@@ -754,22 +754,13 @@ impl Core<'_> {
         };
         let known = self.caches.get(Side::Unfold, at);
         let result = if known == Val::NONE {
-            let arity = self.arity(at);
             let result = self
                 .nested(|core, base| {
-                    core.spread(at)?;
-                    let start = if let Kind::Definition { method, .. } = look.kind
-                        && method != 0
-                        && arity >= method
-                    {
-                        core.args
-                            .truncate(base.saturating_add(arity.wrapping_sub(method)));
-                        let prefix = core.heap.prefix(at, method)?;
-                        core.method(prefix, look.name, look.levels, value)?
-                    } else {
-                        core.expand(look.name, look.levels, value, base, None)?
-                            .value()
+                    let method = match look.kind {
+                        Kind::Definition { method, .. } => usize::from(method),
+                        _ => 0,
                     };
+                    let start = core.opened_by(at, look.name, look.levels, value, method)?;
                     core.run(start, base, Mode::Cheap, None)
                 })?
                 .value();

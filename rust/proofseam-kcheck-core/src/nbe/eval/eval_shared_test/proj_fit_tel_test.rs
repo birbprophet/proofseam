@@ -12,7 +12,7 @@ use crate::expr::{ExportId, ExportNode};
 use crate::level::NameId;
 
 fn push_test_axiom(library: &mut Library, name: NameId, ty: TermId, arity: usize) {
-    use super::super::super::constant::{Constant, Kind, Proof};
+    use super::super::super::constant::{Constant, Form, Kind, Proof};
     use super::super::super::table::index;
 
     let place = library.constants.len();
@@ -24,6 +24,7 @@ fn push_test_axiom(library: &mut Library, name: NameId, ty: TermId, arity: usize
         proof: Proof::Never,
         skip: 0,
         pmask: 0,
+        form: Form::plain(ty),
     });
     let slot = index(name.0);
     if library.by_name.len() <= slot {
