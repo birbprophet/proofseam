@@ -144,7 +144,43 @@ export const testLeanScopes = () => {
               find("untranslated-functions"),
               CONTRACT.translated[at] ?? "missing"
             );
-          });
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      for (const [fault, closing] of Rec.toEntries(CLOSING_FAULTS)) {
+        const names = failing(evaluate(leanOf(LEAN_SEEDS, undefined, closing)));
+        assert.include(names, "lean-scopes", fault);
+        assert.notInclude(names, "untranslated-functions", fault);
+      }
+      for (const [fault, opening] of Rec.toEntries(FILE_FAULTS))
+        assert.deepStrictEqual(
+          failing(evaluate(leanOf(LEAN_SEEDS, opening))),
+          ["lean-scopes"],
+          fault
+        );
+      for (const [fault, closing] of Rec.toEntries(ESCAPED_FAULTS))
+        assert.include(
+          failing(evaluate(leanOf(LEAN_SEEDS, undefined, closing))),
+          "lean-scopes",
+          fault
+        );
+      for (const text of BALANCED)
+        assert.deepStrictEqual(
+          failing(evaluate(insertBefore(9, text))),
+          [],
+          text
+        );
+      for (const text of NESTED_NAMESPACES)
+        assert.deepStrictEqual(
+          failing(evaluate(insertBefore(9, text))),
+          ["lean-namespace"],
+          text
+        );
+      assert.include(
+        failing(evaluate(insertBefore(9, `end ${CRATE}\nnamespace ${CRATE}`))),
+        "lean-namespace"
+      );
+    });
   return run();
 };
 
@@ -185,6 +221,108 @@ export const testLeanContractReconcile = () => {
               "alias",
             ] as const) ?? "theorem",
           added: `level.probe_${String(t.int(1, 9999))}`,
-        });
+        }),
+        prop: (d) =>
+          Effect.sync(() => {
+            const phases = {
+              charonCode: "charon-extraction",
+              aeneasCode: "aeneas-translation",
+              leanCode: "lean-kernel",
+            } as const;
+            failsWith({ [d.phase]: d.code }, phases[d.phase]);
+            failsWith({ llbc: "" }, "llbc-complete");
+            failsWith(
+              { llbc: llbcOf({ seeds: SEEDS, hasErrors: true }) },
+              "llbc-complete"
+            );
+            failsWith(
+              { llbc: llbcOf({ seeds: SEEDS, crate: "other" }) },
+              "llbc-complete"
+            );
+            const key = CONTRACT.translated[d.at] ?? "";
+            const name = LEAN_NAMES.get(key) ?? "";
+            const other = leanSeed(
+              CONTRACT.translated[
+                (d.at + d.step) % CONTRACT.translated.length
+              ] ?? ""
+            );
+            const change = (target: string, next: Partial<LeanSeed>) =>
+              leanOf(
+                Arr.map(LEAN_SEEDS, (seed) =>
+                  seed.name === target ? { ...seed, ...next } : seed
+                )
+              );
+            const drop = (target: string) =>
+              leanOf(Arr.filter(LEAN_SEEDS, (seed) => seed.name !== target));
+            failsWith({ lean: drop(name) }, "untranslated-functions");
+            for (const next of [
+              { name: d.added },
+              { doc: other.doc },
+              { doc: "" },
+              { source: other.source },
+            ]) {
+              const lean = change(name, next);
+              failsWith({ lean }, "untranslated-functions");
+              failsWith({ lean }, "unexpected-translations");
+            }
+            failsWith(
+              { lean: change(name, { kind: "axiom" }) },
+              "untranslated-functions"
+            );
+            failsWith(
+              { lean: change(name, { kind: "axiom" }) },
+              "undisclosed-axioms"
+            );
+            const extra = (seed: LeanSeed) => leanOf([...LEAN_SEEDS, seed]);
+            failsWith(
+              { lean: extra(plainSeed("def", d.added)) },
+              "unexpected-translations"
+            );
+            failsWith(
+              { lean: extra(leanSeed(key)) },
+              "unexpected-translations"
+            );
+            failsWith(
+              { lean: extra(plainSeed("def", d.auxiliary)) },
+              "unexpected-translations"
+            );
+            failsWith(
+              { lean: extra(plainSeed(d.kind, d.added)) },
+              "unexpected-translations"
+            );
+            failsWith(
+              { lean: `${GOOD.lean}\n  by ${d.escape}` },
+              "unexpected-translations"
+            );
+            failsWith({ lean: drop(d.auxiliary) }, "stale-translations");
+            failsWith({ lean: drop(d.axiom) }, "stale-axioms");
+            failsWith(
+              { lean: extra(plainSeed("axiom", d.added)) },
+              "undisclosed-axioms"
+            );
+            failsWith(
+              {
+                lean: Str.replace(
+                  leanItem(plainSeed("axiom", d.axiom)),
+                  `axiom ${d.axiom} : Nat\n`
+                )(GOOD.lean),
+              },
+              "undisclosed-axioms"
+            );
+            for (const namespace of [
+              "",
+              "namespace other",
+              `namespace ${CRATE}\nnamespace inner`,
+            ])
+              failsWith(
+                { lean: leanOf(LEAN_SEEDS, namespace) },
+                "lean-namespace"
+              );
+            completed += 1;
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completed, 12);
+    });
   return run();
 };
