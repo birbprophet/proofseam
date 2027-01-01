@@ -11,7 +11,7 @@ mod saturation_and_local_cache_test;
 
 use alloc::vec::Vec;
 
-use super::{Fail, Far, FitProbe, Res, Scope, TermId, Val, memoized};
+use super::{Fail, Far, FitProbe, Host, Res, Scope, TermId, Val, memoized};
 use crate::expr::{ExportId, ExportNode};
 use crate::level::Level;
 use crate::nbe::library::Library;

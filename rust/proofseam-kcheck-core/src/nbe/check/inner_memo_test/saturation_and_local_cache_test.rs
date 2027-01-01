@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use super::super::{Capture, Fail, Far, FitProbe, Res, Scope, TermId, memoized};
+use super::super::{Capture, Fail, Far, FitProbe, Host, Res, Scope, TermId, memoized};
 use super::{capture_term, direct, probe};
 use crate::limits::Limits;
 use crate::nbe::library::Library;

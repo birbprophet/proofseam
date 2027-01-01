@@ -8,7 +8,7 @@ use alloc::format;
 use alloc::string::String;
 
 use super::super::fail::{Fail, Res};
-use super::super::model::script::{Made, Script, Session, Setup};
+use super::super::model::script::{Made, Script, Session, Setup, Store};
 use super::super::state::{Core, Switches};
 use super::super::table::index;
 use super::super::term::{Node, TermId};

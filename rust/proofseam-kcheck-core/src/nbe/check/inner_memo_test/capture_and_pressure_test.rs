@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use super::super::{Capture, Entry, Fail, Far, Heap, Res, Scope, Slot, TermId, Val};
+use super::super::{Capture, Entry, Fail, Far, Heap, Host, Res, Scope, Slot, TermId, Val};
 use super::{capture_term, deep_pair, direct, probe};
 use crate::expr::ExportNode;
 use crate::level::Level;

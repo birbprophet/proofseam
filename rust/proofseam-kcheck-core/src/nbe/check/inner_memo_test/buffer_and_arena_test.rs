@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use super::super::{Fail, Far, FitProbe, Res, Scope, TermId, Val, memoized};
+use super::super::{Fail, Far, FitProbe, Host, Res, Scope, TermId, Val, memoized};
 use super::{capture_term, deep_pair_with_extra, direct, probe, push_node};
 use crate::expr::ExportNode;
 use crate::level::Level;

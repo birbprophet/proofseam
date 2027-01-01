@@ -6,9 +6,9 @@ use super::super::super::state::{Core, Mode, Switches};
 use super::super::super::term::Node;
 use super::super::super::value::{Cell, Val};
 use super::{
-    alias_script, assert_cliff_le, build_consecutive_let_pi, build_pi_chain, build_pi_term,
-    check_axis, check_unit, lookup_term, lookup_val, measure_core_cliff, parse_unit_script,
-    run_core_tight, run_unit, unit_like_ref, with_base, with_script,
+    BIG_LIMITS, alias_script, assert_cliff_le, build_consecutive_let_pi, build_pi_chain,
+    build_pi_term, check_axis, check_unit, lookup_term, lookup_val, measure_core_cliff,
+    parse_unit_script, run_core_tight, run_unit, unit_like_ref, with_base, with_script,
 };
 use crate::limits::Limits;
 

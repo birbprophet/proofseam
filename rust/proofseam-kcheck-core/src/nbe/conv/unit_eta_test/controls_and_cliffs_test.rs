@@ -6,7 +6,7 @@ use super::super::super::state::{Core, Side, Switches};
 use super::super::super::term::Node;
 use super::super::super::value::Val;
 use super::{
-    assert_cliff_le, build_pi_chain, check_axis, check_unit, lookup_term, lookup_val,
+    BIG_LIMITS, assert_cliff_le, build_pi_chain, check_axis, check_unit, lookup_term, lookup_val,
     measure_core_cliff, parse_unit_script, run_core_tight, run_in_fresh, run_unit, setup_v320,
     unit_like_ref, with_base,
 };
