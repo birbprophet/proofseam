@@ -164,6 +164,8 @@ export const testGeneratedImportGraph = () =>
               continue;
             }
             const closed = close();
+            const allPaths = Arr.map(closed, (suite) => suite.path).sort();
+            let triggers: ReadonlySet<string> | undefined;
             for (const node of nodes) {
               const file = nodeFile(node);
               const expected = Arr.filter(
@@ -188,19 +190,16 @@ export const testGeneratedImportGraph = () =>
                 );
                 assert.deepStrictEqual(
                   slotsOf(file, closed),
-                  declared.length === expected.length
-                    ? paths
-                    : Arr.map(closed, (suite) => suite.path).sort(),
+                  declared.length === expected.length ? paths : allPaths,
                   file
                 );
-              } else
-                assert.isFalse(
-                  closeTriggers({
-                    triggers: EMPTY_TRIGGERS,
-                    suites: closed,
-                  }).has(file),
-                  file
-                );
+              } else {
+                triggers ??= closeTriggers({
+                  triggers: EMPTY_TRIGGERS,
+                  suites: closed,
+                });
+                assert.isFalse(triggers.has(file), file);
+              }
             }
           }
         }),
@@ -286,16 +285,17 @@ export const testGeneratedImportGraph = () =>
         (source) => ({ source, files: [] })
       ),
     ];
-    const goodClosers = closeAll(
-      Arr.map(goodCases, ({ source }) => caseOf(source))
-    );
+    const goodEntries = Arr.map(goodCases, ({ source }) => caseOf(source));
+    const goodClosers = closeAll(goodEntries);
     const goodVerdict = yield* exhaustive({
       axes: { index: Arr.range(0, goodCases.length - 1) },
       prop: ({ index }) =>
         Effect.sync(() => {
           const { source, files } = goodCases[index] ?? {};
+          const entry = goodEntries[index];
+          assert.isDefined(entry);
           assert.deepStrictEqual(
-            presentIn(goodClosers[index]?.(), caseOf(source ?? "").tree),
+            presentIn(goodClosers[index]?.(), entry.tree),
             [suitePath, ...(files ?? [])],
             source
           );
@@ -328,21 +328,24 @@ export const testGeneratedImportGraph = () =>
         ),
       }),
     });
-    const twinClosers = closeAll(
-      Arr.map(twinCases, ({ source, present }) => twinTree(source, present))
+    const twinEntries = Arr.map(twinCases, ({ source, present }) =>
+      twinTree(source, present)
     );
+    const twinClosers = closeAll(twinEntries);
     const twinVerdict = yield* exhaustive({
       axes: { index: Arr.range(0, twinCases.length - 1) },
       prop: ({ index }) =>
         Effect.sync(() => {
           const twin = twinCases[index];
+          const entry = twinEntries[index];
           assert.isDefined(twin);
-          const { source, present, watched, expected } = twin;
+          assert.isDefined(entry);
+          const { source, watched, expected } = twin;
           const closed = twinClosers[index]?.() ?? [];
           assert.isAbove(expected.length, 0, source);
           assert.deepStrictEqual(
             Arr.filter(
-              presentIn(closed, twinTree(source, present).tree),
+              presentIn(closed, entry.tree),
               (file) => file !== suitePath
             ).sort(),
             expected,

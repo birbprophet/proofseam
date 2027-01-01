@@ -21,36 +21,71 @@ import {
 } from "../select-shards.ts";
 import { EMPTY_TRIGGERS, FIXTURE_TSCONFIG } from "./fixtures.fake.ts";
 
+type ParsedModules = ReturnType<typeof readModules>;
+type ParsedModule =
+  ParsedModules extends ReadonlyMap<string, infer Value> ? Value : never;
+
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
+
+const SUITE_ORDER = Order.combine(
+  Order.mapInput(Order.flip(Order.Number), (s: FormalSuite) => s.breaks),
+  Order.mapInput(Order.String, (s: FormalSuite) => s.path)
+);
+
+interface SuiteSlotCache {
+  readonly triggers: ReadonlySet<string>;
+  readonly ordered: ReadonlyArray<FormalSuite>;
+}
+
+const suiteSlotCache = new WeakMap<
+  ReadonlyArray<FormalSuite>,
+  SuiteSlotCache
+>();
+
+const slotCacheOf = (suites: ReadonlyArray<FormalSuite>): SuiteSlotCache => {
+  const cached = suiteSlotCache.get(suites);
+  if (cached !== undefined) return cached;
+  const entry: SuiteSlotCache = {
+    triggers: closeTriggers({ triggers: EMPTY_TRIGGERS, suites }),
+    ordered: Arr.sort(suites, SUITE_ORDER),
+  };
+  suiteSlotCache.set(suites, entry);
+  return entry;
+};
+
 const closeAll = (
   cases: ReadonlyArray<{
     readonly suites: ReadonlyArray<FormalSuite>;
     readonly tree: SourceTree;
   }>
 ): ReadonlyArray<() => ReadonlyArray<FormalSuite>> => {
-  const modules = readModules(
-    Arr.flatMap(cases, ({ tree }, index) =>
-      Arr.map(
-        helperFiles(tree),
-        ([file, source]) => [`${index}/${file}`, source] as const
-      )
-    )
+  const unique = new Map<string, string>();
+  const entries: Array<readonly [file: string, source: string]> = [];
+  const caseKeys = Arr.map(cases, ({ tree }) =>
+    Arr.map(helperFiles(tree), ([file, source]) => {
+      const dedupeKey = `${file}\0${source}`;
+      let key = unique.get(dedupeKey);
+      if (key === undefined) {
+        key = `${entries.length}/${file}`;
+        unique.set(dedupeKey, key);
+        entries.push([key, source]);
+      }
+      return [file, key] as const;
+    })
   );
-  return Arr.map(
-    cases,
-    ({ suites, tree }, index) =>
-      () =>
-        closeFormalSuites({
-          suites,
-          tree,
-          modules: new Map(
-            Arr.flatMap([...modules], ([key, parsed]) =>
-              Str.startsWith(`${index}/`)(key)
-                ? [[Str.slice(`${index}/`.length)(key), parsed] as const]
-                : []
-            )
-          ),
-        })
-  );
+  const modules = readModules(entries);
+  return Arr.map(cases, ({ suites, tree }, index) => () => {
+    const caseModules = new Map<string, ParsedModule>();
+    for (const [file, key] of caseKeys[index] ?? []) {
+      const parsed = modules.get(key);
+      if (parsed !== undefined) caseModules.set(file, parsed);
+    }
+    return closeFormalSuites({
+      suites,
+      tree,
+      modules: caseModules,
+    });
+  });
 };
 
 const presentIn = (
@@ -96,13 +131,19 @@ const repoTree = (repoRoot: string): SourceTree => {
     }
   };
   for (const dir of [".github", "apps", "examples", "packages"]) visit(dir);
+  const cache = new Map<string, string>();
   return {
     files,
     symlinks: new Set(),
-    read: (file) =>
-      new TextDecoder("utf-8", { fatal: true }).decode(
+    read: (file) => {
+      const cached = cache.get(file);
+      if (cached !== undefined) return cached;
+      const text = UTF8_DECODER.decode(
         fs.readFileSync(path.join(repoRoot, file))
-      ),
+      );
+      cache.set(file, text);
+      return text;
+    },
   };
 };
 
@@ -110,21 +151,24 @@ const babelSpecifiers = (file: string, source: string): Array<string> => {
   const found = new Set<string>();
   const visit = (node: unknown): void => {
     if (Arr.isArray(node)) {
-      for (const child of node) visit(child);
+      for (const child of node)
+        if (child !== null && typeof child === "object") visit(child);
       return;
     }
     if (!P.isObject(node)) return;
     const type = P.hasProperty(node, "type") ? node.type : undefined;
-    const key = type === "TSImportType" ? "argument" : "source";
-    const request = P.hasProperty(node, key) ? node[key] : undefined;
     if (
       typeof type === "string" &&
-      /^(?:Import|Export|TSImportType)/u.test(type) &&
-      P.hasProperty(request, "value") &&
-      typeof request.value === "string"
-    )
-      found.add(request.value);
-    for (const [key, child] of R.toEntries(node)) {
+      (Str.startsWith("Import")(type) ||
+        Str.startsWith("Export")(type) ||
+        Str.startsWith("TSImportType")(type))
+    ) {
+      const reqKey = type === "TSImportType" ? "argument" : "source";
+      const request = P.hasProperty(node, reqKey) ? node[reqKey] : undefined;
+      if (P.hasProperty(request, "value") && typeof request.value === "string")
+        found.add(request.value);
+    }
+    for (const key of R.keys(node)) {
       if (
         key === "loc" ||
         key === "start" ||
@@ -134,7 +178,9 @@ const babelSpecifiers = (file: string, source: string): Array<string> => {
         key === "comments"
       )
         continue;
-      visit(child);
+      if (!P.hasProperty(node, key)) continue;
+      const child = node[key];
+      if (child !== null && typeof child === "object") visit(child);
     }
   };
   visit(
@@ -152,6 +198,7 @@ const slotsOf = (
   suites: ReadonlyArray<FormalSuite>,
   spec?: string
 ): ReadonlyArray<string> => {
+  const { triggers, ordered } = slotCacheOf(suites);
   const changed =
     spec === undefined
       ? [file]
@@ -166,17 +213,10 @@ const slotsOf = (
             dependents: new Map<string, ReadonlySet<string>>(),
           },
         }),
-    triggers: closeTriggers({ triggers: EMPTY_TRIGGERS, suites }),
+    triggers,
   });
   assert.include(plan.ids, "formal", file);
   const out = buildSelectOutput({ ...plan, suites, changed });
-  const ordered = Arr.sort(
-    suites,
-    Order.combine(
-      Order.mapInput(Order.flip(Order.Number), (s: FormalSuite) => s.breaks),
-      Order.mapInput(Order.String, (s: FormalSuite) => s.path)
-    )
-  );
   const entries = Arr.filter(out.matrix, (entry) => entry.formal);
   if (spec !== undefined) {
     assert.include(out.summary, "full (undeclared dependency)", file);
