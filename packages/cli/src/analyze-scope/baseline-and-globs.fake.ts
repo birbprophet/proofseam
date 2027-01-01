@@ -119,13 +119,7 @@ export const registerBaselineAndGlobTests = () => {
         Effect.gen(function* () {
           const verdict = yield* exhaustive({
             axes: {
-              glob: [
-                "../x/**",
-                "/etc/**",
-                "a/../b",
-                "{a,b}",
-                "a//b",
-              ] as const,
+              glob: ["../x/**", "/etc/**", "a/../b", "{a,b}", "a//b"] as const,
               field: ["include", "exclude"] as const,
               via: ["flag", "config", "mcp", "witness"] as const,
             },

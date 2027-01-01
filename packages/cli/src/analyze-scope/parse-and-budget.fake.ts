@@ -13,12 +13,7 @@ import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { planSourceFixes, runAnalyzeReport } from "../analyze.ts";
 import { putFile, withConsumer } from "../consumer-harness.fake.ts";
 import { runCli } from "../index.ts";
-import {
-  analyzeScopeOps,
-  BASELINE,
-  LOUD,
-  readUtf8,
-} from "./fixtures.fake.ts";
+import { analyzeScopeOps, BASELINE, LOUD, readUtf8 } from "./fixtures.fake.ts";
 
 const { configure, plant } = analyzeScopeOps;
 

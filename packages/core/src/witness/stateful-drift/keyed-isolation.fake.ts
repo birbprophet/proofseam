@@ -166,7 +166,8 @@ export const registerKeyedIsolationTests = () => {
                 );
                 const sorted = A.sort(keys, Order.String);
                 assert.deepStrictEqual(keys, sorted);
-                if (mode === "modifySibling") assert.strictEqual(keys.length, 2);
+                if (mode === "modifySibling")
+                  assert.strictEqual(keys.length, 2);
                 if (mode === "addSibling")
                   assert.deepStrictEqual(keys, ["ball0", "ballC"]);
                 if (mode === "deleteSibling")

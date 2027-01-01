@@ -1,10 +1,7 @@
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 
-import {
-  type AuditScenario,
-  realEntrypointAuditOps,
-} from "./fixtures.fake.ts";
+import { type AuditScenario, realEntrypointAuditOps } from "./fixtures.fake.ts";
 
 const { updateInv0, updateSeam0, updateTrace0 } = realEntrypointAuditOps;
 

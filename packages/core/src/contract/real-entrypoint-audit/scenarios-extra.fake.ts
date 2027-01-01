@@ -123,7 +123,9 @@ export const EXTRA_SCENARIOS: ReadonlyArray<AuditScenario> = [
     mutate: (i) =>
       updateTrace0(i, (t) => ({
         ...t,
-        actualCallee: `${Str.split("::")(t.actualCallee ?? "")[0]}::other_mod::${t.symbol}`,
+        actualCallee: `${
+          Str.split("::")(t.actualCallee ?? "")[0]
+        }::other_mod::${t.symbol}`,
       })),
     expectedCodes: ["module-path-mismatch"],
   },

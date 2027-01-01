@@ -77,7 +77,8 @@ export const registerPinsAndAuditTests = () => {
           gen: (t) => ({
             size: t.int(1, 5),
             hit: t.int(0, 4),
-            change: t.pick(["bytes", "name", "drop", "none"] as const) ?? "none",
+            change:
+              t.pick(["bytes", "name", "drop", "none"] as const) ?? "none",
           }),
           prop: ({ size, hit, change }) =>
             Effect.sync(() => {

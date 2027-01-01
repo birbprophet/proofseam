@@ -13,7 +13,8 @@ import { toErr } from "../types.ts";
 
 export const sha = (text: string) => C.sha256Digest(text);
 
-export const attempt = <A>(f: () => A) => Result.try({ try: f, catch: toErr("") });
+export const attempt = <A>(f: () => A) =>
+  Result.try({ try: f, catch: toErr("") });
 
 export const decodeUtf8 = (bytes: Uint8Array): string =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);

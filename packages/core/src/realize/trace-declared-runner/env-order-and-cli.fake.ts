@@ -428,7 +428,8 @@ export const registerEnvOrderAndCliTests = () => {
           });
           assert.strictEqual(usageCheck._tag, "Passed");
 
-          const traceLine = encodeTraceJson({ tick: 0, state: { v: 1 } }) + "\n";
+          const traceLine =
+            encodeTraceJson({ tick: 0, state: { v: 1 } }) + "\n";
           writeFile(dir, "ref.jsonl", traceLine);
           writeFile(dir, "port.jsonl", traceLine);
           const legacyRes = yield* runCli([

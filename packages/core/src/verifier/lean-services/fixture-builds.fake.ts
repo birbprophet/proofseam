@@ -77,10 +77,7 @@ const FORGERIES = {
     entries: [
       ...entries,
       ...Arr.makeBy(6, (depth) => ({
-        name: Arr.join(
-          Arr.makeBy(depth + 1, () => Str.repeat(200)("d")),
-          "/"
-        ),
+        name: Arr.join(Arr.makeBy(depth + 1, () => Str.repeat(200)("d")), "/"),
         mode: 0o755,
         body: null,
       })),
@@ -317,10 +314,7 @@ export const registerFixtureBuildTests = () => {
                     forgery
                   );
                 assert.deepStrictEqual(fs.readdirSync(cwd), ["a.txt"], forgery);
-                assert.strictEqual(
-                  readUtf8(path.join(cwd, "a.txt")),
-                  "one"
-                );
+                assert.strictEqual(readUtf8(path.join(cwd, "a.txt")), "one");
                 assert.isFalse(fs.existsSync(path.join(root, "escaped")));
               })
             ),
