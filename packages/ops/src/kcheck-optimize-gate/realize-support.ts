@@ -8,15 +8,28 @@ import {
   maskRustSource,
   type RustNode,
 } from "../../../core/src/realize/rust-syntax.ts";
-import { CRATE, PURE_MODULES, repeated, sorted } from "./realize-contract.ts";
+import {
+  CRATE,
+  PURE_FILES,
+  PURE_MODULES,
+  repeated,
+  sorted,
+} from "./realize-contract.ts";
 
 const IMPURE_RE =
   /(?<!')\b(?:unsafe|extern|static|super|dyn|async|macro_rules|asm|global_asm|include|transmute|UnsafeCell|RefCell|OnceCell|Cell|Rc|Arc|Mutex|Atomic\w*)\b|\*\s*(?:const|mut)\b|\bcfg(?:_attr)?\b|\b(?:core|alloc)\s*::\s*(?:arch|cell|ffi|intrinsics|ptr|rc|sync|task)\b|\bstd\s*::/gu;
 const CRATE_REF_RE = /\bcrate\s*::\s*(\{|\w+)/gu;
+const MOD_DECL_RE = /\bmod\s+(\w+)\s*;/gu;
 
 const crateRefs = (code: string): ReadonlyArray<string> =>
   Arr.map(
     Arr.fromIterable(Str.matchAll(CRATE_REF_RE)(code)),
+    (hit) => hit[1] ?? ""
+  );
+
+const modDecls = (code: string): ReadonlyArray<string> =>
+  Arr.map(
+    Arr.fromIterable(Str.matchAll(MOD_DECL_RE)(code)),
     (hit) => hit[1] ?? ""
   );
 
@@ -49,6 +62,8 @@ interface ModuleScan {
   readonly generated: ReadonlyArray<GeneratedOrigin>;
   readonly impure: ReadonlyArray<string>;
   readonly refs: ReadonlyArray<string>;
+  readonly submods: ReadonlyArray<string>;
+  readonly code: string;
   readonly present: boolean;
 }
 
@@ -225,23 +240,26 @@ export const realizeSupportOps = {
   nodeSpan,
   scanModule: (input: {
     readonly module: string;
+    readonly file?: string | undefined;
     readonly source: string;
     readonly scanItems: (
       module: string,
-      source: string
+      source: string,
+      file?: string
     ) => {
       readonly functions: ReadonlyArray<SourceFunction>;
       readonly constructors: ReadonlyArray<SourceCallable>;
       readonly generated: ReadonlyArray<GeneratedOrigin>;
     };
   }): ModuleScan => {
-    const key = `${input.module}\0${input.source}`;
+    const file = input.file ?? input.module;
+    const key = `${input.module}\0${file}\0${input.source}`;
     const known = scans.get(key);
     if (known !== undefined) return known;
     const stripped = stripRustCfgTestItems(input.source) ?? "";
     const code = maskRustSource({ src: stripped }) ?? "";
     const scan: ModuleScan = {
-      ...input.scanItems(input.module, stripped),
+      ...input.scanItems(input.module, stripped, file),
       impure: sorted(
         Arr.map(
           Arr.fromIterable(Str.matchAll(IMPURE_RE)(code)),
@@ -249,6 +267,8 @@ export const realizeSupportOps = {
         )
       ),
       refs: crateRefs(code),
+      submods: modDecls(code),
+      code,
       present: Str.trim(code) !== "",
     };
     scans.set(key, scan);
@@ -282,10 +302,7 @@ export const realizeSupportOps = {
     );
     const generated = Arr.flatMap(pureModuleScans, (scan) => scan.generated);
     const pureFiles = new Set(
-      Arr.map(
-        PURE_MODULES,
-        (module) => `proofseam-kcheck-core/src/${module}.rs`
-      )
+      Arr.map(PURE_FILES, (file) => `proofseam-kcheck-core/src/${file}.rs`)
     );
     const locate = (decl: FunDecl) => {
       const span = realizeSupportOps.declSpan(decl, files);

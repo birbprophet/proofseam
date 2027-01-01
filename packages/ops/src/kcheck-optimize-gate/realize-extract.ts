@@ -22,12 +22,12 @@ import {
   CRATE,
   CRATE_DIR,
   KCHECK_REALIZE_CONTRACT,
-  MODULES,
   PURE_MODULES,
   type RealizeCheck,
   type RealizeContract,
   type RealizeEvidence,
   type RealizeReport,
+  SOURCE_ENTRIES,
   STEP_TIMEOUT_MS,
 } from "./realize-contract.ts";
 
@@ -42,10 +42,13 @@ export const readPureSources = (
 ): ReadonlyMap<string, string> => {
   const srcDir = join(rootDir, CRATE_DIR, "src");
   return new Map(
-    Arr.flatMap(["lib", ...MODULES], (module) => {
-      const file = join(srcDir, `${module}.rs`);
-      return existsSync(file) ? [[module, readUtf8File(file)] as const] : [];
-    })
+    Arr.flatMap(
+      ["lib", ...Arr.map(SOURCE_ENTRIES, (entry) => entry.file)],
+      (module) => {
+        const file = join(srcDir, `${module}.rs`);
+        return existsSync(file) ? [[module, readUtf8File(file)] as const] : [];
+      }
+    )
   );
 };
 

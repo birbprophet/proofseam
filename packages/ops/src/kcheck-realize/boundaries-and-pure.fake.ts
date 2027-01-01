@@ -207,4 +207,49 @@ export const testPureModuleContract = () =>
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
     assert.strictEqual(completed, 20);
+    for (const sub of ["leq", "max_only"] as const) {
+      const key = `level/${sub}`;
+      const failsSub = (
+        sources: ReadonlyMap<string, string>,
+        check: string
+      ) => {
+        const report = M.checkPureModules({ sources, contract: CONTRACT });
+        assert.isFalse(report.ok, `${key}: ${check}`);
+        assert.include(failing(report), check, key);
+      };
+      failsSub(
+        new Map(Arr.filter([...SOURCES], ([name]) => name !== key)),
+        "modules-present"
+      );
+      failsSub(
+        edit(key, (src) => `${src}\nfn broken( {\n`),
+        "modules-present"
+      );
+      failsSub(
+        edit("level", Str.replace(`mod ${sub};`, "")),
+        "modules-present"
+      );
+      failsSub(
+        edit(key, (src) => `${src}\nmod rogue;\n`),
+        "modules-present"
+      );
+      failsSub(
+        edit(key, (src) => `${src}\nuse super::Level;\n`),
+        "pure-tokens"
+      );
+      failsSub(
+        edit(key, (src) => `${src}\nuse crate::check::KernelError;\n`),
+        "dependency-closure"
+      );
+      failsSub(
+        edit(key, (src) => `${src}\nconst fn probe_sub() {}\n`),
+        "undisclosed-functions"
+      );
+    }
+    const extraMod = M.checkPureModules({
+      sources: edit("level", (src) => `${src}\nmod rogue;\n`),
+      contract: CONTRACT,
+    });
+    assert.isFalse(extraMod.ok);
+    assert.include(failing(extraMod), "modules-present");
   });
