@@ -1,7 +1,12 @@
 import { posix } from "node:path";
 
 import type { SourceTree } from "./imports.ts";
-import { type FormalSuite, isRecord, parseStrictJson } from "./specs.ts";
+import {
+  type FormalSuite,
+  isRecord,
+  isUnsafePath,
+  parseStrictJson,
+} from "./specs.ts";
 import {
   CODE_FILE,
   CORE_RUN_SECONDS,
