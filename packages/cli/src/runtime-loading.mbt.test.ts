@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 import util from "node:util";
 
 import { assert, it } from "@effect/vitest";
@@ -11,7 +10,6 @@ import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
-import * as S from "effect/Schema";
 import * as Z3 from "z3-solver";
 import { init, Z3_lbool } from "z3-solver";
 
@@ -23,10 +21,25 @@ import {
   HELP,
   isFormalHelp,
 } from "./formal-runner.ts";
+import {
+  cli,
+  FORMAL_HELP_PREFIXES,
+  FORMAL_HELP_SUFFIXES,
+  nativeCommands,
+  omitted,
+  OPENTUI_PARTS,
+  options,
+  packedScenarios,
+  probeLibrary,
+  readInstalledPin,
+  runtimeLoadingOps,
+} from "./runtime-loading/fixtures.fake.ts";
 import { checkVersion, recordedVersion, solverAbi } from "./runtime.ts";
 import { makeZ3Runner } from "./stateful-drift.ts";
 import { loadHost } from "./tui-host.ts";
 import { prepareTerminal, ProofseamWatchTui } from "./tui.ts";
+
+const { installPacked } = runtimeLoadingOps;
 
 it.live(
   "formal help selection agrees with the installed parser across flag combinations",
@@ -34,19 +47,8 @@ it.live(
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
         axes: {
-          prefix: [
-            [],
-            ["doctor"],
-            ["--gpu", "--mutate"],
-            ["--spec", "a"],
-            ["--since", "main"],
-            ["--changed", "a"],
-            ["--shard", "1/2"],
-            ["--invalid"],
-            ["--spec"],
-            ["--"],
-          ] as const,
-          suffix: [[], ["--help"], ["-h"], ["--help=true"], ["--gpu"]] as const,
+          prefix: FORMAL_HELP_PREFIXES,
+          suffix: FORMAL_HELP_SUFFIXES,
         },
         prop: ({ prefix, suffix }) =>
           Effect.sync(() => {
@@ -94,133 +96,6 @@ it.live("only explicit Z3 false establishes unsatisfiability", () =>
   })
 );
 
-const decodePin = S.decodeSync(
-  S.fromJsonString(S.Struct({ version: S.String }))
-);
-const cli = fileURLToPath(new URL("../", import.meta.url));
-const decodeManifest = S.decodeUnknownSync(
-  S.fromJsonString(
-    S.Struct({
-      name: S.NonEmptyString,
-      version: S.NonEmptyString,
-      bin: S.Struct({
-        cli: S.NonEmptyString,
-        proofseam: S.NonEmptyString,
-        "proofseam-witness": S.NonEmptyString,
-      }),
-      files: S.NonEmptyArray(S.NonEmptyString),
-      type: S.Literal("module"),
-      exports: S.Record(S.String, S.Json),
-      dependencies: S.Record(S.String, S.NonEmptyString),
-    })
-  )
-);
-const omitted = new Set([
-  "@effect/ui-opentui",
-  "@milkenjoyer/formal",
-  "z3-solver",
-]);
-const options = (cwd: string) => ({
-  cwd,
-  encoding: "utf8" as const,
-  timeout: 30_000,
-});
-
-const installPacked = (dir: string, exclude: ReadonlySet<string>) => {
-  const manifest = decodeManifest(
-    fs.readFileSync(path.join(cli, "package.json"), "utf8")
-  );
-  const stage = path.join(dir, "stage");
-  const consumer = path.join(dir, "consumer");
-  fs.mkdirSync(consumer);
-  const dependencies: Record<string, string> = {};
-  for (const name of Rec.keys(manifest.dependencies)) {
-    if (!exclude.has(name))
-      dependencies[name] =
-        `file:${fs.realpathSync(path.join(cli, "node_modules", name))}`;
-  }
-  const { name, version, bin, files, type, exports } = manifest;
-  putFile(stage)(
-    "package.json",
-    JSON.stringify({
-      name,
-      version,
-      bin,
-      files,
-      type,
-      exports,
-      dependencies,
-    })
-  );
-  execFileSync(
-    "vp",
-    ["pack", "--no-dts", "--out-dir", path.join(stage, "dist")],
-    options(cli)
-  );
-  execFileSync("bun", ["pm", "pack", "--filename", "cli.tgz"], options(stage));
-  execFileSync(
-    "npm",
-    [
-      "install",
-      "--offline",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      path.join(stage, "cli.tgz"),
-    ],
-    options(consumer)
-  );
-  return { consumer, name, version, bin };
-};
-
-const probeLibrary = ({
-  consumer,
-  name,
-  includeTui,
-}: {
-  readonly consumer: string;
-  readonly name: string;
-  readonly includeTui: boolean;
-}) =>
-  Effect.gen(function* () {
-    const body = includeTui
-      ? "JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name })"
-      : "JSON.stringify({ packageName: cli.packageName })";
-    const expected = includeTui
-      ? JSON.stringify({ packageName: name, tuiElements: "opentui" })
-      : JSON.stringify({ packageName: name });
-    const probes = [
-      {
-        file: "probe.cjs",
-        code: `const cli = require(${JSON.stringify(name)});\nprocess.stdout.write(${body});\n`,
-      },
-      {
-        file: "probe.mjs",
-        code: `import * as cli from ${JSON.stringify(name)};\nprocess.stdout.write(${body});\n`,
-      },
-    ] as const;
-    const outputs: Array<string> = [];
-    const verdict = yield* exhaustive({
-      axes: { probe: probes },
-      prop: ({ probe }) =>
-        Effect.sync(() => {
-          putFile(consumer)(probe.file, probe.code);
-          const result = spawnSync(
-            process.execPath,
-            [probe.file],
-            options(consumer)
-          );
-          assert.isUndefined(result.error);
-          assert.strictEqual(result.status, 0, result.stderr);
-          assert.strictEqual(result.stdout, expected, result.stderr);
-          outputs.push(result.stdout);
-        }),
-    });
-    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    assert.strictEqual(outputs.length, 2);
-    assert.strictEqual(outputs[0], outputs[1]);
-  });
-
 it.live(
   "packed CLI runs lightweight commands and refuses missing formal",
   () =>
@@ -245,32 +120,7 @@ it.live(
         );
         const verdict = yield* exhaustive({
           axes: {
-            scenario: [
-              { args: ["--help"], code: 0, match: "proofseam <command>" },
-              { args: ["--version"], code: 0, match: version },
-              { args: ["formal", "--help"], code: 0, match: "usage: formal" },
-              { args: ["formal", "doctor", "--help"], code: 0, match: HELP },
-              {
-                args: ["analyze", "--include", "value.ts", "--json"],
-                code: 0,
-                match: '"scannedFiles":1',
-              },
-              {
-                args: ["check", "--json"],
-                code: 2,
-                match: "npm install @milkenjoyer/formal@",
-              },
-              {
-                args: ["gate", "stateful-drift", "migration.json", "--json"],
-                code: 1,
-                match: "npm install z3-solver@",
-              },
-              {
-                args: ["formal"],
-                code: 1,
-                match: "npm install @milkenjoyer/formal@",
-              },
-            ] as const,
+            scenario: packedScenarios({ version, help: HELP }),
           },
           prop: ({ scenario }) =>
             Effect.sync(() => {
@@ -298,7 +148,7 @@ it.live(
         yield* probeLibrary({ consumer, name, includeTui: false });
       })
     ),
-  120_000
+  { timeout: 120_000 }
 );
 
 it.live(
@@ -310,10 +160,10 @@ it.live(
         prop: ({ flag }) =>
           Effect.sync(() => {
             const original = util.parseArgs;
-            const options: unknown[] = [];
+            const parsed: unknown[] = [];
             try {
               util.parseArgs = (config) => {
-                options.push(config?.options);
+                parsed.push(config?.options);
                 return original(config);
               };
               syncBuiltinESMExports();
@@ -322,7 +172,7 @@ it.live(
               util.parseArgs = original;
               syncBuiltinESMExports();
             }
-            assert.deepStrictEqual(options, [formalOptions]);
+            assert.deepStrictEqual(parsed, [formalOptions]);
             assert.strictEqual(formalOptions.help.short, "h");
             for (const key of Rec.keys(formalOptions))
               assert.include(HELP, `--${key}`);
@@ -364,14 +214,7 @@ it.live(
   () =>
     Effect.gen(function* () {
       const verdict = yield* exhaustive({
-        axes: {
-          part: [
-            "OpenTuiCommand",
-            "OpenTuiSubscription",
-            "OpenTui",
-            "OpenTuiHost",
-          ],
-        },
+        axes: { part: OPENTUI_PARTS },
         prop: ({ part }) =>
           Effect.promise(async () => {
             const request = `@effect/ui-opentui/${part}`;
@@ -467,12 +310,7 @@ it.live("only the installed pins and documented solver ABI are accepted", () =>
       },
       prop: ({ pkg, version, flag, value }) =>
         Effect.sync(() => {
-          const pin = decodePin(
-            fs.readFileSync(
-              path.join(cli, "node_modules", pkg, "package.json"),
-              "utf8"
-            )
-          ).version;
+          const pin = readInstalledPin(pkg);
           const found = version === "installed" ? pin : version;
           const checked = R.try(() => checkVersion(pkg)(found));
           assert.strictEqual(R.isSuccess(checked), found === pin);
@@ -516,12 +354,7 @@ it.live("native runtime records require each supported version", () =>
       },
       prop: ({ pkg, record }) =>
         Effect.sync(() => {
-          const pin = decodePin(
-            fs.readFileSync(
-              path.join(cli, "node_modules", pkg, "package.json"),
-              "utf8"
-            )
-          ).version;
+          const pin = readInstalledPin(pkg);
           const values = {
             installed: pin,
             empty: "",
@@ -571,20 +404,7 @@ it.live(
         for (const folder of [fixture, path.dirname(native), dir])
           assert.isFalse(fs.existsSync(path.join(folder, "node_modules")));
         const verdict = yield* exhaustive({
-          axes: {
-            command: [
-              { args: ["--version"], match: version },
-              { args: ["formal", "doctor"], match: "0 manifest problems" },
-              {
-                args: ["check", "--json"],
-                match: '"tier":"formal","ok":true,"exitCode":0',
-              },
-              {
-                args: ["gate", "stateful-drift", "m.json", "--json"],
-                match: '"verdict":"PASS_SEALED"',
-              },
-            ] as const,
-          },
+          axes: { command: nativeCommands(version) },
           prop: ({ command }) =>
             Effect.sync(() => {
               const expected = spawnSync(
@@ -606,5 +426,5 @@ it.live(
         yield* probeLibrary({ consumer, name, includeTui: true });
       })
     ),
-  120_000
+  { timeout: 120_000 }
 );
