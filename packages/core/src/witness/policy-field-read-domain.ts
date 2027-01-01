@@ -54,7 +54,10 @@ export interface Obj {
   readonly rest: Array<Val>;
   readonly scope: Scope;
 }
-export type Ref = { readonly _tag: "Policy"; readonly depth: number } | Fn | Obj;
+export type Ref =
+  | { readonly _tag: "Policy"; readonly depth: number }
+  | Fn
+  | Obj;
 export interface Val {
   readonly deps: Deps;
   readonly key?: string | undefined;

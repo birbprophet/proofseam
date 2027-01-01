@@ -46,7 +46,8 @@ export const SUB_USAGES = new Map([
 export const BUILTINS = new Set(["help", "--help", "-h", ...SUB_USAGES.keys()]);
 
 export const optS = (n: string) => Flag.String(n).pipe(Flag.optional);
-export const boolF = (n: string) => Flag.Boolean(n).pipe(Flag.withDefault(false));
+export const boolF = (n: string) =>
+  Flag.Boolean(n).pipe(Flag.withDefault(false));
 const optA = (n: string) => Argument.String(n).pipe(Argument.optional);
 
 export interface CliState {
@@ -342,7 +343,9 @@ const finishStrictZeroWitness = async (input: {
   );
 };
 
-const runNormalWitness = async (rest: ReadonlyArray<string>): Promise<number> => {
+const runNormalWitness = async (
+  rest: ReadonlyArray<string>
+): Promise<number> => {
   const code = rest[1] ?? "";
   if (rest[0] === "explain" && rest.length === 2 && !T.startsWith("-")(code)) {
     const hit = B.explainCliDiagnostic(code);

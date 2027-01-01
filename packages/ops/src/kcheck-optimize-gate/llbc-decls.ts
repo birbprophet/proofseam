@@ -315,7 +315,10 @@ export const buildCrateShape = (d: CrateShapeDeps): Shape => {
     ),
     value: constant,
   });
-  const assocType = record({ value: type, implied_trait_refs: list(polyTrait) });
+  const assocType = record({
+    value: type,
+    implied_trait_refs: list(polyTrait),
+  });
   const bound = (inner: Shape): Shape => list(nullable(binder(inner)));
   const traitDecl = record({
     def_id: index,
