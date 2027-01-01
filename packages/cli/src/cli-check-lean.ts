@@ -25,7 +25,7 @@ import { formalWithProver } from "./formal-runner.ts";
 import {
   finishBaseline,
   StrictBaseline,
-  type StrictZeroEnvironment,
+  type StrictSnapshot,
   verifyAnalyzeResult,
   verifyWitnessResult,
 } from "./strict-zero.ts";
@@ -199,13 +199,11 @@ export const cliCheckLeanOps = {
     const base = out("witness", false, 2, A.join(refusals, "\n"), analysis);
     return note === undefined ? base : { ...base, note };
   },
-  runRealizeVerifyCrates: (input: {
+  runRealizeVerifyCrates: <Err>(input: {
     readonly cwd: string;
     readonly file: string;
     readonly crates: RealizeConfig["crates"];
-    readonly runCli: (
-      args: ReadonlyArray<string>
-    ) => E.Effect<RunCliRes, unknown>;
+    readonly runCli: (args: ReadonlyArray<string>) => E.Effect<RunCliRes, Err>;
     readonly verifyArgs: (
       cwd: string,
       crate: RealizeConfig["crates"][number]
@@ -302,7 +300,7 @@ export const cliCheckLeanOps = {
         catch: (e) => cf("io", Sh.causeMsg(e)),
       });
     }),
-  preRefusalReport: (cwd: string, pre: StrictZeroEnvironment): CheckReport => ({
+  preRefusalReport: (cwd: string, pre: StrictSnapshot): CheckReport => ({
     tool: "proofseam",
     command: "check",
     ...pre.identity,
@@ -343,16 +341,14 @@ export const cliCheckLeanOps = {
   runFormulaAndCoverage: (input: {
     readonly cwd: string;
     readonly rawCwd: string;
-    readonly pre: StrictZeroEnvironment | undefined;
+    readonly pre: StrictSnapshot | undefined;
     readonly cfg: C.ProofseamConfig | undefined;
   }) =>
     E.gen(function* () {
       const { cfg, cwd, pre, rawCwd } = input;
       const formula =
         pre !== undefined && cfg?.witness?.mathPaths !== undefined
-          ? yield* runConfiguredMath({ cwd, snapshot: pre }).pipe(
-              E.mapError((e) => cf("config", e.message))
-            )
+          ? yield* runConfiguredMath({ cwd, snapshot: pre })
           : undefined;
       const coverage =
         pre?.coverage !== undefined && pre.file !== undefined
@@ -362,10 +358,10 @@ export const cliCheckLeanOps = {
               opts: { cwd },
               config: pre.coverage,
               configPath: path.relative(cwd, pre.file),
-            }).pipe(E.mapError((e) => cf("config", e.message)))
+            })
           : undefined;
       return { formula, coverage };
-    }),
+    }).pipe(E.mapError((e) => cf("config", e.message))),
   mergeVerifierOutcomes: (
     base: Sh.TierOutcome,
     emitters: Sh.TierOutcome

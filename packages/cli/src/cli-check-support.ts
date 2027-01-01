@@ -19,7 +19,13 @@ import {
   repoDir,
 } from "./cli-check-lean.ts";
 import * as Sh from "./cli-shared.ts";
-import type { StrictBaseline, StrictZeroEnvironment } from "./strict-zero.ts";
+import type { StrictBaseline, StrictSnapshot } from "./strict-zero.ts";
+
+type UnpinnedRequest = {
+  readonly moduleName: string;
+  readonly specHash: typeof Sh.UNPINNED;
+  readonly sourcePath: string;
+};
 
 export const cliCheckSupportOps = {
   parseLibRoots: (
@@ -86,7 +92,7 @@ export const cliCheckSupportOps = {
       readonly samples?: number | undefined;
     }
   ) => {
-    const requestFor = (m: string) => ({
+    const requestFor = (m: string): UnpinnedRequest => ({
       moduleName: m,
       specHash: Sh.UNPINNED,
       sourcePath: path.join(root, `${T.replaceAll(".", "/")(m)}.lean`),
@@ -211,7 +217,7 @@ export const cliCheckSupportOps = {
     cfg?.verifier?.checkEmitters === true ||
     (cfg?.verifier?.assayTargets?.length ?? 0) > 0,
   buildCheckReport: (input: {
-    readonly pre: StrictZeroEnvironment | undefined;
+    readonly pre: StrictSnapshot | undefined;
     readonly formula: { readonly report: AnalyzeReport } | undefined;
     readonly coverage: { readonly report: W.CoverageReport } | undefined;
     readonly baseline: StrictBaseline | undefined;
