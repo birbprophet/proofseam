@@ -368,15 +368,18 @@ export const PRECISION_CLEAN_CASES = [
   },
   {
     name: "mut-float-param-does-not-leak-to-sibling-fn",
-    source: "fn f(mut x: f64) {}\nfn g() {\n  let x = 1u32;\n  let _ = x == 2;\n}\n",
+    source:
+      "fn f(mut x: f64) {}\nfn g() {\n  let x = 1u32;\n  let _ = x == 2;\n}\n",
   },
   {
     name: "mut-float-param-does-not-leak-unsuffixed-sibling",
-    source: "fn f(mut x: f64) {}\nfn g() {\n  let x = 1;\n  let _ = x == 2;\n}\n",
+    source:
+      "fn f(mut x: f64) {}\nfn g() {\n  let x = 1;\n  let _ = x == 2;\n}\n",
   },
   {
     name: "inferred-suffixed-int-partial-cmp-unwrap",
-    source: "fn f() {\n  let x = 1i32;\n  let _ = x.partial_cmp(&2).unwrap();\n}\n",
+    source:
+      "fn f() {\n  let x = 1i32;\n  let _ = x.partial_cmp(&2).unwrap();\n}\n",
   },
   {
     name: "inferred-negative-isize-partial-cmp-unwrap",
