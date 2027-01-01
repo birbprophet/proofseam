@@ -374,8 +374,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
             if (rerun.length > 0) return rerun;
             return [];
           },
-          checkIdem: (after, s, idx) =>
-            checkRecoveryIdem(after, s, idx, seen),
+          checkIdem: (after, s, idx) => checkRecoveryIdem(after, s, idx, seen),
         }),
     })
   );
@@ -517,10 +516,8 @@ const explore = Effect.fnUntraced(function* <E, R>(
     const wrote = attempt.wrote || idOf(step.durable) !== idOf(node.durable);
     const spinning = rt.isSpinningAdvance(step, node, attempt, idOf);
     if (spinning || steps > scenario.maxStepsPerAttempt) {
-      fail(bMsg.stepBudget(index, scenario.maxStepsPerAttempt, spinning), [
-        ...pathTo(node),
-        via,
-      ]);
+      const msg = bMsg.stepBudget(index, scenario.maxStepsPerAttempt, spinning);
+      fail(msg, [...pathTo(node), via]);
       return true;
     }
     const replace = (next: Att) =>

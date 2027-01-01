@@ -31,6 +31,7 @@ import {
   type Attempt,
   type Breach,
   breach,
+  type BuildVerdictInput,
   decodeObservation,
   decodeSnapshots,
   decodeStep,
@@ -65,6 +66,21 @@ export type CallAdapter<E, R> = <T>(
   run: () => Effect.Effect<unknown, E, R>,
   decode: DecodeFn<T>
 ) => Effect.Effect<Result.Result<T, Breach>, never, R>;
+
+type Eff<T, R> = Effect.Effect<T, never, R>;
+type ObsRes = Result.Result<SeamObservation, Breach>;
+type OptObs = SeamObservation | undefined;
+type Step = SeamWitnessStep;
+type Dur = SeamDurable;
+type ReqPred = (request: SeamRequest) => boolean;
+type AttributeFn = (matches: ReqPred, unexplained: () => void) => void;
+type AdvanceInput = {
+  readonly node: Node;
+  readonly from: Node;
+  readonly index: number;
+  readonly action: "start" | "step";
+  readonly allowed: (via: SeamWitnessStep) => boolean;
+};
 
 const verdictDigest = (body: {
   readonly schemaVersion: typeof ADVERSARIAL_SEAM_SCHEMA_VERSION;
@@ -125,13 +141,7 @@ const nondeterministicBreach = (name: string): Breach =>
 
 const invalidScenarioVerdict = (
   message: string,
-  build: (input: {
-    readonly seamId: string;
-    readonly states: number;
-    readonly transactions: number;
-    readonly exercised: Readonly<Record<SeamFault, number>>;
-    readonly violations: ReadonlyArray<AdversarialSeamFinding>;
-  }) => AdversarialSeamVerdict
+  build: (input: BuildVerdictInput) => AdversarialSeamVerdict
 ): AdversarialSeamVerdict =>
   build({
     seamId: "<input>",
@@ -149,13 +159,8 @@ const invalidScenarioVerdict = (
 const initRoot = Effect.fnUntraced(function* <R>(args: {
   readonly initial: SeamDurable;
   readonly requests: ScenarioRequests["requests"];
-  readonly observe: (
-    d: SeamDurable
-  ) => Effect.Effect<Result.Result<SeamObservation, Breach>, never, R>;
-  readonly settle: (
-    n: Node,
-    seen: SeamObservation | undefined
-  ) => Effect.Effect<void, never, R>;
+  readonly observe: (d: SeamDurable) => Eff<ObsRes, R>;
+  readonly settle: (n: Node, seen: OptObs) => Eff<void, R>;
   readonly fail: BreachReporter;
 }): Effect.fn.Return<void, never, R> {
   const initial = Result.try(() => structuredClone(args.initial));
@@ -200,19 +205,9 @@ const expandNode = Effect.fnUntraced(function* <R>(args: {
   readonly clockSkewsMs: ReadonlyArray<number>;
   readonly maxCrashes: number;
   readonly started: (node: Node, index: number, skew: number) => Node;
-  readonly advance: (input: {
-    readonly node: Node;
-    readonly from: Node;
-    readonly index: number;
-    readonly action: "start" | "step";
-    readonly allowed: (via: SeamWitnessStep) => boolean;
-  }) => Effect.Effect<boolean, never, R>;
+  readonly advance: (input: AdvanceInput) => Eff<boolean, R>;
   readonly countStart: (node: Node, index: number, skew: number) => void;
-  readonly crash: (
-    node: Node,
-    via: SeamWitnessStep,
-    durable: SeamDurable
-  ) => Effect.Effect<void, never, R>;
+  readonly crash: (node: Node, via: Step, durable: Dur) => Eff<void, R>;
   readonly fail: BreachReporter;
 }): Effect.fn.Return<void, never, R> {
   const { node, follow } = args;
@@ -244,14 +239,13 @@ const expandNode = Effect.fnUntraced(function* <R>(args: {
   );
   const moved = yield* Effect.forEach(
     moves,
-    ({ from, index, action, skew }) =>
-      Effect.map(
-        args.advance({ node, from, index, action, allowed }),
-        (ran) => {
-          if (action === "start") args.countStart(node, index, skew);
-          return ran;
-        }
-      ),
+    ({ from, index, action, skew }) => {
+      const step = args.advance({ node, from, index, action, allowed });
+      return Effect.map(step, (ran) => {
+        if (action === "start") args.countStart(node, index, skew);
+        return ran;
+      });
+    },
     { concurrency: 1 }
   );
   const via: SeamWitnessStep = {
@@ -548,10 +542,7 @@ const checkGovPostEpoch = (
   epoch: number,
   accepted: ReadonlyArray<Extract<SeamRequest, { readonly _tag: "govern" }>>,
   isCurrent: (r: SeamRequest) => boolean,
-  attribute: (
-    matches: (request: SeamRequest) => boolean,
-    unexplained: () => void
-  ) => void,
+  attribute: AttributeFn,
   torn: () => void
 ) => {
   if (Arr.some(accepted, (r) => r.epoch === epoch)) {

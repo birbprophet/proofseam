@@ -188,6 +188,10 @@ export type AddBreach = (
   actual: string
 ) => void;
 
+type ReqPred = (request: SeamRequest) => boolean;
+type AttributeFn = (matches: ReqPred, unexplained: () => void) => void;
+type SubjectEntry = readonly [string, number | undefined, number | undefined];
+
 export const checkUniqueItems = <T>(
   items: ReadonlyArray<T>,
   key: (item: T) => string,
@@ -359,8 +363,10 @@ export const judgeMsg = {
 
 export const expectedPoolsKey = (
   pools: ReadonlyArray<{ readonly pool: string }>
-): string =>
-  canonicalJson(kit.sortBy(Arr.map(pools, (p) => p.pool), (p) => p));
+): string => {
+  const names = Arr.map(pools, (p) => p.pool);
+  return canonicalJson(kit.sortBy(names, (p) => p));
+};
 
 export const grantedForPool = (
   grants: ReadonlyArray<Grant>,
@@ -374,10 +380,7 @@ export const checkPhantomGrant = (
   before: SeamObservation,
   g: Grant,
   from: (r: SeamRequest) => boolean,
-  attribute: (
-    matches: (request: SeamRequest) => boolean,
-    unexplained: () => void
-  ) => void,
+  attribute: AttributeFn,
   add: AddBreach
 ) => {
   if (!Arr.some(before.grants, (x) => sameGrant(x, g)))
@@ -388,10 +391,7 @@ export const checkPhantomEvent = (
   before: SeamObservation,
   e: Event,
   from: (r: SeamRequest) => boolean,
-  attribute: (
-    matches: (request: SeamRequest) => boolean,
-    unexplained: () => void
-  ) => void,
+  attribute: AttributeFn,
   add: AddBreach
 ) => {
   if (!Arr.some(before.events, (x) => sameEvent(x, e)))
@@ -441,7 +441,9 @@ export const makeUnique =
     items: ReadonlyArray<T>,
     key: (item: T) => string,
     code: AdversarialSeamViolationCode
-  ) => checkUniqueItems(items, key, code, add);
+  ) => {
+    checkUniqueItems(items, key, code, add);
+  };
 
 export const isSingleGrant = (grants: ReadonlyArray<Grant>, g: Grant) =>
   Arr.filter(grants, (x) => sameGrant(x, g)).length === 1;
@@ -490,9 +492,7 @@ export const poolLookup = (
 export const subjectEntries = (
   now: SeamObservation,
   add: AddBreach
-): ReadonlyArray<
-  readonly [string, number | undefined, number | undefined]
-> => {
+): ReadonlyArray<SubjectEntry> => {
   const { newest, subjects } = collectSubjectMaps(now, add);
   return Arr.map(
     [...new Set([...newest.keys(), ...subjects.keys()])],
@@ -503,10 +503,7 @@ export const subjectEntries = (
 export const forEachGrant = (
   now: SeamObservation,
   before: SeamObservation,
-  attribute: (
-    matches: (request: SeamRequest) => boolean,
-    unexplained: () => void
-  ) => void,
+  attribute: AttributeFn,
   add: AddBreach,
   onSingle: (from: (r: SeamRequest) => boolean, g: Grant) => void
 ) => {
@@ -520,10 +517,7 @@ export const forEachGrant = (
 export const forEachEvent = (
   now: SeamObservation,
   before: SeamObservation,
-  attribute: (
-    matches: (request: SeamRequest) => boolean,
-    unexplained: () => void
-  ) => void,
+  attribute: AttributeFn,
   add: AddBreach,
   onSingle: (from: (r: SeamRequest) => boolean, e: Event) => void
 ) => {
