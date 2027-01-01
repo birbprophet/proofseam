@@ -500,29 +500,6 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
     fn node(&self, term: TermId) -> Node {
         Self::node(self, term)
     }
-    #[inline]
-    fn stands(
-        &self,
-        (ty, scope): (TermId, &Scope),
-        (domain, frame): (TermId, &Scope),
-    ) -> Option<Val> {
-        let info = self.heap.terms.get(ty);
-        if !matches!(
-            info.node,
-            Node::BVar(_) | Node::FVar { .. } | Node::Sort(_) | Node::Const { .. } | Node::Nat(_)
-        ) {
-            return None;
-        }
-        let own = self.leaf_of(info, ty, scope).some()?;
-        if self.leaf(domain, frame) != own {
-            return None;
-        }
-        let kind = match self.heap.cell(own) {
-            Cell::Local { ty, .. } => ty,
-            _ => self.caches.get(Side::Type, own),
-        };
-        self.heap.cell_sort(kind).map(|_| own)
-    }
     fn op(&mut self, op: inner_memo::Op<'_>) -> Res<(Val, Val)> {
         use inner_memo::Op;
         match op {

@@ -1013,7 +1013,6 @@ pub(super) trait Host<'a> {
     fn parts(&mut self) -> (&mut Heap<'a>, &mut LevelArena);
     fn memo(&mut self, bodies: bool) -> Option<Tables<'_, 'a>>;
     fn node(&self, term: TermId) -> Node;
-    fn stands(&self, own: (TermId, &Scope), goal: (TermId, &Scope)) -> Option<Val>;
     fn op(&mut self, op: Op<'_>) -> Res<(Val, Val)>;
 }
 
@@ -1766,13 +1765,8 @@ fn check_against_inner<'a>(
             }
             let _ = host.op(Op::Tick)?;
             let used = bound(host, body, false, false) || bound(host, codomain, false, true);
-            let own = if let Some(own) = host.stands((ty, &scope), (domain, &frame)) {
-                own
-            } else {
-                let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
-                let _ = host.op(Op::Expect(own, domain, &frame))?;
-                own
-            };
+            let (_, own) = host.op(Op::CheckSort(ty, &scope, true))?;
+            let _ = host.op(Op::Expect(own, domain, &frame))?;
             let (heap, _) = host.parts();
             let local = if used {
                 let level = pair_reach(heap, (term, &scope, own_top), (goal, &frame, goal_top))?;

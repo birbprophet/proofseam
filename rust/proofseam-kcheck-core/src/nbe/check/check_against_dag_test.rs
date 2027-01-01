@@ -1,7 +1,7 @@
 mod budget_controls_test;
+mod evaluated_binders_test;
 mod local_walks_test;
 mod shared_dag_test;
-mod standing_binders_test;
 mod wide_tails_cliffs_test;
 mod wide_tails_controls_test;
 
