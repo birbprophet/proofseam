@@ -144,12 +144,10 @@ export const registerGovernanceEditTests = (): void => {
                 const before = yield* Effect.fromResult(
                   makeContractLockManifest({
                     ...initial,
-                    workflows: Arr.map(
-                      initial.workflows,
-                      ({ pins, ...rule }) =>
-                        rule.id === "ready" && !pinned
-                          ? rule
-                          : { ...rule, ...(pins === undefined ? {} : { pins }) }
+                    workflows: Arr.map(initial.workflows, ({ pins, ...rule }) =>
+                      rule.id === "ready" && !pinned
+                        ? rule
+                        : { ...rule, ...(pins === undefined ? {} : { pins }) }
                     ),
                     invariants: [...initial.invariants, custom],
                   })

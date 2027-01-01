@@ -45,28 +45,25 @@ const EXPOSURE_POLICY: Partial<Policy> = {
 };
 
 export const POLICY_AND_REVERT_CASES: ReadonlyArray<AdversarialCase> = [
-  ...Arr.map(
-    C.MANDATORY_GUARDED_ACTIONS,
-    (dropped): AdversarialCase => ({
-      name: `policy-drops-mandatory-guarded-${dropped}-while-halted`,
-      expectedCodes: [
-        "invalid-policy",
-        "action-allowed-while-halted",
-        "subsequent-action-past-breach",
-      ],
-      build: () =>
-        makeCleanSingleStep(1_000_000n, 900_000n, {
-          policy: {
-            guardedActions: [
-              "settle",
-              ...Arr.filter(C.MANDATORY_GUARDED_ACTIONS, (a) => a !== dropped),
-            ],
-          },
-          initial: HALTED_STATE,
-          step: { kind: dropped },
-        }),
-    })
-  ),
+  ...Arr.map(C.MANDATORY_GUARDED_ACTIONS, (dropped): AdversarialCase => ({
+    name: `policy-drops-mandatory-guarded-${dropped}-while-halted`,
+    expectedCodes: [
+      "invalid-policy",
+      "action-allowed-while-halted",
+      "subsequent-action-past-breach",
+    ],
+    build: () =>
+      makeCleanSingleStep(1_000_000n, 900_000n, {
+        policy: {
+          guardedActions: [
+            "settle",
+            ...Arr.filter(C.MANDATORY_GUARDED_ACTIONS, (a) => a !== dropped),
+          ],
+        },
+        initial: HALTED_STATE,
+        step: { kind: dropped },
+      }),
+  })),
   {
     name: "policy-only-withdraw-executes-fillorder-while-halted",
     expectedCodes: [
