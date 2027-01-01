@@ -39,6 +39,7 @@ const strict = { onExcessProperty: "error" } as const;
 const NAT_LIT_RE = /^(?:0|[1-9][0-9]*)$/u;
 type JsonRec = Record<string, S.Json>;
 const hasOwn = (o: Readonly<JsonRec>, k: string): boolean => Rec.has(o, k);
+const keyCount = (o: Readonly<JsonRec>): number => Rec.keys(o).length;
 const isRecord = (v: unknown): v is JsonRec =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 const isNat = (v: unknown): v is number =>
@@ -710,7 +711,7 @@ const makeReader = (collectIndex: boolean) => {
   const readNameRow = (obj: JsonRec, otherKey: string): boolean => {
     if (!isNat(obj.in) || obj.in !== names.length) return false;
     const payload = obj[otherKey];
-    if (!isRecord(payload) || Rec.keys(payload).length !== 2) return false;
+    if (!isRecord(payload) || keyCount(payload) !== 2) return false;
     if (!hasOwn(payload, "pre") || !isPrefix(payload.pre)) return false;
     let part: string;
     if (otherKey === "str") {
@@ -785,7 +786,7 @@ const makeReader = (collectIndex: boolean) => {
       case "const":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 2 ||
+          keyCount(v) !== 2 ||
           !hasOwn(v, "name") ||
           !hasOwn(v, "us") ||
           !isName(v.name) ||
@@ -804,7 +805,7 @@ const makeReader = (collectIndex: boolean) => {
       case "app":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 2 ||
+          keyCount(v) !== 2 ||
           !hasOwn(v, "fn") ||
           !hasOwn(v, "arg") ||
           !isExpr(v.fn) ||
@@ -830,7 +831,7 @@ const makeReader = (collectIndex: boolean) => {
       case "letE":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 5 ||
+          keyCount(v) !== 5 ||
           !hasOwn(v, "name") ||
           !hasOwn(v, "type") ||
           !hasOwn(v, "value") ||
@@ -860,7 +861,7 @@ const makeReader = (collectIndex: boolean) => {
       case "proj":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 3 ||
+          keyCount(v) !== 3 ||
           !hasOwn(v, "typeName") ||
           !hasOwn(v, "idx") ||
           !hasOwn(v, "struct") ||
@@ -895,7 +896,7 @@ const makeReader = (collectIndex: boolean) => {
       case "mdata":
         if (
           !isRecord(v) ||
-          Rec.keys(v).length !== 2 ||
+          keyCount(v) !== 2 ||
           !hasOwn(v, "data") ||
           !hasOwn(v, "expr") ||
           !isExpr(v.expr) ||
