@@ -3,7 +3,7 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
 import { parseStrictJson } from "../strict-json.ts";
-import { type Sha256Digest as H } from "../text.ts";
+import type { Sha256Digest as H } from "../text.ts";
 import { sortStrings, STANDARD_AXIOM_SET } from "./constants.ts";
 import {
   type CatalogEntryShape,
