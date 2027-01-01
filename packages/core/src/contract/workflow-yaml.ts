@@ -1,100 +1,44 @@
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
-import * as S from "effect/Schema";
+import type * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-export const MAX_WORKFLOW_YAML_BYTES = 1_048_576;
-export const MAX_WORKFLOW_YAML_DEPTH = 64;
+import { workflowYamlBlocks } from "./workflow-yaml-blocks.ts";
+import type { WorkflowYamlError, YamlLine } from "./workflow-yaml-helpers.ts";
+import {
+  AMBIGUOUS_PLAIN_RE,
+  ANCHOR_ALIAS_RE,
+  CORE_NAMED_RE,
+  DOCUMENT_MARKER_RE,
+  FLOW_KEY_END_RE,
+  FOREIGN_LINE_BREAK_RE,
+  MAX_IMPLICIT_KEY_LENGTH,
+  MAX_WORKFLOW_YAML_BYTES,
+  NUMBER_RE,
+  PLAIN_KEY_RE,
+  UNSUPPORTED_UNICODE_RE,
+  workflowYamlHelpers,
+} from "./workflow-yaml-helpers.ts";
 
-export const WorkflowYamlErrorCode = S.Literals([
-  "empty-input",
-  "invalid-yaml",
-  "duplicate-yaml-key",
-  "tab-indentation-forbidden",
-  "anchor-alias-forbidden",
-  "merge-key-forbidden",
-  "multi-document-unsupported",
-  "max-depth-exceeded",
-  "ill-formed-string",
-]);
-export type WorkflowYamlErrorCode = typeof WorkflowYamlErrorCode.Type;
-
-export class WorkflowYamlError extends S.TaggedError<
+export {
+  MAX_WORKFLOW_YAML_BYTES,
+  MAX_WORKFLOW_YAML_DEPTH,
   WorkflowYamlError,
-  { readonly brand: unique symbol }
->()("WorkflowYamlError", {
-  code: WorkflowYamlErrorCode,
-  message: S.String,
-  line: S.Number,
-}) {}
+  WorkflowYamlErrorCode,
+} from "./workflow-yaml-helpers.ts";
 
-const mkErr = (code: WorkflowYamlErrorCode, message: string, line: number) =>
-  WorkflowYamlError.make({ code, message, line });
-
-const fail = (code: WorkflowYamlErrorCode, message: string, line: number) =>
-  Result.fail(mkErr(code, message, line));
+const { fail, mkErr, normalizeYamlLines, trimBlank, trimBlankStart } =
+  workflowYamlHelpers;
+const { createBlockParser, parseFlowValueWith } = workflowYamlBlocks;
 
 const BLOCK_SCALAR_RE = /^([|>])([+-]?)([1-9]?)(?:[ \t]+#.*)?$/u;
 const BLOCK_SCALAR_ALT_RE = /^([|>])([1-9])([+-]?)(?:[ \t]+#.*)?$/u;
-const NUMBER_RE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
 const CORE_NUMBER_RE =
   /^(?:[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|0o[0-7]+|0x[0-9a-fA-F]+|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/u;
-const CORE_NAMED_RE = /^(?:null|Null|NULL|true|True|TRUE|false|False|FALSE)$/u;
-const DOCUMENT_MARKER_RE = /^(?:---|\.\.\.)(?:[ \t]|$)/u;
-const MAX_IMPLICIT_KEY_LENGTH = 1024;
-const ANCHOR_ALIAS_RE = /^[&*][^\s,[\]{}]+/u;
-const PLAIN_KEY_RE = /^(?:<<|[A-Za-z0-9_](?:[A-Za-z0-9_./+@$-]| (?! ))*)$/u;
-const AMBIGUOUS_PLAIN_RE =
-  /^(?:[!&*%@`|>,\]}[{"'#]|(?:[-?:]|---|\.\.\.)(?:[ \t]|$))|:(?:[ \t]|$)|[ \t]#/u;
-const FLOW_UNSAFE_PLAIN_RE = /["'#[{]/u;
-const FLOW_KEY_END_RE = /^[ \t,}]/u;
-const FOREIGN_LINE_BREAK_RE = /\r(?!\n)|[\u0085\u2028\u2029]/u;
 const UNSAFE_CONTROL_RE = /(?![\t\n\r])\p{Cc}|[\ufeff\ufffe\uffff]/u;
-const UNSUPPORTED_UNICODE_RE = /^(?:0000|[dD][89a-fA-F])/u;
 
 const isTypedPlainKey = (key: string): boolean =>
   CORE_NAMED_RE.test(key) || CORE_NUMBER_RE.test(key);
-
-const trimBlank = (text: string): string =>
-  Str.replace(/^[ \t]+|[ \t]+$/gu, "")(text);
-const trimBlankStart = (text: string): string =>
-  Str.replace(/^[ \t]+/u, "")(text);
-const trimBlankEnd = (text: string): string =>
-  Str.replace(/[ \t]+$/u, "")(text);
-
-const stripInlineComment = (raw: string): string => {
-  const quotable = /^["'[{]/u.test(raw);
-  let quote: "" | "'" | '"' = "";
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i] ?? "";
-    if (quote === "'") {
-      if (ch === "'") {
-        if (raw[i + 1] === "'") {
-          i += 1;
-          continue;
-        }
-        quote = "";
-      }
-      continue;
-    }
-    if (quote === '"') {
-      if (ch === "\\") {
-        i += 1;
-        continue;
-      }
-      if (ch === '"') quote = "";
-      continue;
-    }
-    if (quotable && (ch === "'" || ch === '"')) {
-      quote = ch;
-      continue;
-    }
-    if (ch === "#" && (i === 0 || raw[i - 1] === " " || raw[i - 1] === "\t")) {
-      return trimBlankEnd(Str.slice(0, i)(raw));
-    }
-  }
-  return trimBlankEnd(raw);
-};
 
 const foldLines = (lines: ReadonlyArray<string>): string => {
   let out = "";
@@ -228,118 +172,33 @@ const parseFlowValue = (
   raw: string,
   line: number,
   depth: number
-): Result.Result<S.Json, WorkflowYamlError> => {
-  let pos = 0;
-  const len = raw.length;
-  const skipWs = () => {
-    while (pos < len && (raw[pos] === " " || raw[pos] === "\t")) pos += 1;
-  };
-
-  const readVal = (d: number): Result.Result<S.Json, WorkflowYamlError> => {
-    if (d > MAX_WORKFLOW_YAML_DEPTH)
-      return fail("max-depth-exceeded", "YAML nesting depth exceeded", line);
-    skipWs();
-    if (pos >= len)
-      return fail("invalid-yaml", "Unexpected end of flow collection", line);
-    const ch = raw[pos] ?? "";
-    if (ch === "&" || ch === "*")
-      return fail(
-        "anchor-alias-forbidden",
-        "YAML anchors and aliases are forbidden in flow collections",
-        line
-      );
-    if (ch === "{") return readMap(d + 1);
-    if (ch === "[") return readSeq(d + 1);
-    if (ch === "'" || ch === '"') {
-      const q = parseQuotedScalar(Str.slice(pos)(raw), line);
-      if (Result.isFailure(q)) return q;
-      pos += q.success.next;
-      return Result.succeed(q.success.value);
-    }
-    const start = pos;
-    while (pos < len) {
-      const c = raw[pos] ?? "";
-      if (c === "," || c === "]" || c === "}") break;
-      pos += 1;
-    }
-    const plain = Str.slice(start, pos)(raw);
-    if (FLOW_UNSAFE_PLAIN_RE.test(plain))
-      return fail("invalid-yaml", "Ambiguous plain scalar in flow", line);
-    return parsePlainScalar(plain, line);
-  };
-
-  const readSeq = (
-    d: number
-  ): Result.Result<S.JsonArray, WorkflowYamlError> => {
-    if (d > MAX_WORKFLOW_YAML_DEPTH)
-      return fail("max-depth-exceeded", "YAML nesting depth exceeded", line);
-    pos += 1;
-    skipWs();
-    const out: Array<S.Json> = [];
-    if (pos < len && raw[pos] === "]") {
-      pos += 1;
-      return Result.succeed(out);
-    }
-    while (pos < len) {
-      if (raw[pos] === ",")
-        return fail("invalid-yaml", "Empty flow sequence entry", line);
-      const v = readVal(d);
-      if (Result.isFailure(v)) return Result.fail(v.failure);
-      out.push(v.success);
-      skipWs();
-      if (pos < len && raw[pos] === ",") {
-        pos += 1;
-        skipWs();
-        if (pos < len && raw[pos] === "]") {
-          pos += 1;
-          return Result.succeed(out);
-        }
-        continue;
-      }
-      if (pos < len && raw[pos] === "]") {
-        pos += 1;
-        return Result.succeed(out);
-      }
-      return fail("invalid-yaml", "Expected ',' or ']' in flow sequence", line);
-    }
-    return fail("invalid-yaml", "Unterminated flow sequence", line);
-  };
-
-  const readMap = (
-    d: number
-  ): Result.Result<S.JsonObject, WorkflowYamlError> => {
-    if (d > MAX_WORKFLOW_YAML_DEPTH)
-      return fail("max-depth-exceeded", "YAML nesting depth exceeded", line);
-    pos += 1;
-    skipWs();
-    const out: Record<string, S.Json> = {};
-    const seen = new Set<string>();
-    if (pos < len && raw[pos] === "}") {
-      pos += 1;
-      return Result.succeed(out);
-    }
-    while (pos < len) {
-      skipWs();
+): Result.Result<S.Json, WorkflowYamlError> =>
+  parseFlowValueWith(raw, line, depth, {
+    parseQuotedScalar,
+    parsePlainScalar,
+    readFlowMapKey: (input) => {
+      const { raw: src, len, seen } = input;
+      let { pos } = input;
       let key: string;
-      const ch = raw[pos] ?? "";
+      const ch = src[pos] ?? "";
       if (ch === "'" || ch === '"') {
-        const q = parseQuotedScalar(Str.slice(pos)(raw), line);
+        const q = parseQuotedScalar(Str.slice(pos)(src), line);
         if (Result.isFailure(q)) return Result.fail(q.failure);
         key = q.success.value;
         pos += q.success.next;
       } else {
         const start = pos;
         while (pos < len) {
-          const c = raw[pos] ?? "";
+          const c = src[pos] ?? "";
           if (c === ":" || c === "," || c === "}") break;
           pos += 1;
         }
-        key = trimBlank(Str.slice(start, pos)(raw));
+        key = trimBlank(Str.slice(start, pos)(src));
         if (key !== "" && !PLAIN_KEY_RE.test(key))
           return fail("invalid-yaml", "Unsupported plain key in flow", line);
         if (isTypedPlainKey(key))
           return fail("invalid-yaml", "Non-string plain key in flow", line);
-        if (raw[pos] === ":" && !FLOW_KEY_END_RE.test(raw[pos + 1] ?? ""))
+        if (src[pos] === ":" && !FLOW_KEY_END_RE.test(src[pos + 1] ?? ""))
           return fail("invalid-yaml", "Expected space after flow key", line);
       }
       if (key === "")
@@ -357,48 +216,9 @@ const parseFlowValue = (
           line
         );
       seen.add(key);
-      skipWs();
-      if (pos >= len || raw[pos] !== ":")
-        return fail("invalid-yaml", "Expected ':' in flow mapping", line);
-      pos += 1;
-      const v = readVal(d);
-      if (Result.isFailure(v)) return Result.fail(v.failure);
-      Object.defineProperty(out, key, {
-        value: v.success,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-      skipWs();
-      if (pos < len && raw[pos] === ",") {
-        pos += 1;
-        skipWs();
-        if (pos < len && raw[pos] === "}") {
-          pos += 1;
-          return Result.succeed(out);
-        }
-        continue;
-      }
-      if (pos < len && raw[pos] === "}") {
-        pos += 1;
-        return Result.succeed(out);
-      }
-      return fail("invalid-yaml", "Expected ',' or '}' in flow mapping", line);
-    }
-    return fail("invalid-yaml", "Unterminated flow mapping", line);
-  };
-
-  const val = readVal(depth);
-  if (Result.isFailure(val)) return val;
-  skipWs();
-  if (pos !== len)
-    return fail(
-      "invalid-yaml",
-      "Trailing characters after flow collection",
-      line
-    );
-  return val;
-};
+      return Result.succeed({ key, pos });
+    },
+  });
 
 const splitMappingEntry = (
   content: string,
@@ -466,12 +286,54 @@ const splitMappingEntry = (
   return Result.succeed(undefined);
 };
 
-interface YamlLine {
-  readonly lineNo: number;
-  readonly raw: string;
-  readonly indent: number;
-  readonly content: string;
-}
+const parseSeqDashItem = (
+  ln: YamlLine,
+  seqIndent: number
+): Result.Result<
+  { readonly itemContent: string; readonly itemIndent: number },
+  WorkflowYamlError
+> => {
+  if (Str.startsWith("-\t")(ln.content))
+    return fail(
+      "tab-indentation-forbidden",
+      "Tab after sequence dash is forbidden",
+      ln.lineNo
+    );
+  const afterDash = Str.slice(1)(ln.content);
+  let extraSpaces = 0;
+  while (extraSpaces < afterDash.length && afterDash[extraSpaces] === " ")
+    extraSpaces += 1;
+  const itemContent = Str.slice(extraSpaces)(afterDash);
+  const itemIndent = seqIndent + 1 + extraSpaces;
+  if (extraSpaces > 0 && Str.startsWith("\t")(itemContent))
+    return fail(
+      "tab-indentation-forbidden",
+      "Tab before sequence item content is forbidden",
+      ln.lineNo
+    );
+  return Result.succeed({ itemContent, itemIndent });
+};
+
+const checkMappingKey = (
+  entry: { readonly key: string; readonly rest: string },
+  seen: Set<string>,
+  lineNo: number
+): Result.Result<void, WorkflowYamlError> => {
+  if (entry.key === "<<")
+    return fail(
+      "merge-key-forbidden",
+      "YAML merge key '<<' is forbidden",
+      lineNo
+    );
+  if (seen.has(entry.key))
+    return fail(
+      "duplicate-yaml-key",
+      `Duplicate YAML mapping key: ${entry.key}`,
+      lineNo
+    );
+  seen.add(entry.key);
+  return Result.void;
+};
 
 export const parseWorkflowYaml = (
   raw: string
@@ -492,20 +354,7 @@ export const parseWorkflowYaml = (
       "Workflow YAML contains an unsupported control or line-break character",
       1
     );
-  const normalized = Str.replace(/\r\n/g, "\n")(raw);
-  const rawLines = Str.split("\n")(normalized);
-  const lines: Array<YamlLine> = [];
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const text = rawLines[i] ?? "";
-    let spaces = 0;
-    while (spaces < text.length && text[spaces] === " ") spaces += 1;
-    lines.push({
-      lineNo: i + 1,
-      raw: text,
-      indent: spaces,
-      content: Str.slice(spaces)(text),
-    });
-  }
+  const lines = normalizeYamlLines(raw);
 
   let idx = 0;
   let seenDocStart = false;
@@ -654,274 +503,23 @@ export const parseWorkflowYaml = (
     return Result.succeed(collected.length === 0 ? "" : `${body}\n`);
   };
 
-  const parseInlineValue = (
-    rest: string,
-    parentIndent: number,
-    lineNo: number,
-    depth: number
-  ): Result.Result<S.Json, WorkflowYamlError> => {
-    if (BLOCK_SCALAR_RE.test(rest) || BLOCK_SCALAR_ALT_RE.test(rest)) {
-      return parseBlockScalar(rest, parentIndent, lineNo);
-    }
-    const stripped = stripInlineComment(rest);
-    if (stripped === "") return Result.succeed(null);
-    const first = stripped[0] ?? "";
-    if (first === "{" || first === "[")
-      return parseFlowValue(stripped, lineNo, depth);
-    if (first === "'" || first === '"') {
-      const q = parseQuotedScalar(stripped, lineNo);
-      if (Result.isFailure(q)) return q;
-      const tail = trimBlank(Str.slice(q.success.next)(stripped));
-      if (tail !== "")
-        return fail(
-          "invalid-yaml",
-          "Trailing tokens after quoted scalar",
-          lineNo
-        );
-      return Result.succeed(q.success.value);
-    }
-    return parsePlainScalar(stripped, lineNo);
-  };
-
-  const parseBlock = (
-    minIndent: number,
-    depth: number
-  ): Result.Result<S.Json, WorkflowYamlError> => {
-    if (depth > MAX_WORKFLOW_YAML_DEPTH)
-      return fail(
-        "max-depth-exceeded",
-        "YAML nesting depth exceeded",
-        lines[idx]?.lineNo ?? 1
-      );
-    const trivErr = skipTrivia();
-    if (trivErr !== undefined) return Result.fail(trivErr);
-    const first = lines[idx];
-    if (first === undefined || first.indent < minIndent)
-      return Result.succeed(null);
-    if (
-      first.content === "-" ||
-      Str.startsWith("- ")(first.content) ||
-      Str.startsWith("-\t")(first.content)
-    ) {
-      return parseSequence(first.indent, depth);
-    }
-    const split = splitMappingEntry(first.content, first.lineNo);
-    if (Result.isFailure(split)) return Result.fail(split.failure);
-    if (split.success !== undefined) {
-      return parseMapping(first.indent, depth);
-    }
-    idx += 1;
-    return parseInlineValue(first.content, minIndent - 1, first.lineNo, depth);
-  };
-
-  const parseSequence = (
-    seqIndent: number,
-    depth: number
-  ): Result.Result<S.JsonArray, WorkflowYamlError> => {
-    if (depth > MAX_WORKFLOW_YAML_DEPTH)
-      return fail(
-        "max-depth-exceeded",
-        "YAML nesting depth exceeded",
-        lines[idx]?.lineNo ?? 1
-      );
-    const out: Array<S.Json> = [];
-    while (idx < lines.length) {
-      const trivErr = skipTrivia();
-      if (trivErr !== undefined) return Result.fail(trivErr);
-      const ln = lines[idx];
-      if (ln === undefined || ln.indent < seqIndent) break;
-      if (ln.indent > seqIndent)
-        return fail(
-          "invalid-yaml",
-          "Unexpected indentation inside sequence",
-          ln.lineNo
-        );
-      if (
-        ln.content !== "-" &&
-        !Str.startsWith("- ")(ln.content) &&
-        !Str.startsWith("-\t")(ln.content)
-      )
-        break;
-      if (Str.startsWith("-\t")(ln.content))
-        return fail(
-          "tab-indentation-forbidden",
-          "Tab after sequence dash is forbidden",
-          ln.lineNo
-        );
-      const afterDash = Str.slice(1)(ln.content);
-      let extraSpaces = 0;
-      while (extraSpaces < afterDash.length && afterDash[extraSpaces] === " ")
-        extraSpaces += 1;
-      const itemContent = Str.slice(extraSpaces)(afterDash);
-      const itemIndent = seqIndent + 1 + extraSpaces;
-      if (extraSpaces > 0 && Str.startsWith("\t")(itemContent))
-        return fail(
-          "tab-indentation-forbidden",
-          "Tab before sequence item content is forbidden",
-          ln.lineNo
-        );
+  const { parseBlock } = createBlockParser({
+    lines,
+    getIdx: () => idx,
+    incIdx: () => {
       idx += 1;
-
-      if (itemContent === "" || Str.startsWith("#")(itemContent)) {
-        const nextTriv = skipTrivia();
-        if (nextTriv !== undefined) return Result.fail(nextTriv);
-        const nxt = lines[idx];
-        if (nxt === undefined || nxt.indent <= seqIndent) {
-          out.push(null);
-        } else {
-          const val = parseBlock(seqIndent + 1, depth + 1);
-          if (Result.isFailure(val)) return Result.fail(val.failure);
-          out.push(val.success);
-        }
-        continue;
-      }
-
-      if (
-        BLOCK_SCALAR_RE.test(itemContent) ||
-        BLOCK_SCALAR_ALT_RE.test(itemContent)
-      ) {
-        const scalar = parseBlockScalar(itemContent, seqIndent, ln.lineNo);
-        if (Result.isFailure(scalar)) return Result.fail(scalar.failure);
-        out.push(scalar.success);
-        continue;
-      }
-
-      const split = splitMappingEntry(itemContent, ln.lineNo);
-      if (Result.isFailure(split)) return Result.fail(split.failure);
-      if (split.success !== undefined) {
-        const mapped = parseMappingWithFirst(
-          itemIndent,
-          split.success,
-          ln.lineNo,
-          depth + 1
-        );
-        if (Result.isFailure(mapped)) return Result.fail(mapped.failure);
-        out.push(mapped.success);
-        continue;
-      }
-
-      const inlineVal = parseInlineValue(
-        itemContent,
-        seqIndent,
-        ln.lineNo,
-        depth + 1
-      );
-      if (Result.isFailure(inlineVal)) return Result.fail(inlineVal.failure);
-      out.push(inlineVal.success);
-    }
-    return Result.succeed(out);
-  };
-
-  const readMappingEntryValue = (
-    keyIndent: number,
-    rest: string,
-    lineNo: number,
-    depth: number
-  ): Result.Result<S.Json, WorkflowYamlError> => {
-    if (rest !== "" && !Str.startsWith("#")(rest)) {
-      return parseInlineValue(rest, keyIndent, lineNo, depth + 1);
-    }
-    const nextTriv = skipTrivia();
-    if (nextTriv !== undefined) return Result.fail(nextTriv);
-    const nxt = lines[idx];
-    if (nxt === undefined) return Result.succeed(null);
-    if (nxt.indent > keyIndent) {
-      return parseBlock(keyIndent + 1, depth + 1);
-    }
-    if (
-      nxt.indent === keyIndent &&
-      (nxt.content === "-" || Str.startsWith("- ")(nxt.content))
-    ) {
-      return parseSequence(keyIndent, depth + 1);
-    }
-    return Result.succeed(null);
-  };
-
-  const parseMappingWithFirst = (
-    mapIndent: number,
-    firstEntry: { readonly key: string; readonly rest: string },
-    firstLineNo: number,
-    depth: number
-  ): Result.Result<S.JsonObject, WorkflowYamlError> => {
-    if (depth > MAX_WORKFLOW_YAML_DEPTH)
-      return fail(
-        "max-depth-exceeded",
-        "YAML nesting depth exceeded",
-        firstLineNo
-      );
-    const out: Record<string, S.Json> = {};
-    const seen = new Set<string>();
-    const addEntry = (
-      entry: { readonly key: string; readonly rest: string },
-      lineNo: number
-    ): Result.Result<void, WorkflowYamlError> => {
-      if (entry.key === "<<")
-        return fail(
-          "merge-key-forbidden",
-          "YAML merge key '<<' is forbidden",
-          lineNo
-        );
-      if (seen.has(entry.key))
-        return fail(
-          "duplicate-yaml-key",
-          `Duplicate YAML mapping key: ${entry.key}`,
-          lineNo
-        );
-      seen.add(entry.key);
-      const val = readMappingEntryValue(mapIndent, entry.rest, lineNo, depth);
-      if (Result.isFailure(val)) return Result.fail(val.failure);
-      Object.defineProperty(out, entry.key, {
-        value: val.success,
-        enumerable: true,
-        configurable: true,
-        writable: true,
-      });
-      return Result.void;
-    };
-
-    const firstRes = addEntry(firstEntry, firstLineNo);
-    if (Result.isFailure(firstRes)) return Result.fail(firstRes.failure);
-
-    while (idx < lines.length) {
-      const trivErr = skipTrivia();
-      if (trivErr !== undefined) return Result.fail(trivErr);
-      const ln = lines[idx];
-      if (ln === undefined || ln.indent < mapIndent) break;
-      if (ln.indent > mapIndent)
-        return fail(
-          "invalid-yaml",
-          "Unexpected indentation inside mapping",
-          ln.lineNo
-        );
-      const split = splitMappingEntry(ln.content, ln.lineNo);
-      if (Result.isFailure(split)) return Result.fail(split.failure);
-      if (split.success === undefined)
-        return fail(
-          "invalid-yaml",
-          "Expected mapping key: value entry",
-          ln.lineNo
-        );
-      idx += 1;
-      const res = addEntry(split.success, ln.lineNo);
-      if (Result.isFailure(res)) return Result.fail(res.failure);
-    }
-    return Result.succeed(out);
-  };
-
-  const parseMapping = (
-    mapIndent: number,
-    depth: number
-  ): Result.Result<S.JsonObject, WorkflowYamlError> => {
-    const ln = lines[idx];
-    if (ln === undefined)
-      return fail("invalid-yaml", "Unexpected end of mapping", 1);
-    const split = splitMappingEntry(ln.content, ln.lineNo);
-    if (Result.isFailure(split)) return Result.fail(split.failure);
-    if (split.success === undefined)
-      return fail("invalid-yaml", "Expected mapping entry", ln.lineNo);
-    idx += 1;
-    return parseMappingWithFirst(mapIndent, split.success, ln.lineNo, depth);
-  };
+    },
+    skipTrivia,
+    isBlockScalarHeader: (text) =>
+      BLOCK_SCALAR_RE.test(text) || BLOCK_SCALAR_ALT_RE.test(text),
+    parseBlockScalar,
+    parseFlowValue,
+    parseQuotedScalar,
+    parsePlainScalar,
+    splitMappingEntry,
+    parseSeqDashItem,
+    checkMappingKey,
+  });
 
   const initErr = skipTrivia();
   if (initErr !== undefined) return Result.fail(initErr);
