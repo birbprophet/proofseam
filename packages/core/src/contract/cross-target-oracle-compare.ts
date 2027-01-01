@@ -24,6 +24,7 @@ import {
   isSafeSeed,
   safeErrorText,
   type SeamFloatPolicy,
+  type SeamRec,
   type SeamSeed,
   validateSeamFloatPolicy,
 } from "./seam-value.ts";
@@ -167,7 +168,7 @@ const compareStepTickActionsState = (i: {
 };
 
 const parseOracleOptions = (i: {
-  readonly raw: Record<string, unknown>;
+  readonly raw: SeamRec;
   readonly declaredTargets: ReadonlyArray<string>;
   readonly declaredSet: ReadonlySet<string>;
   readonly violations: Array<CrossTargetOracleFinding>;
@@ -329,7 +330,7 @@ const validateOracleHeader = (
   | { readonly ok: false; readonly verdict: CrossTargetOracleVerdict }
   | {
       readonly ok: true;
-      readonly raw: Record<string, unknown>;
+      readonly raw: SeamRec;
       readonly seamId: string;
       readonly seed: SeamSeed;
       readonly caseId: string;
@@ -490,7 +491,7 @@ const validateDeclaredTargetList = (
 };
 
 const validateEndpointCheckConfig = (i: {
-  readonly raw: Record<string, unknown>;
+  readonly raw: SeamRec;
   readonly name: string;
   readonly fieldPath: string;
   readonly allowedKeys: ReadonlySet<string>;

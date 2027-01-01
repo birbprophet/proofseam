@@ -435,7 +435,7 @@ const writeTraceDiffOutputs = E.fnUntraced(function* (i: {
       path.resolve(i.cwd, i.outReceipt),
       `${C.encodeTraceJson(i.receipt)}\n`
     );
-  if (i.outVector !== undefined && i.vector)
+  if (i.outVector !== undefined && i.vector !== undefined)
     yield* cliFormatOps.writeOut(
       path.resolve(i.cwd, i.outVector),
       `${C.encodeTraceJson(i.vector)}\n`
