@@ -235,10 +235,18 @@ export const runInternalNameRelocationImmutability = () =>
           "def matchStep : Nat → Nat",
           "  | 0 => 1",
           "  | n + 1 => n + 2",
+          "def listScoreA : List Nat → Nat",
+          "  | [] => 0",
+          "  | [x] => x",
+          "  | x :: _ => x + 1",
+          "def listScoreB : List Nat → Nat",
+          "  | [] => 0",
+          "  | [x] => x",
+          "  | x :: _ => x + 2",
           "def pubComb (n : Nat) : Nat :=",
-          "  hiddenStep n + widenedStep n + matchStep n",
+          "  hiddenStep n + widenedStep n + matchStep n + listScoreA [n]",
           "private theorem privClaim : hiddenStep 1 = 3 := rfl",
-          "theorem pubClaim : pubComb 0 = 6 := rfl",
+          "theorem pubClaim : pubComb 0 + listScoreB [0] = 6 := rfl",
           "end Demo",
         ],
         "\n"
@@ -247,6 +255,7 @@ export const runInternalNameRelocationImmutability = () =>
         "relocate-clean",
         "mutate-private-body",
         "mutate-match-branch",
+        "mutate-split-sparse-match",
         "mutate-private-type",
         "mutate-public-theorem-type",
         "rename-public-theorem",
@@ -268,12 +277,14 @@ export const runInternalNameRelocationImmutability = () =>
                 : "n + 2";
             const matchBranch =
               scenario === "mutate-match-branch" ? "n + 9" : "n + 2";
+            const sparseBranch =
+              scenario === "mutate-split-sparse-match" ? "x + 9" : "x + 2";
             const combName =
               scenario === "rename-public-def" ? "pubCombRenamed" : "pubComb";
             const combBody =
               scenario === "mutate-public-def-body"
-                ? "matchStep n + widenedStep n + hiddenStep n"
-                : "hiddenStep n + widenedStep n + matchStep n";
+                ? "matchStep n + widenedStep n + hiddenStep n + listScoreA [n]"
+                : "hiddenStep n + widenedStep n + matchStep n + listScoreA [n]";
             const privLine =
               scenario === "mutate-private-type"
                 ? "private theorem privClaim : hiddenStep 1 = 3 ∧ True := ⟨rfl, trivial⟩"
@@ -286,6 +297,10 @@ export const runInternalNameRelocationImmutability = () =>
                 "def matchStep : Nat → Nat",
                 "  | 0 => 1",
                 `  | n + 1 => ${matchBranch}`,
+                "def listScoreA : List Nat → Nat",
+                "  | [] => 0",
+                "  | [x] => x",
+                "  | x :: _ => x + 1",
                 `def ${combName} (n : Nat) : Nat := ${combBody}`,
                 privLine,
                 "end Demo",
@@ -296,10 +311,19 @@ export const runInternalNameRelocationImmutability = () =>
               scenario === "rename-public-theorem" ? "Renamed" : "";
             const pubLine =
               scenario === "mutate-public-theorem-type"
-                ? `theorem pubClaim : ${combName} 0 = 6 ∧ True := ⟨rfl, trivial⟩`
-                : `theorem pubClaim${pubSuffix} : ${combName} 0 = 6 := rfl`;
+                ? `theorem pubClaim : ${combName} 0 + listScoreB [0] = 6 ∧ True := ⟨rfl, trivial⟩`
+                : `theorem pubClaim${pubSuffix} : ${combName} 0 + listScoreB [0] = 6 := rfl`;
             const headSpec = Arr.join(
-              ["import SpecSub", "namespace Demo", pubLine, "end Demo"],
+              [
+                "import SpecSub",
+                "namespace Demo",
+                "def listScoreB : List Nat → Nat",
+                "  | [] => 0",
+                "  | [x] => x",
+                `  | x :: _ => ${sparseBranch}`,
+                pubLine,
+                "end Demo",
+              ],
               "\n"
             );
             fs.writeFileSync(path.join(headPath, "SpecSub.lean"), headSub);
