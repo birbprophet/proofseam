@@ -1,3 +1,4 @@
+mod erased_spines_test;
 mod stack_and_spill_test;
 
 use alloc::collections::BTreeMap;
