@@ -248,11 +248,7 @@ const expandNode = Effect.fnUntraced(function* <R>(args: {
     },
     { concurrency: 1 }
   );
-  const via: SeamWitnessStep = {
-    action: "crash",
-    attempt: null,
-    nowMs: null,
-  };
+  const via: SeamWitnessStep = { action: "crash", attempt: null, nowMs: null };
   if (
     Arr.some(node.attempts, (a) => a.phase === "running") &&
     node.crashes < args.maxCrashes &&
