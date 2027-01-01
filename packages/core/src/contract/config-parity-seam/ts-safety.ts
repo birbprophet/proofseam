@@ -28,7 +28,10 @@ export type AstNode = Record<string, AstVal>;
 export const isRecordNode = (v: unknown): v is AstNode =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
-export const patternBindsIdentifier = (pattern: unknown, target: string): boolean => {
+export const patternBindsIdentifier = (
+  pattern: unknown,
+  target: string
+): boolean => {
   if (!isRecordNode(pattern)) return false;
   const t = pattern["type"];
   if (t === "Identifier") return pattern["name"] === target;
@@ -56,7 +59,9 @@ export const patternBindsIdentifier = (pattern: unknown, target: string): boolea
   return false;
 };
 
-export const hasTopLevelObjectBinding = (body: ReadonlyArray<unknown>): boolean => {
+export const hasTopLevelObjectBinding = (
+  body: ReadonlyArray<unknown>
+): boolean => {
   const checkDecl = (decl: unknown, atRoot: boolean): boolean => {
     if (!isRecordNode(decl)) return false;
     const t = decl["type"];
@@ -255,7 +260,9 @@ export const TS_TYPE_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "ImportNamespaceSpecifier",
 ]);
 
-export const getStaticMemberPropertyName = (node: AstNode): string | undefined => {
+export const getStaticMemberPropertyName = (
+  node: AstNode
+): string | undefined => {
   const prop = node["property"];
   if (!isRecordNode(prop)) return undefined;
   if (node["computed"] !== true) {

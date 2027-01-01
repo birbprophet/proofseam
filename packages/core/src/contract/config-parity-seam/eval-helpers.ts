@@ -36,11 +36,38 @@ import {
 type ProgramNode = ReturnType<typeof parse>["program"];
 type MemberPair = readonly [string | undefined, string | undefined];
 
+type TsEnumMemberNode = {
+  readonly id: {
+    readonly type: string;
+    readonly name?: string;
+    readonly value?: string;
+  };
+  readonly initializer?: {
+    readonly type: string;
+    readonly value?: string;
+  } | null;
+};
+
+type TsUnionTypeNode = {
+  readonly type: string;
+  readonly types?: ReadonlyArray<unknown>;
+  readonly literal?: {
+    readonly type: string;
+    readonly value?: string;
+  };
+};
+
+type TsArrayItemNode = {
+  readonly type?: string;
+  readonly value?: string;
+} | null;
+
+type DecodeErr = { readonly message: string };
+type ConfigParityDecodeRes = Result.Result<ConfigParityInput, DecodeErr>;
+type DecodeConfigParityFn = (raw: unknown) => ConfigParityDecodeRes;
+
 export const extractTsEnumMemberPairs = (
-  members: ReadonlyArray<{
-    readonly id: { readonly type: string; readonly name?: string; readonly value?: string };
-    readonly initializer?: { readonly type: string; readonly value?: string } | null;
-  }>
+  members: ReadonlyArray<TsEnumMemberNode>
 ): ReadonlyArray<MemberPair> =>
   Arr.map(
     members,
@@ -54,7 +81,7 @@ export const extractTsEnumMemberPairs = (
   );
 
 export const extractTsUnionMemberPairs = (
-  type: { readonly type: string; readonly types?: ReadonlyArray<unknown>; readonly literal?: { readonly type: string; readonly value?: string } }
+  type: TsUnionTypeNode
 ): ReadonlyArray<MemberPair> => {
   const parts =
     type.type === "TSUnionType" && Arr.isArray(type.types)
@@ -95,7 +122,8 @@ export const extractTsObjectMemberPairs = (
     )
       return [undefined, undefined] as const;
     const key = prop.key;
-    if (key?.type === "Identifier") return [key.name, prop.value.value] as const;
+    if (key?.type === "Identifier")
+      return [key.name, prop.value.value] as const;
     return [
       key?.type === "StringLiteral" ? key.value : undefined,
       prop.value.value,
@@ -106,17 +134,14 @@ export const extractTsArrayMemberPairs = (
   elements: ReadonlyArray<unknown>
 ): ReadonlyArray<MemberPair> =>
   Arr.map(elements, (item) => {
-    const it = item as { readonly type?: string; readonly value?: string } | null;
+    const it = item as TsArrayItemNode;
     return [
       undefined,
       it?.type === "StringLiteral" ? it.value : undefined,
     ] as const;
   });
 
-export const getCompanionQuery = (
-  program: ProgramNode,
-  selector: string
-) => {
+export const getCompanionQuery = (program: ProgramNode, selector: string) => {
   const tail = program.body[2];
   const alias =
     tail?.type === "ExportNamedDeclaration" ? tail.declaration : undefined;
@@ -354,15 +379,15 @@ export const finishVerdict = (
   });
 
 export const createConfigParityEntries = (
-  decode: (
-    raw: unknown
-  ) => Result.Result<ConfigParityInput, { readonly message: string }>,
+  decode: DecodeConfigParityFn,
   evalDecoded: (
     input: ConfigParityInput,
     externalSources?: ReadonlyArray<ConfigParitySource>
   ) => ConfigParityVerdictShape
 ) => {
-  const decodeJson = (raw: string): Result.Result<ConfigParityInput, string> => {
+  const decodeJson = (
+    raw: string
+  ): Result.Result<ConfigParityInput, string> => {
     const parsed = parseStrictJson(raw);
     if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
     return Result.mapError(

@@ -287,19 +287,21 @@ export const setSums = (
   s.assertions = assertions;
 };
 
+type DecodeErr = { readonly message: string };
+type InputResult = Result.Result<TestReceiptIntegrityInput, DecodeErr>;
+type JsonResult = Result.Result<TestReceiptIntegrityInput, string>;
+type SourcesList = ReadonlyArray<TestReceiptIntegritySource>;
+type EvalValFn = (
+  input: TestReceiptIntegrityInput,
+  sources: SourcesList | undefined
+) => TestReceiptIntegrityVerdict;
+
 export const createEntries = (
-  decode: (
-    u: unknown
-  ) => Result.Result<TestReceiptIntegrityInput, { readonly message: string }>,
-  decodeJson: (s: string) => Result.Result<TestReceiptIntegrityInput, string>,
-  checkSrcBounds: (
-    sources: ReadonlyArray<TestReceiptIntegritySource>
-  ) => string | undefined,
+  decode: (u: unknown) => InputResult,
+  decodeJson: (s: string) => JsonResult,
+  checkSrcBounds: (sources: SourcesList) => string | undefined,
   refuse: (msg: string) => TestReceiptIntegrityVerdict,
-  evalVal: (
-    input: TestReceiptIntegrityInput,
-    sources: ReadonlyArray<TestReceiptIntegritySource> | undefined
-  ) => TestReceiptIntegrityVerdict
+  evalVal: EvalValFn
 ) => ({
   evaluate: (raw: unknown): TestReceiptIntegrityVerdict =>
     evaluateSeamEntry(raw, decode, refuse, evalVal),
@@ -349,14 +351,9 @@ export const isSafeFileSum = (f: TestReceiptFileEntry, sumCounts: number) =>
 
 export const evaluateSeamEntry = (
   raw: unknown,
-  decode: (
-    u: unknown
-  ) => Result.Result<TestReceiptIntegrityInput, { readonly message: string }>,
+  decode: (u: unknown) => InputResult,
   refuse: (msg: string) => TestReceiptIntegrityVerdict,
-  evalVal: (
-    input: TestReceiptIntegrityInput,
-    sources: ReadonlyArray<TestReceiptIntegritySource> | undefined
-  ) => TestReceiptIntegrityVerdict
+  evalVal: EvalValFn
 ): TestReceiptIntegrityVerdict => {
   const decoded = decode(raw);
   if (Result.isFailure(decoded)) return refuse(decoded.failure.message);
@@ -365,12 +362,9 @@ export const evaluateSeamEntry = (
 
 export const evaluateSeamJsonEntry = (
   raw: string,
-  decodeJson: (s: string) => Result.Result<TestReceiptIntegrityInput, string>,
+  decodeJson: (s: string) => JsonResult,
   refuse: (msg: string) => TestReceiptIntegrityVerdict,
-  evalVal: (
-    input: TestReceiptIntegrityInput,
-    sources: ReadonlyArray<TestReceiptIntegritySource> | undefined
-  ) => TestReceiptIntegrityVerdict
+  evalVal: EvalValFn
 ): TestReceiptIntegrityVerdict => {
   const decoded = decodeJson(raw);
   if (Result.isFailure(decoded)) return refuse(decoded.failure);
@@ -380,19 +374,12 @@ export const evaluateSeamJsonEntry = (
 export const evaluateSeamWithSourcesEntry = (
   args: {
     readonly input: TestReceiptIntegrityInput;
-    readonly sources: ReadonlyArray<TestReceiptIntegritySource>;
+    readonly sources: SourcesList;
   },
-  decode: (
-    u: unknown
-  ) => Result.Result<TestReceiptIntegrityInput, { readonly message: string }>,
-  checkSrcBounds: (
-    sources: ReadonlyArray<TestReceiptIntegritySource>
-  ) => string | undefined,
+  decode: (u: unknown) => InputResult,
+  checkSrcBounds: (sources: SourcesList) => string | undefined,
   refuse: (msg: string) => TestReceiptIntegrityVerdict,
-  evalVal: (
-    input: TestReceiptIntegrityInput,
-    sources: ReadonlyArray<TestReceiptIntegritySource> | undefined
-  ) => TestReceiptIntegrityVerdict
+  evalVal: EvalValFn
 ): TestReceiptIntegrityVerdict => {
   const decoded = decode(args.input);
   if (Result.isFailure(decoded)) return refuse(decoded.failure.message);

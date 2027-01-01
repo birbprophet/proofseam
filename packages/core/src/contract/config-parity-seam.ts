@@ -5,10 +5,19 @@ import * as S from "effect/Schema";
 
 import * as Cmp from "./config-parity-seam/compare.ts";
 import * as Ev from "./config-parity-seam/eval-helpers.ts";
-import { extractJsonPath, type PathSegment } from "./config-parity-seam/json-extract.ts";
+import {
+  extractJsonPath,
+  type PathSegment,
+} from "./config-parity-seam/json-extract.ts";
 import { extractLeanConst } from "./config-parity-seam/lean-extract.ts";
-import { extFail, type ExtractionError } from "./config-parity-seam/lex-common.ts";
-import { extractRustConst, extractRustEnum } from "./config-parity-seam/rust-extract.ts";
+import {
+  extFail,
+  type ExtractionError,
+} from "./config-parity-seam/lex-common.ts";
+import {
+  extractRustConst,
+  extractRustEnum,
+} from "./config-parity-seam/rust-extract.ts";
 import * as Sch from "./config-parity-seam/schema.ts";
 import { extractTsExport } from "./config-parity-seam/ts-extract.ts";
 import { isWireConst, wireFailure } from "./config-parity-seam/ts-values.ts";
@@ -123,7 +132,9 @@ const canonicalSymbol = (sym: Sch.ConfigParitySymbol) => ({
   ...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),
   ...(sym.expected === undefined
     ? {}
-    : { expected: Ev.canonicalParityValue(sym.expected, sym.ordered === true) }),
+    : {
+        expected: Ev.canonicalParityValue(sym.expected, sym.ordered === true),
+      }),
   ...(sym.ordered === undefined ? {} : { ordered: sym.ordered }),
   bindings: kit.sortBy(sym.bindings, Ev.canonicalBindingSortKey),
 });
@@ -203,7 +214,11 @@ const tsWireEnum = (
     decl.id.name === selector &&
     !decl.const
   )
-    return stringEnum(offset, true, Ev.extractTsEnumMemberPairs(decl.body.members));
+    return stringEnum(
+      offset,
+      true,
+      Ev.extractTsEnumMemberPairs(decl.body.members)
+    );
   if (
     imported === undefined &&
     decl.type === "TSTypeAliasDeclaration" &&
@@ -270,7 +285,11 @@ const tsWireEnum = (
       ? arg.expression
       : arg;
   if (method === "Literals" && array?.type === "ArrayExpression")
-    return stringEnum(offset, false, Ev.extractTsArrayMemberPairs(array.elements));
+    return stringEnum(
+      offset,
+      false,
+      Ev.extractTsArrayMemberPairs(array.elements)
+    );
   return wireFailure("Expected Literal(string) or Literals([...])");
 };
 
@@ -405,31 +424,50 @@ const extractBindingValue = (
   }
 };
 
-const compareParityValues = (
-  outerExpected: Sch.ParityValue,
-  outerActual: Sch.ParityValue,
-  outerOrdered: boolean
-): Cmp.CompareResult =>
-  Cmp.compareParityValues(outerExpected, outerActual, outerOrdered, {
-    isIntMismatch: (e, a) => {
-      if (Result.isFailure(e) || Result.isFailure(a) || e.success !== a.success) {
-        return true;
-      }
-      return false;
-    },
-    computeUseOrdered: (ordered, expected, actual) => {
-      const useOrdered =
-      ordered || expected.ordered === true || actual.ordered === true;
-      return useOrdered;
-    },
-    typeMismatchResult: (expected, actual) => {
+const typeMismatchResult = (
+  expected: Sch.ParityValue,
+  actual: Sch.ParityValue
+): Cmp.CompareResult => {
   return {
     ok: false,
     code: "type-mismatch",
     message: `Type mismatch: expected ${expected.kind}, got ${actual.kind}`,
   };
-    },
-  });
+};
+
+const compareHooks = {
+  isIntMismatch: (
+    e: Result.Result<bigint, string>,
+    a: Result.Result<bigint, string>
+  ): boolean => {
+    if (Result.isFailure(e) || Result.isFailure(a) || e.success !== a.success) {
+      return true;
+    }
+    return false;
+  },
+  computeUseOrdered: (
+    ordered: boolean,
+    expected: { readonly ordered?: boolean },
+    actual: { readonly ordered?: boolean }
+  ): boolean => {
+    const useOrdered =
+      ordered || expected.ordered === true || actual.ordered === true;
+    return useOrdered;
+  },
+  typeMismatchResult,
+};
+
+const compareParityValues = (
+  outerExpected: Sch.ParityValue,
+  outerActual: Sch.ParityValue,
+  outerOrdered: boolean
+): Cmp.CompareResult =>
+  Cmp.compareParityValues(
+    outerExpected,
+    outerActual,
+    outerOrdered,
+    compareHooks
+  );
 
 const evaluateDecoded = (
   input: Sch.ConfigParityInput,
@@ -462,7 +500,11 @@ const evaluateDecoded = (
       s.content !== null &&
       s.content.length > MAX_CONFIG_PARITY_SOURCE_CHARS
     ) {
-      Ev.pushOversizedSource(violations, s.path, MAX_CONFIG_PARITY_SOURCE_CHARS);
+      Ev.pushOversizedSource(
+        violations,
+        s.path,
+        MAX_CONFIG_PARITY_SOURCE_CHARS
+      );
       sourceMap.set(s.path, null);
       continue;
     }
@@ -474,7 +516,10 @@ const evaluateDecoded = (
     Ev.pushEmptyTable(violations);
   }
 
-  const symbolGroups = Ev.groupSortedSymbols(input.parityTable, canonicalSymbol);
+  const symbolGroups = Ev.groupSortedSymbols(
+    input.parityTable,
+    canonicalSymbol
+  );
   const checkedSourcesSet = new Set<string>();
   let totalBindings = 0;
   let resolvedBindings = 0;
@@ -502,7 +547,10 @@ const evaluateDecoded = (
       first.ordered === true ||
       (first.expected?.kind === "table" && first.expected.ordered === true);
 
-    const sortedBindings = kit.sortBy(first.bindings, Ev.canonicalBindingSortKey);
+    const sortedBindings = kit.sortBy(
+      first.bindings,
+      Ev.canonicalBindingSortKey
+    );
     const seenBindingTargets = new Set<string>();
     const seenBindingKeys = new Set<string>();
     const uniqueBindings: Array<Sch.ConfigParityBinding> = [];

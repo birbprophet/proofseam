@@ -302,6 +302,11 @@ export type PathSegment =
   | { readonly kind: "key"; readonly key: string }
   | { readonly kind: "index"; readonly index: number };
 
+type SelectorKeyStep = {
+  readonly nextI: number;
+  readonly bracket: boolean;
+};
+
 export const parseJsonPathSelector = (
   selector: string,
   handleSelectorKey: (
@@ -309,7 +314,7 @@ export const parseJsonPathSelector = (
     ch: string | undefined,
     segs: Array<PathSegment>,
     i: number
-  ) => Result.Result<{ readonly nextI: number; readonly bracket: boolean }, ExtractionError>
+  ) => Result.Result<SelectorKeyStep, ExtractionError>
 ): Result.Result<ReadonlyArray<PathSegment>, ExtractionError> => {
   if (
     selector.length === 0 ||

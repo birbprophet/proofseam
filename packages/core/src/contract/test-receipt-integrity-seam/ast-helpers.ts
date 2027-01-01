@@ -59,7 +59,10 @@ export const unwrapExpr = (node: unknown): unknown => {
   return cur;
 };
 
-export const propKeyName = (node: unknown, computed: boolean): string | null => {
+export const propKeyName = (
+  node: unknown,
+  computed: boolean
+): string | null => {
   const inner = unwrapExpr(node);
   if (!isRec(inner)) return null;
   if (!computed && inner["type"] === "Identifier")
@@ -139,17 +142,22 @@ export const pathsOverlap = (a: string, b: string): boolean =>
   Str.startsWith(`${a}.`)(b) ||
   Str.startsWith(`${a}[`)(b);
 
-export const suiteCovers = (hookSuite: string, mutationSuite: string): boolean =>
+export const suiteCovers = (
+  hookSuite: string,
+  mutationSuite: string
+): boolean =>
   hookSuite === "" ||
   mutationSuite === hookSuite ||
   Str.startsWith(`${hookSuite}/`)(mutationSuite);
 
-export const targetOfGlobalMember = (
-  node: unknown
-): {
+type GlobalMemberTarget = {
   readonly kind: "global-assign" | "process-env-assign";
   readonly target: string | null;
-} | null => {
+};
+
+export const targetOfGlobalMember = (
+  node: unknown
+): GlobalMemberTarget | null => {
   const p = memberPath(node);
   if (p === null || p.length < 2) return null;
   const head = p[0] ?? "";
@@ -261,7 +269,9 @@ export interface VitestAliases {
   readonly describeNames: Set<string>;
 }
 
-export const collectVitestAliases = (body: ReadonlyArray<unknown>): VitestAliases => {
+export const collectVitestAliases = (
+  body: ReadonlyArray<unknown>
+): VitestAliases => {
   const viNames = new Set<string>(["vi"]);
   const namespaceNames = new Set<string>(["vitest"]);
   const hookAliases = new Map<string, TeardownHookKind>([
@@ -451,7 +461,9 @@ export const isGlobalOrEnvObjectCall = (
   return null;
 };
 
-export const resetKindOfViMethod = (method: string): TeardownResetKind | null => {
+export const resetKindOfViMethod = (
+  method: string
+): TeardownResetKind | null => {
   if (method === "resetModules") return "reset-modules";
   if (method === "unstubAllGlobals") return "unstub-all-globals";
   if (method === "unstubAllEnvs") return "unstub-all-envs";
@@ -477,7 +489,6 @@ export const branchExecCtx = (
   if (cond === !whenValue) return downgrade(ctx, "dead");
   return downgrade(ctx, "conditional");
 };
-
 
 export interface ScopedMutationHit extends TestSourceMutationHit {
   readonly suitePath: string;

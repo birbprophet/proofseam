@@ -7,7 +7,13 @@ import * as Str from "effect/String";
 
 import { canonicalJson } from "../receipt.ts";
 import { isNonBlankWellFormed, isPlainRecord } from "../seam-value.ts";
-import { digestOf, type Sha256Digest as H, kit, sha256Digest, strict } from "../text.ts";
+import {
+  digestOf,
+  type Sha256Digest as H,
+  kit,
+  sha256Digest,
+  strict,
+} from "../text.ts";
 import {
   CONFIG_PARITY_SCHEMA_VERSION,
   type ConfigParityBinding,
@@ -47,7 +53,12 @@ export const collectSchemaIssues = (
       for (const sub of issue.issues) collectSchemaIssues(sub, path, out);
       return;
     case "Pointer":
-      collectSchemaIssues(issue.issue, [...path, ...issue.path], out, formatSchemaPath);
+      collectSchemaIssues(
+        issue.issue,
+        [...path, ...issue.path],
+        out,
+        formatSchemaPath
+      );
       return;
     case "Filter":
     case "Encoding":
@@ -74,7 +85,9 @@ export const collectSchemaIssues = (
   }
 };
 
-export const canonicalSchemaFailureMessage = (issue: SchemaIssue.Issue): string => {
+export const canonicalSchemaFailureMessage = (
+  issue: SchemaIssue.Issue
+): string => {
   const issues: Array<string> = [];
   collectSchemaIssues(issue, [], issues);
   if (issues.length === 0) return "Schema validation failed";
@@ -112,7 +125,6 @@ export const decodeConfigParityInputWith = (
   }));
 };
 
-
 export const configParitySourcePaths = (
   input: ConfigParityInput
 ): ReadonlyArray<string> =>
@@ -137,7 +149,9 @@ export const canonicalBinding = (b: ConfigParityBinding) => ({
 export const canonicalBindingSortKey = (b: ConfigParityBinding): string =>
   canonicalJson([b.extractor, b.sourcePath, b.selector, b.id ?? ""]);
 
-export const stripUnderscores = (raw: string): Result.Result<string, string> => {
+export const stripUnderscores = (
+  raw: string
+): Result.Result<string, string> => {
   if (raw.length === 0) return Result.fail("empty numeric literal");
   if (sStarts(raw, "_") || sEnds(raw, "_") || sInc(raw, "__"))
     return Result.fail(`invalid underscore placement in number: ${raw}`);
@@ -196,7 +210,8 @@ export const parseExactIntBigInt = (
   return Result.succeed(sign * BigInt(clean));
 };
 
-export const formatBigInt = (n: bigint): string => (n === 0n ? "0" : n.toString(10));
+export const formatBigInt = (n: bigint): string =>
+  n === 0n ? "0" : n.toString(10);
 
 export const parseExactIntValue = (
   rawInput: string,
@@ -293,7 +308,9 @@ export const parseExactDecimalValue = (
   });
 };
 
-export const canonicalScalarValue = (val: ParityScalarValue): ParityScalarValue => {
+export const canonicalScalarValue = (
+  val: ParityScalarValue
+): ParityScalarValue => {
   switch (val.kind) {
     case "int": {
       const parsed = parseExactIntBigInt(val.value, false);
@@ -431,7 +448,9 @@ export const canonicalFindingSortKey = (f: ConfigParityFinding): string =>
     f.actual === undefined ? "" : canonicalJson(canonicalParityValue(f.actual)),
   ]);
 
-export const canonicalBindingResultSortKey = (b: ConfigParityBindingResult): string =>
+export const canonicalBindingResultSortKey = (
+  b: ConfigParityBindingResult
+): string =>
   canonicalJson([
     b.symbolId,
     b.bindingKey,
@@ -516,7 +535,9 @@ export const refuseWithSeamId = (
     ],
   });
 
-export const refuseConfigParitySeam = (message: string): ConfigParityVerdictShape =>
+export const refuseConfigParitySeam = (
+  message: string
+): ConfigParityVerdictShape =>
   refuseWithSeamId(message, "<input>");
 
 export const extractSeamId = (raw: unknown): string =>

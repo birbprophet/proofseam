@@ -2,7 +2,6 @@ import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 
 import { isNonBlankWellFormed, type SeamRec } from "../seam-value.ts";
-
 import {
   type BfsHooks,
   runBfsLoop,
@@ -61,10 +60,10 @@ import {
   type VerdictShape,
 } from "./schema.ts";
 
+type DecodeErr = { readonly message: string };
+
 export interface HubHooks {
-  readonly decodeInput: (
-    u: unknown
-  ) => Result.Result<InputShape, { readonly message: string }>;
+  readonly decodeInput: (u: unknown) => Result.Result<InputShape, DecodeErr>;
   readonly checkRawSourcesBounds: (
     sources: ReadonlyArray<AdversarialRevertCostSource>
   ) => string | null;
@@ -221,8 +220,17 @@ export const createSeamRuntime = (h: HubHooks) => {
   };
 };
 
+type SrcBoundKind =
+  | "arr"
+  | "count"
+  | "obj"
+  | "pathType"
+  | "pathLen"
+  | "contentType"
+  | "contentLen";
+
 export const srcBoundErr = (
-  kind: "arr" | "count" | "obj" | "pathType" | "pathLen" | "contentType" | "contentLen",
+  kind: SrcBoundKind,
   val: number,
   cap?: number
 ): string => {
@@ -352,10 +360,7 @@ export const settleIdentities = (
     };
   });
 
-export const checkSrcItemPrelude = (
-  s: unknown,
-  i: number
-): string | null => {
+export const checkSrcItemPrelude = (s: unknown, i: number): string | null => {
   if (typeof s !== "object" || s === null || Array.isArray(s))
     return srcBoundErr("obj", i);
   const rec = s as { readonly path?: unknown; readonly content?: unknown };

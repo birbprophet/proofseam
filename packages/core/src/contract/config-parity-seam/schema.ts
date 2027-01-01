@@ -54,7 +54,8 @@ export const sSlice = (s: string, start: number, end?: number): string =>
   Str.slice(start, end)(s);
 export const sStarts = (s: string, prefix: string): boolean =>
   Str.startsWith(prefix)(s);
-export const sEnds = (s: string, suffix: string): boolean => Str.endsWith(suffix)(s);
+export const sEnds = (s: string, suffix: string): boolean =>
+  Str.endsWith(suffix)(s);
 export const sInc = (s: string, sub: string): boolean => Str.includes(sub)(s);
 export const sIdx = (s: string, sub: string, from?: number): number => {
   const slice = from === undefined ? s : Str.slice(from)(s);

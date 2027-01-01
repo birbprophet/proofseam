@@ -4,12 +4,16 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { pushDuplicateIdentityViolations } from "./adversarial-revert-cost-seam/evaluate-helpers.ts";
+import {
+  pushDuplicateIdentityViolations,
+} from "./adversarial-revert-cost-seam/evaluate-helpers.ts";
 import * as Lex from "./adversarial-revert-cost-seam/lexer.ts";
 import * as Mod from "./adversarial-revert-cost-seam/model.ts";
 import * as Rt from "./adversarial-revert-cost-seam/runtime.ts";
 import * as Sch from "./adversarial-revert-cost-seam/schema.ts";
-import type { RevertCostObservedAmount } from "./adversarial-revert-cost-seam/schema.ts";
+import type {
+  RevertCostObservedAmount,
+} from "./adversarial-revert-cost-seam/schema.ts";
 import {
   isNonBlankWellFormed,
   NonBlankWellFormedString as NB,
@@ -271,7 +275,12 @@ const canAdmit = (cfg: Cfg, state: St, idIdx: number, isRetry: boolean) => {
         return false;
       }
     } else if (
-      !nr(m, state.trackedGlobalSpent, checks.globalCost, caps.globalDailyBudget)
+      !nr(
+        m,
+        state.trackedGlobalSpent,
+        checks.globalCost,
+        caps.globalDailyBudget
+      )
     )
       return false;
   }

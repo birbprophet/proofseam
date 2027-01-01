@@ -63,10 +63,7 @@ export interface ScanHooks {
     hit: { readonly kind: GlobalOrMockMutationKind; readonly target: string },
     suitePath: string
   ) => boolean;
-  readonly resolveHookCtx: (
-    insideDeferredFn: boolean,
-    ctx: ExecCtx
-  ) => ExecCtx;
+  readonly resolveHookCtx: (insideDeferredFn: boolean, ctx: ExecCtx) => ExecCtx;
   readonly scanFnParts: (
     scanNode: ScanNodeFn,
     node: Record<string, AstVal>,

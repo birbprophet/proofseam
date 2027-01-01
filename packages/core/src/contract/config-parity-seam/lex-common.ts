@@ -34,8 +34,10 @@ export const isAsciiAlpha = (ch: number): boolean =>
 export const isAsciiDigit = (ch: number): boolean => inRange(ch, 48, 57);
 export const isAsciiAlphaNum = (ch: number): boolean =>
   isAsciiAlpha(ch) || isAsciiDigit(ch);
-export const isIdentStart = (ch: number): boolean => isAsciiAlpha(ch) || ch === 95;
-export const isIdentCont = (ch: number): boolean => isAsciiAlphaNum(ch) || ch === 95;
+export const isIdentStart = (ch: number): boolean =>
+  isAsciiAlpha(ch) || ch === 95;
+export const isIdentCont = (ch: number): boolean =>
+  isAsciiAlphaNum(ch) || ch === 95;
 export const isWs = (ch: number): boolean =>
   ch === 0x20 || ch === 0x09 || ch === 0x0a || ch === 0x0d;
 
@@ -84,7 +86,9 @@ export const decodeCommonEscape = (
   return Result.fail(`unsupported escape \\${ch ?? ""}`);
 };
 
-export const validateDecodedString = (s: string): Result.Result<string, string> => {
+export const validateDecodedString = (
+  s: string
+): Result.Result<string, string> => {
   if (!s.isWellFormed() || Str.includes("\0")(s))
     return Result.fail("string contains NUL or ill-formed UTF-16");
   if (s.length > MAX_CONFIG_PARITY_STRING_LENGTH)

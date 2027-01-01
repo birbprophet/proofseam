@@ -300,7 +300,6 @@ export const unwrapLeanParens = (
   return slice;
 };
 
-
 export const parseLeanScalar = (
   rawTokens: ReadonlyArray<LeanToken>
 ): Result.Result<ParityScalarValue, ExtractionError> => {
@@ -484,7 +483,6 @@ export const LEAN_INT_BOUNDS: ReadonlyMap<
   ["Int32", [-2147483648n, 2147483647n]],
   ["Int64", [-9223372036854775808n, 9223372036854775807n]],
 ]);
-
 
 export const validateLeanScalarAgainstType = (
   value: ParityScalarValue,

@@ -12,11 +12,7 @@ import {
   isRecordNode,
   TS_PARSER_OPTIONS,
 } from "./ts-safety.ts";
-import {
-  nodeStartOffset,
-  parseTsEnumNode,
-  parseTsValue,
-} from "./ts-values.ts";
+import { nodeStartOffset, parseTsEnumNode, parseTsValue } from "./ts-values.ts";
 
 export const extractTsExport = (
   source: string,

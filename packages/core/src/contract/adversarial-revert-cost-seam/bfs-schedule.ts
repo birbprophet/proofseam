@@ -323,7 +323,10 @@ export interface BfsHooks {
     expected: BreachInfo
   ) => boolean;
   readonly fmtAmount: (n: bigint) => RevertCostObservedAmount;
-  readonly isStepLimitExceeded: (cfg: ModelConfig, nextDepth: number) => boolean;
+  readonly isStepLimitExceeded: (
+    cfg: ModelConfig,
+    nextDepth: number
+  ) => boolean;
   readonly isStateLimitExceeded: (
     cfg: ModelConfig,
     visited: ReadonlySet<string>
@@ -399,7 +402,11 @@ export const runBfsLoop = (
           witnessActions: built.actions,
           witnessSteps: built.steps,
           witnessTruncated: built.truncated,
-          witnessReplayOk: hooks.verifyWitnessReplay(cfg, built.actions, breach),
+          witnessReplayOk: hooks.verifyWitnessReplay(
+            cfg,
+            built.actions,
+            breach
+          ),
           limitCode: null,
         };
       }

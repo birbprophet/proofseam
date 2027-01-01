@@ -22,10 +22,7 @@ import {
   sSlice,
   sStarts,
 } from "./schema.ts";
-import {
-  parseExactDecimalValue,
-  parseExactIntValue,
-} from "./value-canon.ts";
+import { parseExactDecimalValue, parseExactIntValue } from "./value-canon.ts";
 
 export interface RustToken {
   readonly kind:
@@ -296,28 +293,28 @@ export interface ParsedRustScalar {
   readonly suffix: string | undefined;
 }
 
-export const RUST_INT_BOUNDS: ReadonlyMap<string, readonly [bigint, bigint]> = new Map(
+type IntBounds = readonly [bigint, bigint];
+
+export const RUST_INT_BOUNDS: ReadonlyMap<string, IntBounds> = new Map([
+  ["u8", [0n, 255n]],
+  ["u16", [0n, 65535n]],
+  ["u32", [0n, 4294967295n]],
+  ["u64", [0n, 18446744073709551615n]],
+  ["u128", [0n, 340282366920938463463374607431768211455n]],
+  ["usize", [0n, 4294967295n]],
+  ["i8", [-128n, 127n]],
+  ["i16", [-32768n, 32767n]],
+  ["i32", [-2147483648n, 2147483647n]],
+  ["i64", [-9223372036854775808n, 9223372036854775807n]],
   [
-    ["u8", [0n, 255n]],
-    ["u16", [0n, 65535n]],
-    ["u32", [0n, 4294967295n]],
-    ["u64", [0n, 18446744073709551615n]],
-    ["u128", [0n, 340282366920938463463374607431768211455n]],
-    ["usize", [0n, 4294967295n]],
-    ["i8", [-128n, 127n]],
-    ["i16", [-32768n, 32767n]],
-    ["i32", [-2147483648n, 2147483647n]],
-    ["i64", [-9223372036854775808n, 9223372036854775807n]],
+    "i128",
     [
-      "i128",
-      [
-        -170141183460469231731687303715884105728n,
-        170141183460469231731687303715884105727n,
-      ],
+      -170141183460469231731687303715884105728n,
+      170141183460469231731687303715884105727n,
     ],
-    ["isize", [-2147483648n, 2147483647n]],
-  ]
-);
+  ],
+  ["isize", [-2147483648n, 2147483647n]],
+]);
 
 export const validateExactF32Decimal = (
   canonicalDecimal: string

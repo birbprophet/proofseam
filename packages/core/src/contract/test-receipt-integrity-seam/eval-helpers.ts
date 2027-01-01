@@ -2,7 +2,12 @@ import * as Arr from "effect/Array";
 
 import { canonicalJson } from "../receipt.ts";
 import { isNonBlankWellFormed, isPlainRecord } from "../seam-value.ts";
-import { decodeStrict, digestOf, type Sha256Digest as H, kit } from "../text.ts";
+import {
+  decodeStrict,
+  digestOf,
+  type Sha256Digest as H,
+  kit,
+} from "../text.ts";
 import {
   type InternalHygieneScan,
   type ScopedResetHit,
@@ -60,8 +65,10 @@ export interface HygieneSummary {
   readonly hasSpyGlobal: boolean;
   readonly hasRestoreAllMocks: boolean;
   readonly hasUnmock: boolean;
-  readonly stubGlobalUncovered: boolean;
-  readonly stubEnvUncovered: boolean;
+  readonly hasStubGlobal: boolean;
+  readonly hasStubEnv: boolean;
+  readonly hasUnstubAllGlobals: boolean;
+  readonly hasUnstubAllEnvs: boolean;
 }
 
 export const isGlobalMutation = (k: GlobalOrMockMutationKind): boolean =>
@@ -299,8 +306,10 @@ export const summarizeHygiene = (
     hasSpyGlobal: spyGlobalMutations.length > 0,
     hasRestoreAllMocks,
     hasUnmock: activeResetKinds.has("unmock"),
-    stubGlobalUncovered: stubGlobalMutations.length > 0 && !hasUnstubAllGlobals,
-    stubEnvUncovered: stubEnvMutations.length > 0 && !hasUnstubAllEnvs,
+    hasStubGlobal: stubGlobalMutations.length > 0,
+    hasStubEnv: stubEnvMutations.length > 0,
+    hasUnstubAllGlobals,
+    hasUnstubAllEnvs,
   };
 };
 

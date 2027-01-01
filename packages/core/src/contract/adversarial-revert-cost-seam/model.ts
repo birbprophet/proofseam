@@ -119,8 +119,7 @@ export interface ScheduleResult {
 
 export const bigMax = (a: bigint, b: bigint): bigint => (a >= b ? a : b);
 
-export const subClamp = (a: bigint, b: bigint): bigint =>
-  a >= b ? a - b : 0n;
+export const subClamp = (a: bigint, b: bigint): bigint => (a >= b ? a - b : 0n);
 
 export const resolveLimits = (
   limits: AdversarialRevertCostLimits | undefined
@@ -295,7 +294,9 @@ export const checkIdentityBaseOverflows = (
   return null;
 };
 
-export const checkGlobalOverflows = (state: MachineState): BreachInfo | null => {
+export const checkGlobalOverflows = (
+  state: MachineState
+): BreachInfo | null => {
   if (state.actualWorkerSpent > MAX_U128) {
     return {
       code: "accounting-overflow",

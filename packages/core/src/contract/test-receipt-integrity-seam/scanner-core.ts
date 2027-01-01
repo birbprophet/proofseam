@@ -503,7 +503,6 @@ export const scanTestSourceHygieneWithHooks = (
       return;
     }
 
-
     if (
       scanMutationOrCallNode(
         {
@@ -571,4 +570,3 @@ export const scanTestSourceHygieneWithHooks = (
     outsideTeardownResets,
   };
 };
-

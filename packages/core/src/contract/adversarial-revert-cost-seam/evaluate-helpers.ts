@@ -242,7 +242,12 @@ export const recordBfsResult = (
       });
     }
     const fullLen = res.witnessActions?.length ?? res.witnessSteps?.length ?? 0;
-    recordCandidateWitness(run, res.witnessSteps, res.witnessTruncated, fullLen);
+    recordCandidateWitness(
+      run,
+      res.witnessSteps,
+      res.witnessTruncated,
+      fullLen
+    );
     return fullLen;
   }
   return null;

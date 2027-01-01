@@ -190,7 +190,6 @@ export const extractRustConst = (
   });
 };
 
-
 export interface RustEnumMatch {
   readonly body: ReadonlyArray<RustToken>;
   readonly fullName: string;
@@ -201,7 +200,11 @@ export const extractRustEnum = (
   source: string,
   selector: string,
   hooks: {
-    readonly isBlockCommentStart: (c: number, src: string, i: number) => boolean;
+    readonly isBlockCommentStart: (
+      c: number,
+      src: string,
+      i: number
+    ) => boolean;
     readonly isPayloadTok: (nextTok: RustToken | undefined) => boolean;
   }
 ): Result.Result<ExtractedBinding, ExtractionError> => {

@@ -49,9 +49,17 @@ import {
   type VerdictShape,
 } from "./schema.ts";
 
+type DecodeErr = { readonly message: string };
+type DecodeInputFn = (u: unknown) => Result.Result<InputShape, DecodeErr>;
+type AdmitPreludeOk = {
+  readonly id: IdentityState;
+  readonly effectiveIdTracked: bigint;
+};
+type CounterexampleSteps = ReadonlyArray<RevertCostWitnessStep> | null;
+
 export const decodeInputJsonHelper = (
   raw: string,
-  decodeInput: (u: unknown) => Result.Result<InputShape, { readonly message: string }>
+  decodeInput: DecodeInputFn
 ): Result.Result<InputShape, string> => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed)) return Result.fail(parsed.failure.message);
@@ -114,7 +122,7 @@ export const canAdmitPrelude = (
   state: MachineState,
   idIdx: number,
   isRetry: boolean
-): { readonly id: IdentityState; readonly effectiveIdTracked: bigint } | null => {
+): AdmitPreludeOk | null => {
   const { settlement, limits } = cfg;
   const id = state.identities[idIdx];
   if (id === undefined || (isRetry && !canRetry(cfg, id))) return null;
@@ -394,7 +402,7 @@ export interface EvaluateDecodedHooks {
     readonly checkedIdentities: ReadonlyArray<string>;
     readonly checkedSchedules: ReadonlyArray<string>;
     readonly totals: AdversarialRevertCostTotals;
-    readonly shortestCounterexample: ReadonlyArray<RevertCostWitnessStep> | null;
+    readonly shortestCounterexample: CounterexampleSteps;
     readonly counterexampleTruncated: boolean;
     readonly violations: ReadonlyArray<FindingShape>;
   }) => VerdictShape;
@@ -513,7 +521,7 @@ export const runEvaluateDecoded = (
 
 export const evaluateSeamHelper = (
   raw: unknown,
-  decodeInput: (u: unknown) => Result.Result<InputShape, { readonly message: string }>,
+  decodeInput: DecodeInputFn,
   refuse: (msg: string, seamId: string) => VerdictShape,
   evalDecoded: (input: InputShape) => VerdictShape
 ): VerdictShape => {
@@ -540,7 +548,7 @@ export const evaluateSeamWithSourcesHelper = (
   checkSourcesBounds: (
     sources: ReadonlyArray<AdversarialRevertCostSource>
   ) => string | null,
-  decodeInput: (u: unknown) => Result.Result<InputShape, { readonly message: string }>,
+  decodeInput: DecodeInputFn,
   refuse: (msg: string, seamId: string) => VerdictShape,
   evalDecoded: (
     input: InputShape,

@@ -14,15 +14,14 @@ import {
 } from "./test-receipt-integrity-seam/ast-helpers.ts";
 import * as Ev from "./test-receipt-integrity-seam/eval-helpers.ts";
 import * as Msg from "./test-receipt-integrity-seam/receipt-messages.ts";
-import { isSavedOriginalRestore } from "./test-receipt-integrity-seam/saved-originals.ts";
-import { scanTestSourceHygieneWithHooks } from "./test-receipt-integrity-seam/scanner-core.ts";
-import * as Sch from "./test-receipt-integrity-seam/schema.ts";
 import {
-  digestOf,
-  type Sha256Digest as H,
-  kit,
-  sha256Digest,
-} from "./text.ts";
+  isSavedOriginalRestore,
+} from "./test-receipt-integrity-seam/saved-originals.ts";
+import {
+  scanTestSourceHygieneWithHooks,
+} from "./test-receipt-integrity-seam/scanner-core.ts";
+import * as Sch from "./test-receipt-integrity-seam/schema.ts";
+import { digestOf, type Sha256Digest as H, kit, sha256Digest } from "./text.ts";
 
 export {
   GlobalOrMockMutationKind,
@@ -330,8 +329,10 @@ const checkHygieneSource = (input: Ev.HygieneSourceInput) => {
     needsEnvRestore,
     hasSpyGlobal,
     hasRestoreAllMocks,
-    stubGlobalUncovered,
-    stubEnvUncovered,
+    hasStubGlobal,
+    hasStubEnv,
+    hasUnstubAllGlobals,
+    hasUnstubAllEnvs,
   } = sum;
   const dirUnc = (m: Ev.MutationHitInfo) =>
     Ev.checkDirectRestoreUncovered(
@@ -346,12 +347,14 @@ const checkHygieneSource = (input: Ev.HygieneSourceInput) => {
     hm("reset-mod");
     if (sum.hasDeadReset) hm("dead-no-mod");
   }
+  const stubGlobalUncovered = hasStubGlobal && !hasUnstubAllGlobals;
   const directGlobalUncovered = Arr.some(needsGlobalRestore, (m) => {
     return dirUnc(m);
   });
   if (stubGlobalUncovered || directGlobalUncovered) {
     hm("global");
   }
+  const stubEnvUncovered = hasStubEnv && !hasUnstubAllEnvs;
   const directEnvUncovered = Arr.some(needsEnvRestore, (m) => {
     return dirUnc(m);
   });
@@ -410,7 +413,9 @@ const evaluateHygiene = (input: {
       lookupPath !== rec.filePath &&
       input.receiptFileSet.has(rec.filePath)
     ) {
-      if (checkHygieneSource(Msg.actHygiene(rec.filePath, shared, input)).mutating)
+      if (
+        checkHygieneSource(Msg.actHygiene(rec.filePath, shared, input)).mutating
+      )
         isMutating = true;
     }
     if (isMutating) mutatingFiles += 1;

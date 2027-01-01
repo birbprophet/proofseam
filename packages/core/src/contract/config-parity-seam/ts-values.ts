@@ -374,7 +374,6 @@ export const nodeStartOffset = (node: AstNode): string =>
 export const wireFailure = (reason: string) =>
   extFail("unparseable-expression", reason);
 
-
 export const isWireConst = (ta: unknown) =>
   isRecordNode(ta) &&
   ta["type"] === "TSTypeReference" &&
