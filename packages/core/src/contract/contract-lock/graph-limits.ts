@@ -103,7 +103,9 @@ export const graphLimitError = (
   return undefined;
 };
 
-export const isUnknownObj = (v: unknown): v is Readonly<Record<string, S.Json>> =>
+export const isUnknownObj = (
+  v: unknown
+): v is Readonly<Record<string, S.Json>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
 export const walkForbiddenKey = (

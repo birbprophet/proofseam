@@ -102,7 +102,9 @@ export const byEntryKey = Order.mapInput(
   (e: readonly [string, unknown]) => e[0]
 );
 
-export const canonicalPermissionMap = (m: PermissionMap): ReadonlyArray<S.Json> =>
+export const canonicalPermissionMap = (
+  m: PermissionMap
+): ReadonlyArray<S.Json> =>
   Arr.map(Arr.sort(Rec.toEntries(m), byEntryKey), ([k, v]) => [k, v]);
 
 export const canonicalGateStep = (

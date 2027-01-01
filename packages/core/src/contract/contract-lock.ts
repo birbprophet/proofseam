@@ -317,7 +317,13 @@ const evaluateWorkflowRule = (input: Rp.EvalWfInput<WorkflowContractRule>) => {
     }
   }
   for (const gate of rule.requiredGateSteps ?? []) {
-    const matched = Rp.gateStepMatched(jobs, gate, rule.path, target, violations);
+    const matched = Rp.gateStepMatched(
+      jobs,
+      gate,
+      rule.path,
+      target,
+      violations
+    );
     if (matched === null) continue;
     if (!matched) {
       violations.push({
@@ -394,7 +400,12 @@ export const diffContractLockManifests = (input: {
     }
     if (bw.requirePinnedActionShas && !hw.requirePinnedActionShas)
       d.pinWeak(bw.id);
-    Rp.checkOtherWfDiffs(bw, hw, checkPermissionUpperBoundMonotonic, violations);
+    Rp.checkOtherWfDiffs(
+      bw,
+      hw,
+      checkPermissionUpperBoundMonotonic,
+      violations
+    );
     const headPatterns = new Set(hw.requiredConcurrencyGroupPatterns);
     for (const pat of bw.requiredConcurrencyGroupPatterns)
       if (!headPatterns.has(pat)) d.patDrop(bw.id, pat);

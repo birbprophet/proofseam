@@ -175,20 +175,28 @@ export const governanceEntryValidationFindings = <T>(
   );
 };
 
+type DiffPrecheckResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly verdict: ContractLockVerdict };
+
 export const precheckManifestForDiff = <T>(args: {
   readonly raw: unknown;
   readonly label: string;
   readonly target: string;
   readonly baseDigest?: string;
   readonly hasForbidden: (v: unknown) => boolean;
-  readonly govFindings: (v: unknown, t: string) => ReadonlyArray<ContractLockFinding>;
+  readonly govFindings: (
+    v: unknown,
+    t: string
+  ) => ReadonlyArray<ContractLockFinding>;
   readonly schema: S.Schema<T>;
-}):
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly verdict: ContractLockVerdict } => {
+}): DiffPrecheckResult<T> => {
   const err = graphLimitError(args.raw, args.label);
   if (err !== undefined)
-    return { ok: false, verdict: invalidVerdict(args.target, err, args.baseDigest) };
+    return {
+      ok: false,
+      verdict: invalidVerdict(args.target, err, args.baseDigest),
+    };
   if (args.hasForbidden(args.raw))
     return {
       ok: false,
@@ -275,7 +283,9 @@ export const checkNonAnchoredWorkflowDiff = (
     readonly allowedLocalActions?: boolean | undefined;
     readonly requireCancelInProgress?: boolean | string | undefined;
     readonly maxPermissions: PermissionMap;
-    readonly jobMaxPermissions?: Rec.ReadonlyRecord<string, PermissionMap> | undefined;
+    readonly jobMaxPermissions?:
+      | Rec.ReadonlyRecord<string, PermissionMap>
+      | undefined;
   },
   hw: {
     readonly path: string;
@@ -284,7 +294,9 @@ export const checkNonAnchoredWorkflowDiff = (
     readonly allowedLocalActions?: boolean | undefined;
     readonly requireCancelInProgress?: boolean | string | undefined;
     readonly maxPermissions: PermissionMap;
-    readonly jobMaxPermissions?: Rec.ReadonlyRecord<string, PermissionMap> | undefined;
+    readonly jobMaxPermissions?:
+      | Rec.ReadonlyRecord<string, PermissionMap>
+      | undefined;
   },
   checkPermMono: (input: {
     readonly base: PermissionMap;
@@ -383,7 +395,10 @@ export const checkGovStatusNonDigest = (
   observedStatus:
     | { readonly status: "present"; readonly sha256: string }
     | { readonly status: "missing" }
-    | { readonly status: "symlink-escape"; readonly message?: string | undefined }
+    | {
+        readonly status: "symlink-escape";
+        readonly message?: string | undefined;
+      }
     | { readonly status: "unreadable"; readonly message?: string | undefined }
     | { readonly status: "oversized"; readonly message?: string | undefined }
     | undefined,
@@ -412,8 +427,7 @@ export const checkGovStatusNonDigest = (
       code: "governance-file-unreadable",
       target: path,
       message:
-        observedStatus.message ??
-        `Locked governance file unreadable: ${path}`,
+        observedStatus.message ?? `Locked governance file unreadable: ${path}`,
     });
     return true;
   }

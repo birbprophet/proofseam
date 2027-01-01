@@ -245,10 +245,13 @@ const expandNode = Effect.fnUntraced(function* <R>(args: {
   const moved = yield* Effect.forEach(
     moves,
     ({ from, index, action, skew }) =>
-      Effect.map(args.advance({ node, from, index, action, allowed }), (ran) => {
-        if (action === "start") args.countStart(node, index, skew);
-        return ran;
-      }),
+      Effect.map(
+        args.advance({ node, from, index, action, allowed }),
+        (ran) => {
+          if (action === "start") args.countStart(node, index, skew);
+          return ran;
+        }
+      ),
     { concurrency: 1 }
   );
   const via: SeamWitnessStep = {
@@ -409,7 +412,11 @@ const bMsg = {
       "at most one key written per recovery snapshot",
       `${run} snapshot ${String(idx)} wrote several`
     ),
-  recoveryNotIdem: (idx: number, seen: SeamObservation, after: SeamObservation) =>
+  recoveryNotIdem: (
+    idx: number,
+    seen: SeamObservation,
+    after: SeamObservation
+  ) =>
     breach(
       "recovery-not-idempotent",
       `snapshot ${String(idx)}`,

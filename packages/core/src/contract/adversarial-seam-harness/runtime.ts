@@ -4,10 +4,7 @@ import * as Result from "effect/Result";
 import type * as S from "effect/Schema";
 
 import { kit } from "../text.ts";
-import {
-  type BreachReporter,
-  exploreOps as eo,
-} from "./explore-helpers.ts";
+import { type BreachReporter, exploreOps as eo } from "./explore-helpers.ts";
 import { governanceNow, nodeQueueKey, pathTo } from "./helpers.ts";
 import {
   type AdversarialSeamFinding,
@@ -36,6 +33,9 @@ export interface AdvanceArgs {
   readonly allowed: (via: SeamWitnessStep) => boolean;
 }
 
+type SnapshotsRes = Result.Result<ReadonlyArray<SeamSnapshot>, Breach>;
+type ObsRes = Result.Result<SeamObservation, Breach>;
+
 export type RecRes = Result.Result<
   { readonly durable: SeamDurable; readonly seen: SeamObservation },
   Breach
@@ -43,18 +43,16 @@ export type RecRes = Result.Result<
 
 const runRecoveryCheck = Effect.fnUntraced(function* <R>(args: {
   readonly durable: SeamDurable;
-  readonly recover: (
-    d: SeamDurable
-  ) => Effect.Effect<Result.Result<ReadonlyArray<SeamSnapshot>, Breach>, never, R>;
-  readonly observe: (
-    d: SeamDurable
-  ) => Effect.Effect<Result.Result<SeamObservation, Breach>, never, R>;
+  readonly recover: (d: SeamDurable) => Effect.Effect<SnapshotsRes, never, R>;
+  readonly observe: (d: SeamDurable) => Effect.Effect<ObsRes, never, R>;
   readonly bulkWrite: (
     start: SeamDurable,
     steps: ReadonlyArray<SeamSnapshot>,
     run: string
   ) => ReadonlyArray<Breach>;
-  readonly checkBulk: (bulk: ReadonlyArray<Breach>) => Result.Result<void, Breach>;
+  readonly checkBulk: (
+    bulk: ReadonlyArray<Breach>
+  ) => Result.Result<void, Breach>;
   readonly checkPartial: (
     partial: SeamSnapshot,
     i: number,
@@ -102,7 +100,9 @@ const runSettle = Effect.fnUntraced(function* <R>(args: {
     return;
   }
   const observed =
-    seen === undefined ? yield* args.observe(node.durable) : Result.succeed(seen);
+    seen === undefined
+      ? yield* args.observe(node.durable)
+      : Result.succeed(seen);
   if (Result.isFailure(observed)) {
     args.fail(observed.failure, pathTo(node));
     return;
@@ -137,7 +137,11 @@ const finishCrash = Effect.fnUntraced(function* <R>(args: {
 });
 
 const isSpinningAdvance = (
-  step: { readonly _tag: string; readonly durable: SeamDurable; readonly local?: S.Json },
+  step: {
+    readonly _tag: string;
+    readonly durable: SeamDurable;
+    readonly local?: S.Json;
+  },
   node: Node,
   attempt: Attempt,
   idOf: (v: S.Json | undefined) => number
@@ -392,12 +396,8 @@ const runPartialRecover = Effect.fnUntraced(function* <R>(args: {
   readonly i: number;
   readonly seen: Result.Success<SeamObservation, Breach>;
   readonly onTx: () => void;
-  readonly recover: (
-    d: SeamDurable
-  ) => Effect.Effect<Result.Result<ReadonlyArray<SeamSnapshot>, Breach>, never, R>;
-  readonly observe: (
-    d: SeamDurable
-  ) => Effect.Effect<Result.Result<SeamObservation, Breach>, never, R>;
+  readonly recover: (d: SeamDurable) => Effect.Effect<SnapshotsRes, never, R>;
+  readonly observe: (d: SeamDurable) => Effect.Effect<ObsRes, never, R>;
   readonly bulkWrite: (
     start: SeamDurable,
     steps: ReadonlyArray<SeamSnapshot>,

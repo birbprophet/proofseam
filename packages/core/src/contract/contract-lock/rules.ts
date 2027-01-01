@@ -144,11 +144,7 @@ export const canonicalWorkflowHead = (
 
 export const collectDupGovFindings = (
   rawManifest: unknown,
-  onPath: (
-    seen: Set<string>,
-    duplicates: Set<string>,
-    filePath: string
-  ) => void
+  onPath: (seen: Set<string>, duplicates: Set<string>, filePath: string) => void
 ): ReadonlyArray<Sc.ContractLockFinding> => {
   if (!Gl.isUnknownObj(rawManifest) || !Rec.has(rawManifest, "governanceFiles"))
     return [];
@@ -220,9 +216,13 @@ export const runWorkflowPins = (
   );
 };
 
-export const precheckDiffPair = <
-  M extends { readonly manifestDigest: H },
->(args: {
+type HasManifestDigest = { readonly manifestDigest: H };
+
+type DiffPairResult<M> =
+  | { readonly ok: true; readonly base: M; readonly head: M }
+  | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict };
+
+export const precheckDiffPair = <M extends HasManifestDigest>(args: {
   readonly base: unknown;
   readonly head: unknown;
   readonly hasForbidden: (v: unknown) => boolean;
@@ -231,9 +231,7 @@ export const precheckDiffPair = <
     t: string
   ) => ReadonlyArray<Sc.ContractLockFinding>;
   readonly schema: S.Schema<M>;
-}):
-  | { readonly ok: true; readonly base: M; readonly head: M }
-  | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict } => {
+}): DiffPairResult<M> => {
   const baseRes = Eh.precheckManifestForDiff({
     raw: args.base,
     label: "Base ContractLockManifest",
@@ -308,14 +306,16 @@ export const evalWorkflowsAndUnpinned = <W extends WorkflowLike>(args: {
   }
 };
 
-export const buildManifestVerdict = <
-  M extends {
-    readonly manifestDigest: H;
-    readonly workflows: ReadonlyArray<{ readonly id: string }>;
-    readonly invariants: ReadonlyArray<{ readonly id: string }>;
-    readonly governanceFiles?: ReadonlyArray<{ readonly path: string }> | undefined;
-  },
->(
+type ManifestVerdictTarget = {
+  readonly manifestDigest: H;
+  readonly workflows: ReadonlyArray<{ readonly id: string }>;
+  readonly invariants: ReadonlyArray<{ readonly id: string }>;
+  readonly governanceFiles?:
+    | ReadonlyArray<{ readonly path: string }>
+    | undefined;
+};
+
+export const buildManifestVerdict = <M extends ManifestVerdictTarget>(
   manifest: M,
   baseManifestDigest: H | undefined,
   baseHasGov: boolean,
@@ -347,7 +347,9 @@ export type MakeManifestInput<W extends WorkflowLike, G> = {
 export const checkNonAnchoredManifestFilter = (m: {
   readonly workflows: ReadonlyArray<{ readonly id: string }>;
   readonly invariants: ReadonlyArray<{ readonly id: string }>;
-  readonly governanceFiles?: ReadonlyArray<{ readonly path: string }> | undefined;
+  readonly governanceFiles?:
+    | ReadonlyArray<{ readonly path: string }>
+    | undefined;
 }): string | undefined => {
   const gov = m.governanceFiles;
   if (

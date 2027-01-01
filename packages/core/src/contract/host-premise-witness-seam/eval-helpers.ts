@@ -85,7 +85,13 @@ export const pushEvalOutcomeViolation = (
   violations: Array<HostPremiseWitnessFinding>
 ): boolean => {
   if (evalRes._tag === "type-mismatch") {
-    pushV(violations, "host-premise-type-mismatch", tName, hpId, evalRes.message);
+    pushV(
+      violations,
+      "host-premise-type-mismatch",
+      tName,
+      hpId,
+      evalRes.message
+    );
     return false;
   }
   if (evalRes._tag === "unsatisfied") {

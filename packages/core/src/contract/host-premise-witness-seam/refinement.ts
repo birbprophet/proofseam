@@ -144,10 +144,7 @@ export const walkDischargeClosure = (
   refinementTheorem: string,
   catalogMap: ReadonlyMap<string, CatalogEntryShape>,
   duplicateCatalogIds: ReadonlySet<string>,
-  forDeps: (
-    deps: ReadonlyArray<string>,
-    onDep: (dep: string) => void
-  ) => void
+  forDeps: (deps: ReadonlyArray<string>, onDep: (dep: string) => void) => void
 ): DischargeClosureReport => {
   if (startTheorem === refinementTheorem) {
     return {

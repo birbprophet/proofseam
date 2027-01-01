@@ -144,7 +144,9 @@ const ineligible = (
         bMsg.expNonce(target, attempt, scenario.nonceWindow, request.nonce)
       );
     if (request.version <= attempt.versionFloor)
-      out.push(bMsg.staleVersion(target, attempt.versionFloor, request.version));
+      out.push(
+        bMsg.staleVersion(target, attempt.versionFloor, request.version)
+      );
   }
   if (request._tag === "govern" && request.epoch <= attempt.epochFloor)
     out.push(bMsg.staleEpoch(target, attempt.epochFloor, request.epoch));
@@ -161,7 +163,7 @@ const judgeOutcome = (
   if (outcome === "accepted")
     return ineligible(scenario, attempt, request, target);
   return attempt.mustAccept
-    ? [bMsg.unjustifiedRefusal(target, outcome)]
+    ? [eo.bMsg.unjustifiedRefusal(target, outcome)]
     : [];
 };
 
@@ -263,7 +265,9 @@ const judgeState = (
   return out;
 };
 
-const buildVerdict = (input: Sc.BuildVerdictInput): Sc.AdversarialSeamVerdict => {
+const buildVerdict = (
+  input: Sc.BuildVerdictInput
+): Sc.AdversarialSeamVerdict => {
   const body = {
     schemaVersion: Sc.ADVERSARIAL_SEAM_SCHEMA_VERSION,
     accepted: input.violations.length === 0,
@@ -335,6 +339,16 @@ const explore = Effect.fnUntraced(function* <E, R>(
     );
     return at._tag === "None" ? [] : [bMsg.undeclaredRecover(run, at.value)];
   };
+  const checkRecoveryIdem = (
+    after: Result.Success<Obs, Br>,
+    s: Result.Success<Obs, Br>,
+    idx: number,
+    seen: Result.Success<Obs, Br>
+  ) => {
+    return observationKey(after.success) === observationKey(seen.success)
+      ? []
+      : [bMsg.recoveryNotIdem(idx, s.success, after.success)];
+  };
   const recovered = h.memoEffect(byDurable, (durable: Sc.SeamDurable) =>
     rt.runRecoveryCheck({
       durable,
@@ -360,11 +374,8 @@ const explore = Effect.fnUntraced(function* <E, R>(
             if (rerun.length > 0) return rerun;
             return [];
           },
-          checkIdem: (after, s, idx) => {
-            return observationKey(after.success) === observationKey(seen.success)
-              ? []
-              : [bMsg.recoveryNotIdem(idx, s.success, after.success)];
-          },
+          checkIdem: (after, s, idx) =>
+            checkRecoveryIdem(after, s, idx, seen),
         }),
     })
   );

@@ -179,7 +179,9 @@ export const makeConstraintOps = (
       : { dischargingTheorem: p.dischargingTheorem }),
   });
 
-  const canonicalCompletenessKey = (p: CompletenessPremiseDeclaration): string =>
+  const canonicalCompletenessKey = (
+    p: CompletenessPremiseDeclaration
+  ): string =>
     canonicalJson([p.premiseId, canonicalJson(canonicalCompleteness(p))]);
 
   const canonicalCatalogKey = (e: CatalogEntryShape): string =>

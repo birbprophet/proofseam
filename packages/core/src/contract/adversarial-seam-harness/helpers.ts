@@ -284,9 +284,7 @@ export const standardScenarioCommon = (seamId: string) => ({
   maxStates: 200_000,
 });
 
-export const checkInitialObservation = (
-  seen: SeamObservation
-): Breach | null =>
+export const checkInitialObservation = (seen: SeamObservation): Breach | null =>
   seen.grants.length > 0 ||
   seen.events.length > 0 ||
   seen.governance.mode !== "active"
@@ -362,18 +360,15 @@ export const judgeMsg = {
 export const expectedPoolsKey = (
   pools: ReadonlyArray<{ readonly pool: string }>
 ): string =>
-  canonicalJson(
-    kit.sortBy(
-      Arr.map(pools, (p) => p.pool),
-      (p) => p
-    )
-  );
+  canonicalJson(kit.sortBy(Arr.map(pools, (p) => p.pool), (p) => p));
 
 export const grantedForPool = (
   grants: ReadonlyArray<Grant>,
   pool: string
 ): bigint =>
-  Arr.reduce(grants, 0n, (n, g) => (g.pool === pool ? n + BigInt(g.amount) : n));
+  Arr.reduce(grants, 0n, (n, g) =>
+    g.pool === pool ? n + BigInt(g.amount) : n
+  );
 
 export const checkPhantomGrant = (
   before: SeamObservation,
@@ -446,8 +441,7 @@ export const makeUnique =
     items: ReadonlyArray<T>,
     key: (item: T) => string,
     code: AdversarialSeamViolationCode
-  ) =>
-    checkUniqueItems(items, key, code, add);
+  ) => checkUniqueItems(items, key, code, add);
 
 export const isSingleGrant = (grants: ReadonlyArray<Grant>, g: Grant) =>
   Arr.filter(grants, (x) => sameGrant(x, g)).length === 1;
@@ -455,11 +449,15 @@ export const isSingleGrant = (grants: ReadonlyArray<Grant>, g: Grant) =>
 export const isSingleEvent = (events: ReadonlyArray<Event>, e: Event) =>
   Arr.filter(events, (x) => sameEvent(x, e)).length === 1;
 
-export const hasGrant = (checked: SeamObservation, g: Pick<Grant, "client" | "externalId">) =>
-  Arr.some(checked.grants, (x) => identity(x) === identity(g));
+export const hasGrant = (
+  checked: SeamObservation,
+  g: Pick<Grant, "client" | "externalId">
+) => Arr.some(checked.grants, (x) => identity(x) === identity(g));
 
-export const hasEvent = (checked: SeamObservation, e: Pick<Event, "stream" | "nonce">) =>
-  Arr.some(checked.events, (x) => slot(x) === slot(e));
+export const hasEvent = (
+  checked: SeamObservation,
+  e: Pick<Event, "stream" | "nonce">
+) => Arr.some(checked.events, (x) => slot(x) === slot(e));
 
 export const resumingIndices = (
   requests: ScenarioRequests["requests"],
@@ -593,4 +591,3 @@ export const harnessOps = {
   standardScenarioCommon,
   subjectEntries,
 };
-

@@ -166,7 +166,11 @@ const canonicalizeSchemaPath = (text: string): string =>
 const formatCanonicalMessages = (messages: ReadonlyArray<string>): string =>
   Sc.formatCanonicalMessages(messages, canonicalizeSchemaPath);
 
-const checkRawValueGuard = (v: unknown, d: number, p: string): string | null => {
+const checkRawValueGuard = (
+  v: unknown,
+  d: number,
+  p: string
+): string | null => {
   const errors: Array<string> = [];
   Rf.walkRawValueGuard(v, d, p, errors, (key) => {
     if (FORBIDDEN_KEYS.has(key)) return true;
@@ -182,7 +186,8 @@ const checkRawSourcesBounds = (
     sources,
     formatCanonicalMessages,
     (seenPaths, srcPath, errors) => {
-      if (seenPaths.has(srcPath)) errors.push(`Duplicate source path "${srcPath}"`);
+      if (seenPaths.has(srcPath))
+        errors.push(`Duplicate source path "${srcPath}"`);
       else seenPaths.add(srcPath);
     }
   );

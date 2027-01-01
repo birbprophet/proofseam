@@ -76,7 +76,8 @@ export const vMsg = {
   delegatedAdded: (id: string, wfId: string) =>
     `New invariant ${id} would let ${wfId} accept a condition that the base lock refuses`,
   invDeleted: (id: string) => `Locked invariant deleted or renamed: ${id}`,
-  invOracleAltered: (id: string) => `Locked invariant ${id} oracleDigest altered`,
+  invOracleAltered: (id: string) =>
+    `Locked invariant ${id} oracleDigest altered`,
   invMinAssertions: (id: string, b: number, h: number) =>
     `Locked invariant ${id} minAssertions lowered: ${String(b)} -> ${String(h)}`,
   govDeleted: (path: string) =>
@@ -107,15 +108,24 @@ export const pushFinding = (
   detail?: string
 ): void => {
   violations.push(
-    detail === undefined ? { code, target, message } : { code, target, detail, message }
+    detail === undefined
+      ? { code, target, message }
+      : { code, target, detail, message }
   );
 };
 
-export const makeGateInputSchema = <
-  M extends S.Top,
-  GP extends S.Top,
-  GS extends S.Top,
->(
+type T = S.Top;
+type GovEntry = { readonly path: string; readonly sha256: string };
+type WfShape = {
+  readonly id: string;
+  readonly requiredJobs: ReadonlyArray<string>;
+  readonly requiredConcurrencyGroupPatterns: ReadonlyArray<string>;
+  readonly requiredGateSteps?:
+    | ReadonlyArray<Sc.WorkflowGateStepRule>
+    | undefined;
+};
+
+export const makeGateInputSchema = <M extends T, GP extends T, GS extends T>(
   manifest: M,
   govPath: GP,
   govStatus: GS
@@ -132,7 +142,7 @@ export const makeGateInputSchema = <
     governanceFileStatuses: Opt(R(govPath, govStatus)),
   });
 
-export const computeDigestFromParts = <W, G extends { readonly path: string; readonly sha256: string }>(
+export const computeDigestFromParts = <W, G extends GovEntry>(
   input: {
     readonly schemaVersion: typeof Gl.CONTRACT_LOCK_SCHEMA_VERSION;
     readonly workflows: ReadonlyArray<W>;
@@ -157,16 +167,7 @@ export const computeDigestFromParts = <W, G extends { readonly path: string; rea
       : [Arr.map(input.governanceFiles, (g) => [g.path, g.sha256])]),
   ]);
 
-export const buildManifestResult = <
-  W extends {
-    readonly id: string;
-    readonly requiredJobs: ReadonlyArray<string>;
-    readonly requiredConcurrencyGroupPatterns: ReadonlyArray<string>;
-    readonly requiredGateSteps?: ReadonlyArray<Sc.WorkflowGateStepRule> | undefined;
-  },
-  G extends { readonly path: string; readonly sha256: string },
-  M,
->(
+export const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
   input: {
     readonly workflows?: ReadonlyArray<
       Omit<W, "requiredJobs" | "requiredConcurrencyGroupPatterns"> & {
@@ -215,8 +216,10 @@ export const buildManifestResult = <
   );
 };
 
-export const orderDetail = (job: string, sequence: ReadonlyArray<StepSelector>) =>
-  `${job}: ${Arr.join(Arr.map(sequence, Sc.describeSelector), " -> ")}`;
+export const orderDetail = (
+  job: string,
+  sequence: ReadonlyArray<StepSelector>
+) => `${job}: ${Arr.join(Arr.map(sequence, Sc.describeSelector), " -> ")}`;
 
 export const checkNonAnchoredInvDiff = (
   bi: Sc.LockedInvariantEntry,
@@ -260,18 +263,23 @@ export const checkNonAnchoredObsInv = (
     );
 };
 
+type GateManifestPrecheckResult<M> =
+  | { readonly ok: true; readonly manifest: M }
+  | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict };
+
 export const checkGateManifestPrecheck = <M>(args: {
   readonly input: { readonly manifest: unknown };
   readonly hasForbiddenGateInput: (v: unknown) => boolean;
-  readonly govFindings: (v: unknown, t: string) => ReadonlyArray<Sc.ContractLockFinding>;
+  readonly govFindings: (
+    v: unknown,
+    t: string
+  ) => ReadonlyArray<Sc.ContractLockFinding>;
   readonly schema: S.Schema<M>;
   readonly invalidVerdict: (t: string, m: string) => Sc.ContractLockVerdict;
   readonly invalidWithFindings: (
     f: ReadonlyArray<Sc.ContractLockFinding>
   ) => Sc.ContractLockVerdict;
-}):
-  | { readonly ok: true; readonly manifest: M }
-  | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict } => {
+}): GateManifestPrecheckResult<M> => {
   const err = Gl.graphLimitError(args.input, "ContractLockGateInput");
   if (err !== undefined)
     return { ok: false, verdict: args.invalidVerdict("<manifest>", err) };
@@ -441,7 +449,13 @@ export const pushPinFindings = (
   violations: Array<Sc.ContractLockFinding>
 ): void => {
   for (const { code, detail, message } of findings)
-    pushFinding(violations, code, target, `Workflow ${path}: ${message}`, detail);
+    pushFinding(
+      violations,
+      code,
+      target,
+      `Workflow ${path}: ${message}`,
+      detail
+    );
 };
 
 export const pushLoosenedPinFindings = (
