@@ -131,8 +131,7 @@ export const sanitizedEnv = (
   const elan = join(out["ELAN_HOME"] ?? join(home, ".elan"), "bin");
   const cargo = join(out["CARGO_HOME"] ?? join(home, ".cargo"), "bin");
   out.HOME = home;
-  out.PATH =
-    `${elan}${delimiter}${cargo}${delimiter}${src["PATH"] ?? "/usr/bin:/bin"}`;
+  out.PATH = `${elan}${delimiter}${cargo}${delimiter}${src["PATH"] ?? "/usr/bin:/bin"}`;
   return { ...out, ...extra };
 };
 
