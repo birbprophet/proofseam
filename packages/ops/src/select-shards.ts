@@ -2555,6 +2555,7 @@ const routeFiles = (
     }
     if (
       f === "packages/ops/src/lean-check.ts" ||
+      f === "packages/ops/src/lean-check-static.ts" ||
       f === "packages/core/src/realize/sdf-equiv.mbt.test.ts"
     ) {
       add("lean");

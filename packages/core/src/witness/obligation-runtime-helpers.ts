@@ -10,7 +10,7 @@ import {
   type Val,
 } from "./obligation-values.ts";
 
-export interface EffectApiContext {
+interface EffectApiContext {
   readonly active: () => number;
   readonly quiet: () => number;
   readonly live: () => number;
@@ -220,7 +220,7 @@ export const consoleLogRoot = (input: {
   return null;
 };
 
-export type ConvertAction = "skip" | "keep-live" | "coerce-state" | "hook";
+type ConvertAction = "skip" | "keep-live" | "coerce-state" | "hook";
 
 export const convertAction = (input: {
   readonly st: State;
