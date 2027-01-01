@@ -2,39 +2,21 @@ import * as A from "effect/Array";
 import * as D from "effect/Record";
 import * as T from "effect/String";
 
+import type { Node, Scope, Value } from "./boundary-values-helpers.ts";
+import {
+  boundaryValuesHelpers,
+  builtins,
+  empty,
+  functions,
+  metadata,
+  wrappers,
+} from "./boundary-values-helpers.ts";
 import * as Sh from "./cli-shared.ts";
 
-type Node = Record<string, unknown>;
-type Value = () => ReadonlyArray<string>;
-interface Scope {
-  readonly outer?: Scope;
-  readonly names: Map<string, Array<Value>>;
-  readonly local: boolean;
-  readonly linear: boolean;
-  readonly exposed: Set<string>;
-  readonly mutated: Set<string>;
-}
+const H = boundaryValuesHelpers;
+const { kind, list, localScope, lookup, name, offset, text } = H;
+
 const globals = Sh.ws("globalThis global self window");
-const builtins = Sh.ws(
-  "process module Reflect Function Date Math Number crypto performance fetch parseFloat Float32Array Float64Array Infinity NaN eval require createRequire getBuiltinModule"
-);
-const wrappers = Sh.ws(
-  "ParenthesizedExpression ChainExpression TSAsExpression TSSatisfiesExpression TSNonNullExpression TSTypeAssertion TSInstantiationExpression"
-);
-const functions = Sh.ws(
-  "FunctionDeclaration FunctionExpression ArrowFunctionExpression"
-);
-const blocks = Sh.ws(
-  "BlockStatement CatchClause ForStatement ForInStatement ForOfStatement SwitchStatement ClassExpression ClassDeclaration StaticBlock TSModuleBlock"
-);
-const metadata = Sh.ws(
-  "loc range extra comments tokens errors typeAnnotation typeParameters typeArguments implements returnType superTypeParameters"
-);
-const text = (v: unknown, k: string) => Sh.propS({ v, k }) ?? "";
-const kind = (v: unknown) => text(v, "type");
-const name = (v: unknown) => text(v, "name") || text(v, "value");
-const list = (v: unknown): ReadonlyArray<unknown> => (A.isArray(v) ? v : []);
-const empty: Value = () => [];
 const ambient = (id: string) => {
   if (globals.has(id)) return ["globalThis"];
   return builtins.has(id) ? [id] : [];
@@ -75,10 +57,6 @@ const member = (base: string, key: string): ReadonlyArray<string> => {
   if (base === "function" && key === "constructor") return ["Function"];
   return [`${base}.${key}`];
 };
-const lookup = (scope: Scope, id: string): Scope | undefined =>
-  scope.names.has(id) ? scope : scope.outer && lookup(scope.outer, id);
-const localScope = (scope: Scope): Scope =>
-  scope.local || !scope.outer ? scope : localScope(scope.outer);
 const plainObject = (node: unknown) =>
   Sh.isRec(node) &&
   kind(node) === "ObjectExpression" &&
@@ -99,8 +77,6 @@ export const visitBoundary = (input: {
     Value,
     { readonly start: number; readonly owner?: Scope }
   >();
-  const offset = (node: Node, k: string) =>
-    typeof node[k] === "number" ? node[k] : 0;
   const fallback = (node: unknown, scope: Scope) => {
     if (!Sh.isRec(node)) return [];
     const id = name(node);
@@ -183,18 +159,8 @@ export const visitBoundary = (input: {
   const receivers: Array<() => void> = [];
   const pending: Array<() => void> = [];
   const assignments: Array<() => void> = [];
-  const active = new Set<Value>();
-  const cache = new Map<Value, ReadonlyArray<string>>();
-  const read = (value: Value): ReadonlyArray<string> => {
-    const hit = cache.get(value);
-    if (hit) return hit;
-    if (active.has(value)) return [];
-    active.add(value);
-    const result = A.dedupe(value());
-    active.delete(value);
-    cache.set(value, result);
-    return result;
-  };
+  const readCache = H.createReadCache();
+  const { read } = readCache;
   const project = (
     bases: ReadonlyArray<string>,
     key: string,
@@ -252,10 +218,15 @@ export const visitBoundary = (input: {
       }
       return result;
     }
-    if (t === "BinaryExpression" && v["operator"] === "+")
-      return combine(resolve(v["left"], scope), resolve(v["right"], scope));
-    if (t === "MemberExpression")
-      return property(v, v["property"], resolve(v["object"], scope), scope);
+    const composite = H.resolveSimpleComposite({
+      v,
+      t,
+      scope,
+      resolve,
+      combine,
+      property,
+    });
+    if (composite !== undefined) return composite;
     if (t === "ConditionalExpression") {
       const arms = [
         ...resolve(v["consequent"], scope),
@@ -269,7 +240,6 @@ export const visitBoundary = (input: {
       return [...resolve(v["left"], scope), ...resolve(v["right"], scope)];
     if (t === "SequenceExpression")
       return resolve(list(v["expressions"]).at(-1), scope);
-    if (t === "AssignmentExpression") return resolve(v["right"], scope);
     if (t === "CallExpression") {
       const callee = resolve(v["callee"], scope);
       if (A.contains(callee, "require"))
@@ -319,66 +289,31 @@ export const visitBoundary = (input: {
     assign = false
   ): void => {
     if (!Sh.isRec(pattern)) return;
-    switch (kind(pattern)) {
-      case "Identifier": {
-        const id = name(pattern);
-        const target = assign ? lookup(scope, id) : scope;
-        if (target)
-          target.names.set(id, [...(target.names.get(id) ?? []), value]);
-        return;
-      }
-      case "AssignmentPattern":
-        bind(
-          pattern["left"],
-          scope,
-          () => [...read(value), ...resolve(pattern["right"], scope)],
-          assign
-        );
-        return;
-      case "ObjectPattern":
-        for (const item of list(pattern["properties"])) {
-          if (!Sh.isRec(item)) continue;
-          if (kind(item) === "RestElement")
-            bind(item["argument"], scope, value, assign);
-          else {
-            const selected = () =>
-              property(item, item["key"], read(value), scope);
-            emit(item, selected);
-            bind(item["value"], scope, selected, assign);
-          }
+    if (kind(pattern) === "ObjectPattern") {
+      for (const item of list(pattern["properties"])) {
+        if (!Sh.isRec(item)) continue;
+        if (kind(item) === "RestElement")
+          bind(item["argument"], scope, value, assign);
+        else {
+          const selected = () =>
+            property(item, item["key"], read(value), scope);
+          emit(item, selected);
+          bind(item["value"], scope, selected, assign);
         }
-        return;
-      case "ArrayPattern":
-        for (const item of list(pattern["elements"]))
-          bind(item, scope, empty, assign);
-        return;
-      case "TSParameterProperty":
-        bind(pattern["parameter"], scope, value, assign);
-        return;
-      case "RestElement":
-        bind(pattern["argument"], scope, empty, assign);
+      }
+      return;
     }
+    if (kind(pattern) === "AssignmentPattern")
+      return bind(
+        pattern["left"],
+        scope,
+        () => [...read(value), ...resolve(pattern["right"], scope)],
+        assign
+      );
+    H.bindNonObject({ pattern, scope, value, assign, bind });
   };
   const syntax = (node: unknown, scope: Scope) =>
-    Sh.walkAst({
-      node,
-      skip: (n) => {
-        if (n["computed"] === true) return "";
-        const t = kind(n);
-        if (t === "Property" || t === "MethodDefinition") return "key";
-        return t === "MemberExpression" ? "property" : "";
-      },
-      visit: (n) => {
-        const t = kind(n);
-        if (t === "Identifier" && builtins.has(name(n)))
-          emit(n, () => fallback(n, scope));
-        if (t === "Literal" || n["operator"] === "/" || n["operator"] === "/=")
-          emit(n, empty);
-        if (t === "MemberExpression") emit(n, () => resolve(n, scope));
-        if (t === "CallExpression" || t === "NewExpression")
-          emit(n, () => resolve(n["callee"], scope));
-      },
-    });
+    H.runSyntaxWalk({ node, scope, emit, fallback, resolve });
   const walk = (v: unknown, outer: Scope, parent = ""): void => {
     if (A.isArray(v)) {
       for (const child of v) walk(child, outer, parent);
@@ -387,41 +322,10 @@ export const visitBoundary = (input: {
     if (!Sh.isRec(v)) return;
     const t = kind(v);
     if (!t) return;
-    if (v["declare"] === true) return syntax(v, outer);
-    if (wrappers.has(t)) {
-      syntax(v["typeAnnotation"], outer);
-      return walk(v["expression"], outer, parent);
-    }
-    if (t === "TSImportEqualsDeclaration") {
-      emit(v, empty);
-      return syntax(v, outer);
-    }
-    if (
-      T.startsWith("TS")(t) &&
-      t !== "TSEnumDeclaration" &&
-      t !== "TSModuleDeclaration" &&
-      t !== "TSModuleBlock" &&
-      t !== "TSParameterProperty"
-    )
-      return syntax(v, outer);
+    if (H.handleNonValueNode({ v, t, outer, parent, syntax, walk, emit }))
+      return;
     const fn = functions.has(t);
-    const scope: Scope =
-      fn || blocks.has(t)
-        ? {
-            outer,
-            names: new Map(),
-            exposed: new Set(),
-            mutated: new Set(),
-            local: fn || t === "StaticBlock",
-            linear:
-              fn ||
-              (outer.linear &&
-                t === "BlockStatement" &&
-                (parent === "BlockStatement" ||
-                  parent === "Program" ||
-                  functions.has(parent))),
-          }
-        : outer;
+    const scope = H.createChildScope(t, outer, parent, fn);
     if (scope !== outer) scopes.push(scope);
     if (
       t === "ExportAllDeclaration" ||
@@ -472,23 +376,10 @@ export const visitBoundary = (input: {
       }
       return;
     }
-    if (fn) {
-      if (kind(v["id"]) === "Identifier") {
-        const value = () => ["function"];
-        initialized.set(value, { start: 0 });
-        definitions.set(value, { init: v, scope });
-        bind(v["id"], t === "FunctionDeclaration" ? outer : scope, value);
-      }
-      for (const param of list(v["params"])) bind(param, scope, empty);
-    } else if (
-      t === "ClassDeclaration" ||
-      t === "ClassExpression" ||
-      t === "TSEnumDeclaration" ||
-      t === "TSModuleDeclaration"
-    )
-      bind(v["id"], t === "ClassExpression" ? scope : outer, empty);
-    else if (t === "CatchClause") bind(v["param"], scope, empty);
-    else if (t === "VariableDeclarator") {
+    if (
+      H.bindDeclNode({ v, t, fn, outer, scope, initialized, definitions, bind })
+    ) {
+    } else if (t === "VariableDeclarator") {
       let target = scope;
       while (
         (parent === "var" || parent === "conditional var") &&
@@ -498,9 +389,7 @@ export const visitBoundary = (input: {
         target = target.outer;
       const value = () => resolve(v["init"], scope);
       if (kind(v["id"]) === "Identifier") {
-        let init = v["init"];
-        while (Sh.isRec(init) && wrappers.has(kind(init)))
-          init = init["expression"];
+        const init = H.unwrapExpr(v["init"]);
         if (
           parent !== "conditional var" &&
           (parent !== "var" || scope.linear) &&
@@ -523,12 +412,7 @@ export const visitBoundary = (input: {
       bind(v["id"], target, value);
     } else if (t === "AssignmentExpression") {
       if (v["operator"] === "/=") emit(v, empty);
-      if (
-        v["operator"] === "=" ||
-        v["operator"] === "||=" ||
-        v["operator"] === "??=" ||
-        v["operator"] === "&&="
-      )
+      if (H.isAssignOp(v["operator"]))
         assignments.push(() =>
           bind(v["left"], scope, () => resolve(v["right"], scope), true)
         );
@@ -583,23 +467,7 @@ export const visitBoundary = (input: {
     else if (t === "Literal" || v["operator"] === "/" || v["operator"] === "/=")
       emit(v, empty);
     for (const [k, child] of D.toEntries(v)) {
-      if (
-        k === "typeAnnotation" ||
-        k === "typeParameters" ||
-        k === "typeArguments" ||
-        k === "returnType" ||
-        k === "exported" ||
-        k === "label" ||
-        (t === "AssignmentPattern" &&
-          k === "left" &&
-          kind(child) === "Identifier") ||
-        (k === "id" && t !== "VariableDeclarator" && !fn) ||
-        (k === "key" &&
-          v["computed"] !== true &&
-          t !== "Property" &&
-          t !== "MethodDefinition")
-      )
-        syntax(child, scope);
+      if (H.shouldSyntaxChild(v, t, k, child, fn)) syntax(child, scope);
       if (
         metadata.has(k) ||
         (k === "id" &&
@@ -612,21 +480,7 @@ export const visitBoundary = (input: {
           kind(child) === "Identifier")
       )
         continue;
-      let role = t;
-      if (t === "VariableDeclaration") {
-        role = parent === "ExportNamedDeclaration" ? "export" : text(v, "kind");
-        if (
-          role === "var" &&
-          parent !== "Program" &&
-          parent !== "BlockStatement"
-        )
-          role = "conditional var";
-      }
-
-      if (t === "VariableDeclarator" && parent === "export") {
-        scope.exposed.add(name(v["id"]));
-        scope.mutated.add(name(v["id"]));
-      }
+      let role = H.computeDeclRole(v, t, parent, scope);
       if (t === "ConditionalExpression" && k !== "test") role = parent;
       if (
         (k === "left" &&
@@ -685,13 +539,7 @@ export const visitBoundary = (input: {
       walk(child, scope, role);
     }
   };
-  const root: Scope = {
-    names: new Map(),
-    exposed: new Set(),
-    mutated: new Set(),
-    local: true,
-    linear: true,
-  };
+  const root = H.makeRootScope();
   scopes.push(root);
   walk(input.program, root);
   for (const assign of assignments) assign();
@@ -719,11 +567,11 @@ export const visitBoundary = (input: {
       expose(def.scope, def.init, write);
     }
   };
-  for (const scope of scopes)
-    for (const id of scope.mutated) invalidate(scope, id, true);
-  for (const scope of scopes)
-    for (const id of scope.exposed) invalidate(scope, id, false);
-  for (const check of receivers) check();
-  cache.clear();
-  for (const visit of pending) visit();
+  H.finishBoundary({
+    scopes,
+    receivers,
+    pending,
+    clearCache: readCache.clear,
+    invalidate,
+  });
 };
