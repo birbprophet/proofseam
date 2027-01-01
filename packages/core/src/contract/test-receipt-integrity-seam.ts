@@ -61,7 +61,7 @@ const {
   MAX_TEST_RECEIPT_SOURCES,
   MAX_TEST_RECEIPT_TOTAL_DIAGNOSTICS,
   canonicalFileEntry,
-  sortStrings
+  sortStrings,
 } = Sch;
 
 type Fnd = Sch.TestReceiptIntegrityFinding;

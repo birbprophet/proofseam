@@ -24,7 +24,7 @@ const {
   propKeyName,
   strProp,
   suiteCovers,
-  viMethodOf
+  viMethodOf,
 } = astOps;
 const {
   collectDirectShadows,
@@ -35,7 +35,7 @@ const {
   poisonPattern,
   recordBindingCandidate,
   recordMutationAt,
-  scanPatternTargets
+  scanPatternTargets,
 } = shadowOps;
 
 const collectSavedOriginals = (

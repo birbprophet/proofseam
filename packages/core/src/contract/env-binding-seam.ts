@@ -80,7 +80,7 @@ const {
   SAFE_STRICT_EQ_ENABLE_RE,
   SAFE_FALLBACK_STRICT_EQ_RE,
   SAFE_FALSY_FALLBACK_RE,
-  containsStandaloneSymbol
+  containsStandaloneSymbol,
 } = sc;
 
 const isValidBindingName = (name: string): boolean =>

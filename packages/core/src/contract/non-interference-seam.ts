@@ -61,7 +61,7 @@ const {
   buildVerdict,
   refuseInput,
   canonicalDecimal,
-  isNanValue
+  isNanValue,
 } = sc;
 
 const isExactJsonNumber = (lexeme: string): boolean => {

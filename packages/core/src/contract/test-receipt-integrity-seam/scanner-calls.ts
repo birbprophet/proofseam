@@ -30,13 +30,13 @@ const {
   isGlobalOrEnvObjectCall,
   propKeyName,
   strProp,
-  viMethodOf
+  viMethodOf,
 } = astOps;
 const {
   collectHoistedShadows,
   collectPatternNames,
   mergeShadows,
-  scanPatternTargets
+  scanPatternTargets,
 } = shadowOps;
 
 export type ScanNodeFn = (

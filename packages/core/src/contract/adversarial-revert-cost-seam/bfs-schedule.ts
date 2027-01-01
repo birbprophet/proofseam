@@ -25,7 +25,7 @@ const {
   applyAdmit,
   applyRollover,
   buildWitnessFromNodes,
-  makeWitnessStep
+  makeWitnessStep,
 } = modelOps;
 
 export interface BfsCandidate {

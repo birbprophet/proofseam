@@ -44,7 +44,7 @@ const {
   pushDuplicateSourcePathViolations,
   pushMalformedSourceViolations,
   recordBfsResult,
-  replayAllSchedules
+  replayAllSchedules,
 } = evalOps;
 const { canRetry, effectiveTrackedOnAdmit, makeBreach, subClamp } = modelOps;
 

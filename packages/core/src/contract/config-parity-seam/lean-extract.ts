@@ -21,7 +21,7 @@ const {
   parseLeanValue,
   readLeanDottedIdent,
   tokenizeLean,
-  validateLeanScalarAgainstType
+  validateLeanScalarAgainstType,
 } = leanParseOps;
 const { extFail } = lexOps;
 const { canonicalParityValue } = canonOps;

@@ -26,7 +26,7 @@ const {
   Literals: Lit,
   optionalKey: Opt,
   Literal: L,
-  NullOr: Null
+  NullOr: Null,
 } = S;
 export const TranscriptEventSource = Lit([
   "untrusted-ai",

@@ -86,7 +86,7 @@ export type RefinementRepoPath = typeof RefinementRepoPath.Type;
 export const {
   RuntimePreconditionDischarge,
   RuntimeEntrypointRecord,
-  RefinementPreconditionInput
+  RefinementPreconditionInput,
 } = sh.makeRuntimeSchemas(RefinementSymbol, RefinementRepoPath);
 export type RuntimePreconditionDischarge =
   typeof RuntimePreconditionDischarge.Type;
