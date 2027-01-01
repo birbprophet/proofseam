@@ -202,12 +202,12 @@ export const VALID_SOURCES: ReadonlyArray<C.RefinementPreconditionSource> = [
   },
 ];
 
-export const maybeReverse = <T>(
+const maybeReverse = <T>(
   xs: ReadonlyArray<T>,
   flip: boolean
 ): ReadonlyArray<T> => (flip ? Arr.reverse(xs) : xs);
 
-export const maybeReverseNonEmpty = <T>(
+const maybeReverseNonEmpty = <T>(
   xs: readonly [T, ...Array<T>],
   flip: boolean
 ): readonly [T, ...Array<T>] => {
@@ -216,12 +216,12 @@ export const maybeReverseNonEmpty = <T>(
   return first === undefined ? xs : [first, ...rest];
 };
 
-export const flipPair = (
+const flipPair = (
   pair: C.DisjointAccountPair,
   flip: boolean
 ): C.DisjointAccountPair => (flip ? [pair[1], pair[0]] : pair);
 
-export const withDischargeAt = (
+const withDischargeAt = (
   targetEntrypointIndex: number,
   targetDischargeIndex: number,
   mutate: (
@@ -305,3 +305,10 @@ export const makePairwiseThreeAccountInput = (
     },
   ],
 });
+
+export const refinementOps = {
+  flipPair,
+  maybeReverse,
+  maybeReverseNonEmpty,
+  withDischargeAt,
+};

@@ -3,27 +3,31 @@ import * as Arr from "effect/Array";
 
 import { MAX_U128, type Input } from "./fixtures.fake.ts";
 import {
-  blockedUnderSurplus,
   captureOrphanedLp,
   CASH_OUT,
-  cashOut,
-  deposited,
-  exited,
   NO_BOOK,
-  pay,
   POOL_FIELDS,
   poolBase,
-  poolInput,
+  type PoolOp,
+  poolOps,
+  type PoolSim,
   poolStart,
-  poolStep,
-  receive,
   RESTART_BASE,
   still,
   toRawPool,
-  withoutFields,
-  type PoolOp,
-  type PoolSim,
 } from "./pool-helpers.fake.ts";
+
+const {
+  blockedUnderSurplus,
+  cashOut,
+  deposited,
+  exited,
+  pay,
+  poolInput,
+  poolStep,
+  receive,
+  withoutFields,
+} = poolOps;
 
 export const POOL_REJECTED: ReadonlyArray<
   readonly [string, Input, ReadonlyArray<string>]

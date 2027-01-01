@@ -1,7 +1,7 @@
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 
-export const permute = <T>(
+const permute = <T>(
   xs: ReadonlyArray<T>,
   nextInt: (min: number, max: number) => number
 ): ReadonlyArray<T> => {
@@ -18,7 +18,7 @@ export const permute = <T>(
   return out;
 };
 
-export const permuteExpected = (
+const permuteExpected = (
   expected: C.ParityValue | undefined,
   nextInt: (min: number, max: number) => number
 ): C.ParityValue | undefined => {
@@ -508,7 +508,9 @@ export const VALID_INPUT: C.ConfigParityInput = {
   sources: VALID_SOURCES,
 };
 
-export const hasCode = (
+const hasCode = (
   verdict: C.ConfigParityVerdict,
   code: C.ConfigParityViolationCode
 ): boolean => Arr.some(verdict.violations, (v) => v.code === code);
+
+export const configParityOps = { hasCode, permute, permuteExpected };

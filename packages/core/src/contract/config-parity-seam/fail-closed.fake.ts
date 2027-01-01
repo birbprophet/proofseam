@@ -4,12 +4,14 @@ import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 import {
-  hasCode,
+  configParityOps,
   VALID_INPUT,
   VALID_LEAN,
   VALID_SOURCES,
   VALID_TABLE,
 } from "./fixtures.fake.ts";
+
+const { hasCode } = configParityOps;
 
 export const registerFailClosedTests = (): void => {
   it.effect(

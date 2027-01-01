@@ -5,12 +5,9 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 
-import {
-  flipPair,
-  makeValidInput,
-  maybeReverse,
-  maybeReverseNonEmpty,
-} from "./fixtures.fake.ts";
+import { makeValidInput, refinementOps } from "./fixtures.fake.ts";
+
+const { flipPair, maybeReverse, maybeReverseNonEmpty } = refinementOps;
 
 export const registerAcceptanceTests = (): void => {
   it.effect(

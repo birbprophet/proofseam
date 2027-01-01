@@ -3,7 +3,9 @@ import * as C from "@proofseam/core/contract";
 import * as Effect from "effect/Effect";
 import * as S from "effect/Schema";
 
-import { hasCode } from "./fixtures.fake.ts";
+import { configParityOps } from "./fixtures.fake.ts";
+
+const { hasCode } = configParityOps;
 
 export const registerSecurityHardeningTests = (): void => {
   it.effect(

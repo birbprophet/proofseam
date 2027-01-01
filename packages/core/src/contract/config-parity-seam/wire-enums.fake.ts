@@ -7,7 +7,9 @@ import * as Rec from "effect/Record";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { permute } from "./fixtures.fake.ts";
+import { configParityOps } from "./fixtures.fake.ts";
+
+const { permute } = configParityOps;
 
 interface WireSource {
   readonly path: string;

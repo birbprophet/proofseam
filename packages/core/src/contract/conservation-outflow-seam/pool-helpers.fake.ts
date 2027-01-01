@@ -67,7 +67,7 @@ export type PoolOp = Omit<
   "slot" | "timestampMs" | "actor" | "after"
 >;
 
-export const poolInput = (
+const poolInput = (
   initial: State,
   steps: ReadonlyArray<readonly [PoolOp, State]>
 ): Input => ({
@@ -88,7 +88,7 @@ export const poolInput = (
   })),
 });
 
-export const poolStep = (
+const poolStep = (
   op: PoolOp,
   before: Partial<PoolSim>,
   change: (s: PoolSim) => Partial<PoolSim>
@@ -99,12 +99,12 @@ export const poolStep = (
   ]);
 };
 
-export const pay = (s: PoolSim, amount: bigint) => ({
+const pay = (s: PoolSim, amount: bigint) => ({
   vault: s.vault - amount,
   trackedVault: s.trackedVault - amount,
 });
 
-export const receive = (s: PoolSim, amount: bigint) => pay(s, -amount);
+const receive = (s: PoolSim, amount: bigint) => pay(s, -amount);
 
 export const genPoolScenario = (t: Tape): Input => {
   let st = poolBase({
@@ -237,7 +237,7 @@ export const CASH_OUT: PoolOp = {
   fairBid: "1000",
   outflow: "900",
 };
-export const cashOut =
+const cashOut =
   (paid: bigint, credited = 0n) =>
   (s: PoolSim) => ({
     ...pay(s, paid),
@@ -246,12 +246,12 @@ export const cashOut =
     fees: s.fees + 500n,
     owed: s.owed + credited,
   });
-export const deposited = (amount: bigint, minted: bigint) => (s: PoolSim) => ({
+const deposited = (amount: bigint, minted: bigint) => (s: PoolSim) => ({
   ...receive(s, amount),
   lp: s.lp + amount,
   supply: s.supply + minted,
 });
-export const exited = (paid: bigint, burned: bigint) => (s: PoolSim) => ({
+const exited = (paid: bigint, burned: bigint) => (s: PoolSim) => ({
   lp: s.lp - paid,
   supply: s.supply - burned,
   owed: s.owed + paid,
@@ -261,7 +261,7 @@ export const still = () => ({});
 export const poolStart = (overrides: Partial<PoolSim>): Input =>
   poolInput(toRawPool(poolBase(overrides)), []);
 
-export const withoutFields = (
+const withoutFields = (
   op: PoolOp,
   fields: ReadonlyArray<keyof State>,
   side: "both" | "after"
@@ -306,7 +306,7 @@ export const captureOrphanedLp = (): Input => {
   ]);
 };
 
-export const blockedUnderSurplus = (op: PoolOp, paused: boolean): Input =>
+const blockedUnderSurplus = (op: PoolOp, paused: boolean): Input =>
   poolStep({ ...op, blocked: true }, { paused, vault: 10_700n }, still);
 
 export const POOL_ACCEPTED: ReadonlyArray<readonly [string, Input]> = [
@@ -341,3 +341,15 @@ export const POOL_ACCEPTED: ReadonlyArray<readonly [string, Input]> = [
     poolStart({ haircut: { startBps: 5000, maxRateBps: 5000 } }),
   ],
 ];
+
+export const poolOps = {
+  blockedUnderSurplus,
+  cashOut,
+  deposited,
+  exited,
+  pay,
+  poolInput,
+  poolStep,
+  receive,
+  withoutFields,
+};

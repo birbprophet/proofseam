@@ -7,13 +7,13 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
 import {
-  hasCode,
-  permute,
-  permuteExpected,
+  configParityOps,
   VALID_INPUT,
   VALID_SOURCES,
   VALID_TABLE,
 } from "./fixtures.fake.ts";
+
+const { hasCode, permute, permuteExpected } = configParityOps;
 
 export const registerCoreParityTests = (): void => {
   it.effect(

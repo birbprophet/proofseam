@@ -17,7 +17,7 @@ export const BASE_MIDNIGHT_MS = 1_780_272_000_000;
 const BIG_BASE = 10_000_000_000_000_000_000n;
 export const MAX_U128 = (1n << 128n) - 1n;
 
-export const maxBig = (a: bigint, b: bigint): bigint => (a >= b ? a : b);
+const maxBig = (a: bigint, b: bigint): bigint => (a >= b ? a : b);
 
 export interface SimState {
   readonly vault: bigint;
@@ -263,3 +263,5 @@ export interface AdversarialCase {
   readonly build: (t: Tape) => Input;
   readonly expectedCodes: ReadonlyArray<Code>;
 }
+
+export const conservationOps = { maxBig };

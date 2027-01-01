@@ -4,7 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
-import { hasCode, VALID_INPUT } from "./fixtures.fake.ts";
+import { configParityOps, VALID_INPUT } from "./fixtures.fake.ts";
+
+const { hasCode } = configParityOps;
 
 export const registerSchemaAndLeanTests = (): void => {
   it.effect(

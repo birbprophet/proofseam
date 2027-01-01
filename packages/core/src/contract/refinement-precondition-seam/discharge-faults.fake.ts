@@ -7,10 +7,12 @@ import * as S from "effect/Schema";
 
 import {
   makeValidInput,
+  refinementOps,
   WITHDRAW_PDA_DISCHARGE,
-  withDischargeAt,
   withFirstDischarge,
 } from "./fixtures.fake.ts";
+
+const { withDischargeAt } = refinementOps;
 
 export const registerDischargeFaultTests = (): void => {
   it.effect(

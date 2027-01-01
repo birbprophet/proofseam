@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import {
   codesOf,
   CORE_INV_THEOREM,
-  rotate,
+  hostPremiseOps,
   SOLVENT_THEOREM,
   VALID_INPUT,
   VALID_THEOREM,
@@ -16,6 +16,8 @@ import {
   assertHostWitnessCase,
   HOST_WITNESS_CASES,
 } from "./host-witness-cases.fake.ts";
+
+const { rotate } = hostPremiseOps;
 
 export const registerCoreAndWitnessTests = (): void => {
   it.effect(

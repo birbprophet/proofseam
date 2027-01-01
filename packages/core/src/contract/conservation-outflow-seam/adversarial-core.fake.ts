@@ -1,15 +1,17 @@
 import * as C from "@proofseam/core/contract";
 
 import {
+  type AdversarialCase,
   BASE_MIDNIGHT_MS,
   basePolicy,
+  conservationOps,
   makeFreshBase,
-  maxBig,
+  type SimState,
   toRawState,
   UTC_DAY_MS,
-  type AdversarialCase,
-  type SimState,
 } from "./fixtures.fake.ts";
+
+const { maxBig } = conservationOps;
 
 export const ADVERSARIAL_CORE_CASES: ReadonlyArray<AdversarialCase> = [
   {

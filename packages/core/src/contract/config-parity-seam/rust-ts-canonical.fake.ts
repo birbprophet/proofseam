@@ -5,7 +5,9 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { hasCode } from "./fixtures.fake.ts";
+import { configParityOps } from "./fixtures.fake.ts";
+
+const { hasCode } = configParityOps;
 
 export const registerRustTsCanonicalTests = (): void => {
   it.effect(

@@ -190,8 +190,10 @@ export const codesOf = (v: C.HostPremiseWitnessVerdict): Array<string> => [
   ...Arr.dedupe(Arr.map(v.violations, (f) => f.code)),
 ];
 
-export const rotate = <A>(xs: ReadonlyArray<A>, shift: number): Array<A> => {
+const rotate = <A>(xs: ReadonlyArray<A>, shift: number): Array<A> => {
   if (xs.length === 0) return [];
   const k = shift % xs.length;
   return [...xs.slice(k), ...xs.slice(0, k)];
 };
+
+export const hostPremiseOps = { rotate };
