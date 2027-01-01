@@ -118,7 +118,9 @@ it.effect(
         "..",
         "obligation-tautology.ts"
       );
-      const source = fs.readFileSync(filename, "utf8");
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(
+        fs.readFileSync(filename)
+      );
       const verdict = yield* exhaustive({
         axes: { workLimit: [0, 24_999_999] },
         prop: ({ workLimit }) =>
