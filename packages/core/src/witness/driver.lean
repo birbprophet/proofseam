@@ -185,7 +185,8 @@ def runMain (hOnly : Bool) (bD hD : String) : IO Unit := do
         flagged := flagged.insert n
         findings := add findings "def" "implemented_by changed"
   if hOnly then
-    emit findings uses (thmMap bR bN (bThms.filter keep)) (thmMap hR hN (hThms.filter keep))
+    let visRen := buildVisRen bR hR bN hN bSet hSet
+    emit findings uses (thmMap bR bN ({} : NameMap Name) (bThms.filter keep)) (thmMap hR hN visRen (hThms.filter keep))
     return
   let (bDefs, hDefs) := (← fB (· matches .defnInfo _), ← fH (· matches .defnInfo _))
   let bAux := bN.filter fun n => (envB.find? n matches some (.thmInfo _)) &&

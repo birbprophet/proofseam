@@ -5,6 +5,7 @@ import {
   runRejectsInvalidAndUnusedAllowAxioms,
 } from "./axioms/allow-axiom-cli.fake.ts";
 import {
+  runInternalNameRelocationImmutability,
   runModuleDependenciesBothModes,
   runPredicateWeakeningThroughTypes,
   runScopedOutOfScopeAxioms,
@@ -38,6 +39,12 @@ describe("Lean witness", () => {
   it.live(
     "detects predicate weakening referenced through structure fields and inductive constructors",
     runPredicateWeakeningThroughTypes,
+    { timeout: 120_000 }
+  );
+
+  it.live(
+    "normalizes relocated internal private and match names without weakening immutability",
+    runInternalNameRelocationImmutability,
     { timeout: 120_000 }
   );
 });
