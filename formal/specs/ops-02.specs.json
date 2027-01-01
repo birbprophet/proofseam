@@ -85,6 +85,12 @@
           "find": "Rec.keys(value).length === Rec.keys(fields).length &&",
           "replace": "true &&",
           "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "llbcPath: `${itemModule}::{type}::${name}`,",
+          "replace": "llbcPath: `${module}::{type}::${name}`,",
+          "killedBy": "binds every LLBC body to one declared source function"
         }
       ]
     },
@@ -173,6 +179,12 @@
           "find": "(!Rec.has(value, \"Value\") &&",
           "replace": "(true &&",
           "killedBy": "registers shared identifiers only from checked crate positions"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "llbcPath: `${itemModule}::{trait}::${name}`,",
+          "replace": "llbcPath: `${module}::{trait}::${name}`,",
+          "killedBy": "binds every LLBC body to one declared source function"
         }
       ]
     },

@@ -41,7 +41,19 @@ export interface DeclSeed {
   readonly id?: number;
   readonly inputs?: number;
 }
-const seedOf = (fn: SourceFn): DeclSeed => ({ path: fn.llbcPath, fn });
+export const fileModuleOf = (file: string): string =>
+  Str.replaceAll(
+    "/",
+    "::"
+  )(Str.replace(/^proofseam-kcheck-core\/src\/|\.rs$/gu, "")(file));
+const charonPathOf = (fn: SourceFn): string => {
+  const itemModule = fileModuleOf(fn.file);
+  const name = Str.split("::")(fn.key).at(-1) ?? "";
+  if (Str.includes("::<")(fn.key)) return `${itemModule}::{trait}::${name}`;
+  if (fn.key === `${itemModule}::${name}`) return `${itemModule}::${name}`;
+  return `${itemModule}::{type}::${name}`;
+};
+const seedOf = (fn: SourceFn): DeclSeed => ({ path: charonPathOf(fn), fn });
 export const SEEDS = Arr.map(FUNCTIONS, seedOf);
 const FILES = Arr.dedupe(Arr.map(FUNCTIONS, (fn) => fn.file));
 export const ATTRIBUTES = {

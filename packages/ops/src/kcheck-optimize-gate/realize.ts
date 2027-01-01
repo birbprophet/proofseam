@@ -118,7 +118,7 @@ const scanItems = (module: string, source: string, file = module) =>
           functions.push({
             ...base,
             key: `${module}::<${self} as ${typeText(trait)}>::${name}`,
-            llbcPath: `${module}::{trait}::${name}`,
+            llbcPath: `${itemModule}::{trait}::${name}`,
           });
         else if (owner === undefined)
           functions.push({
@@ -132,7 +132,7 @@ const scanItems = (module: string, source: string, file = module) =>
           functions.push({
             ...base,
             key: `${module}::${self}::${name}`,
-            llbcPath: `${module}::{type}::${name}`,
+            llbcPath: `${itemModule}::{type}::${name}`,
             leanName: `${module}.${self}.${name}`,
             leanDoc: `[${CRATE}::${module}::{${CRATE}::${module}::${self}}::${name}]:`,
           });
