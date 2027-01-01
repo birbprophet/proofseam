@@ -196,7 +196,9 @@ export const cliCheckLeanOps = {
     readonly cwd: string;
     readonly file: string;
     readonly crates: RealizeConfig["crates"];
-    readonly runCli: (args: ReadonlyArray<string>) => E.Effect<
+    readonly runCli: (
+      args: ReadonlyArray<string>
+    ) => E.Effect<
       {
         readonly output: string;
         readonly exitCode: number;
@@ -301,10 +303,7 @@ export const cliCheckLeanOps = {
         catch: (e) => cf("io", Sh.causeMsg(e)),
       });
     }),
-  preRefusalReport: (
-    cwd: string,
-    pre: StrictZeroEnvironment
-  ): CheckReport => ({
+  preRefusalReport: (cwd: string, pre: StrictZeroEnvironment): CheckReport => ({
     tool: "proofseam",
     command: "check",
     ...pre.identity,

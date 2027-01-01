@@ -429,8 +429,7 @@ export const provOps = {
         ? rustPathSegments(node.childForFieldName("type"))
         : [name];
     const ownsSelf =
-      node.type !== "function_item" &&
-      node.type !== "function_signature_item";
+      node.type !== "function_item" && node.type !== "function_signature_item";
     contexts.push(
       provOps.makeContext(scope, {
         self: ownsSelf ? owner : current.self,

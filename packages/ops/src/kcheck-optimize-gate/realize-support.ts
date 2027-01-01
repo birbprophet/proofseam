@@ -226,7 +226,10 @@ export const realizeSupportOps = {
   scanModule: (input: {
     readonly module: string;
     readonly source: string;
-    readonly scanItems: (module: string, source: string) => {
+    readonly scanItems: (
+      module: string,
+      source: string
+    ) => {
       readonly functions: ReadonlyArray<SourceFunction>;
       readonly constructors: ReadonlyArray<SourceCallable>;
       readonly generated: ReadonlyArray<GeneratedOrigin>;
