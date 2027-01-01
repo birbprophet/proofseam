@@ -136,10 +136,7 @@ export const registerRuntimeSkipTests = (): void => {
               })),
             },
           });
-          assert.deepStrictEqual(
-            problemsOf(checkSpecs({ root })),
-            []
-          );
+          assert.deepStrictEqual(problemsOf(checkSpecs({ root })), []);
           const valid = Arr.join(R.keys(accepted), "|");
           const plan = path.join(root, "plan");
           for (const file of [plan, plan + ".bail"])
