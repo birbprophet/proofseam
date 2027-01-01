@@ -232,9 +232,7 @@ const evalIndex = <Err>(
                     Z3_sort_kind.Z3_INT_SORT
               );
               if (!isInt)
-                return yield* E.fail(
-                  fail(`Z3 returned non-integer for x${i}`)
-                );
+                return yield* E.fail(fail(`Z3 returned non-integer for x${i}`));
               return yield* syncSession(session, fail, () =>
                 Number(BigInt(Z3.get_numeral_string(ctx, v)))
               );

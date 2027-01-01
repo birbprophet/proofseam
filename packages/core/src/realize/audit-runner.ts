@@ -330,7 +330,12 @@ const runSingleAttempt = (
     const fallbackDuration = nanosToMs(endNanos - startNanos);
     if (Exit.isFailure(ex)) {
       const msg = Str.trim(Cause.pretty(ex.cause));
-      return auditRunnerOps.makeInfraAttempt(attempt, msg, fallbackDuration, cfg);
+      return auditRunnerOps.makeInfraAttempt(
+        attempt,
+        msg,
+        fallbackDuration,
+        cfg
+      );
     }
     return ex.value;
   });

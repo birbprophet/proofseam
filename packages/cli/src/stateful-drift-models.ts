@@ -52,7 +52,8 @@ const toSchema = (fs: typeof Shape.Type) =>
 const and = (ts: ReadonlyArray<string>) => `(and true ${A.join(ts, " ")})`;
 
 export const dig = (v: S.Json) => C.sha256Digest(W.canonicalJsonSignedZero(v));
-export const mkV = (v: C.GateVerdictInput) => E.fromResult(C.makeGateVerdict(v));
+export const mkV = (v: C.GateVerdictInput) =>
+  E.fromResult(C.makeGateVerdict(v));
 const Int = S.Int.check(
   S.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })
 );
