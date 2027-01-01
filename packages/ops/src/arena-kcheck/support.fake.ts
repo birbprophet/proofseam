@@ -35,7 +35,7 @@ export const outcomeExitCode = (outcome: ParityOutcome): number | null => {
   return 99;
 };
 
-export const makeStub = (dir: string, name: string, body: string): string => {
+const makeStub = (dir: string, name: string, body: string): string => {
   const p = path.join(dir, name);
   fs.writeFileSync(p, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   return p;
@@ -103,3 +103,5 @@ export const waitUntil = (
       return predicate();
     })
   );
+
+export const arenaSupportOps = { makeStub };

@@ -8,9 +8,8 @@ import * as M from "../kcheck-optimize-gate/realize.ts";
 import {
   CLAIMED,
   CRATE,
-  edit,
   isObject,
-  replaceAt,
+  kcheckCoreOps,
   type SourceFn,
   SOURCES,
 } from "./core.fake.ts";
@@ -21,6 +20,8 @@ import {
   llbcOf,
   SEEDS,
 } from "./llbc-crate.fake.ts";
+
+const { edit, replaceAt } = kcheckCoreOps;
 
 const indexOf = (text: string, needle: string): number => {
   const hit = Str.indexOf(needle)(text);

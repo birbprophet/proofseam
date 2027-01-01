@@ -17,13 +17,7 @@ import {
   selectPlan,
   selectShards,
 } from "../select-shards.ts";
-import {
-  assertFullFormalShards,
-  assertHostedChecks,
-  assertScopedFormalShards,
-  outputOf,
-  unionShards,
-} from "./assertions.fake.ts";
+import { selectShardOps } from "./assertions.fake.ts";
 import {
   BAD_GLOB_PATHS,
   EMPTY_TRIGGERS,
@@ -36,6 +30,17 @@ import {
   UNSAFE_PATHS,
   withTempRoot,
 } from "./fixtures.fake.ts";
+
+const {
+  assertFullFormalShards,
+  assertHostedChecks,
+  assertScopedFormalShards,
+  outputOf,
+  unionShards,
+} = selectShardOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const testRoutingAndWorkflow = () =>
   Effect.gen(function* () {
@@ -355,7 +360,7 @@ export const testRoutingAndWorkflow = () =>
         return {
           ok: result.status === 0,
           calls: Arr.filter(
-            Str.split("\n")(fs.readFileSync(calls, "utf8")),
+            Str.split("\n")(readUtf8(calls)),
             Str.isNonEmpty
           ).sort(),
         };

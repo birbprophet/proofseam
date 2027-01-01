@@ -8,11 +8,12 @@ import * as Str from "effect/String";
 import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { MAX_HOLDOUT_MANIFEST_BYTES, runBugReplayCli } from "../bug-replay.ts";
 import {
+  bugReplayOps,
   makeHoldoutEntry,
-  makeHoldoutManifest,
   makeSampleManifest,
-  withTempDir,
 } from "./support.fake.ts";
+
+const { makeHoldoutManifest, withTempDir } = bugReplayOps;
 
 export const testHoldoutRefusals = () =>
   withTempDir("proofseam-holdout-refusals-", (root) =>

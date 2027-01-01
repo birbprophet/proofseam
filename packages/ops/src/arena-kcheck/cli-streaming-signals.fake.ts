@@ -7,7 +7,12 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
 import { DEFAULT_SAMPLE_FILE_TIMEOUT_MS } from "../arena-kcheck.ts";
-import { isPidAlive, makeStub, waitUntil } from "./support.fake.ts";
+import { arenaSupportOps, isPidAlive, waitUntil } from "./support.fake.ts";
+
+const { makeStub } = arenaSupportOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const checkStreamingAndSignals = async ({
   dir,
@@ -219,7 +224,7 @@ export const checkStreamingAndSignals = async ({
   );
   const budgetPids = Arr.map(
     Arr.filter(
-      Str.split(/\s+/u)(Str.trim(fs.readFileSync(budgetPidFile, "utf8"))),
+      Str.split(/\s+/u)(Str.trim(readUtf8(budgetPidFile))),
       (s) => s !== ""
     ),
     (s) => Number(s)
@@ -277,7 +282,7 @@ export const checkStreamingAndSignals = async ({
   );
   const timeoutPids = Arr.map(
     Arr.filter(
-      Str.split(/\s+/u)(Str.trim(fs.readFileSync(timeoutPidFile, "utf8"))),
+      Str.split(/\s+/u)(Str.trim(readUtf8(timeoutPidFile))),
       (s) => s !== ""
     ),
     (s) => Number(s)
@@ -354,7 +359,7 @@ export const checkStreamingAndSignals = async ({
         Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(sigOut) &&
         fs.existsSync(sigPidFile) &&
         Arr.filter(
-          Str.split(/\s+/u)(Str.trim(fs.readFileSync(sigPidFile, "utf8"))),
+          Str.split(/\s+/u)(Str.trim(readUtf8(sigPidFile))),
           (s) => s !== ""
         ).length === 2,
       5000
@@ -362,7 +367,7 @@ export const checkStreamingAndSignals = async ({
     assert.isTrue(ready, `hang stub did not start for ${sig}`);
     const spawnedPids = Arr.map(
       Arr.filter(
-        Str.split(/\s+/u)(Str.trim(fs.readFileSync(sigPidFile, "utf8"))),
+        Str.split(/\s+/u)(Str.trim(readUtf8(sigPidFile))),
         (s) => s !== ""
       ),
       (s) => Number(s)

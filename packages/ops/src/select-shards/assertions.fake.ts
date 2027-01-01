@@ -77,7 +77,7 @@ export const PLAN_FAIL_PATHS: ReadonlyArray<unknown> = [
   ...BAD_GLOB_PATHS,
 ];
 
-export const unionShards = (
+const unionShards = (
   a: ReadonlyArray<string>,
   b: ReadonlyArray<string>
 ): ReadonlyArray<string> => {
@@ -85,7 +85,7 @@ export const unionShards = (
   return Arr.filter(ALL_SHARDS, (id) => s.has(id));
 };
 
-export const outputOf = (
+const outputOf = (
   plan: SelectPlan,
   changed: ReadonlyArray<string> = [],
   suites: ReadonlyArray<FormalSuite> = SUITES
@@ -93,7 +93,7 @@ export const outputOf = (
 
 const IDLE = { formal: false, lean: false, core_mbt: false, dogfood: false };
 
-export const assertHostedChecks = (
+const assertHostedChecks = (
   out: ReturnType<typeof buildSelectOutput>,
   ids: ReadonlyArray<string>,
   label: string,
@@ -181,7 +181,7 @@ export const assertFormalShards = (input: {
   );
 };
 
-export const assertScopedFormalShards = (
+const assertScopedFormalShards = (
   out: ReturnType<typeof buildSelectOutput>,
   changed: ReadonlyArray<string>,
   label: string
@@ -204,9 +204,17 @@ export const assertScopedFormalShards = (
   });
 };
 
-export const assertFullFormalShards = (
+const assertFullFormalShards = (
   out: ReturnType<typeof buildSelectOutput>,
   label: string
 ): void => {
   assertFormalShards({ out, scoped: false, total: SUITES.length, label });
+};
+
+export const selectShardOps = {
+  assertFullFormalShards,
+  assertHostedChecks,
+  assertScopedFormalShards,
+  outputOf,
+  unionShards,
 };

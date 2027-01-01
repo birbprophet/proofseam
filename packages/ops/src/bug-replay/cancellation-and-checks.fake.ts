@@ -10,10 +10,12 @@ import * as Result from "effect/Result";
 import { runBugReplayCli, toKcheckBenchManifest } from "../bug-replay.ts";
 import { installCheckStop, runBenchCli } from "../kcheck-bench.ts";
 import {
+  bugReplayOps,
   makeSampleManifest,
   observedCheck,
-  withTempDir,
 } from "./support.fake.ts";
+
+const { withTempDir } = bugReplayOps;
 
 export const testCancellationOrder = () =>
   Effect.sync(() => {

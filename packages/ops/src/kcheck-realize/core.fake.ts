@@ -27,7 +27,7 @@ export const failing = (report: M.RealizeReport): ReadonlyArray<string> =>
     Arr.filter(report.checks, (c) => !c.ok),
     (c) => c.name
   );
-export const edit = (module: string, change: (source: string) => string) =>
+const edit = (module: string, change: (source: string) => string) =>
   new Map([...SOURCES, [module, change(SOURCES.get(module) ?? "")] as const]);
 
 export type Path = ReadonlyArray<string>;
@@ -39,7 +39,7 @@ export const isObject = (
   value: unknown
 ): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
-export const nodesOf = (
+const nodesOf = (
   node: unknown,
   path: Path = []
 ): ReadonlyArray<Located> => [
@@ -50,7 +50,7 @@ export const nodesOf = (
       )
     : []),
 ];
-export const replaceAt = (
+const replaceAt = (
   value: unknown,
   path: Path,
   next: unknown
@@ -83,7 +83,7 @@ export const NULLABLE = [
   "kind.Ref.1",
 ] as const;
 export const FREE_TEXT = ["name", "Str", "comments_before.0", "1.0"] as const;
-export const endsWithAny = (
+const endsWithAny = (
   path: Path,
   tails: ReadonlyArray<string>
 ): boolean =>
@@ -119,3 +119,5 @@ export const corruptedAt = (body: unknown) => (located: Located) =>
     next,
     body: replaceAt(body, located.path, next),
   }));
+
+export const kcheckCoreOps = { edit, endsWithAny, nodesOf, replaceAt };

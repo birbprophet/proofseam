@@ -38,10 +38,12 @@ import {
   runBugReplayCli,
 } from "../bug-replay.ts";
 import {
+  bugReplayOps,
   makeHoldoutEntry,
-  makeHoldoutManifest,
   makeSampleManifest,
 } from "./support.fake.ts";
+
+const { makeHoldoutManifest } = bugReplayOps;
 
 export const testSchemaAndSplits = () =>
   Effect.gen(function* () {

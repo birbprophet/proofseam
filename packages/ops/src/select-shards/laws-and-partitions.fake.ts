@@ -15,17 +15,13 @@ import {
 } from "../select-shards.ts";
 import {
   assertFormalShards,
-  assertFullFormalShards,
-  assertHostedChecks,
-  assertScopedFormalShards,
   FULL_FORMAL_FALLBACK_FILES,
   FULL_FORMAL_FILES,
   FULL_FORMAL_ONLY_FILES,
-  outputOf,
   PLAN_FAIL_PATHS,
   SAFE_EXTRA_FILES,
   SCOPED_FORMAL_FILES,
-  unionShards,
+  selectShardOps,
 } from "./assertions.fake.ts";
 import {
   EMPTY_TRIGGERS,
@@ -33,6 +29,14 @@ import {
   FAIL_CLOSED_PATHS,
   SUITES,
 } from "./fixtures.fake.ts";
+
+const {
+  assertFullFormalShards,
+  assertHostedChecks,
+  assertScopedFormalShards,
+  outputOf,
+  unionShards,
+} = selectShardOps;
 
 export const testShardLaws = () =>
   Effect.gen(function* () {

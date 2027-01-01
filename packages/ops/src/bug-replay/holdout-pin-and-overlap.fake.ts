@@ -8,13 +8,17 @@ import * as Str from "effect/String";
 import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { runBugReplayCli } from "../bug-replay.ts";
 import {
+  bugReplayOps,
   makeHoldoutEntry,
-  makeHoldoutManifest,
   makeSampleManifest,
   observedCheck,
   sha256Hex,
-  withTempDir,
 } from "./support.fake.ts";
+
+const { makeHoldoutManifest, withTempDir } = bugReplayOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const testHoldoutPin = () =>
   withTempDir("proofseam-holdout-pin-", (root) =>
@@ -127,7 +131,7 @@ export const testHoldoutPin = () =>
       });
       assert.strictEqual(wsMismatch.exitCode, 1);
 
-      assert.strictEqual(fs.readFileSync(targetPath, "utf8"), originalContent);
+      assert.strictEqual(readUtf8(targetPath), originalContent);
     })
   );
 

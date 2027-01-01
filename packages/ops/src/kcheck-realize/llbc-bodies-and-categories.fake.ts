@@ -10,13 +10,11 @@ import * as M from "../kcheck-optimize-gate/realize.ts";
 import {
   CLAIMED,
   corruptedAt,
-  endsWithAny,
   isObject,
   isRef,
   JUNK,
-  nodesOf,
+  kcheckCoreOps,
   type Path,
-  replaceAt,
   SOURCES,
 } from "./core.fake.ts";
 import {
@@ -25,8 +23,8 @@ import {
   CONSTANT,
   type Definition,
   FLAT_BODY,
-  flatOf,
   GOOD_BODY,
+  llbcBodyOps,
   LOCAL,
   LOCAL_AT,
   localsOf,
@@ -39,24 +37,26 @@ import {
   ref,
   RICH_BODIES,
   SPAN_AT,
-  structuredOf,
   SWITCH,
   TYPE,
   TYPE_AT,
   use,
 } from "./llbc-body.fake.ts";
 import {
-  accepts,
   type DeclSeed,
-  failsWith,
   GOOD,
   goodBody,
   isValid,
+  llbcCrateOps,
   llbcOf,
-  readOne,
-  refuses,
   SEEDS,
 } from "./llbc-crate.fake.ts";
+
+const { accepts, failsWith, readOne, refuses } = llbcCrateOps;
+
+const { flatOf, structuredOf } = llbcBodyOps;
+
+const { endsWithAny, nodesOf, replaceAt } = kcheckCoreOps;
 
 const UNBOUNDED = [
   "id",

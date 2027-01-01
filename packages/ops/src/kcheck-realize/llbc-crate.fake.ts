@@ -15,6 +15,7 @@ import {
 } from "./core.fake.ts";
 import {
   type Definition,
+  llbcBodyOps,
   localsOf,
   makeSharedName,
   NO_PARAMS,
@@ -23,9 +24,10 @@ import {
   RANGE,
   ref,
   ROOT_NAME,
-  structuredOf,
   TYPE,
 } from "./llbc-body.fake.ts";
+
+const { structuredOf } = llbcBodyOps;
 
 export interface DeclSeed {
   readonly path: string;
@@ -53,7 +55,7 @@ export const ATTRIBUTES = {
   public: true,
   exported: false,
 };
-export const metaOf = (
+const metaOf = (
   text: string | null,
   data: unknown,
   flags: { readonly is_local: boolean; readonly has_errors: boolean }
@@ -126,7 +128,7 @@ export const crateOf = (input: CrateParts) => ({
   },
   has_errors: input.hasErrors ?? false,
 });
-export const functionOf = (id: number, body: unknown, inputs = 0) => ({
+const functionOf = (id: number, body: unknown, inputs = 0) => ({
   def_id: id,
   item_meta: META,
   generics: NO_PARAMS,
@@ -192,7 +194,7 @@ export const leanSeed = (key: string): LeanSeed => {
     source: `Source: '${fn?.file ?? ""}', lines ${fn?.at ?? ""}`,
   };
 };
-export const plainSeed = (kind: string, name: string): LeanSeed => ({
+const plainSeed = (kind: string, name: string): LeanSeed => ({
   kind,
   name,
   doc: `[external::${name}]`,
@@ -200,7 +202,7 @@ export const plainSeed = (kind: string, name: string): LeanSeed => ({
 });
 export const leanItem = (seed: LeanSeed) =>
   `/-- ${seed.doc}\n    ${seed.source}\n    Visibility: public -/\n@[rust_fun "{[@T]}::def"]\n${seed.kind} ${seed.name} : Nat\n`;
-export const leanOf = (
+const leanOf = (
   seeds: ReadonlyArray<LeanSeed>,
   opening = `namespace ${CRATE}`,
   closing = `end ${CRATE}`
@@ -226,7 +228,7 @@ export const GOOD: M.RealizeEvidence = {
   lean: leanOf(LEAN_SEEDS),
   sources: SOURCES,
 };
-export const failsWith = (
+const failsWith = (
   change: Partial<M.RealizeEvidence>,
   check: string
 ) => {
@@ -237,7 +239,7 @@ export const failsWith = (
   assert.include(failing(report), check);
 };
 
-export const readOne = (
+const readOne = (
   body: unknown,
   options: {
     readonly prelude?: ReadonlyArray<Definition>;
@@ -254,7 +256,7 @@ export const readOne = (
     }),
   };
 };
-export const accepts = (
+const accepts = (
   body: unknown,
   prelude: ReadonlyArray<Definition> = PRELUDE
 ): void => {
@@ -265,15 +267,27 @@ export const accepts = (
     JSON.stringify(body)
   );
 };
-export const refuses = (body: unknown, shown: string): void => {
+const refuses = (body: unknown, shown: string): void => {
   const { inventory } = readOne(body);
   assert.deepStrictEqual(inventory?.extracted, [], shown);
   assert.strictEqual(inventory?.unexpected.length, 1, shown);
 };
 
-export const statusOf = (body: unknown, parts: Partial<CrateParts> = {}) =>
+const statusOf = (body: unknown, parts: Partial<CrateParts> = {}) =>
   L.readBodies(
     crateOf({ names: [], functions: [functionOf(5, body)], ...parts })
   )?.get(5);
 export const isValid = (body: unknown): boolean =>
   typeof statusOf(body) === "object";
+
+export const llbcCrateOps = {
+  accepts,
+  failsWith,
+  functionOf,
+  leanOf,
+  metaOf,
+  plainSeed,
+  readOne,
+  refuses,
+  statusOf,
+};

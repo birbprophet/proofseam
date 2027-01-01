@@ -5,7 +5,9 @@ import * as Rec from "effect/Record";
 
 import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { auditWorkflow } from "../workflow-hygiene-guard/audit.ts";
-import { indentBlock, makeWorkflow, rulesOf } from "./support.fake.ts";
+import { makeWorkflow, rulesOf, workflowHygieneOps } from "./support.fake.ts";
+
+const { indentBlock } = workflowHygieneOps;
 
 const KCHECK_EXCEPTION_FILES = {
   kcheckRelease: {

@@ -29,12 +29,17 @@ import {
   type MutationReplayReport,
   parseMutationManifest,
 } from "../kcheck-bench.ts";
-import { equivalentIds, REPO_ROOT, withTempDir } from "./support.fake.ts";
+import { bugReplayOps, equivalentIds, REPO_ROOT } from "./support.fake.ts";
+
+const { withTempDir } = bugReplayOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const testCommittedManifest = () =>
   Effect.sync(() => {
     const manifestPath = path.join(REPO_ROOT, DEFAULT_BUG_REPLAY_MANIFEST_PATH);
-    const raw = fs.readFileSync(manifestPath, "utf8");
+    const raw = readUtf8(manifestPath);
     assert.strictEqual(Str.includes("sealed-holdout")(raw), false);
     assert.strictEqual(Str.includes("holdout")(raw), false);
     const parsed = parseBugReplayManifest(raw);
@@ -229,7 +234,7 @@ export const testProjectionDrift = () =>
         DEFAULT_BUG_REPLAY_MANIFEST_PATH
       );
       const corpus = yield* Effect.fromResult(
-        parseBugReplayManifest(fs.readFileSync(manifestPath, "utf8"))
+        parseBugReplayManifest(readUtf8(manifestPath))
       );
       for (const e of corpus.mutations) {
         const target = path.join(root, e.file);

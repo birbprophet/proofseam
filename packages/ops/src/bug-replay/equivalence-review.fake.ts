@@ -19,14 +19,19 @@ import {
   parseMutationManifest,
   runBenchCli,
 } from "../kcheck-bench.ts";
-import { observedCheck, REPO_ROOT, withTempDir } from "./support.fake.ts";
+import { bugReplayOps, observedCheck, REPO_ROOT } from "./support.fake.ts";
+
+const { withTempDir } = bugReplayOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const testEquivalenceReview = () =>
   withTempDir("proofseam-equivalence-", (root) =>
     Effect.gen(function* () {
       const source = path.join(REPO_ROOT, DEFAULT_BUG_REPLAY_MANIFEST_PATH);
       const corpus = yield* Effect.fromResult(
-        parseBugReplayManifest(fs.readFileSync(source, "utf8"))
+        parseBugReplayManifest(readUtf8(source))
       );
       const rows = corpus.mutations;
       const reviewed = Arr.findFirst(

@@ -14,7 +14,7 @@ import {
   selectPlan,
   twinInputsOf,
 } from "../select-shards.ts";
-import { assertScopedFormalShards } from "./assertions.fake.ts";
+import { selectShardOps } from "./assertions.fake.ts";
 import { replaySuite, SUITES } from "./fixtures.fake.ts";
 import { checkSpecsContractAndMixedTargets } from "./scoping-mixed-targets.fake.ts";
 import {
@@ -22,6 +22,8 @@ import {
   checkSpecsDiffAndPacking,
   type RepoScopeContext,
 } from "./scoping-specs-and-shards.fake.ts";
+
+const { assertScopedFormalShards } = selectShardOps;
 
 const checkOpsScopingAndDogfoodArgs = ({
   files,

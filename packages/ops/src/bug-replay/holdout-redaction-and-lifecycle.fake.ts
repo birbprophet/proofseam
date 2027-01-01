@@ -13,14 +13,18 @@ import {
   runBugReplayCli,
 } from "../bug-replay.ts";
 import {
+  bugReplayOps,
   makeHoldoutEntry,
-  makeHoldoutManifest,
   makeSampleManifest,
   observedCheck,
   REPO_ROOT,
   sha256Hex,
-  withTempDir,
 } from "./support.fake.ts";
+
+const { makeHoldoutManifest, withTempDir } = bugReplayOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const testHoldoutRedaction = () =>
   withTempDir("proofseam-holdout-redact-", (root) =>
@@ -231,8 +235,8 @@ export const testProcessLifecycles = () =>
         );
         assert.strictEqual(child.status, expected, script + child.stderr);
         assert.deepStrictEqual(fs.readdirSync(tmp), []);
-        assert.strictEqual(fs.readFileSync(target, "utf8"), entry.find);
-        assert.strictEqual(fs.readFileSync(victim, "utf8"), "safe");
+        assert.strictEqual(readUtf8(target), entry.find);
+        assert.strictEqual(readUtf8(victim), "safe");
         assert.isFalse(Str.includes(entry.oracle)(child.stderr + child.stdout));
       }
       const changed = yield* runBugReplayCli({
@@ -258,7 +262,7 @@ export const testProcessLifecycles = () =>
       });
       assert.strictEqual(changed.exitCode, 1);
       assert.include(changed.stderr, "source bytes changed");
-      assert.strictEqual(fs.readFileSync(target, "utf8"), "concurrent edit");
+      assert.strictEqual(readUtf8(target), "concurrent edit");
       yield* Effect.sleep(600);
       assert.isFalse(fs.existsSync(marker));
     })

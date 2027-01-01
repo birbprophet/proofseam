@@ -24,8 +24,8 @@ import {
 } from "../select-shards.ts";
 import {
   assertFormalShards,
-  outputOf,
   SAFE_EXTRA_FILES,
+  selectShardOps,
 } from "./assertions.fake.ts";
 import {
   BALANCE_SECONDS,
@@ -36,6 +36,8 @@ import {
   REPO_ROOT,
   SUITES,
 } from "./fixtures.fake.ts";
+
+const { outputOf } = selectShardOps;
 
 const modelSchedule = (suites: ReadonlyArray<FormalSuite>, count: number) => {
   const shards = Arr.makeBy(count, (id) => ({

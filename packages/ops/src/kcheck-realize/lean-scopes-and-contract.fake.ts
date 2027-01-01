@@ -9,17 +9,17 @@ import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import * as M from "../kcheck-optimize-gate/realize.ts";
 import { CONTRACT, CRATE, failing, LEAN_NAMES } from "./core.fake.ts";
 import {
-  failsWith,
   GOOD,
   LEAN_SEEDS,
   leanItem,
-  leanOf,
   type LeanSeed,
   leanSeed,
+  llbcCrateOps,
   llbcOf,
-  plainSeed,
   SEEDS,
 } from "./llbc-crate.fake.ts";
+
+const { failsWith, leanOf, plainSeed } = llbcCrateOps;
 
 const SCOPE_FAULTS = {
   "premature end": { before: `end ${CRATE}`, closing: "" },

@@ -354,11 +354,11 @@ const bodyWith = (locals: unknown, body: unknown) => ({
   body,
   comments: [[0, ["note"]]],
 });
-export const structuredOf = (
+const structuredOf = (
   kinds: ReadonlyArray<unknown>,
   locals: unknown = LOCALS
 ) => ({ Structured: bodyWith(locals, block(kinds)) });
-export const flatOf = (
+const flatOf = (
   terminators: ReadonlyArray<unknown>,
   locals: unknown = LOCALS
 ) => ({
@@ -411,3 +411,5 @@ export const RICH_BODIES = [
 export const SPAN_AT = ["Structured", "span"];
 export const TYPE_AT = ["Structured", "locals", "locals", "0", "ty"];
 export const LOCAL_AT = ["Structured", "locals", "locals", "0", "index"];
+
+export const llbcBodyOps = { flatOf, structuredOf };

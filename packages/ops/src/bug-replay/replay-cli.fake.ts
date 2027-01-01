@@ -22,12 +22,17 @@ import {
 } from "../bug-replay.ts";
 import { parseMutationManifest, runBenchCli } from "../kcheck-bench.ts";
 import {
+  bugReplayOps,
   equivalentIds,
   makeSampleManifest,
   observedCheck,
   REPO_ROOT,
-  withTempDir,
 } from "./support.fake.ts";
+
+const { withTempDir } = bugReplayOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 export const testReplayIsolationAndLadder = () =>
   withTempDir("proofseam-bug-replay-test-", (dir) =>
@@ -81,7 +86,7 @@ export const testReplayIsolationAndLadder = () =>
         ],
       });
       assert.strictEqual(exportCli.exitCode, 0);
-      const exportedRaw = fs.readFileSync(exportedPath, "utf8");
+      const exportedRaw = readUtf8(exportedPath);
       assert.strictEqual(
         Result.isSuccess(parseMutationManifest(exportedRaw)),
         true
@@ -101,7 +106,7 @@ export const testReplayIsolationAndLadder = () =>
         ],
       });
       assert.strictEqual(refused.exitCode, 1);
-      assert.strictEqual(fs.readFileSync(exportedPath, "utf8"), exportedRaw);
+      assert.strictEqual(readUtf8(exportedPath), exportedRaw);
       fs.unlinkSync(link);
       const first = sample.mutations[0];
       const firstPath = path.join(dir, first.file);
@@ -340,7 +345,7 @@ export const testReplayIsolationAndLadder = () =>
       });
       assert.strictEqual(exported.exitCode, 0);
       const decoded = parseMutationManifest(
-        fs.readFileSync(exportedPath, "utf8")
+        readUtf8(exportedPath)
       );
       if (Result.isFailure(decoded)) return assert.fail(decoded.failure);
       assert.strictEqual(decoded.success.version, 2);

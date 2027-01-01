@@ -29,7 +29,7 @@ export const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..");
 export const sha256Hex = (data: string | Uint8Array): string =>
   createHash("sha256").update(data).digest("hex");
 
-export const withTempDir = <A, E>(
+const withTempDir = <A, E>(
   prefix: string,
   use: (dir: string) => Effect.Effect<A, E>
 ): Effect.Effect<A, E> =>
@@ -160,10 +160,12 @@ export const makeHoldoutEntry = (
   expectedOutcome: overrides?.expectedOutcome ?? "killed",
 });
 
-export const makeHoldoutManifest = (
+const makeHoldoutManifest = (
   first: HoldoutEntry,
   ...rest: ReadonlyArray<HoldoutEntry>
 ): HoldoutManifest => ({
   version: 1,
   mutations: [first, ...rest],
 });
+
+export const bugReplayOps = { makeHoldoutManifest, withTempDir };

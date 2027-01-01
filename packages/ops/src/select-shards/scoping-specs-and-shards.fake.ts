@@ -33,8 +33,10 @@ import {
   type SelectPlan,
   selectPlan,
 } from "../select-shards.ts";
-import { assertFullFormalShards, outputOf } from "./assertions.fake.ts";
+import { selectShardOps } from "./assertions.fake.ts";
 import { REPO_ROOT, SUITES } from "./fixtures.fake.ts";
+
+const { assertFullFormalShards, outputOf } = selectShardOps;
 
 export const buildRepoScopeContext = () =>
   Effect.gen(function* () {

@@ -3,7 +3,7 @@ import * as Str from "effect/String";
 
 import { auditWorkflow } from "../workflow-hygiene-guard/audit.ts";
 
-export const indentBlock = (text: string, spaces: string): string =>
+const indentBlock = (text: string, spaces: string): string =>
   Arr.join(
     Arr.map(Str.split("\n")(text), (line) =>
       line === "" ? "" : `${spaces}${line}`
@@ -33,3 +33,5 @@ export const rulesOf = (content: string) =>
     auditWorkflow({ file: ".github/workflows/test.yml", content }),
     (finding) => finding.rule
   );
+
+export const workflowHygieneOps = { indentBlock };

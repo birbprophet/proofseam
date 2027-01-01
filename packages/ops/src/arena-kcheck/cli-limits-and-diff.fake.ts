@@ -8,6 +8,9 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
+
 export const testLimitsAndDiffCli = (script: string) =>
   Effect.acquireUseRelease(
     Effect.sync(() =>
@@ -264,7 +267,7 @@ export const testLimitsAndDiffCli = (script: string) =>
         assert.isTrue(
           Str.includes("TOTAL\t10000000\t10000000\t0")(diffRes.stdout)
         );
-        const recordedCalls = fs.readFileSync(perfLog, "utf8");
+        const recordedCalls = readUtf8(perfLog);
         assert.isTrue(
           Str.includes("record -c 1000000 -e instructions:u")(recordedCalls)
         );

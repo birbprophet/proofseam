@@ -8,15 +8,13 @@ import * as L from "../kcheck-optimize-gate/llbc.ts";
 import * as M from "../kcheck-optimize-gate/realize.ts";
 import {
   corruptedAt,
-  endsWithAny,
   FREE_TEXT,
   FUNCTIONS,
   isObject,
   JUNK,
+  kcheckCoreOps,
   type Located,
-  nodesOf,
   NULLABLE,
-  replaceAt,
   SOURCES,
 } from "./core.fake.ts";
 import {
@@ -43,12 +41,14 @@ import {
 import {
   ATTRIBUTES,
   crateOf,
-  functionOf,
+  llbcCrateOps,
   META,
-  metaOf,
   signatureOf,
-  statusOf,
 } from "./llbc-crate.fake.ts";
+
+const { functionOf, metaOf, statusOf } = llbcCrateOps;
+
+const { endsWithAny, nodesOf, replaceAt } = kcheckCoreOps;
 
 const LAYOUT = {
   size: {

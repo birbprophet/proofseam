@@ -9,7 +9,12 @@ import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 import { checkStreamingAndSignals } from "./cli-streaming-signals.fake.ts";
-import { makeStub } from "./support.fake.ts";
+import { arenaSupportOps } from "./support.fake.ts";
+
+const { makeStub } = arenaSupportOps;
+
+const readUtf8 = (filePath: string): string =>
+  new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
 
 const checkLimitsCliHygiene = ({
   dir,
@@ -85,7 +90,7 @@ const checkLimitsCliHygiene = ({
   );
   assert.strictEqual(argvRes.status, 0, argvRes.stdout + argvRes.stderr);
   const argvLines = Arr.filter(
-    Str.split("\n")(fs.readFileSync(argvLog, "utf8")),
+    Str.split("\n")(readUtf8(argvLog)),
     (line) => line !== ""
   );
   const strictIdx = argvLines.indexOf("--strict-axioms");

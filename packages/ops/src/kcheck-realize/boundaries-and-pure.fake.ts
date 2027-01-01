@@ -10,11 +10,13 @@ import * as M from "../kcheck-optimize-gate/realize.ts";
 import {
   CLAIMED,
   CONTRACT,
-  edit,
   failing,
+  kcheckCoreOps,
   MODULES,
   SOURCES,
 } from "./core.fake.ts";
+
+const { edit } = kcheckCoreOps;
 
 const IMPURE = [
   "const fn raw(value: &u8) -> u8 { unsafe { *core::ptr::from_ref(value) } }",
