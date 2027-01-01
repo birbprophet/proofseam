@@ -26,25 +26,25 @@ import {
   runProcSafe,
 } from "../proc.ts";
 import {
-  crowd,
   CROWDED,
   FIELD_KEYS,
   FIELDS,
   FORKED,
   LEXEMES,
   ONCE,
+  procStagingOps,
   ranTimes,
   SHIM_KEYS,
   SHIMS,
-  spawnedWith,
   STAGED,
   STATUSES,
   swapOnceStarted,
   withFileCopySource,
   withLeg,
-  withRoots,
   write,
 } from "./fixtures.fake.ts";
+
+const { crowd, spawnedWith, withRoots } = procStagingOps;
 
 it.live(
   "runs a command at most once and only believes a complete bwrap report",

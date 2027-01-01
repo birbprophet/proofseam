@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 
 import { type AstWalkControl, walkAst } from "../ast-walker.ts";
 import {
-  gate,
+  astWalkerOps,
   iterableOf,
   RS_FILE,
   RUST_PATHS,
@@ -19,6 +19,8 @@ import {
   TS_SHADOWS,
   TS_TYPE_KEYS,
 } from "./fixtures.fake.ts";
+
+const { gate } = astWalkerOps;
 
 export const registerIterationAndOracle = (): void => {
   it.effect(

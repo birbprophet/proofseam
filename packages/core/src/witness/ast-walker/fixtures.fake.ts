@@ -107,12 +107,16 @@ export const SITES: ReadonlyArray<Site> = [
   ),
 ];
 
-export const TS_IMPORTS: ReadonlyArray<(name: string, module: string) => string> = [
+export const TS_IMPORTS: ReadonlyArray<
+  (name: string, module: string) => string
+> = [
   (k, m) => `import { ${k} } from "${m}";`,
   (k, m) => `import ${k} = require("${m}");`,
 ];
 
-export const TS_NESTS: ReadonlyArray<(imported: string, use: string) => string> = [
+export const TS_NESTS: ReadonlyArray<
+  (imported: string, use: string) => string
+> = [
   (i, u) => `${i} ${u}`,
   (i, u) => `declare module "m" { ${i} ${u} }`,
   (i, u) => `declare module "m" { ${i} namespace N { ${u} } }`,
@@ -127,7 +131,9 @@ export const TS_TYPE_KEYS: ReadonlyArray<(name: string) => string> = [
   (k) => `class A { a: { [${k}]: B }; }`,
 ];
 
-export const TS_HEADERS: ReadonlyArray<(type: string, body: string) => string> = [
+export const TS_HEADERS: ReadonlyArray<
+  (type: string, body: string) => string
+> = [
   (t, b) => `function f(x: any) { switch (x as ${t}) { default: ${b} } }`,
   (t, b) => `function f(x: any) { switch (g(x) as ${t}[]) { case x: ${b} } }`,
   (t, b) => `function f(a: ${t}, x: any) { ${b} }`,
@@ -151,7 +157,9 @@ export const TS_SHADOWS = [
   "class RATE {}",
 ] as const;
 
-export const TS_LOCALS: ReadonlyArray<(name: string, module: string) => string> = [
+export const TS_LOCALS: ReadonlyArray<
+  (name: string, module: string) => string
+> = [
   (k, m) =>
     `interface A { [() => { const ${k} = require("${m}"); type C = { [${k}]: B }; }]: B }`,
   (k, m) =>
@@ -199,7 +207,7 @@ export const RUST_PATHS: ReadonlyArray<(path: string) => string> = [
   (k) => `#[fee = ${k}] struct A;`,
 ];
 
-export const gate = (file: string, source: string): C.ZeroMagicConstantVerdict =>
+const gate = (file: string, source: string): C.ZeroMagicConstantVerdict =>
   W.evaluateZeroMagicConstantGate({
     schemaVersion: C.ZERO_MAGIC_CONSTANT_SCHEMA_VERSION,
     policy: {
@@ -260,3 +268,5 @@ export interface ModelNode {
 
 export const ancestors = (node: ModelNode): ReadonlyArray<ModelNode> =>
   node.parent === undefined ? [] : [...ancestors(node.parent), node.parent];
+
+export const astWalkerOps = { gate };

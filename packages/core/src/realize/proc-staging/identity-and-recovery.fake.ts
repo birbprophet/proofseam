@@ -25,11 +25,13 @@ import {
   LAUNCH_CAP,
   lostSibling,
   ONCE,
+  procStagingOps,
   ranTimes,
-  spawnedWith,
   STAGED,
   write,
 } from "./fixtures.fake.ts";
+
+const { spawnedWith } = procStagingOps;
 
 it.live(
   "holds one executable identity through every launch of an invocation",

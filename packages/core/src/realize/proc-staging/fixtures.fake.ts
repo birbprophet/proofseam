@@ -103,7 +103,7 @@ export const TARGETS = {
   "/absent/bin/tool": { open: undefined, scratch: [], sealed: ["/"] },
 } as const;
 
-export const after = (args: ReadonlyArray<string>, flag: string) =>
+const after = (args: ReadonlyArray<string>, flag: string) =>
   Arr.flatMap(Arr.fromIterable(args.entries()), ([at, arg]) =>
     arg === flag ? [args[at + 1] ?? ""] : []
   );
@@ -129,10 +129,10 @@ export const linkedPaths = (stage: PackedStage) => {
 
 export const BWRAP_CAP = 9000;
 
-export const upTo = <A>(n: number, make: (at: number) => A) =>
+const upTo = <A>(n: number, make: (at: number) => A) =>
   Arr.take(Arr.makeBy(n, make), n);
 
-export const crowd = (root: string, siblings: number) => {
+const crowd = (root: string, siblings: number) => {
   if (siblings <= 0) return;
   const seed = path.join(root, "cold-1");
   fs.writeFileSync(seed, "1\n");
@@ -158,7 +158,7 @@ echo err >&2
 "$0" -c 'echo again'
 exit 7`;
 
-export const withRoots = <T, A, E, R>(
+const withRoots = <T, A, E, R>(
   items: ReadonlyArray<T>,
   use: (entries: ReadonlyArray<readonly [T, string]>) => Effect.Effect<A, E, R>
 ): Effect.Effect<A, E, R> => {
@@ -174,7 +174,7 @@ export const withRoots = <T, A, E, R>(
   return step(0, []);
 };
 
-export const reports = (pid: string, then: string) =>
+const reports = (pid: string, then: string) =>
   `echo '{"child-pid": '${pid}'}' >&5; exec 5>&-; ${then}`;
 
 const LIVE = "exec sleep 30";
@@ -330,7 +330,7 @@ export const LEXEMES = {
   null: undefined,
 } as const;
 
-export const spawnedWith = <A, E>(
+const spawnedWith = <A, E>(
   use: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
   script: (launch: number) => string | undefined
 ) =>
@@ -449,7 +449,9 @@ export const ONCE = `#!/bin/sh\necho ran >> ran\necho ${ORIGINAL}\n`;
 
 export const ranTimes = (cwd: string) => {
   const file = path.join(cwd, "ran");
-  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  return fs.existsSync(file)
+    ? new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file))
+    : "";
 };
 
 export const STAGED = Arr.filter(LEGS, (leg) => leg === "staged");
@@ -463,3 +465,12 @@ for (;;) {
 }`;
 
 export const LAUNCH_CAP = 1000;
+
+export const procStagingOps = {
+  after,
+  crowd,
+  reports,
+  spawnedWith,
+  upTo,
+  withRoots,
+};

@@ -30,7 +30,6 @@ import {
 } from "../proc.ts";
 import { resolveExecutable } from "../rust-guard.ts";
 import {
-  after,
   assertDetached,
   BROKEN,
   BROKEN_KEYS,
@@ -39,12 +38,15 @@ import {
   linkedPaths,
   marker,
   PINNED,
+  procStagingOps,
   settled,
   TARGETS,
   ungated,
   withLeg,
   write,
 } from "./fixtures.fake.ts";
+
+const { after } = procStagingOps;
 
 it.live(
   "plans the same private view on every host without starting a process",

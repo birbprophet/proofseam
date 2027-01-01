@@ -17,7 +17,7 @@ import {
 } from "../ast-walker.ts";
 import {
   ancestors,
-  gate,
+  astWalkerOps,
   JS_SYNTAX,
   MODEL_ROLES,
   type ModelNode,
@@ -26,6 +26,8 @@ import {
   TIMEOUT,
   TS_FILE,
 } from "./fixtures.fake.ts";
+
+const { gate } = astWalkerOps;
 
 export const registerGrammarAndSites = (getRust: () => Language): void => {
   it.effect(

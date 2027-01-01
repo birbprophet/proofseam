@@ -46,7 +46,9 @@ export const codesOf = (
 ): ReadonlyArray<C.AdversarialRevertCostViolationCode> =>
   Arr.dedupe(Arr.map(verdict.violations, (v) => v.code));
 
-export const assertValidVerdict = (verdict: C.AdversarialRevertCostVerdict): void => {
+export const assertValidVerdict = (
+  verdict: C.AdversarialRevertCostVerdict
+): void => {
   const decoded = S.decodeResult(C.AdversarialRevertCostVerdict)(verdict);
   assert.isTrue(Result.isSuccess(decoded), JSON.stringify(verdict));
   assert.strictEqual(verdict.accepted, verdict.violations.length === 0);

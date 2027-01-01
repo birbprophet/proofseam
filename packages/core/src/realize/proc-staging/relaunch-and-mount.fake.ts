@@ -28,17 +28,19 @@ import {
   UnstartedError,
 } from "../proc.ts";
 import {
-  crowd,
   deepSibling,
   LOOKUPS,
   lostSibling,
   marker,
+  procStagingOps,
   settled,
   swapOnceStarted,
   UNSTARTED,
   withLeg,
   write,
 } from "./fixtures.fake.ts";
+
+const { crowd } = procStagingOps;
 
 it.live(
   "separates a failed oversized setup from a command that exits with the same code",
@@ -204,7 +206,9 @@ it.live(
                 }
                 assert.strictEqual(settled(out).code, code);
                 assert.strictEqual(
-                  fs.readFileSync(path.join(cwd, "ran"), "utf8"),
+                  new TextDecoder("utf-8", { fatal: true }).decode(
+          fs.readFileSync(path.join(cwd, "ran"))
+        ),
                   "ran\n"
                 );
               })

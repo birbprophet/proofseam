@@ -24,21 +24,20 @@ import {
   stageProc,
 } from "../proc.ts";
 import {
-  after,
   assertDetached,
   BWRAP_CAP,
-  crowd,
   FILL_GATE,
   linkedPaths,
+  procStagingOps,
   REPORT,
   settled,
   ungated,
-  upTo,
   withFileCopySource,
   withLeg,
-  withRoots,
   write,
 } from "./fixtures.fake.ts";
+
+const { after, crowd, upTo, withRoots } = procStagingOps;
 
 it.live(
   "moves the links of an oversized directory out of the bwrap arguments and keeps every other mount",
