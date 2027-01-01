@@ -337,7 +337,7 @@ const setJsonField = (
     });
   else out[key] = value;
 };
-const isPlainObject = (v: unknown): v is Readonly<Record<string, unknown>> => {
+const isPlainObject = (v: unknown): v is Readonly<Record<string, S.Json>> => {
   if (typeof v !== "object" || v === null) return false;
   const proto: unknown = Object.getPrototypeOf(v);
   return proto === Object.prototype || proto === null;

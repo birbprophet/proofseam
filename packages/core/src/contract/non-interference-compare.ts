@@ -24,14 +24,15 @@ import {
   MAX_SEAM_VALUE_DEPTH,
   ownKeysSorted,
   safeErrorText,
+  type SeamRec,
 } from "./seam-value.ts";
 
 const { formatChildPath } = niSchemaOps;
 const sh = niShapeOps;
 
-const sortedUnionKeys = (
-  a: Record<string, unknown>,
-  b: Record<string, unknown>
+const sortedUnionKeys = <V>(
+  a: Readonly<Record<string, V>>,
+  b: Readonly<Record<string, V>>
 ): ReadonlyArray<string> =>
   Arr.sort(Arr.dedupe([...Rec.keys(a), ...Rec.keys(b)]), Order.String);
 
@@ -448,15 +449,22 @@ const evalRefusalWitness = (
   message,
 });
 
+interface CollectedEquityRun {
+  readonly runId: string;
+  readonly publicInput: Readonly<SeamRec>;
+  readonly privateInput: Readonly<SeamRec>;
+  readonly publicOutput: unknown;
+}
+
 const collectEquityRuns = (
   input: VerifyEquityNonInterferenceInput,
   makeRun: (
     runId: string,
-    privateInput: Record<string, unknown>,
+    privateInput: Readonly<SeamRec>,
     res: Result.Success<unknown, unknown>
-  ) => Record<string, unknown>
+  ) => CollectedEquityRun
 ):
-  | { readonly ok: true; readonly runs: ReadonlyArray<Record<string, unknown>> }
+  | { readonly ok: true; readonly runs: ReadonlyArray<CollectedEquityRun> }
   | {
       readonly ok: false;
       readonly witnesses: ReadonlyArray<NonInterferenceWitness>;
@@ -468,7 +476,7 @@ const collectEquityRuns = (
       privateInput: priv,
     })),
   ];
-  const runs: Array<Record<string, unknown>> = [];
+  const runs: Array<CollectedEquityRun> = [];
   const runtimeWitnesses: Array<NonInterferenceWitness> = [];
   const expectedPublicEncoded = encodeSeamValue(input.publicInput);
 

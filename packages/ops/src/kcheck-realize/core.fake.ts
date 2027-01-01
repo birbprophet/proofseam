@@ -35,9 +35,17 @@ export interface Located {
   readonly path: Path;
   readonly node: unknown;
 }
-export const isObject = (
-  value: unknown
-): value is Readonly<Record<string, unknown>> =>
+type JsonVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | ReadonlyArray<JsonVal>
+  | { readonly [key: string]: JsonVal };
+type JsonRec = Readonly<Record<string, JsonVal>>;
+
+export const isObject = (value: unknown): value is JsonRec =>
   typeof value === "object" && value !== null;
 const nodesOf = (node: unknown, path: Path = []): ReadonlyArray<Located> => [
   { path, node },
@@ -62,7 +70,7 @@ const replaceAt = (value: unknown, path: Path, next: unknown): unknown => {
     )
   );
 };
-const without = (value: Readonly<Record<string, unknown>>, key: string) =>
+const without = (value: JsonRec, key: string) =>
   Rec.fromEntries(Arr.filter(Rec.toEntries(value), ([name]) => name !== key));
 export const NULLABLE = [
   "generated_from_span",

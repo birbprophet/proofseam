@@ -82,12 +82,12 @@ const recordedOutcomes: ReadonlyMap<string, typeof ExpectedOutcomeSchema.Type> =
     } as const)
   );
 
-export const matchesReplayIds = ({
+export const matchesReplayIds = <V>({
   rows,
   expected,
 }: {
   readonly rows: ReadonlyArray<{ readonly id: string }>;
-  readonly expected: ReadonlyMap<string, unknown>;
+  readonly expected: ReadonlyMap<string, V>;
 }): boolean => {
   const ids = new Set(Arr.map(rows, (row) => row.id));
   return (
@@ -1177,7 +1177,10 @@ export const publicReplayVerdict = ({
         expected: options.compareRecorded
           ? recordedOutcomes
           : new Map(
-              Arr.map(prepared.projected.mutations, (e) => [e.id, e] as const)
+              Arr.map(
+                prepared.projected.mutations,
+                (e) => [e.id, e.expectedOutcome] as const
+              )
             ),
       }) &&
       Arr.every(

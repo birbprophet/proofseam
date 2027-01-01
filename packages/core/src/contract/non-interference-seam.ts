@@ -201,8 +201,8 @@ const compareRunsBitIdentical = (args: {
     cmp.cutOrFee("fee", baseOut.amounts.fee, pertOut.amounts.fee);
 
   const checkPresence = (
-    left: Record<string, unknown> | undefined,
-    right: Record<string, unknown> | undefined,
+    left: unknown,
+    right: unknown,
     channel: string,
     fieldPath: string,
     divergence: NonInterferenceViolationCode

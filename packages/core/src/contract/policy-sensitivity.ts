@@ -10,6 +10,7 @@ import {
   isExactFieldKey,
   isPlainRecord,
   NonBlankWellFormedString,
+  type SeamRec,
 } from "./seam-value.ts";
 import {
   decodeStrict,
@@ -320,7 +321,7 @@ const safeKeyLabel = (key: string | symbol): string =>
     : safeWellFormed(key, "<invalid-key>");
 
 const readOwnDataProp = (
-  obj: Readonly<Record<string, unknown>>,
+  obj: Readonly<SeamRec>,
   key: string
 ):
   | { readonly ok: true; readonly present: false }
@@ -695,7 +696,7 @@ const inspectPolicy = (
 
 const inspectVerdict = (raw: unknown): Result.Result<PolicyVerdict, string> => {
   if (!isPlainRecord(raw)) return Result.fail("verdict must be a plain object");
-  const snapshot: Record<string, unknown> = {};
+  const snapshot: SeamRec = {};
   let ownKeys: Array<string | symbol>;
   try {
     ownKeys = Reflect.ownKeys(raw);

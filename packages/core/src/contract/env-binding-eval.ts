@@ -473,10 +473,10 @@ const sortWrapperBindings = (bindings: ReadonlyArray<DeployWrapperBinding>) =>
     canonicalJson([x.name, canonicalJson(sc.canonicalWrapperBinding(x))])
   );
 
-const collectAllBindings = (
-  runtimeMap: ReadonlyMap<string, unknown>,
-  stackMap: ReadonlyMap<string, unknown>,
-  secretGrantMap: ReadonlyMap<string, unknown>,
+const collectAllBindings = <A, B, C>(
+  runtimeMap: ReadonlyMap<string, A>,
+  stackMap: ReadonlyMap<string, B>,
+  secretGrantMap: ReadonlyMap<string, C>,
   allWrapperNames: ReadonlySet<string>
 ): ReadonlyArray<string> =>
   sc.sortStrings(
@@ -494,15 +494,15 @@ const countTrue = (m: ReadonlyMap<string, boolean>): number => {
   return n;
 };
 
-const makeFinalBody = (
+const makeFinalBody = <A, B, C, D>(
   seamId: string,
   inputDigest: H,
   sourcesDigest: H | null,
   allBindings: ReadonlyArray<string>,
-  runtimeMap: ReadonlyMap<string, unknown>,
-  stackMap: ReadonlyMap<string, unknown>,
-  wrapperMap: ReadonlyMap<string, unknown>,
-  secretGrantMap: ReadonlyMap<string, unknown>,
+  runtimeMap: ReadonlyMap<string, A>,
+  stackMap: ReadonlyMap<string, B>,
+  wrapperMap: ReadonlyMap<string, C>,
+  secretGrantMap: ReadonlyMap<string, D>,
   runtimeSatisfied: ReadonlyMap<string, boolean>,
   violations: ReadonlyArray<EnvBindingFinding>
 ): VerdictBody => ({

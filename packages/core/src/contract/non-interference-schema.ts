@@ -16,6 +16,7 @@ import {
   isSafeNat,
   MAX_SEAM_VALUE_DEPTH,
   NonBlankWellFormedString as NB,
+  type SeamRec,
 } from "./seam-value.ts";
 import {
   decodeStrict,
@@ -174,13 +175,13 @@ export type NonInterferenceVerdict = typeof NonInterferenceVerdict.Type;
 export interface VerifyEquityNonInterferenceInput {
   readonly seamId: string;
   readonly assetId: string;
-  readonly publicInput: Record<string, unknown>;
-  readonly baselinePrivateInput: Record<string, unknown>;
-  readonly perturbedPrivateInputs: ReadonlyArray<Record<string, unknown>>;
+  readonly publicInput: Readonly<SeamRec>;
+  readonly baselinePrivateInput: Readonly<SeamRec>;
+  readonly perturbedPrivateInputs: ReadonlyArray<Readonly<SeamRec>>;
   readonly policy?: NonInterferencePolicy;
   readonly evaluate: (args: {
-    readonly publicInput: Record<string, unknown>;
-    readonly privateInput: Record<string, unknown>;
+    readonly publicInput: SeamRec;
+    readonly privateInput: SeamRec;
   }) => PublicExecutionOutput;
 }
 
@@ -364,8 +365,8 @@ const collectPrivateDeltaPaths = (
 };
 
 const privateDeltaFieldsOf = (
-  basePrivate: Record<string, unknown>,
-  perturbedPrivate: Record<string, unknown>
+  basePrivate: unknown,
+  perturbedPrivate: unknown
 ): ReadonlyArray<string> => {
   const out: Array<string> = [];
   collectPrivateDeltaPaths(

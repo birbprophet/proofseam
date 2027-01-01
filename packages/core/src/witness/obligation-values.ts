@@ -1,7 +1,9 @@
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
-export type AstNode = Readonly<Record<string, unknown>>;
+import type { JsVal } from "./ast-walker.ts";
+
+export type AstNode = Readonly<Record<string, JsVal>>;
 type Primitive = string | number | bigint | boolean | null | undefined;
 
 export type ComparisonKind = "circular-alias" | "constant-obligation";

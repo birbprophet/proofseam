@@ -75,7 +75,7 @@ export const readConfigSnapshot = E.fnUntraced(function* (
   const parsed = C.parseStrictJson(raw);
   let toDecode = raw;
   let coverage: W.CoverageConfig | undefined;
-  const asRec = (v: unknown): Record<string, unknown> | undefined =>
+  const asRec = (v: unknown): Sh.AnyRec | undefined =>
     Sh.isRec(v) ? v : undefined;
   const obj = R.isSuccess(parsed) ? asRec(parsed.success) : undefined;
   if (obj !== undefined) {
@@ -87,7 +87,7 @@ export const readConfigSnapshot = E.fnUntraced(function* (
           `Invalid coverage config ${file}: ${covRes.failure}`
         );
       coverage = covRes.success;
-      const rest: Record<string, unknown> = {};
+      const rest: Sh.AnyRec = {};
       for (const key of Rec.keys(obj)) {
         if (key === "coverage") continue;
         if (key === "__proto__" || key === "constructor" || key === "prototype")

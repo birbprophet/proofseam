@@ -124,7 +124,7 @@ type Decision =
 const REFUSED: Decision = { outcome: "refused" };
 const DUPLICATE: Decision = { outcome: "duplicate" };
 
-const isPlainRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
+const isPlainRecord = (v: unknown): v is Readonly<Record<string, S.Json>> =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
 const isJsonRecord = (v: unknown): v is Readonly<Record<string, S.Json>> =>
