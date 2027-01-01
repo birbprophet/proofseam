@@ -165,10 +165,7 @@ export const ACCEPT_SCENARIO_HANDLERS = {
       }),
     });
   },
-  proofRefactorWithEvidenceHash: ({
-    baseReceipt,
-    headSpec,
-  }: ScenarioContext) =>
+  proofRefactorWithEvidenceHash: ({ baseReceipt, headSpec }: ScenarioContext) =>
     V.compareStatementImmutability({
       baseReceipt,
       headReceipt: { ...baseReceipt, specHash: headSpec },

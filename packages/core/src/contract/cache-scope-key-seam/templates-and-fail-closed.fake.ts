@@ -233,10 +233,7 @@ export const registerFailClosedInputs = (): void => {
 
         const dupIds = C.evaluateCacheScopeKeySeam({
           ...VALID_INPUT,
-          dimensions: [
-            ...VALID_DIMENSIONS,
-            { name: "network", role: "scope" },
-          ],
+          dimensions: [...VALID_DIMENSIONS, { name: "network", role: "scope" }],
           scopes: [
             ...VALID_SCOPES,
             { id: "quote-cache-scope", requiredDimensions: ["network"] },
