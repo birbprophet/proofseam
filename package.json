@@ -16,7 +16,7 @@
       "@effect/ui-opentui": "4.2.3",
       "@effect/vitest": "4.2.3",
       "@milkenjoyer/ci-runtime": "0.30.0",
-      "@milkenjoyer/formal": "0.26.2",
+      "@milkenjoyer/formal": "0.27.0",
       "@milkenjoyer/lint": "0.30.0",
       "@milkenjoyer/standard": "0.46.0",
       "@milkenjoyer/toolchain": "0.89.1",
