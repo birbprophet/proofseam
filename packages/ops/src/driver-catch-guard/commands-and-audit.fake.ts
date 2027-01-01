@@ -17,6 +17,7 @@ import {
   auditDriver,
   type ComposedRecord,
   DRIVER_PATH,
+  DRIVER_PATHS,
   guardVerdict,
 } from "./source.ts";
 
@@ -25,6 +26,14 @@ const readUtf8 = (file: string): string =>
 
 const ROOT = path.resolve(import.meta.dirname, "../../../..");
 const SOURCE = readUtf8(path.join(ROOT, DRIVER_PATH));
+const ALL_SOURCES = Arr.map(DRIVER_PATHS, (rel) => ({
+  path: rel,
+  source: readUtf8(path.join(ROOT, rel)),
+}));
+const EXTRA_SOURCES = Arr.filter(
+  ALL_SOURCES,
+  ({ path: rel }) => rel !== DRIVER_PATH
+);
 
 const Manifest = Schema.fromJsonString(
   Schema.Struct({
@@ -212,26 +221,44 @@ export const registerCommandAndAuditTests = (): void => {
         });
         assert.strictEqual(run.status, 0, run.stdout + run.stderr);
         assert.include(run.stdout, "fails closed");
-        assert.deepStrictEqual(audit(SOURCE, driver), []);
-        const weakened = Arr.flatMap(
-          Arr.fromIterable(Str.matchAll(SOURCE, HANDLER)),
-          ({ 0: text, 1: head = "", index = 0 }) =>
-            Arr.map(
-              WEAK,
-              (value) =>
-                `${Str.slice(0, index)(SOURCE)}${head} ${value}${Str.slice(index + text.length)(SOURCE)}`
-            )
+        assert.deepStrictEqual(
+          auditDriver({
+            source: SOURCE,
+            sources: EXTRA_SOURCES,
+            composed: driver,
+          }),
+          []
         );
-        const mentions = Arr.fromIterable(
-          Str.matchAll(SOURCE, /catch _ =>|tryCatchRuntimeEx/gu)
+        const weakened = Arr.flatMap(ALL_SOURCES, ({ path: rel, source }) =>
+          Arr.flatMap(
+            Arr.fromIterable(Str.matchAll(source, HANDLER)),
+            ({ 0: text, 1: head = "", index = 0 }) =>
+              Arr.map(WEAK, (value) => ({
+                path: rel,
+                source: `${Str.slice(0, index)(source)}${head} ${value}${Str.slice(index + text.length)(source)}`,
+              }))
+          )
+        );
+        const mentions = Arr.flatMap(ALL_SOURCES, ({ source }) =>
+          Arr.fromIterable(
+            Str.matchAll(source, /catch _ =>|tryCatchRuntimeEx/gu)
+          )
         );
         assert.isAtLeast(mentions.length, 15);
         assert.strictEqual(weakened.length, mentions.length * WEAK.length);
         const verdict = yield* exhaustive({
           axes: { weakened },
-          prop: (sample) =>
+          prop: ({ weakened: sample }) =>
             Effect.sync(() => {
-              assert.isNotEmpty(audit(sample.weakened, driver));
+              assert.isNotEmpty(
+                auditDriver({
+                  source: sample.path === DRIVER_PATH ? sample.source : SOURCE,
+                  sources: Arr.map(EXTRA_SOURCES, (item) =>
+                    item.path === sample.path ? sample : item
+                  ),
+                  composed: driver,
+                })
+              );
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

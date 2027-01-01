@@ -7,6 +7,12 @@ import * as Str from "effect/String";
 import { scanLean } from "./scan.ts";
 
 export const DRIVER_PATH = "packages/core/src/verifier/lean-driver.ts";
+export const DRIVER_PATHS = [
+  DRIVER_PATH,
+  "packages/core/src/verifier/lean-driver/driver-main.ts",
+  "packages/core/src/verifier/lean-driver/olean-checks.ts",
+  "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+] as const;
 const DRIVER_EXPORTS = ["DRV_SRC", "OLEAN_INSPECTOR"] as const;
 
 const HOLE = "\u{E000}";
@@ -137,6 +143,10 @@ const isProgram = (text: unknown): boolean =>
 
 export const auditDriver = (input: {
   readonly source: string;
+  readonly sources?: ReadonlyArray<{
+    readonly path: string;
+    readonly source: string;
+  }>;
   readonly composed: ComposedRecord;
 }): ReadonlyArray<string> => {
   const fragments = parseFragments(input.source);
@@ -146,6 +156,14 @@ export const auditDriver = (input: {
       : Arr.flatMap(fragments.success, (fragment) =>
           scanFragment(DRIVER_PATH, fragment)
         )),
+    ...Arr.flatMap(input.sources ?? [], ({ path, source }) => {
+      const extra = parseFragments(source);
+      return Result.isFailure(extra)
+        ? [extra.failure]
+        : Arr.flatMap(extra.success, (fragment) =>
+            scanFragment(path, fragment)
+          );
+    }),
     ...Arr.flatMap(DRIVER_EXPORTS, (name) =>
       isProgram(input.composed[name]) ? [] : [`${name} is not a Lean program`]
     ),
