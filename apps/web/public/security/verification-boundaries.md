@@ -1,6 +1,6 @@
 # Verification, Mint, and Kernel Trust Boundaries
 
-Companion reference to [SECURITY.md](../../SECURITY.md).
+Companion reference to [SECURITY.md](../../../../SECURITY.md).
 
 ## Formula Gate Boundary
 

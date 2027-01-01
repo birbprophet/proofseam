@@ -1,6 +1,6 @@
 # Fail-Closed Guarantees
 
-Companion reference to [SECURITY.md](../../SECURITY.md).
+Companion reference to [SECURITY.md](../../../../SECURITY.md).
 
 ## Fail-Closed Guarantees
 

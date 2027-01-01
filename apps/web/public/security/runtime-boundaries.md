@@ -1,6 +1,6 @@
 # Runtime and Source Trust Boundaries
 
-Companion reference to [SECURITY.md](../../SECURITY.md).
+Companion reference to [SECURITY.md](../../../../SECURITY.md).
 
 ## Executable TOCTOU Boundary
 

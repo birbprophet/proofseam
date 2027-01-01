@@ -122,6 +122,6 @@ The command check is tested against real `bash` runs in `shell-scan.mbt.test.ts`
 
 Detailed trust-boundary specifications and fail-closed guarantees are maintained alongside this policy:
 
-- [Runtime and Source Trust Boundaries](formal/security/runtime-boundaries.md): Executable TOCTOU, External Olean, Meta-Programming Library, Worker Memory, Rust Crate Policy, Base Comparison, and Source Scan boundaries.
-- [Verification, Mint, and Kernel Trust Boundaries](formal/security/verification-boundaries.md): Formula Gate, Premise and Forbidden-Declaration, Lean Source Policy, Anti-Theater Mint, Assay Libraries From npm, Realize Pin and Vector, Self-Check, Kernel Stream, WHNF Vector, and Measured TCB LOC.
-- [Fail-Closed Guarantees](formal/security/fail-closed-guarantees.md): Complete inventory of fail-closed checks and refusal invariants.
+- [Runtime and Source Trust Boundaries](apps/web/public/security/runtime-boundaries.md): Executable TOCTOU, External Olean, Meta-Programming Library, Worker Memory, Rust Crate Policy, Base Comparison, and Source Scan boundaries.
+- [Verification, Mint, and Kernel Trust Boundaries](apps/web/public/security/verification-boundaries.md): Formula Gate, Premise and Forbidden-Declaration, Lean Source Policy, Anti-Theater Mint, Assay Libraries From npm, Realize Pin and Vector, Self-Check, Kernel Stream, WHNF Vector, and Measured TCB LOC.
+- [Fail-Closed Guarantees](apps/web/public/security/fail-closed-guarantees.md): Complete inventory of fail-closed checks and refusal invariants.
