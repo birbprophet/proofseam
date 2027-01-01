@@ -1,31 +1,10 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { delimiter, join } from "node:path";
-
-import {
-  stripRustCfgTestItems,
-  validateRustCrateScope,
-} from "@proofseam/core/realize";
-import { findAeneasTools } from "@proofseam/core/realize/rust-toolchain";
+import { validateRustCrateScope } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Order from "effect/Order";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-import {
-  type ProcResult,
-  runProcSafe,
-} from "../../../core/src/realize/proc.ts";
-import {
-  compileLeanAsync,
-  listLeanFiles,
-} from "../../../core/src/realize/rust-crate-lean.ts";
-import {
-  elanBin,
-  isolatedTempRoot,
-} from "../../../core/src/realize/rust-guard.ts";
 import {
   maskRustSource,
   prepareRustSyntax,
@@ -33,273 +12,60 @@ import {
   withRustTree,
 } from "../../../core/src/realize/rust-syntax.ts";
 import { readBodies } from "./llbc.ts";
+import {
+  CRATE,
+  KCHECK_REALIZE_CONTRACT,
+  memoLast,
+  MODULES,
+  PURE_MODULES,
+  type RealizeCheck,
+  type RealizeContract,
+  type RealizeEvidence,
+  type RealizeReport,
+  realizeUtilOps,
+  repeated,
+  sorted,
+} from "./realize-contract.ts";
+import { realizeExtractOps } from "./realize-extract.ts";
+import {
+  COMPILER_ITEM,
+  decodeJson,
+  decodeLlbc,
+  DEFINITION_KINDS,
+  FILE_SECTIONS,
+  isNameNode,
+  isShared,
+  LEAN_CHAR_RE,
+  LEAN_RAW_RE,
+  LEAN_SCOPE_RE,
+  type LeanDeclaration,
+  type LeanScope,
+  type LlbcInventory,
+  namespaceOf,
+  partName,
+  realizeSupportOps,
+  type SourceFunction,
+  splitName,
+  typeText,
+} from "./realize-support.ts";
+
+export {
+  KCHECK_REALIZE_CONTRACT,
+  PURE_MODULES,
+  type RealizeContract,
+  type RealizeEvidence,
+  type RealizeReport,
+  SUPPORT_MODULES,
+} from "./realize-contract.ts";
+export { readPureSources } from "./realize-extract.ts";
 
 await Effect.runPromise(prepareRustSyntax());
 
-const CRATE = "proofseam_kcheck_core";
-const CRATE_DIR = "rust/proofseam-kcheck-core";
-const STEP_TIMEOUT_MS = 90_000;
-
-export const PURE_MODULES = ["level", "policy", "nat"] as const;
-export const SUPPORT_MODULES = ["limits", "table"] as const;
-const MODULES: ReadonlyArray<string> = [...PURE_MODULES, ...SUPPORT_MODULES];
-
-export interface RealizeContract {
-  readonly translated: ReadonlyArray<string>;
-  readonly extractedOnly: ReadonlyArray<string>;
-  readonly leanNames: Readonly<Record<string, string>>;
-  readonly auxiliary: ReadonlyArray<string>;
-  readonly externalAxioms: ReadonlyArray<string>;
-}
-
-export const KCHECK_REALIZE_CONTRACT: RealizeContract = {
-  translated: [
-    "level::LevelArena::all_params_declared",
-    "level::LevelArena::burn",
-    "level::LevelArena::covers",
-    "level::LevelArena::exhausted",
-    "level::LevelArena::get",
-    "level::LevelArena::get_meta",
-    "level::LevelArena::is_always_zero",
-    "level::LevelArena::is_empty",
-    "level::LevelArena::is_nonzero",
-    "level::LevelArena::len",
-    "level::LevelArena::node_meta",
-    "level::LevelArena::refuel",
-    "level::LevelArena::struct_eq",
-    "level::LevelArena::zero",
-    "level::NameTable::is_empty",
-    "level::NameTable::len",
-    "level::hash_level",
-    "nat::Nat::as_limbs",
-    "nat::Nat::bit_len",
-    "nat::Nat::from_u64",
-    "nat::Nat::is_zero",
-    "nat::Nat::to_u64",
-    "nat::NatOp::cost",
-    "nat::NatOp::named",
-    "nat::decimal_parse_cost",
-    "nat::division_cost",
-    "nat::quotient_limbs",
-    "nat::split_u128",
-    "policy::AxiomPolicy::standard",
-    "policy::AxiomPolicy::strict",
-  ],
-  extractedOnly: [
-    "level::<LevelArena as Default>::default",
-    "level::<NameTable as Default>::default",
-    "level::LeqBound::combine",
-    "level::LeqBound::fail_below",
-    "level::LeqMemo::push_positive",
-    "level::LeqMemo::record_leq",
-    "level::LeqMemo::record_uncond",
-    "level::LeqMemo::record_witness",
-    "level::LevelArena::build_leq_memo",
-    "level::LevelArena::check_max_only_lhs",
-    "level::LevelArena::check_max_only_lhs_map",
-    "level::LevelArena::classify_leaf_params",
-    "level::LevelArena::collect_leaf_max_depths",
-    "level::LevelArena::collect_max_only_rhs",
-    "level::LevelArena::covers_fast",
-    "level::LevelArena::covers_max_offset_dep",
-    "level::LevelArena::covers_param_bound",
-    "level::LevelArena::eval_leq_max_offset",
-    "level::LevelArena::finish_max_only_rhs_map",
-    "level::LevelArena::imax",
-    "level::LevelArena::intern_node",
-    "level::LevelArena::is_equiv",
-    "level::LevelArena::is_zero_equiv",
-    "level::LevelArena::leq",
-    "level::LevelArena::leq_max_offset",
-    "level::LevelArena::leq_max_only",
-    "level::LevelArena::leq_normalized",
-    "level::LevelArena::leq_offset",
-    "level::LevelArena::leq_offset_fast",
-    "level::LevelArena::lhs_has_succ",
-    "level::LevelArena::lhs_is_well_formed",
-    "level::LevelArena::max",
-    "level::LevelArena::mk_imax",
-    "level::LevelArena::mk_imax_normalized",
-    "level::LevelArena::mk_imax_normalized_memo",
-    "level::LevelArena::mk_max",
-    "level::LevelArena::mk_max_normalized",
-    "level::LevelArena::mk_max_normalized_memo",
-    "level::LevelArena::new",
-    "level::LevelArena::normalize",
-    "level::LevelArena::normalize_node",
-    "level::LevelArena::param",
-    "level::LevelArena::rollback",
-    "level::LevelArena::spill_max_only_lhs",
-    "level::LevelArena::spill_max_only_rhs",
-    "level::LevelArena::subst_params",
-    "level::LevelArena::succ",
-    "level::LevelArena::with_limits",
-    "level::NameTable::find_vacant_slot",
-    "level::NameTable::get",
-    "level::NameTable::grow_slots",
-    "level::NameTable::intern",
-    "level::NameTable::intern_name",
-    "level::NameTable::lookup",
-    "level::NameTable::matches_bytes",
-    "level::NameTable::new",
-    "level::NameTable::with_max_bytes",
-    "level::PosDep::is_subset_of",
-    "level::PosDep::min_depth",
-    "level::PosDep::union",
-    "level::PosDep::without",
-    "level::fold_mix",
-    "level::hash_name",
-    "level::name_home",
-    "level::name_id_of",
-    "level::pick_better_cover",
-    "level::pop_max_pending",
-    "level::push_max_pending",
-    "level::upsert_param_sup",
-    "nat::<Nat as Default>::default",
-    "nat::<Nat as From<u64>>::from",
-    "nat::<Nat as Ord>::cmp",
-    "nat::<Nat as PartialOrd>::partial_cmp",
-    "nat::<Nat as fmt::Display>::fmt",
-    "nat::<NatError as fmt::Display>::fmt",
-    "nat::Nat::add",
-    "nat::Nat::div_rem",
-    "nat::Nat::div_rem_u64",
-    "nat::Nat::exact_log2",
-    "nat::Nat::from_limbs",
-    "nat::Nat::mul",
-    "nat::Nat::parse_decimal",
-    "nat::Nat::parse_decimal_canonical",
-    "nat::Nat::pred",
-    "nat::Nat::shl",
-    "nat::Nat::shl1_with_bit",
-    "nat::Nat::shr",
-    "nat::Nat::sub",
-    "nat::Nat::succ",
-    "nat::parse_validated_digits",
-    "nat::trim_leading_zeros",
-    "policy::<PolicyError as fmt::Display>::fmt",
-    "policy::AxiomPolicy::allows_subset_of",
-    "policy::AxiomPolicy::check_axiom",
-    "policy::AxiomPolicy::custom",
-    "policy::AxiomPolicy::is_allowed",
-    "policy::AxiomPolicy::with_allowed",
-  ],
-  leanNames: {
-    "level::LevelArena::exhausted": "level.LevelArena.impl.exhausted",
-  },
-  auxiliary: [
-    "alloc.alloc.Global.Insts.CoreAllocAllocatorClone",
-    "core.alloc.AllocatorClone",
-    "level.Level",
-    "level.Level.Insts.CoreCloneClone",
-    "level.Level.Insts.CoreCloneClone.clone",
-    "level.Level.Insts.CoreMarkerCopy",
-    "level.LevelArena",
-    "level.LevelArena.all_params_declared_loop",
-    "level.LevelArena.all_params_declared_loop.body",
-    "level.LevelArena.covers.closure",
-    "level.LevelArena.covers.closure.Insts.CoreOpsFunctionFnOnceTupleBool",
-    "level.LevelArena.covers.closure.Insts.CoreOpsFunctionFnOnceTupleBool.call_once",
-    "level.LevelArena.covers.closure_1",
-    "level.LevelArena.covers.closure_1.Insts.CoreOpsFunctionFnOnceTupleNameIdBool",
-    "level.LevelArena.covers.closure_1.Insts.CoreOpsFunctionFnOnceTupleNameIdBool.call_once",
-    "level.LevelArena.is_always_zero.closure",
-    "level.LevelArena.is_always_zero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool",
-    "level.LevelArena.is_always_zero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool.call_once",
-    "level.LevelArena.is_nonzero.closure",
-    "level.LevelArena.is_nonzero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool",
-    "level.LevelArena.is_nonzero.closure.Insts.CoreOpsFunctionFnOnceTupleLevelMetaBool.call_once",
-    "level.LevelId",
-    "level.LevelId.Insts.CoreCmpEq",
-    "level.LevelId.Insts.CoreCmpEq.assert_fields_are_eq",
-    "level.LevelId.Insts.CoreCmpOrd",
-    "level.LevelId.Insts.CoreCmpOrd.cmp",
-    "level.LevelId.Insts.CoreCmpPartialEqLevelId",
-    "level.LevelId.Insts.CoreCmpPartialEqLevelId.eq",
-    "level.LevelId.Insts.CoreCmpPartialOrdLevelId",
-    "level.LevelId.Insts.CoreCmpPartialOrdLevelId.partial_cmp",
-    "level.LevelMeta",
-    "level.LevelMeta.Insts.CoreCloneClone",
-    "level.LevelMeta.Insts.CoreCloneClone.clone",
-    "level.LevelMeta.Insts.CoreMarkerCopy",
-    "level.NameId",
-    "level.NameId.Insts.CoreCmpPartialEqNameId",
-    "level.NameId.Insts.CoreCmpPartialEqNameId.eq",
-    "level.NameTable",
-    "nat.DECIMAL_CHUNK_DIGITS",
-    "nat.Nat",
-    "nat.NatOp",
-    "nat.Repr",
-    "policy.AxiomPolicy",
-    "table.InternTable",
-    "table.SETTLE",
-    "table.SPREAD",
-    "table.hash_words",
-    "table.pair_key",
-    "table.settle",
-  ],
-  externalAxioms: [
-    "Str.Insts.CoreCmpPartialEqStr.eq",
-    "U64.Insts.CoreConvertTryFromUsizeTryFromIntError.try_from",
-    "Usize.Insts.CoreConvertTryFromU32TryFromIntError.try_from",
-    "alloc.collections.btree.set.BTreeSet",
-    "alloc.collections.btree.set.BTreeSet.insert",
-    "alloc.collections.btree.set.BTreeSetTGlobal.new",
-    "alloc.vec.Vec.as_slice",
-    "alloc.vec.Vec.pop",
-    "core.mem.maybe_uninit.MaybeUninit",
-    "core.num.U64.div_euclid",
-    "core.num.U64.saturating_mul",
-    "core.num.Usize.saturating_mul",
-    "core.option.Option.Insts.CoreCmpPartialEqOption.eq",
-    "core.option.Option.Insts.CoreOpsTry_traitFromResidualOptionNever.from_residual",
-    "core.option.Option.Insts.CoreOpsTry_traitTry.branch",
-    "core.option.Option.map_or_else",
-    "core.option.OptionShared0T.copied",
-    "core.result.Result.ok",
-    "core.slice.Slice.last",
-    "core.slice.raw.from_ref",
-  ],
-};
-
-interface RealizeCheck {
-  readonly name: string;
-  readonly ok: boolean;
-  readonly detail: string;
-}
-
-export interface RealizeReport {
-  readonly ok: boolean;
-  readonly checks: ReadonlyArray<RealizeCheck>;
-}
-
-const sorted = (xs: Iterable<string>): ReadonlyArray<string> =>
-  Arr.sort(Arr.dedupe(Arr.fromIterable(xs)), Order.String);
-const repeated = (xs: ReadonlyArray<string>): ReadonlyArray<string> =>
-  sorted(Arr.filter(xs, (x, index) => xs.indexOf(x) !== index));
-const memoLast = <K extends ReadonlyArray<unknown>, V>(
-  compute: (...key: K) => V
-): ((...key: K) => V) => {
-  let last: { readonly key: K; readonly value: V } | undefined;
-  return (...key) => {
-    const known = last;
-    if (
-      known !== undefined &&
-      Arr.every(key, (part, i) => part === known.key[i])
-    )
-      return known.value;
-    const value = compute(...key);
-    last = { key, value };
-    return value;
-  };
-};
 const without = (
   xs: ReadonlyArray<string>,
   ys: ReadonlyArray<string>
-): ReadonlyArray<string> => {
-  const drop = new Set(ys);
-  return sorted(Arr.filter(xs, (x) => !drop.has(x)));
-};
+): ReadonlyArray<string> => realizeUtilOps.without(xs, ys);
+
 const emptyCheck = (
   name: string,
   bad: ReadonlyArray<string>
@@ -313,124 +79,22 @@ const reportOf = (checks: ReadonlyArray<RealizeCheck>): RealizeReport => ({
   checks,
 });
 
-const IMPURE_RE =
-  /(?<!')\b(?:unsafe|extern|static|super|dyn|async|macro_rules|asm|global_asm|include|transmute|UnsafeCell|RefCell|OnceCell|Cell|Rc|Arc|Mutex|Atomic\w*)\b|\*\s*(?:const|mut)\b|\bcfg(?:_attr)?\b|\b(?:core|alloc)\s*::\s*(?:arch|cell|ffi|intrinsics|ptr|rc|sync|task)\b|\bstd\s*::/gu;
-const CRATE_REF_RE = /\bcrate\s*::\s*(\{|\w+)/gu;
-
-const crateRefs = (code: string): ReadonlyArray<string> =>
-  Arr.map(
-    Arr.fromIterable(Str.matchAll(CRATE_REF_RE)(code)),
-    (hit) => hit[1] ?? ""
-  );
-
-interface SourceSpan {
-  readonly file: string;
-  readonly at: string;
-  readonly from: readonly [number, number];
-  readonly to: readonly [number, number];
-}
-
-interface SourceCallable extends SourceSpan {
-  readonly key: string;
-  readonly text: string;
-  readonly arity: number;
-  readonly llbcPath: string;
-}
-
-interface SourceFunction extends SourceCallable {
-  readonly leanName: string | undefined;
-  readonly leanDoc: string | undefined;
-}
-
-interface GeneratedOrigin extends SourceSpan {
-  readonly names: ReadonlyArray<string>;
-}
-
-interface ModuleScan {
-  readonly functions: ReadonlyArray<SourceFunction>;
-  readonly constructors: ReadonlyArray<SourceCallable>;
-  readonly generated: ReadonlyArray<GeneratedOrigin>;
-  readonly impure: ReadonlyArray<string>;
-  readonly refs: ReadonlyArray<string>;
-  readonly present: boolean;
-}
-
-const CLOSURE_CALLS = ["call", "call_mut", "call_once"] as const;
-const DERIVED = [
-  "assert_fields_are_eq",
-  "clone",
-  "cmp",
-  "default",
-  "eq",
-  "fmt",
-  "hash",
-  "partial_cmp",
-] as const;
-const COMPILER_ITEM = "?";
-
-const spanText = (
-  from: readonly [number, number],
-  to: readonly [number, number]
-): string =>
-  Arr.join(
-    Arr.map([from, to], ([line, col]) => `${String(line)}:${String(col)}`),
-    "-"
-  );
-
-const nodeSpan = (module: string, node: RustNode): SourceSpan => {
-  const from = [node.startPosition.row + 1, node.startPosition.column] as const;
-  const to = [node.endPosition.row + 1, node.endPosition.column] as const;
-  return {
-    file: `proofseam-kcheck-core/src/${module}.rs`,
-    at: spanText(from, to),
-    from,
-    to,
-  };
-};
-
-const typeText = (node: RustNode | null): string =>
-  Str.replaceAll(/\s+/gu, " ")(node?.text ?? COMPILER_ITEM);
-
 const scanItems = (module: string, source: string) =>
   withRustTree({
     src: source,
     fn: (tree) => {
       const functions: Array<SourceFunction> = [];
-      const constructors: Array<SourceCallable> = [];
-      const generated: Array<GeneratedOrigin> = [];
-      for (const item of tree.rootNode.namedChildren) {
-        if (item.type !== "enum_item" || item.hasError) continue;
-        const name = item.childForFieldName("name")?.text;
-        const body = item.childForFieldName("body");
-        if (name === undefined || body === null) continue;
-        for (const variant of body.namedChildren) {
-          if (variant.type !== "enum_variant") continue;
-          const tag = variant.childForFieldName("name")?.text;
-          const fields = variant.childForFieldName("body");
-          if (
-            tag === undefined ||
-            fields?.type !== "ordered_field_declaration_list"
-          )
-            continue;
-          const arity = fields.childrenForFieldName("type").length;
-          if (arity === 0) continue;
-          const key = `${module}::${name}::${tag}`;
-          constructors.push({
-            ...nodeSpan(module, variant),
-            key,
-            llbcPath: key,
-            text: variant.text,
-            arity,
-          });
-        }
-      }
+      const constructors = realizeSupportOps.collectConstructors(
+        module,
+        tree.rootNode
+      );
       const addFunction = (node: RustNode, owner: RustNode | undefined) => {
         const name = node.childForFieldName("name")?.text ?? COMPILER_ITEM;
         const self = typeText(owner?.childForFieldName("type") ?? null);
         const trait = owner?.childForFieldName("trait") ?? null;
         const nested = owner !== undefined && owner.type !== "impl_item";
         const base = {
-          ...nodeSpan(module, node),
+          ...realizeSupportOps.nodeSpan(module, node),
           text: node.text,
           arity: Arr.filter(
             node.childForFieldName("parameters")?.namedChildren ?? [],
@@ -469,64 +133,17 @@ const scanItems = (module: string, source: string) =>
             leanDoc: `[${CRATE}::${module}::{${CRATE}::${module}::${self}}::${name}]:`,
           });
       };
-      const walk = (node: RustNode, owner: RustNode | undefined): void => {
-        let inner = owner;
-        const name = node.childForFieldName("name")?.text ?? "";
-        const origin = nodeSpan(module, node);
-        if (
-          node.type === "function_item" ||
-          node.type === "function_signature_item"
-        ) {
-          addFunction(node, owner);
-          generated.push({
-            ...origin,
-            names: [...CLOSURE_CALLS, COMPILER_ITEM],
-          });
-          inner = node;
-        } else if (
-          node.type === "impl_item" ||
-          node.type === "trait_item" ||
-          node.type === "mod_item"
-        )
-          inner = node;
-        else if (node.type === "const_item")
-          generated.push({ ...origin, names: [name] });
-        else if (node.type === "struct_item" || node.type === "enum_item")
-          generated.push({
-            ...origin,
-            names: [name, ...CLOSURE_CALLS, COMPILER_ITEM],
-          });
-        else if (
-          node.type === "attribute_item" &&
-          Str.startsWith("#[derive(")(node.text)
-        )
-          generated.push({ ...origin, names: DERIVED });
-        for (const child of node.namedChildren) walk(child, inner);
-      };
-      walk(tree.rootNode, undefined);
+      const generated = realizeSupportOps.walkScanTree({
+        module,
+        rootNode: tree.rootNode,
+        addFunction,
+      });
       return { functions, constructors, generated };
     },
   });
 
-const scans = new Map<string, ModuleScan>();
-
-const scanModule = (module: string, source: string): ModuleScan => {
-  const key = `${module}\0${source}`;
-  const known = scans.get(key);
-  if (known !== undefined) return known;
-  const stripped = stripRustCfgTestItems(source) ?? "";
-  const code = maskRustSource({ src: stripped }) ?? "";
-  const scan: ModuleScan = {
-    ...scanItems(module, stripped),
-    impure: sorted(
-      Arr.map(Arr.fromIterable(Str.matchAll(IMPURE_RE)(code)), (hit) => hit[0])
-    ),
-    refs: crateRefs(code),
-    present: Str.trim(code) !== "",
-  };
-  scans.set(key, scan);
-  return scan;
-};
+const scanModule = (module: string, source: string) =>
+  realizeSupportOps.scanModule({ module, source, scanItems });
 
 const pureScans = (sources: ReadonlyMap<string, string>) =>
   Arr.map(PURE_MODULES, (module) =>
@@ -607,75 +224,6 @@ export const checkPureModules = (input: {
   ]);
 };
 
-const Index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
-const Point = Schema.Struct({ line: Index, col: Index });
-const SourceRange = Schema.Struct({ file_id: Index, beg: Point, end: Point });
-const Llbc = Schema.Struct({
-  has_errors: Schema.Boolean,
-  translated: Schema.Struct({
-    crate_name: Schema.String,
-    files: Schema.Array(
-      Schema.Struct({ id: Schema.Finite, name: Schema.Unknown })
-    ),
-    item_names: Schema.Array(
-      Schema.Struct({ key: Schema.Unknown, value: Schema.Unknown })
-    ),
-    fun_decls: Schema.Array(
-      Schema.NullOr(
-        Schema.Struct({
-          def_id: Schema.Finite,
-          src: Schema.Unknown,
-          item_meta: Schema.Struct({
-            is_local: Schema.Boolean,
-            has_errors: Schema.Boolean,
-            source_text: Schema.NullOr(Schema.String),
-            span: Schema.Struct({
-              Untagged: Schema.Struct({
-                data: SourceRange,
-              }),
-            }),
-          }),
-          signature: Schema.Struct({ inputs: Schema.Array(Schema.Unknown) }),
-          body: Schema.Unknown,
-        })
-      )
-    ),
-  }),
-});
-const decodeLlbc = Schema.decodeUnknownResult(Llbc);
-const decodeJson = Schema.decodeUnknownResult(
-  Schema.fromJsonString(Schema.Unknown)
-);
-const isFunKey = Schema.is(Schema.Struct({ Fun: Schema.Finite }));
-const isLocalFile = Schema.is(Schema.Struct({ Local: Schema.String }));
-const isIdent = Schema.is(
-  Schema.Struct({ Ident: Schema.Tuple([Schema.String, Schema.Finite]) })
-);
-const isTypeImpl = Schema.is(
-  Schema.Struct({ Impl: Schema.Struct({ Ty: Schema.Unknown }) })
-);
-const isTraitImpl = Schema.is(
-  Schema.Struct({ Impl: Schema.Struct({ Trait: Schema.Unknown }) })
-);
-const isShared = Schema.is(Schema.Struct({ Deduplicated: Schema.Finite }));
-const isNameNode = Schema.is(
-  Schema.Struct({
-    Value: Schema.Tuple([
-      Schema.Finite,
-      Schema.Struct({ parent: Schema.Unknown, elem: Schema.Unknown }),
-    ]),
-  })
-);
-
-const partName = (part: unknown): string => {
-  if (isIdent(part)) {
-    const [name] = part.Ident;
-    return name === "" || Str.includes("::")(name) ? "!" : name;
-  }
-  if (isTypeImpl(part)) return "{type}";
-  return isTraitImpl(part) ? "{trait}" : COMPILER_ITEM;
-};
-
 const makeNameReader = () => {
   const seen = new Map<number, string>();
   const read = (name: unknown): string => {
@@ -692,42 +240,6 @@ const makeNameReader = () => {
   return read;
 };
 
-type Decoded = Extract<
-  ReturnType<typeof decodeLlbc>,
-  { readonly _tag: "Success" }
->["success"];
-type FunDecl = NonNullable<Decoded["translated"]["fun_decls"][number]>;
-
-const declSpan = (
-  decl: FunDecl,
-  files: ReadonlyMap<number, string>
-): SourceSpan => {
-  const { beg, end, file_id: file } = decl.item_meta.span.Untagged.data;
-  const from = [beg.line, beg.col] as const;
-  const to = [end.line, end.col] as const;
-  return {
-    file: files.get(file) ?? COMPILER_ITEM,
-    at: spanText(from, to),
-    from,
-    to,
-  };
-};
-
-const before = (
-  a: readonly [number, number],
-  b: readonly [number, number]
-): boolean => a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
-
-const inside = (outer: SourceSpan, inner: SourceSpan): boolean =>
-  outer.file === inner.file &&
-  before(outer.from, inner.from) &&
-  before(inner.to, outer.to);
-
-interface LlbcInventory {
-  readonly extracted: ReadonlyArray<string>;
-  readonly unexpected: ReadonlyArray<string>;
-}
-
 export const readLlbcInventory = (input: {
   readonly llbc: string;
   readonly sources: ReadonlyMap<string, string>;
@@ -740,42 +252,16 @@ export const readLlbcInventory = (input: {
   if (bodies === undefined) return undefined;
   const { has_errors: hasErrors, translated } = decoded.success;
   if (hasErrors || translated.crate_name !== CRATE) return undefined;
-  const files = new Map(
-    Arr.flatMap(translated.files, ({ id, name }) =>
-      isLocalFile(name) ? [[id, name.Local] as const] : []
-    )
-  );
-  const read = makeNameReader();
-  const names = new Map<number, string>();
-  for (const { key, value } of translated.item_names) {
-    const name = read(value);
-    if (!isFunKey(key)) continue;
-    if (names.has(key.Fun)) return undefined;
-    names.set(key.Fun, name);
-  }
-  const decls = Arr.filter(translated.fun_decls, (decl) => decl !== null);
-  if (repeated(Arr.map(decls, (decl) => String(decl.def_id))).length > 0)
-    return undefined;
-  const scans = pureScans(input.sources);
-  const functions = Arr.flatMap(scans, (scan) => scan.functions);
-  const constructors = Arr.flatMap(scans, (scan) => scan.constructors);
+  const ctx = realizeSupportOps.prepareLlbcContext({
+    translated,
+    readName: makeNameReader(),
+    scans: pureScans(input.sources),
+  });
+  if (ctx === undefined) return undefined;
+  const { constructors, decls, functions, generated, locate } = ctx;
   const constructed = new Set<string>();
-  const generated = Arr.flatMap(scans, (scan) => scan.generated);
-  const pureFiles = new Set(
-    Arr.map(PURE_MODULES, (module) => `proofseam-kcheck-core/src/${module}.rs`)
-  );
   const extracted: Array<string> = [];
   const unexpected: Array<string> = [];
-  const locate = (decl: FunDecl) => {
-    const span = declSpan(decl, files);
-    const path = names.get(decl.def_id) ?? COMPILER_ITEM;
-    const pure =
-      pureFiles.has(span.file) ||
-      Arr.some(PURE_MODULES, (module) =>
-        Str.startsWith(`${CRATE}::${module}::`)(path)
-      );
-    return { span, path, pure, label: `${path} at ${span.file}:${span.at}` };
-  };
   for (const decl of decls) {
     const { label, path, pure, span } = locate(decl);
     const body = bodies.get(decl.def_id) ?? "malformed";
@@ -813,7 +299,9 @@ export const readLlbcInventory = (input: {
     if (
       !Arr.some(
         generated,
-        (origin) => inside(origin, span) && Arr.contains(origin.names, terminal)
+        (origin) =>
+          realizeSupportOps.inside(origin, span) &&
+          Arr.contains(origin.names, terminal)
       )
     )
       unexpected.push(label);
@@ -826,28 +314,6 @@ export const readLlbcInventory = (input: {
     ]),
   };
 };
-
-interface LeanDeclaration {
-  readonly kind: string;
-  readonly name: string;
-  readonly doc: string;
-  readonly source: string;
-  readonly scope: string;
-}
-
-interface LeanScope {
-  readonly kind: "namespace" | "section" | "mutual";
-  readonly name: string;
-  readonly opening: string;
-}
-
-const LEAN_DECL_RE =
-  /(?<![\w.'«])(def|axiom|theorem|lemma|opaque|abbrev|instance|example|inductive|structure|class|impl_def|macro|macro_rules|syntax|elab|elab_rules|notation|infixl?|infixr|prefix|postfix|initialize|builtin_initialize|constant|unsafe|partial|extern|sorry|admit|native_decide|alias|export|attribute|run_cmd|run_elab|run_meta)(?![\w.'])(?:[ \t\n]+([^\s({[:]+))?/gu;
-const DEFINITION_KINDS = ["def", "structure", "inductive", "impl_def"] as const;
-const LEAN_HEAD_RE = /^\s*(?:@\[[^\]]*\]\s*|(?:noncomputable|public)\s+)*$/u;
-
-const LEAN_RAW_RE = /^r(#*)"/u;
-const LEAN_CHAR_RE = /^'(?:\\(?:x[\da-fA-F]{2}|u[\da-fA-F]{4}|.)|[^\\'])'/u;
 
 const maskLean = (lean: string) => {
   const docs: Array<{ readonly end: number; readonly text: string }> = [];
@@ -904,20 +370,6 @@ const maskLean = (lean: string) => {
   return { code, docs };
 };
 
-const LEAN_SCOPE_RE =
-  /(?<![\w.'«])(?:(namespace)(?![\w.'])\s*([^\s]*)|(section|mutual|end)(?![\w.'])[ \t]*([^\s]*))/gu;
-
-const FILE_SECTIONS = [
-  "@[expose] public section",
-  "noncomputable section",
-] as const;
-
-const openingOf = (code: string, at: number, kind: string): string => {
-  const before = Str.slice(0, at)(code);
-  const nl = Option.getOrElse(Str.lastIndexOf("\n")(before), () => -1);
-  return Str.trim(`${Str.slice(nl + 1)(before)}${kind}`);
-};
-
 const isFilePreamble = (stack: ReadonlyArray<LeanScope>): boolean =>
   stack.length === FILE_SECTIONS.length &&
   Arr.every(
@@ -927,9 +379,6 @@ const isFilePreamble = (stack: ReadonlyArray<LeanScope>): boolean =>
       scope.name === "" &&
       scope.opening === FILE_SECTIONS[i]
   );
-
-const splitName = (name: string): ReadonlyArray<string> =>
-  name === "" ? [""] : Str.split(".")(name);
 
 const closeScopes = (
   stack: ReadonlyArray<LeanScope>,
@@ -943,14 +392,6 @@ const closeScopes = (
     ? kept
     : undefined;
 };
-
-const namespaceOf = (stack: ReadonlyArray<LeanScope>): string =>
-  Arr.join(
-    Arr.flatMap(stack, (scope) =>
-      scope.kind === "namespace" ? [scope.name] : []
-    ),
-    "."
-  );
 
 const readLeanScopes = (code: string) => {
   let stack: ReadonlyArray<LeanScope> = [];
@@ -974,13 +415,17 @@ const readLeanScopes = (code: string) => {
           ...Arr.map(splitName(name), (part): LeanScope => ({
             kind: word,
             name: part,
-            opening: openingOf(code, at, word),
+            opening: realizeSupportOps.openingOf(code, at, word),
           })),
         ];
       } else
         stack = [
           ...stack,
-          { kind: "mutual", name: "", opening: openingOf(code, at, word) },
+          {
+            kind: "mutual",
+            name: "",
+            opening: realizeSupportOps.openingOf(code, at, word),
+          },
         ];
       return { at, scope: namespaceOf(stack) };
     }
@@ -1000,28 +445,6 @@ const readLeanScopes = (code: string) => {
   };
 };
 
-const readLeanDeclarations = (
-  { code, docs }: ReturnType<typeof maskLean>,
-  scopeAt: (position: number) => string
-): ReadonlyArray<LeanDeclaration> =>
-  Arr.map(Arr.fromIterable(Str.matchAll(LEAN_DECL_RE)(code)), (hit) => {
-    const start = hit.index ?? 0;
-    const near = Arr.findLast(docs, (doc) => doc.end <= start);
-    const doc =
-      near._tag === "Some" &&
-      LEAN_HEAD_RE.test(Str.slice(near.value.end, start)(code))
-        ? near.value.text
-        : "";
-    const [head, source = ""] = Str.split("\n")(doc);
-    return {
-      kind: hit[1] ?? "",
-      name: hit[2] ?? "",
-      doc: Str.trim(head),
-      source: Str.trim(source),
-      scope: scopeAt(start),
-    };
-  });
-
 const reconcileLean = (input: {
   readonly lean: string;
   readonly sources: ReadonlyMap<string, string>;
@@ -1030,7 +453,7 @@ const reconcileLean = (input: {
   const { contract } = input;
   const masked = maskLean(input.lean);
   const { faults, scopeAt } = readLeanScopes(masked.code);
-  const declarations = readLeanDeclarations(masked, scopeAt);
+  const declarations = realizeSupportOps.readLeanDeclarations(masked, scopeAt);
   const functions = new Map(
     Arr.flatMap(pureScans(input.sources), (scan) =>
       Arr.map(scan.functions, (fn) => [fn.key, fn] as const)
@@ -1097,15 +520,6 @@ const reconcileLean = (input: {
     repeatedNames: repeated(Arr.map(declarations, (decl) => decl.name)),
   };
 };
-
-export interface RealizeEvidence {
-  readonly charonCode: number;
-  readonly aeneasCode: number;
-  readonly leanCode: number;
-  readonly llbc: string;
-  readonly lean: string;
-  readonly sources: ReadonlyMap<string, string>;
-}
 
 const lastInventory = memoLast(
   (llbc: string, sources: ReadonlyMap<string, string>) =>
@@ -1191,147 +605,12 @@ export const evaluateRealizeEvidence = (input: {
   ]);
 };
 
-export const readPureSources = (
-  rootDir: string
-): ReadonlyMap<string, string> => {
-  const srcDir = join(rootDir, CRATE_DIR, "src");
-  return new Map(
-    Arr.flatMap(["lib", ...MODULES], (module) => {
-      const file = join(srcDir, `${module}.rs`);
-      return existsSync(file)
-        ? [[module, readFileSync(file, "utf8")] as const]
-        : [];
-    })
-  );
-};
-
-const charonPattern = (name: string): string => `${CRATE}::${name}`;
-
-const readIf = (file: string): string =>
-  existsSync(file) ? readFileSync(file, "utf8") : "";
-
-const failure = (name: string, result: ProcResult): RealizeCheck => ({
-  name,
-  ok: false,
-  detail: Str.takeRight(400)(Str.trim(`${result.stderr}\n${result.stdout}`)),
-});
-
 export const extractPureModules = (input: {
   readonly rootDir: string;
   readonly contract?: RealizeContract | undefined;
-}): Effect.Effect<RealizeReport> => {
-  const contract = input.contract ?? KCHECK_REALIZE_CONTRACT;
-  const sources = readPureSources(input.rootDir);
-  const tools = findAeneasTools({ workspaceRoot: input.rootDir });
-  if (tools === undefined)
-    return Effect.succeed(
-      reportOf([
-        {
-          name: "toolchain",
-          ok: false,
-          detail: "Charon/Aeneas toolchain unavailable",
-        },
-      ])
-    );
-  const extract = (
-    stage: string,
-    label: string,
-    starts: ReadonlyArray<string>,
-    extra: ReadonlyArray<string>
-  ) => {
-    const llbc = join(stage, `${label}.llbc`);
-    return runProcSafe({
-      cmd: tools.charon,
-      args: [
-        "cargo",
-        "--preset=aeneas",
-        `--dest-file=${llbc}`,
-        ...Arr.flatMap(starts, (start) => ["--start-from", start]),
-        ...extra,
-        "--",
-        "--locked",
-        "--manifest-path",
-        join(input.rootDir, CRATE_DIR, "Cargo.toml"),
-        "--lib",
-      ],
-      cwd: stage,
-      env: { CARGO_TARGET_DIR: join(stage, `target-${label}`) },
-      timeoutMs: STEP_TIMEOUT_MS,
-    }).pipe(Effect.map((result) => ({ llbc, result })));
-  };
-  return Effect.acquireUseRelease(
-    Effect.sync(() =>
-      mkdtempSync(join(isolatedTempRoot(), "proofseam-kcheck-realize-"))
-    ),
-    (stage) =>
-      Effect.gen(function* () {
-        const [whole, subset] = yield* Effect.all(
-          [
-            extract(
-              stage,
-              "whole",
-              Arr.map(PURE_MODULES, (module) => `${CRATE}::${module}`),
-              []
-            ),
-            extract(
-              stage,
-              "subset",
-              Arr.map(contract.translated, charonPattern),
-              Arr.flatMap(
-                ["core::hash::Hash", "core::fmt::Debug", "core::fmt::Display"],
-                (path) => ["--exclude", `{impl ${path} for _}`]
-              )
-            ),
-          ],
-          { concurrency: 2 }
-        );
-        if (whole.result.code !== 0 || subset.result.code !== 0)
-          return reportOf([
-            failure(
-              "charon-extraction",
-              whole.result.code !== 0 ? whole.result : subset.result
-            ),
-          ]);
-        const leanDir = join(stage, "lean");
-        const aeneas = yield* runProcSafe({
-          cmd: tools.aeneas,
-          args: ["-backend", "lean", "-dest", leanDir, subset.llbc],
-          cwd: stage,
-          timeoutMs: STEP_TIMEOUT_MS,
-        });
-        if (aeneas.code !== 0)
-          return reportOf([failure("aeneas-translation", aeneas)]);
-        const files = existsSync(leanDir) ? listLeanFiles(leanDir) : [];
-        const [file] = files;
-        if (file === undefined || files.length !== 1)
-          return reportOf([
-            {
-              name: "aeneas-translation",
-              ok: false,
-              detail: `expected one Lean file, got ${String(files.length)}`,
-            },
-          ]);
-        const lean = yield* compileLeanAsync({
-          lean: elanBin("lean"),
-          src: file,
-          outOlean: join(stage, "kcheck.olean"),
-          cwd: leanDir,
-          leanPath: Arr.join(tools.leanPaths, delimiter),
-        });
-        if (lean.code !== 0) return reportOf([failure("lean-kernel", lean)]);
-        return evaluateRealizeEvidence({
-          contract,
-          evidence: {
-            charonCode: whole.result.code,
-            aeneasCode: aeneas.code,
-            leanCode: lean.code,
-            llbc: readIf(whole.llbc),
-            lean: readIf(file),
-            sources,
-          },
-        });
-      }),
-    (stage) =>
-      Effect.sync(() => rmSync(stage, { recursive: true, force: true }))
-  );
-};
+}): Effect.Effect<RealizeReport> =>
+  realizeExtractOps.extractPureModules({
+    ...input,
+    reportOf,
+    evaluateRealizeEvidence,
+  });
