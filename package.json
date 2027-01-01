@@ -74,6 +74,8 @@
     "vitest": "catalog:"
   },
   "overrides": {
+    "@distilled.cloud/cloudflare": "1.0.0-rc.25",
+    "@distilled.cloud/core": "1.0.0-rc.25",
     "@effect/platform-bun": "4.2.3",
     "@effect/platform-node": "4.2.3",
     "effect": "4.2.3",
