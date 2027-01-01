@@ -1,0 +1,360 @@
+import { assert } from "@effect/vitest";
+import { checkTape } from "@milkenjoyer/formal/mbt";
+import * as A from "effect/Array";
+import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
+
+import { evaluateBoundaryGate } from "../boundary-gate.ts";
+import { putFile, withConsumer } from "../consumer-harness.fake.ts";
+import {
+  allow,
+  ambient,
+  roots,
+  runners,
+  sources,
+  unresolved,
+  unsafe,
+} from "./fixtures.fake.ts";
+
+export const runGeneratedBindingsAndScopes = (seed: number) =>
+  withConsumer((cwd) =>
+    Effect.gen(function* () {
+      const check = (source: string, expected: string) => {
+        putFile(cwd)("case.ts", source);
+        const result = evaluateBoundaryGate({
+          cwd,
+          roots: ["case.ts"],
+          seamDependencies: { ["require"]: true, allow },
+        });
+        assert.isTrue(Result.isSuccess(result), source);
+        if (Result.isSuccess(result)) {
+          assert.strictEqual(result.success.accepted, expected === "", source);
+          assert.deepStrictEqual(
+            A.dedupe(A.map(result.success.diagnostics, (d) => d.code)),
+            expected ? [expected] : [],
+            source
+          );
+        }
+      };
+      const verdict = yield* checkTape({
+        seed,
+        runs: 600,
+        gen: (t) => ({
+          root: t.pick(roots) ?? "global",
+          key: t.pick(sources) ?? "eval",
+          run: t.pick(runners) ?? "runSync",
+          shape: t.int(0, 23),
+          depth: t.int(0, 3),
+          index: t.int(1, 99),
+        }),
+        prop: ({ root, key, run, shape, depth, index }) =>
+          Effect.sync(() => {
+            const alias = `v${index}`;
+            const access = `${alias}.${key}`;
+            const cases = [
+              [
+                "",
+                `const ${alias}=${root};`,
+                access,
+                `{const ${alias}={};${access}}`,
+                unsafe,
+              ],
+              [
+                "",
+                `const ${alias}=${root};`,
+                `const {${key}:read}=${alias}`,
+                "const read=0",
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `function read(x=${root}.${key}){}`,
+                `function read(${root},x=${root}.${key}){}`,
+                unsafe,
+              ],
+              [
+                'import * as X from "effect"',
+                "const {Effect:E}=X;",
+                `E.${run}(x)`,
+                `function f(E){E.${run}(x)}`,
+                ambient,
+              ],
+              [
+                'import {Effect as E} from "effect"',
+                'const K="run";',
+                `E[K+"${Str.slice(3)(run)}"]`,
+                "E.succeed",
+                ambient,
+              ],
+              [
+                `import {${run} as go} from "effect/Effect"`,
+                "",
+                "go(x)",
+                "",
+                ambient,
+              ],
+              [
+                'import * as M from "effect/ManagedRuntime"',
+                "",
+                "M.make(x)",
+                "",
+                ambient,
+              ],
+              [
+                "",
+                "const f=()=>0;",
+                "f.constructor('')",
+                "class C {constructor(){}}",
+                unsafe,
+              ],
+              [
+                "",
+                "const R=Reflect;",
+                "R.construct(Function,[])",
+                "R.construct(Map,[])",
+                unsafe,
+              ],
+              [
+                "",
+                "const {apply:a}=Reflect;",
+                "a(Function,null,[])",
+                "a(Boolean,null,[])",
+                unsafe,
+              ],
+              [
+                "",
+                "const D=Date;",
+                "new D(...xs,...ys)",
+                "new D(1,...xs)",
+                ambient,
+              ],
+              ["", "", "require(x)", "function require(){} require(x)", unsafe],
+              [
+                'import * as E from "effect/Effect"',
+                "",
+                "E[k](x)",
+                "type Effect = {}",
+                unresolved,
+              ],
+              [
+                'import * as M from "node:module"',
+                "const m=M;",
+                "m.createRequire",
+                "m.isBuiltin",
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `const ${alias}=${root};${alias}["${key}"]`,
+                `function f(${root}){${root}["${key}"]}`,
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `function read(x=${root}){x.${key}}`,
+                `function read(x={}){x.${key}}`,
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `let x; x=${root};x.${key}`,
+                `let x; x={};x.${key}`,
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `function f({x=${root}}){x.${key}}`,
+                `function f({x={}}){x.${key}}`,
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `function f(x){x.constructor("1")}`,
+                "class A { constructor(){} }",
+                unresolved,
+              ],
+              [
+                "",
+                "",
+                `import {getBuiltinModule as read} from "node:process"`,
+                `import type {getBuiltinModule as read} from "node:process"`,
+                unsafe,
+              ],
+              [
+                "",
+                "",
+                `export {${run} as go} from "effect/Effect"`,
+                `export {succeed as go} from "effect/Effect"`,
+                ambient,
+              ],
+              [
+                "",
+                "",
+                `import {ManagedRuntime as M} from "effect"`,
+                `import type {ManagedRuntime as M} from "effect"`,
+                ambient,
+              ],
+              [
+                "",
+                "",
+                `import E from "effect/Effect"; E.${run}(x)`,
+                `import E from "effect/Effect"; {const E={};E.${run}(x)}`,
+                ambient,
+              ],
+              ["", "", `const a=${root};a[k]`, `const a={};a[k]`, unsafe],
+            ] as const;
+            const [imports, setup, use, control, code] =
+              cases[shape] ?? cases[0];
+            const program = (body: string, active: boolean) =>
+              Num.between(shape, { minimum: 19, maximum: 22 })
+                ? body
+                : `${active || (shape !== 5 && shape !== 6) ? imports : ""};${Str.repeat(depth)("{")}${setup}${body}${Str.repeat(depth)("}")}`;
+            check(program(use, true), code);
+            if (shape === 19) {
+              check(
+                `const ${alias}=process;${alias}.getBuiltinModule("node:path")`,
+                unsafe
+              );
+              check(
+                `const ${alias}={getBuiltinModule:()=>0};${alias}.getBuiltinModule()`,
+                ""
+              );
+            }
+            check(
+              program(control, false),
+              shape === 2 || shape === 14 || shape === 19 ? unsafe : ""
+            );
+            if (shape === 2 || shape === 14)
+              check(program(`{const ${root}={};${root}["${key}"]}`, false), "");
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+  );
+
+export const runStableLiteralsAndMutables = (seed: number) =>
+  withConsumer((cwd) =>
+    Effect.gen(function* () {
+      const verdict = yield* checkTape({
+        seed,
+        runs: 200,
+        gen: (t) => ({
+          id: t.int(0, 100),
+          value: t.int(0, 2024),
+          depth: t.int(0, 3),
+        }),
+        prop: ({ id, value, depth }) =>
+          Effect.sync(() => {
+            const x = `item${id}`;
+            const check = (
+              body: string,
+              expected:
+                | typeof unsafe
+                | typeof ambient
+                | typeof unresolved
+                | ""
+            ) => {
+              const source = `${Str.repeat(depth)("{")}${body}${Str.repeat(depth)("}")}`;
+              putFile(cwd)("sample.ts", source);
+              const result = evaluateBoundaryGate({
+                cwd,
+                roots: ["sample.ts"],
+                seamDependencies: { ["require"]: true, allow },
+              });
+              assert.isTrue(Result.isSuccess(result), source);
+              if (Result.isSuccess(result)) {
+                assert.strictEqual(
+                  result.success.accepted,
+                  expected === "",
+                  source
+                );
+                assert.deepStrictEqual(
+                  A.map(result.success.diagnostics, (d) => [d.line, d.code]),
+                  expected ? [[1, expected]] : [],
+                  source
+                );
+              }
+            };
+            check(
+              `const ${x}=()=>0; const o={constructor:${x}};o.constructor()`,
+              ""
+            );
+            check(
+              `const o={constructor(){return ${value}}};const {constructor:method}=o;method()`,
+              ""
+            );
+            check(
+              `const ${x}={constructor:()=>0};${x}.constructor=external;${x}.constructor()`,
+              unresolved
+            );
+            check(`new Date(...[...[...${x}],0] as const)`, "");
+            check(`new Date(..."epoch")`, "");
+            const tuple = `const ${x}: [number] = [${value}];`;
+            check(`new Date(...[${value}])`, "");
+            check(`${tuple}new Date(...${x})`, "");
+            check(`${tuple}const a=${x};new Date(...xs,...[...a])`, "");
+            check(`new Date(...(flag ? [${value}] : [2024,0,1]))`, "");
+            check(`new Date(...(flag ? [${value}] : []))`, ambient);
+            check(`new Date(...[],...xs)`, ambient);
+            check(`${tuple}const a=${x};{a.pop()}new Date(...${x})`, ambient);
+            check(`${tuple}{const ${x}=xs;new Date(...${x})}`, ambient);
+            check(
+              `const ${x}={constructor:()=>${value}};${x}.constructor()`,
+              ""
+            );
+            check(
+              `const ${x}={constructor(){return ${value}}};${x}["constructor"]()`,
+              ""
+            );
+            check(
+              `const ${x}={constructor:()=>${value}, ...extra};${x}.constructor()`,
+              unresolved
+            );
+            check(
+              `function make<T>(${x}:{constructor:new()=>T}){return new ${x}.constructor()}`,
+              unresolved
+            );
+            check(
+              `class C {constructor(){} name(){return this.constructor.name}}`,
+              ""
+            );
+            check(
+              `function f(crypto: Crypto){crypto.getRandomValues(new Uint8Array(${value}))}`,
+              ambient
+            );
+            check('function f(require){return require.resolve("pkg")}', unsafe);
+            const imported =
+              'import {createRequire as make} from "node:module";\n';
+            putFile(cwd)(
+              "loader.ts",
+              `${imported}const require=make(import.meta.url);\nrequire("node:http");`
+            );
+            const loader = evaluateBoundaryGate({
+              cwd,
+              roots: ["loader.ts"],
+              seamDependencies: { ["require"]: true, allow },
+            });
+            assert.isTrue(Result.isSuccess(loader));
+            if (Result.isSuccess(loader)) {
+              assert.deepStrictEqual(
+                A.map(loader.success.diagnostics, (d) => d.line ?? 0),
+                [1, 2, 3]
+              );
+              assert.deepStrictEqual(
+                A.map(loader.success.diagnostics, (d) => d.code),
+                [unsafe, unsafe, unsafe]
+              );
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+  );
