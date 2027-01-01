@@ -182,11 +182,7 @@ pub fn check_hint_pair(lhs: RawHint, rhs: RawHint, expected: bool) -> Result<()>
     Ok(())
 }
 
-pub fn replay_whnf_row(
-    verdict: &str,
-    tag: &str,
-    tokens: &mut Tokens<'_>,
-) -> Result<Option<bool>> {
+pub fn replay_whnf_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<Option<bool>> {
     let table = tokens.table()?;
     let fuel = tokens.number()?;
     let expr = tokens.expr()?;
@@ -235,11 +231,7 @@ pub fn replay_whnf_row(
     Ok(mirrored)
 }
 
-pub fn replay_defeq_row(
-    verdict: &str,
-    tag: &str,
-    tokens: &mut Tokens<'_>,
-) -> Result<Option<bool>> {
+pub fn replay_defeq_row(verdict: &str, tag: &str, tokens: &mut Tokens<'_>) -> Result<Option<bool>> {
     let expected = verdict.parse::<bool>()?;
     let table = tokens.table()?;
     let fuel = tokens.number()?;

@@ -177,8 +177,8 @@ pub fn is_even_pair_key(lhs: ExprId, rhs: ExprId) -> bool {
 
 pub fn split_by_predicate<T: Copy>(
     entries: &[T],
-    mut keep: impl FnMut(T) -> bool) -> (Vec<T>, Vec<T>,
-) {
+    mut keep: impl FnMut(T) -> bool,
+) -> (Vec<T>, Vec<T>) {
     let mut kept = Vec::new();
     let mut dropped = Vec::new();
     for &item in entries {
@@ -309,7 +309,8 @@ pub fn populate_cache_entries(
 
 pub fn assert_all_cached_zero_step(
     tc: &mut TypeChecker<'_>,
-    entries: &SessionCaches) -> Result<()> {
+    entries: &SessionCaches,
+) -> Result<()> {
     for &(expr, expected) in &entries.whnf {
         assert_eq!(tc.whnf(expr)?, expected);
     }

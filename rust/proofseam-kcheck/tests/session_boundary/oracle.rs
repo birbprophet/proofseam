@@ -191,10 +191,7 @@ pub fn replay_spec_isolation(payload: &str, expected: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn replay_rollback_stream(
-    payload: &str,
-    expected_equiv: bool,
-) -> Result<Vec<EvictPolicy>> {
+pub fn replay_rollback_stream(payload: &str, expected_equiv: bool) -> Result<Vec<EvictPolicy>> {
     assert!(expected_equiv, "Lean oracle reported non-equivalence");
     let mut parts = payload.split_ascii_whitespace();
     let idx: u32 = parts.next().ok_or("missing idx")?.parse()?;

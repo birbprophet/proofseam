@@ -22,11 +22,7 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(
-        table: &RawTable,
-        exprs_to_scan: &[&RawExpr],
-        limits: Limits,
-    ) -> Result<Self> {
+    pub fn new(table: &RawTable, exprs_to_scan: &[&RawExpr], limits: Limits) -> Result<Self> {
         let bound = table.bound_ids();
         let mut arities = BTreeMap::new();
         for binding in &table.bindings {

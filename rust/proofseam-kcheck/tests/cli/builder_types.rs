@@ -58,11 +58,7 @@ pub fn emit_list(b: &mut NdjsonBuilder, ids: &CoreIds) -> (u64, u64, u64, u64) {
     (list, list_nil, list_cons, list_rec)
 }
 
-pub fn emit_string(
-    b: &mut NdjsonBuilder,
-    ids: &CoreIds,
-    list_char: u64) -> (u64, u64, u64, u64,
-) {
+pub fn emit_string(b: &mut NdjsonBuilder, ids: &CoreIds, list_char: u64) -> (u64, u64, u64, u64) {
     let str_n = b.name(0, "String");
     let str_mk = b.name(str_n, "mk");
     let str_rec = b.name(str_n, "rec");

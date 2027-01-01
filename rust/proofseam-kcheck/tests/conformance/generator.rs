@@ -26,11 +26,7 @@ impl Generator {
         self.0.next()
     }
 
-    pub fn param_guarded_level(
-        &mut self,
-        l: &mut LevelArena,
-        depth: u32,
-    ) -> Result<LevelId> {
+    pub fn param_guarded_level(&mut self, l: &mut LevelArena, depth: u32) -> Result<LevelId> {
         let choice = self.next();
         if depth == 0 {
             return Ok(l

@@ -234,12 +234,7 @@ pub fn emit_nat(b: &mut NdjsonBuilder, ids: &CoreIds) -> u64 {
     nat_c
 }
 
-pub fn emit_char(
-    b: &mut NdjsonBuilder,
-    ids: &CoreIds,
-    nat_c: u64,
-    field: u64) -> (u64, u64,
-) {
+pub fn emit_char(b: &mut NdjsonBuilder, ids: &CoreIds, nat_c: u64, field: u64) -> (u64, u64) {
     let ch = b.name(0, "Char");
     let ch_of_nat = b.name(ch, "ofNat");
     let ch_rec = b.name(ch, "rec");

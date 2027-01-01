@@ -174,8 +174,8 @@ pub fn accepts_real_320_fixture_and_rejects_forged_inductive_flags() -> Result<(
     )
 }
 
-pub fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity(
-    ) -> Result<(), String> {
+pub fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity() -> Result<(), String>
+{
     accept(NESTED_320)?;
     reject(
         FORGED_NESTED_320,
@@ -198,8 +198,7 @@ pub fn accepts_320_direct_nested_and_rejects_indirect_nested_impredicativity(
     reject(FORGED_ERASED_NESTED_320, "unexpected nested inductive")
 }
 
-pub fn rejects_large_elimination_around_small_eliminating_containers(
-    ) -> Result<(), String> {
+pub fn rejects_large_elimination_around_small_eliminating_containers() -> Result<(), String> {
     accept(NESTED_ELIM_320)?;
     reject(
         FORGED_NESTED_ELIM_320,
@@ -207,8 +206,7 @@ pub fn rejects_large_elimination_around_small_eliminating_containers(
     )
 }
 
-pub fn rejects_families_declared_predicative_around_impredicative_ones(
-    ) -> Result<(), String> {
+pub fn rejects_families_declared_predicative_around_impredicative_ones() -> Result<(), String> {
     accept(PARAMETER_ONLY_320)?;
     reject(
         FORGED_NESTED_IMPREDICATIVE_320,

@@ -237,12 +237,7 @@ pub fn ref_whnf_fuel(table: &RawTable, fuel: u32, expr: &RawExpr) -> Option<RawE
     }
 }
 
-pub fn ref_is_def_eq_fuel(
-    table: &RawTable,
-    fuel: u32,
-    lhs: &RawExpr,
-    rhs: &RawExpr,
-) -> bool {
+pub fn ref_is_def_eq_fuel(table: &RawTable, fuel: u32, lhs: &RawExpr, rhs: &RawExpr) -> bool {
     if fuel == 0 {
         return false;
     }

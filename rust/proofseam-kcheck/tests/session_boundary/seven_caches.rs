@@ -127,9 +127,7 @@ pub fn assert_seven_caches_after_evict(
     Ok(())
 }
 
-pub fn verify_seven_caches_selective_policies(
-    st: &mut State,
-    p: SevenCacheProbes) -> Result<()> {
+pub fn verify_seven_caches_selective_policies(st: &mut State, p: SevenCacheProbes) -> Result<()> {
     let exact_k = exact_steps_for_checker(st, 512, |tc| warm_all_seven_caches(tc, p))?;
     for policy in [
         CacheEvictionPolicy::WhnfOnly,
@@ -271,9 +269,7 @@ pub fn probe_persistent_caches(
     Ok(())
 }
 
-pub fn probe_lctx_cache_invalidation(
-    tc: &mut TypeChecker<'_>,
-    probes: &ProbeKit) -> Result<()> {
+pub fn probe_lctx_cache_invalidation(tc: &mut TypeChecker<'_>, probes: &ProbeKit) -> Result<()> {
     *tc.lctx_mut() = LocalContext::new();
     let fv0 = tc
         .lctx_mut()

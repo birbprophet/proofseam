@@ -140,12 +140,7 @@ impl Kernel {
         ))
     }
 
-    pub fn rule(
-        &mut self,
-        case: &Case,
-        rec: ExprId,
-        params: &[Var],
-    ) -> Result<RecursorRule> {
+    pub fn rule(&mut self, case: &Case, rec: ExprId, params: &[Var]) -> Result<RecursorRule> {
         let mut body = self.apps(case.minor.term, case.fields.iter().map(|v| v.term))?;
         for (field, args) in &case.calls {
             let child = self.apps(field.term, args.iter().map(|v| v.term))?;
@@ -266,9 +261,7 @@ impl Kernel {
         before.assert_unchanged(&self.env, &self.names, &self.levels, &self.exprs, label);
     }
 
-    pub fn check(
-        &mut self,
-        block: Vec<Declaration>) -> std::result::Result<(), KernelError> {
+    pub fn check(&mut self, block: Vec<Declaration>) -> std::result::Result<(), KernelError> {
         let before = self.snapshot();
         let verdict = check_and_insert_inductive(
             &mut self.env,

@@ -5,14 +5,14 @@ use super::builder::accept;
 use super::streams::{meta_line, valid_stream};
 use super::{
     BYTES_320, FAMILIES, FLAGS_320, FORGED_BYTES_COLLAPSED_320, FORGED_BYTES_EXTRA_FIELD_320,
-    FORGED_BYTES_LATE_320, FORGED_LEVELS, FORGED_LEVEL_NAMES, FORGED_LEVEL_PROJECTIONS,
-    FORGED_LEVEL_TYPES, LEVELS, LEVEL_PROJECTIONS, LEVEL_RECURSORS, LEVEL_TYPES, altered, reject,
+    FORGED_BYTES_LATE_320, FORGED_LEVEL_NAMES, FORGED_LEVEL_PROJECTIONS, FORGED_LEVEL_TYPES,
+    FORGED_LEVELS, LEVEL_PROJECTIONS, LEVEL_RECURSORS, LEVEL_TYPES, LEVELS, altered, reject,
     run_cli, run_standard,
 };
 
 #[cfg(unix)]
-pub fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer(
-    ) -> Result<(), String> {
+pub fn a_refused_pipe_keeps_its_refusal_and_never_waits_for_a_second_writer() -> Result<(), String>
+{
     let failed = |err: std::io::Error| err.to_string();
     let dir = std::env::temp_dir().join(format!("proofseam-kcheck-pipe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(failed)?;
@@ -134,8 +134,7 @@ pub fn only_a_bounded_number_of_jobs_is_taken() -> Result<(), String> {
     Ok(())
 }
 
-pub fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k(
-    ) -> Result<(), String> {
+pub fn accepts_lean_export_with_mutual_nested_higher_order_iota_eta_and_k() -> Result<(), String> {
     let out = run_cli(&["--strict-axioms", "-"], FAMILIES)?;
     assert!(
         out.status.success(),
@@ -235,8 +234,7 @@ pub fn rejects_forged_motive_rule_index_and_recursive_call() -> Result<(), Strin
     )
 }
 
-pub fn rejects_k_transport_when_indices_are_not_definitionally_equal(
-    ) -> Result<(), String> {
+pub fn rejects_k_transport_when_indices_are_not_definitionally_equal() -> Result<(), String> {
     altered(
         r#""arg":663,"fn":664"#,
         r#""arg":8,"fn":664"#,
@@ -305,8 +303,7 @@ pub fn rejects_negative_bad_and_oversized_fields() -> Result<(), String> {
     }
     Ok(())
 }
-pub fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component(
-    ) -> Result<(), String> {
+pub fn rejects_unrelated_axiom_using_a_qualified_name_as_one_component() -> Result<(), String> {
     let stream = [
         meta_line("3.1.0"),
         String::from(r#"{"in":1,"str":{"pre":0,"str":"Classical.choice"}}"#),

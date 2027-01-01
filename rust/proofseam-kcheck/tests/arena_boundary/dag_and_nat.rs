@@ -102,10 +102,7 @@ pub fn push_random_expr(
     lines.push(line);
 }
 
-pub fn build_valid_dag_stream(
-    rng: &mut Rng,
-    fast_path: bool) -> (String, usize, usize, usize,
-) {
+pub fn build_valid_dag_stream(rng: &mut Rng, fast_path: bool) -> (String, usize, usize, usize) {
     let mut lines = vec![if fast_path { META_320 } else { META_310 }.to_string()];
     let mut names_len = 1_usize;
     let mut levels_len = 1_usize;

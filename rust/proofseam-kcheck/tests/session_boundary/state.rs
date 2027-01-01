@@ -120,9 +120,7 @@ impl State {
         Ok(self.exprs.bvar(idx).ok_or(KernelError::ArenaExhausted)?)
     }
 
-    pub fn check_insert(
-        &mut self,
-        decl: Declaration) -> std::result::Result<(), KernelError> {
+    pub fn check_insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
         let source = mirror::Source {
             names: &self.names,
             levels: &self.levels,

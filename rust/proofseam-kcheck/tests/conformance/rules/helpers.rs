@@ -168,12 +168,7 @@ impl Kernel {
         Ok([self.constant("Nat", &[])?, self.constant("Bool", &[])?])
     }
 
-    pub fn structure(
-        &mut self,
-        name: &str,
-        prop: bool,
-        tys: &[(ExprId, bool)],
-    ) -> Result<ExprId> {
+    pub fn structure(&mut self, name: &str, prop: bool, tys: &[(ExprId, bool)]) -> Result<ExprId> {
         self.small_elim = prop && tys.iter().any(|&(_, data)| data);
         let fields = tys.iter().map(|&(ty, _)| Field {
             ty,
@@ -381,10 +376,7 @@ pub struct Quotient {
 }
 
 impl Quotient {
-    pub fn declare(
-        &self,
-        k: &mut Kernel,
-        ty: ExprId) -> std::result::Result<(), KernelError> {
+    pub fn declare(&self, k: &mut Kernel, ty: ExprId) -> std::result::Result<(), KernelError> {
         let mut header = header(self.name, ty);
         header.level_params = self.params.iter().map(|&name| name.into()).collect();
         k.insert(Declaration::Quot {

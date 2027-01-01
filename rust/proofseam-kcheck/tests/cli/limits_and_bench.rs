@@ -90,8 +90,7 @@ pub fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), Strin
     ] {
         let lines: Vec<String> = std::iter::once(meta_line("3.1.0"))
             .chain(
-                (first..first.saturating_add(9))
-                    .map(|id| format!("{{\"{key}\":{id},{record}}}")),
+                (first..first.saturating_add(9)).map(|id| format!("{{\"{key}\":{id},{record}}}")),
             )
             .collect();
         reject_standard(

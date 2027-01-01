@@ -59,10 +59,7 @@ pub fn commit_pending_insert<'a>(
     Ok(persist_ok)
 }
 
-pub fn prebuild_decls(
-    st: &mut State,
-    events: &[StreamEvent],
-) -> Result<Vec<Option<Declaration>>> {
+pub fn prebuild_decls(st: &mut State, events: &[StreamEvent]) -> Result<Vec<Option<Declaration>>> {
     let mut built = Vec::with_capacity(events.len());
     for ev in events {
         match ev {
@@ -223,10 +220,7 @@ impl<'a> SessionRun<'a> {
     }
 }
 
-pub fn run_stream_differential(
-    events: &[StreamEvent],
-    limits: Limits,
-) -> Result<StreamOutcome> {
+pub fn run_stream_differential(events: &[StreamEvent], limits: Limits) -> Result<StreamOutcome> {
     let mut persistent = State::with_limits(limits);
     let probes = ProbeKit::build(&mut persistent, events)?;
     let built_decls = prebuild_decls(&mut persistent, events)?;
