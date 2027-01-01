@@ -98,8 +98,8 @@ const readDriver = (): E.Effect<string, WitnessError> =>
     const prelude = yield* readDriverPart("prelude.lean");
     const tactics = yield* readDriverPart("tactics.lean");
     const compare = yield* readDriverPart("compare.lean");
-    const analyzeA = yield* readDriverPart("analyze-a.lean");
-    const analyzeB = yield* readDriverPart("analyze-b.lean");
+    const analyzeA = yield* readDriverPart("analyzea.lean");
+    const analyzeB = yield* readDriverPart("analyzeb.lean");
     const gate = yield* readDriverPart("gate.lean");
     const sections = Str.split(DRIVER_MAIN_MARKER)(core);
     if (sections.length !== 2)

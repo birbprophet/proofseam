@@ -67,8 +67,8 @@ const witnessDriverParts = [
   "prelude.lean",
   "tactics.lean",
   "compare.lean",
-  "analyze-a.lean",
-  "analyze-b.lean",
+  "analyzea.lean",
+  "analyzeb.lean",
   "gate.lean",
 ] as const;
 
