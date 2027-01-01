@@ -27,13 +27,14 @@ const defineWatchSpec = (
     message: WatchMsg,
   });
 
-type WatchView = Parameters<
+type WatchViewFn = Parameters<
   ReturnType<typeof defineWatchSpec>["make"]
 >[0]["view"];
+type WatchViewH = Parameters<WatchViewFn>[0];
 
 const makeWatchView =
-  (formatDuration: (ms: number) => string): WatchView =>
-  (h, model) => {
+  (formatDuration: (ms: number) => string) =>
+  (h: WatchViewH, model: typeof TuiModel.Type) => {
     const snap = model.snapshot;
     const verdict = tuiModelOps.verdictOf(model.running, snap);
     const hasDrift = activeInspectorKind(snap) === "witness";

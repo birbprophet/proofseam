@@ -103,7 +103,7 @@ export interface DogfoodArgs {
 export class DogfoodOptions extends Context.Service<
   DogfoodOptions,
   DogfoodArgs
->()("@proofseam/ops/dogfood-self/DogfoodOptions") {}
+>()("@proofseam/ops/dogfood-self-stages/DogfoodOptions") {}
 
 export const parseDogfoodArgs = (
   args: ReadonlyArray<string>
