@@ -1,14 +1,10 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { NodeTerminal } from "@effect/platform-node";
 import * as C from "@proofseam/core/contract";
 import * as V from "@proofseam/core/verifier";
 import * as Mint from "@proofseam/core/verifier/anti-theater-mint";
 import * as VG from "@proofseam/core/verifier/vacuity-gate";
 import * as A from "effect/Array";
-import * as Cause from "effect/Cause";
-import type { CliError } from "effect/cli";
 import * as Ctx from "effect/Context";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -16,98 +12,83 @@ import type { FileSystem } from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type { Path } from "effect/Path";
 import type { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
-import * as D from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
-import * as Sink from "effect/Sink";
-import * as Stdio from "effect/Stdio";
-import * as Stream from "effect/Stream";
 import * as T from "effect/String";
+
+import {
+  causeMsg,
+  cliErrMessage,
+  cliTerminalLayer,
+  decJson,
+  decodeStrictUtf8,
+  encJson,
+  errorMessage,
+  formatAssaySummary,
+  insideCwd,
+  inspectUnlinkedPath,
+  isDir,
+  isRec,
+  lineAt,
+  memberChain,
+  parseAuditTimeoutMs,
+  propN,
+  propS,
+  readGateInput,
+  readUtf8Strict,
+  requireUnlinkedPath,
+  stripGlobal,
+  verifyUnlinkedPath,
+  walkAst,
+  ws,
+} from "./cli-fs.ts";
+import {
+  ANALYZE_USAGE,
+  CHECK_USAGE,
+  LOCK_USAGE,
+  MCP_USAGE,
+  VERIFY_USAGE,
+  WATCH_USAGE,
+} from "./cli-usage.ts";
+
+export {
+  ANALYZE_USAGE,
+  causeMsg,
+  CHECK_USAGE,
+  cliErrMessage,
+  cliTerminalLayer,
+  decJson,
+  decodeStrictUtf8,
+  encJson,
+  errorMessage,
+  formatAssaySummary,
+  insideCwd,
+  inspectUnlinkedPath,
+  isDir,
+  isRec,
+  lineAt,
+  LOCK_USAGE,
+  MCP_USAGE,
+  memberChain,
+  parseAuditTimeoutMs,
+  propN,
+  propS,
+  readGateInput,
+  readUtf8Strict,
+  requireUnlinkedPath,
+  stripGlobal,
+  VERIFY_USAGE,
+  verifyUnlinkedPath,
+  walkAst,
+  WATCH_USAGE,
+  ws,
+};
 
 export type CliServices = ChildProcessSpawner | FileSystem | Path;
 export const CLI_VERSION = "1.6.0";
 export const STRICT = { onExcessProperty: "error" } as const;
 export const UNPINNED = "unpinned";
 
-export const ANALYZE_USAGE = `proofseam analyze [--cwd DIR] [--lang ts|rust|auto] [--include GLOB]... [--exclude GLOB]... [--math-path GLOB]... [--preview] [--fix]
-  [--dry-run] [--baseline init|update] [--strict-zero] [--json]
-Scan source files for PROOFSEAM_* diagnostics, optionally preview or apply safe
-mechanical rewrites (--fix [--dry-run]), or manage the monotonic baseline ratchet
-(proofseam-baseline.json).
---lang selects the static analyzer tier: ts (default, JS/TS and Lean), rust (std Rust crates
-skipping target/, detecting HashMap/HashSet nondeterminism, wall-clock/OS RNG, float equality/NaN,
-and global mutable state), or auto (scans JS/TS, Lean, and Rust together).
---include and --exclude take globs relative to DIR: * and ? stay inside one path segment,
-** spans any number of segments. Each flag replaces witness.include or witness.exclude from
-proofseam.json. An include glob that matches no source file, or globs that leave none, exit 1.
---math-path declares money/risk math globs (or witness.mathPaths in proofseam.json) checked
-by the fail-closed AST Zero-Magic-Constant Formula Gate (TypeScript/JS and Rust).
-witness.governedConfigModules and witness.liveStateCalls name the modules and calls that prove
-a config or chain-state value. An imported or unresolved config name without that proof is refused.
-A scoped run keeps baseline entries outside the scope.
---strict-zero requires version 1, explicit gate mode and only additive settings supported by this command.
-It scans with --lang auto and refuses baseline entries, --math-path,
-conflicting flags (--preview, --fix, --dry-run, --baseline, --include, --exclude), any finding,
-or any incomplete or empty scan.
---dry-run requires --fix. --preview and --baseline init|update are mutually exclusive.
---fix and --baseline init|update are mutually exclusive.
-Exit 0 on clean/preview/updated baseline, 1 on usage, IO, or schema error, 2 on findings or regression.`;
-export const MCP_USAGE = `proofseam mcp
-Run the Proofseam MCP JSON-RPC 2.0 diagnostics server over stdio.
-Exposes tools: proofseam_explain, proofseam_analyze, proofseam_coverage, proofseam_gate_boundary, audit_assumptions, spec_audit.
-Exit 0 on clean EOF, 1 on usage or transport error.`;
-export const CHECK_USAGE = `proofseam check [--cwd DIR] [--config PATH] [--check-emitters] [--assay DEF]...
-  [--assay-samples N] [--audit-timeout-ms MS] [--strict-zero] [--json] [--tui]
-Runs formal, witness, realize, and verifier tiers that are enabled for DIR,
-plus gates, contractLocks, and traceChecks declared in proofseam.json.
-verifier.leanRoots in proofseam.json lists the Lake projects to verify (default ["lean"]).
-verifier.antiTheater lists bindings whose anti-theater receipts are minted and validated each run.
-Assay flags apply to every listed project. A verifier block whose lakefile.toml is missing fails.
-witness.mathPaths adds the Zero-Magic-Constant Formula Gate of proofseam analyze to the witness tier.
-realize.check "verify" adds a full crate realization of each crate's request to the static audit.
---audit-timeout-ms MS overrides the per-step timeout (1..3600000 ms).
---check-emitters and --assay DEF enforce sandboxed Assay definition-hole gates on the verifier tier.
---check-emitters covers every library root and each local module it imports.
-Assay flags fail closed when a Lean root has no lakefile.toml or when --assay-samples has no active Assay flag.
---strict-zero requires version 1, explicit gate mode and only additive settings supported by this command.
-It always runs witness with --lang auto and refuses baseline entries, --tui, any finding,
-or any incomplete or empty scan.
---tui opens the interactive terminal UI only when stdout is a TTY and --json is absent.
-Exit 0 when every enabled tier passes, 1 on usage or config error, 2 on a failed tier or when no tier ran.`;
-export const WATCH_USAGE = `proofseam watch [--cwd DIR] [--config PATH] [--cache-dir DIR] [--json]
-Watches DIR and opens the interactive terminal UI when stdout is a TTY and --json is absent.
-In non-TTY or --json mode, runs a single check snapshot and exits fail-closed (0 pass, 1 error, 2 fail).`;
-export const VERIFY_USAGE = `proofseam verify MODULE [--project DIR] [--source PATH] [--cwd DIR]
-  [--sandbox strict|auto|off] [--spec-hash HASH] [--base-receipt PATH]
-  [--base-statements PATH] [--closure-digest HASH] [--patch-digest HASH]
-  [--forbid-decl NAME]... [--show] [--theorem NAME]...
-  [--assay DEF]... [--check-emitters] [--assay-samples N] [--audit-timeout-ms MS] [--allow-empty]
-  [--anti-theater BINDING] [--json]
-MODULE is a dotted Lean module name inside --project (default lean).
---source defaults to PROJECT/MODULE.lean; --spec-hash pins the closure hash.
---base-receipt diffs the verified head receipt against a base VerificationReceipt fail-closed.
-It refuses a raised closure LOC budget, a weaker recorded verification policy, a changed set of
-reused .olean files, a new premise, and a --forbid-decl name that the base receipt records but the head run omits.
---base-statements takes the --show --json report of the base revision, which covers the
-theorems of every imported project module and reused dependency.
---forbid-decl NAME refuses the run when any audited theorem depends on NAME through its
-statement, its proof, or anything they use. A name that is not in the closure is refused.
-With --show it only binds NAME into the spec hash, so that base statements match their receipt.
---show bypasses all caches (cacheBypassed: true, cacheHits: 0) and prints the
-zero-cache kernel-elaborated transitive closure for every public theorem of MODULE and the
-modules it imports, or only for --theorem NAME in MODULE.
---assay DEF and --check-emitters run sandboxed Assay definition-hole checks on executable Lean defs.
---check-emitters discovers emitters in MODULE via Lean metadata; use proofseam check to cover imported modules.
---assay-samples N requires --assay or --check-emitters.
---anti-theater BINDING mints and validates an anti-theater receipt for MODULE. BINDING is a JSON
-file inside --cwd with moduleName, target, theorem, entry, seed, and artifactPath (relative to --cwd).
-The mint fixes its own policy, so it takes only --project, --cwd, --spec-hash, and --json.
---base-receipt cannot be combined with --assay or --check-emitters; run them separately.
-The first Assay run from an npm install builds the pinned Assay libraries with lake and git,
-then caches them under XDG_CACHE_HOME (default ~/.cache) in proofseam/assay.
---json prints refusals with exit 2 as JSON on stdout; usage errors stay text on stderr.
-A run that audits 0 theorems is refused unless --allow-empty is given; --show always refuses it.
-Exit 0 on a kernel-checked accepted result, 1 on usage error, 2 on rejection, an empty run, or Assay refusal.`;
 export const GATE_USAGE = `proofseam gate anti-theater|transcript|quorum|boundary [INPUT] [--input PATH] [--json]
 proofseam gate immutability [INPUT] [--base-receipt PATH --head-receipt PATH] [--base-statements PATH] [--head-statements PATH] [--closure-digest HASH] [--patch-digest HASH] [--json]
 proofseam gate contract-lock [INPUT] [--manifest PATH] [--base-manifest PATH] [--observed PATH] [--cwd DIR] [--json]
@@ -152,22 +133,6 @@ Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
 Gate verdicts and IO/schema errors are structured JSON; usage errors are text on stderr. Exit 0 on acceptance, 1 on usage, IO, or schema error, 2 on gate refusal.
 Trace seam receipts are gated by proofseam trace-audit --manifest PATH [RECEIPT...].`;
-
-export const LOCK_USAGE = `proofseam lock [WORKFLOW]... [--script NAME]... [--governance PATH]... [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
-proofseam lock --update [WORKFLOW]... [--script NAME]... [--governance PATH]... [--replace ID]... [--observed PATH] [--manifest PATH] [--cwd DIR] [--allow-continue-on-error] [--json]
-proofseam lock --check [--base-manifest PATH] [--observed PATH] [--manifest PATH] [--cwd DIR] [--json]
-Writes, updates, or checks a contract-lock manifest (default DIR/.github/contract-lock.json).
-Without WORKFLOW, a new manifest locks every file in DIR/.github/workflows. Paths are relative to DIR.
-Each lock pins the triggers, env, defaults, jobs, conditions, and local actions of the workflow.
---script NAME also locks a package.json script. --check and --update observe script locks themselves.
---governance PATH locks a repo-confined governance file by lowercase 64-hex SHA-256 digest.
---observed PATH supplies observations for other invariants, as in proofseam gate contract-lock.
---update adds missing pins. With --governance or --replace governance:PATH, only named workflows get new pins.
---update adds entries; it changes an existing workflow, script, or governance entry only when --replace
-names its id (governance:PATH for governance files), and never another invariant with that id.
---allow-continue-on-error pins continue-on-error where a workflow uses it; otherwise it is refused.
-A workflow is refused when the finished lock would not accept it, for example a job without permissions.
-Exit 0 when the lock is written or holds, 1 on usage or IO error, 2 on refusal.`;
 
 export class ProofseamCliError extends S.TaggedError<
   ProofseamCliError,
@@ -278,75 +243,6 @@ export const GateReport = S.Struct({
 });
 export type GateReport = typeof GateReport.Type;
 
-export const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !A.isArray(v);
-export const propS = (o: {
-  readonly v: unknown;
-  readonly k: string;
-}): string | null => {
-  if (!isRec(o.v)) return null;
-  const val = o.v[o.k];
-  return typeof val === "string" ? val : null;
-};
-export const propN = (o: {
-  readonly v: unknown;
-  readonly k: string;
-}): number | null => {
-  if (!isRec(o.v)) return null;
-  const val = o.v[o.k];
-  return typeof val === "number" ? val : null;
-};
-export const ws = (s: string) => new Set(T.split(" ")(s));
-export const isDir = (p: string) =>
-  fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
-export const causeMsg = (e: unknown) =>
-  e instanceof Error ? e.message : String(e);
-export const lineAt = (o: { readonly src: string; readonly off: number }) =>
-  T.split("\n")(T.slice(0, o.off)(o.src)).length;
-const identOf = (v: unknown) =>
-  propS({ v, k: "type" }) === "Identifier" ? propS({ v, k: "name" }) : null;
-export const memberChain = (v: unknown): ReadonlyArray<string> | null => {
-  const id = identOf(v);
-  if (id !== null) return [id];
-  if (!isRec(v) || v["type"] !== "MemberExpression" || v["computed"] === true)
-    return null;
-  const obj = memberChain(v["object"]);
-  const p = identOf(v["property"]);
-  return obj !== null && p !== null ? [...obj, p] : null;
-};
-export const stripGlobal = (c: ReadonlyArray<string>) =>
-  c[0] === "globalThis" || c[0] === "window" || c[0] === "self"
-    ? c.slice(1)
-    : c;
-export const walkAst = (o: {
-  readonly node: unknown;
-  readonly visit: (n: Record<string, unknown>) => void;
-  readonly skip?: (n: Record<string, unknown>) => string;
-}): void => {
-  const pending = [o.node];
-  while (pending.length > 0) {
-    const n = pending.pop();
-    if (A.isArray(n)) {
-      for (let i = n.length - 1; i >= 0; i -= 1) pending.push(n[i]);
-    } else if (isRec(n)) {
-      o.visit(n);
-      const sk = o.skip?.(n) ?? "";
-      for (const [k, v] of D.toEntries(n).reverse())
-        if (k !== sk) pending.push(v);
-    }
-  }
-};
-
-export const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
-export const encJson = S.encodeUnknownSync(S.fromJsonString(S.Unknown));
-export const insideCwd = (i: {
-  readonly cwd: string;
-  readonly file: string;
-}) => {
-  const rel = path.relative(i.cwd, i.file);
-  if (rel === "" || rel === ".." || path.isAbsolute(rel)) return undefined;
-  return T.startsWith(`..${path.sep}`)(rel) ? undefined : rel;
-};
 export const regularFile = (i: {
   readonly cwd: string;
   readonly rel: string;
@@ -360,8 +256,6 @@ export const regularFile = (i: {
     ? E.fail(fail({ code: "config", message: file.failure }))
     : E.succeed(file.success !== undefined);
 };
-export const errorMessage = (c: Cause.Cause<unknown>) =>
-  causeMsg(Cause.squash(c));
 export const DRIVER_CACHE = V.makeLeanDriverCache();
 export const VerifyStepLimit = Ctx.Reference<number>(
   "@proofseam/cli/VerifyStepLimit",
@@ -504,20 +398,6 @@ export const verifyModuleWithAssay = (i: VG.VerifyModuleWithAssayGateInput) =>
     })
   );
 
-export const formatAssaySummary = (
-  reports: ReadonlyArray<V.AssayReport>
-): string => {
-  if (reports.length === 0) return "none";
-  return A.join(
-    A.map(
-      reports,
-      (r) =>
-        `${r.target}=${r.verdict}(killed=${String(r.killed)}/${String(r.total)},holes=${String(r.holes)})`
-    ),
-    ", "
-  );
-};
-
 export const assayRefusalMessage = (i: {
   readonly moduleName: string;
   readonly reports: ReadonlyArray<V.AssayReport>;
@@ -525,29 +405,6 @@ export const assayRefusalMessage = (i: {
   i.reports.length === 0
     ? `${i.moduleName} has no eligible Assay emitters`
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
-
-const MIN_AUDIT_TIMEOUT_MS = 1;
-const MAX_AUDIT_TIMEOUT_MS = 3_600_000;
-const AUDIT_TIMEOUT_INT = /^[1-9]\d*$/u;
-export const parseAuditTimeoutMs = (
-  raw: string | undefined
-): R.Result<number | undefined, string> => {
-  if (raw === undefined) return R.succeed(undefined);
-  if (!AUDIT_TIMEOUT_INT.test(raw))
-    return R.fail(
-      `Invalid --audit-timeout-ms: expected positive integer in ${String(MIN_AUDIT_TIMEOUT_MS)}..${String(MAX_AUDIT_TIMEOUT_MS)}, got ${raw}`
-    );
-  const n = Number(raw);
-  if (
-    !Number.isSafeInteger(n) ||
-    n < MIN_AUDIT_TIMEOUT_MS ||
-    n > MAX_AUDIT_TIMEOUT_MS
-  )
-    return R.fail(
-      `Out-of-range --audit-timeout-ms: expected ${String(MIN_AUDIT_TIMEOUT_MS)}..${String(MAX_AUDIT_TIMEOUT_MS)}, got ${raw}`
-    );
-  return R.succeed(n);
-};
 
 const VAL_FLAGS = ws(
   "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --audit-timeout-ms --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --governance --replace --include --exclude --math-path --lang --specs --seam-manifest"
@@ -614,152 +471,3 @@ export const validateCliTokens = (av: ReadonlyArray<string>) => {
   }
   return E.succeed(out);
 };
-
-const UTF8_DECODER = new TextDecoder("utf-8", {
-  fatal: true,
-  ignoreBOM: true,
-});
-
-export const decodeStrictUtf8 = (i: {
-  readonly bytes: Uint8Array;
-  readonly label: string;
-}): R.Result<string, string> =>
-  R.try({
-    try: () => UTF8_DECODER.decode(i.bytes),
-    catch: () => `Invalid UTF-8 encoding: ${i.label}`,
-  });
-
-interface PathInput {
-  readonly targetPath: string;
-  readonly kind: "file" | "directory";
-  readonly label: string;
-}
-
-export const inspectUnlinkedPath = (
-  i: PathInput
-): R.Result<string | undefined, string> => {
-  const { targetPath, kind, label } = i;
-  const abs = path.resolve(targetPath);
-  const { root } = path.parse(abs);
-  const rest = T.slice(root.length)(abs);
-  const parts =
-    rest === "" ? [] : A.filter(T.split(path.sep)(rest), (part) => part !== "");
-  let cur = root;
-  if (parts.length === 0) {
-    const stRes = R.try({
-      try: () => fs.lstatSync(cur, { throwIfNoEntry: false }),
-      catch: () => `Unable to inspect ${label}: ${targetPath}`,
-    });
-    if (R.isFailure(stRes)) return R.fail(stRes.failure);
-    const st = stRes.success;
-    if (st === undefined || st.isSymbolicLink())
-      return R.fail(
-        `${label} is missing or traverses a symlink: ${targetPath}`
-      );
-    if (kind === "file" ? !st.isFile() : !st.isDirectory())
-      return R.fail(
-        `${label} is not a ${kind === "file" ? "regular file" : "directory"}: ${targetPath}`
-      );
-    return R.succeed(abs);
-  }
-  for (let idx = 0; idx < parts.length; idx += 1) {
-    cur = path.join(cur, parts[idx] ?? "");
-    const stRes = R.try({
-      try: () => fs.lstatSync(cur, { throwIfNoEntry: false }),
-      catch: () => `Unable to inspect ${label}: ${targetPath}`,
-    });
-    if (R.isFailure(stRes)) return R.fail(stRes.failure);
-    const st = stRes.success;
-    if (st === undefined) return R.succeed(undefined);
-    if (st.isSymbolicLink())
-      return R.fail(`${label} traverses a symlink: ${targetPath}`);
-    const isLeaf = idx === parts.length - 1;
-    if (!isLeaf && !st.isDirectory())
-      return R.fail(`${label} parent is not a directory: ${targetPath}`);
-    if (isLeaf && (kind === "file" ? !st.isFile() : !st.isDirectory()))
-      return R.fail(
-        `${label} is not a ${kind === "file" ? "regular file" : "directory"}: ${targetPath}`
-      );
-  }
-  const realRes = R.try({
-    try: () => fs.realpathSync.native(abs),
-    catch: () => `Unable to resolve ${label}: ${targetPath}`,
-  });
-  if (R.isFailure(realRes)) return R.fail(realRes.failure);
-  if (realRes.success !== abs)
-    return R.fail(`${label} traverses a symlink: ${targetPath}`);
-  return R.succeed(abs);
-};
-
-export const verifyUnlinkedPath = (i: PathInput): R.Result<string, string> =>
-  R.flatMap(inspectUnlinkedPath(i), (file) =>
-    file === undefined
-      ? R.fail(`${i.label} is missing: ${i.targetPath}`)
-      : R.succeed(file)
-  );
-
-export const requireUnlinkedPath = ({
-  targetPath,
-  kind,
-}: Omit<PathInput, "label">) =>
-  R.getOrThrowWith(
-    verifyUnlinkedPath({ targetPath, kind, label: "Input" }),
-    (message) => new Error(message)
-  );
-
-const READ_OPEN_FLAGS =
-  fs.constants.O_RDONLY |
-  fs.constants.O_NOFOLLOW |
-  ("O_NONBLOCK" in fs.constants ? fs.constants.O_NONBLOCK : 0);
-
-export const readUtf8Strict = (file: string | number) => {
-  let bytes: Buffer;
-  if (typeof file === "number") {
-    bytes = fs.readFileSync(file);
-  } else {
-    const target = requireUnlinkedPath({ targetPath: file, kind: "file" });
-    const fd = fs.openSync(target, READ_OPEN_FLAGS);
-    try {
-      if (!fs.fstatSync(fd).isFile())
-        throw new Error(`Not a regular file: ${file}`);
-      bytes = fs.readFileSync(fd);
-    } finally {
-      fs.closeSync(fd);
-    }
-  }
-  return R.getOrThrowWith(
-    decodeStrictUtf8({ bytes, label: String(file) }),
-    (message) => new Error(message)
-  );
-};
-
-export const readGateInput = E.fnUntraced(function* (
-  input: string | undefined
-) {
-  const stdin = input === undefined || input === "-";
-  const label = stdin ? "stdin" : input;
-  const unreadable = `Input unreadable: ${label}`;
-  return yield* E.result(
-    E.try({
-      try: () => readUtf8Strict(stdin ? 0 : input),
-      catch: (cause) => `${unreadable}: ${causeMsg(cause)}`,
-    })
-  );
-});
-
-export const cliTerminalLayer = Layer.merge(
-  Layer.succeed(
-    Stdio.Stdio,
-    Stdio.make({
-      args: E.succeed([]),
-      stdin: Stream.empty,
-      stdout: () => Sink.drain,
-      stderr: () => Sink.drain,
-    })
-  ),
-  NodeTerminal.layer
-);
-export const cliErrMessage = (e: CliError.CliError) =>
-  e._tag === "ShowHelp" && e.errors.length > 0
-    ? (e.errors[0]?.message ?? e.message)
-    : e.message;

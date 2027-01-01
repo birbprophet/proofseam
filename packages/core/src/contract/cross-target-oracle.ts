@@ -1,423 +1,65 @@
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
-import * as S from "effect/Schema";
-import * as Str from "effect/String";
 
-import { canonicalJson } from "./receipt.ts";
+import { crossTargetCompareOps } from "./cross-target-oracle-compare.ts";
 import {
-  compareSeamValues,
-  digestSeamValue,
+  ALLOWED_ENDPOINT_CHECK_KEYS,
+  ALLOWED_MIN_ENTITIES_CHECK_KEYS,
+  ALLOWED_STEP_KEYS,
+  ALLOWED_TOP_KEYS,
+  ALLOWED_TRACE_KEYS,
+  CROSS_TARGET_ORACLE_SCHEMA_VERSION,
+  CrossTargetBoundaryCheck,
+  CrossTargetComparisonTopology,
+  CrossTargetMismatchPhase,
+  CrossTargetMismatchWitness,
+  CrossTargetOracleFinding,
+  CrossTargetOracleInput,
+  CrossTargetOracleVerdict,
+  CrossTargetPair,
+  type CrossTargetRunner,
+  crossTargetSchemaOps,
+  CrossTargetStatus,
+  CrossTargetStep,
+  CrossTargetTrace,
+  CrossTargetViolationCode,
+  type RunCrossTargetOracleInput,
+  STANDARD_SEAM_TARGETS,
+  VALID_STATUSES,
+  type ValidatedStep,
+  type ValidatedTrace,
+} from "./cross-target-oracle-schema.ts";
+import {
   encodeSeamValue,
-  EXACT_SEAM_FLOAT_POLICY,
-  extractEntityAndField,
   isNonBlankWellFormed,
   isPlainRecord,
   isSafeNat,
   isSafePos,
-  isSafeSeed,
-  NonBlankWellFormedString as NB,
-  ownKeysSorted,
-  safeErrorText,
-  SeamDistance,
-  SeamFloatPolicy,
-  SeamSeed,
-  validateSeamFloatPolicy,
+  type SeamFloatPolicy,
+  type SeamSeed,
 } from "./seam-value.ts";
 import { parseStrictJson } from "./strict-json.ts";
-import { kit, Nat, Pos, Sha256Digest as H } from "./text.ts";
 import { reviveTraceJson } from "./transcript.ts";
 
-export const CROSS_TARGET_ORACLE_SCHEMA_VERSION =
-  "cross-target-oracle/1" as const;
-
-export const STANDARD_SEAM_TARGETS = ["native-rust", "wasm", "wgsl"] as const;
-
-const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
-
-const StrictNat = Nat.check(
-  S.makeFilter((n: number) => !Object.is(n, -0) || "value cannot be -0")
-);
-
-export const CrossTargetStatus = Lit(["ok", "skipped", "error", "timeout"]);
-export type CrossTargetStatus = typeof CrossTargetStatus.Type;
-
-export const CrossTargetComparisonTopology = Lit(["all-pairs", "reference"]);
-export type CrossTargetComparisonTopology =
-  typeof CrossTargetComparisonTopology.Type;
-
-export const CrossTargetStep = St({
-  tick: StrictNat,
-  state: S.Unknown,
-  events: A(S.Unknown),
-  actions: Opt(S.Unknown),
-});
-export type CrossTargetStep = typeof CrossTargetStep.Type;
-
-export const CrossTargetTrace = St({
-  target: NB,
-  status: CrossTargetStatus,
-  steps: A(CrossTargetStep),
-  errorMessage: Opt(NB),
-});
-export type CrossTargetTrace = typeof CrossTargetTrace.Type;
-
-const PositiveFinite = S.Finite.check(
-  S.makeFilter((n: number) => (Number.isFinite(n) && n > 0) || "must be > 0")
-);
-
-const NonNegFinite = S.Finite.check(
-  S.makeFilter(
-    (n: number) =>
-      (Number.isFinite(n) && n >= 0 && !Object.is(n, -0)) ||
-      "must be finite >= 0"
-  )
-);
-
-export const CrossTargetBoundaryCheck = S.TaggedUnion({
-  "endpoint-coverage": {
-    name: NB,
-    fieldPath: NB,
-    limit: PositiveFinite,
-    boundaryEpsilon: Opt(NonNegFinite),
-  },
-  "min-entities": {
-    name: NB,
-    fieldPath: NB,
-    minCount: Pos,
-  },
-});
-export type CrossTargetBoundaryCheck = typeof CrossTargetBoundaryCheck.Type;
-
-export const CrossTargetOracleInput = St({
-  schemaVersion: L(CROSS_TARGET_ORACLE_SCHEMA_VERSION),
-  seamId: NB,
-  seed: Opt(SeamSeed),
-  caseId: Opt(NB),
-  declaredTargets: A(NB),
-  referenceTarget: Opt(NB),
-  minSteps: Opt(Pos),
-  requireMonotonicTicks: Opt(S.Boolean),
-  tolerance: Opt(SeamFloatPolicy),
-  topology: Opt(CrossTargetComparisonTopology),
-  boundaryChecks: Opt(A(CrossTargetBoundaryCheck)),
-  traces: A(CrossTargetTrace),
-});
-export type CrossTargetOracleInput = typeof CrossTargetOracleInput.Type;
-
-export const CrossTargetViolationCode = Lit([
-  "invalid-input",
-  "insufficient-targets",
-  "duplicate-target",
-  "missing-target",
-  "undeclared-target",
-  "target-incomplete",
-  "empty-trace",
-  "insufficient-steps",
-  "invalid-step",
-  "non-monotonic-tick",
-  "step-count-mismatch",
-  "event-count-mismatch",
-  "trace-divergence",
-  "invalid-boundary-check",
-  "boundary-check-failed",
-  "runtime-error",
-]);
-export type CrossTargetViolationCode = typeof CrossTargetViolationCode.Type;
-
-export const CrossTargetMismatchPhase = Lit([
-  "tick",
-  "actions",
-  "state",
-  "events",
-  "length",
-]);
-export type CrossTargetMismatchPhase = typeof CrossTargetMismatchPhase.Type;
-
-export const CrossTargetMismatchWitness = St({
-  target: NB,
-  leftTarget: NB,
-  rightTarget: NB,
-  stepIndex: StrictNat,
-  tick: StrictNat,
-  entity: NB,
-  field: NB,
-  phase: CrossTargetMismatchPhase,
-  fieldPath: NB,
-  expected: S.String,
-  actual: S.String,
-  leftValue: S.String,
-  rightValue: S.String,
-  seed: SeamSeed,
-  caseId: NB,
-  distance: Opt(SeamDistance),
-  ulpDelta: Opt(S.Finite),
-  absDelta: Opt(S.Finite),
-  message: NB,
-});
-export type CrossTargetMismatchWitness = typeof CrossTargetMismatchWitness.Type;
-
-export const CrossTargetOracleFinding = St({
-  code: CrossTargetViolationCode,
-  target: NB,
-  stepIndex: Opt(StrictNat),
-  fieldPath: Opt(NB),
-  message: NB,
-});
-export type CrossTargetOracleFinding = typeof CrossTargetOracleFinding.Type;
-
-export const CrossTargetPair = St({
-  left: NB,
-  right: NB,
-});
-export type CrossTargetPair = typeof CrossTargetPair.Type;
-
-export const CrossTargetOracleVerdict = St({
-  schemaVersion: L(CROSS_TARGET_ORACLE_SCHEMA_VERSION),
-  seamId: NB,
-  accepted: S.Boolean,
-  declaredTargets: A(NB),
-  comparedPairs: A(CrossTargetPair),
-  stepsChecked: StrictNat,
-  firstMismatch: S.NullOr(CrossTargetMismatchWitness),
-  violations: A(CrossTargetOracleFinding),
-  verdictDigest: H,
-}).check(
-  S.makeFilter((v) =>
-    v.accepted === (v.violations.length === 0) &&
-    (!v.accepted || v.firstMismatch === null)
-      ? undefined
-      : "accepted iff zero violations and no mismatch witness"
-  )
-);
-export type CrossTargetOracleVerdict = typeof CrossTargetOracleVerdict.Type;
-
-const findingSortKey = (f: CrossTargetOracleFinding): string =>
-  canonicalJson([
-    f.code,
-    f.target,
-    f.stepIndex ?? -1,
-    f.fieldPath ?? "",
-    f.message,
-  ]);
-
-const buildVerdict = (input: {
-  readonly seamId: string;
-  readonly declaredTargets: ReadonlyArray<string>;
-  readonly comparedPairs: ReadonlyArray<CrossTargetPair>;
-  readonly stepsChecked: number;
-  readonly firstMismatch: CrossTargetMismatchWitness | null;
-  readonly violations: ReadonlyArray<CrossTargetOracleFinding>;
-}): CrossTargetOracleVerdict => {
-  const seamId = isNonBlankWellFormed(input.seamId) ? input.seamId : "<input>";
-  const violations = kit.sortBy(input.violations, findingSortKey);
-  const accepted = violations.length === 0;
-  const stepsChecked = isSafeNat(input.stepsChecked) ? input.stepsChecked : 0;
-  const firstMismatch = accepted ? null : input.firstMismatch;
-  return {
-    schemaVersion: CROSS_TARGET_ORACLE_SCHEMA_VERSION,
-    seamId,
-    accepted,
-    declaredTargets: [...input.declaredTargets],
-    comparedPairs: [...input.comparedPairs],
-    stepsChecked,
-    firstMismatch,
-    violations,
-    verdictDigest: digestSeamValue("cross-target-oracle-verdict/1", {
-      schemaVersion: CROSS_TARGET_ORACLE_SCHEMA_VERSION,
-      seamId,
-      accepted,
-      declaredTargets: input.declaredTargets,
-      comparedPairs: input.comparedPairs,
-      stepsChecked,
-      firstMismatch,
-      violations,
-    }),
-  };
-};
-
-const refuseInput = (
-  seamId: string,
-  message: string,
-  code: CrossTargetViolationCode = "invalid-input"
-): CrossTargetOracleVerdict =>
-  buildVerdict({
-    seamId,
-    declaredTargets: [],
-    comparedPairs: [],
-    stepsChecked: 0,
-    firstMismatch: null,
-    violations: [{ code, target: "<input>", message }],
-  });
-
-const ALLOWED_TOP_KEYS = new Set<string>([
-  "schemaVersion",
-  "seamId",
-  "seed",
-  "caseId",
-  "declaredTargets",
-  "referenceTarget",
-  "minSteps",
-  "requireMonotonicTicks",
-  "tolerance",
-  "topology",
-  "boundaryChecks",
-  "traces",
-]);
-
-const ALLOWED_TRACE_KEYS = new Set<string>([
-  "target",
-  "status",
-  "steps",
-  "errorMessage",
-]);
-
-const ALLOWED_STEP_KEYS = new Set<string>([
-  "tick",
-  "state",
-  "events",
-  "actions",
-]);
-
-const ALLOWED_ENDPOINT_CHECK_KEYS = new Set<string>([
-  "_tag",
-  "name",
-  "fieldPath",
-  "limit",
-  "boundaryEpsilon",
-]);
-
-const ALLOWED_MIN_ENTITIES_CHECK_KEYS = new Set<string>([
-  "_tag",
-  "name",
-  "fieldPath",
-  "minCount",
-]);
-
-const VALID_STATUSES = new Set<string>(["ok", "skipped", "error", "timeout"]);
-
-interface ValidatedStep {
-  readonly tick: number;
-  readonly state: unknown;
-  readonly events: ReadonlyArray<unknown>;
-  readonly hasActions: boolean;
-  readonly actions: unknown;
-}
-
-interface ValidatedTrace {
-  readonly target: string;
-  readonly status: CrossTargetStatus;
-  readonly steps: ReadonlyArray<ValidatedStep>;
-}
-
-const parsePathTokens = (
-  fieldPath: string
-): ReadonlyArray<{
-  readonly kind: "key" | "wildcard";
-  readonly key: string;
-}> | null => {
-  const tokens: Array<{
-    readonly kind: "key" | "wildcard";
-    readonly key: string;
-  }> = [];
-  for (const part of Str.split(".")(fieldPath)) {
-    if (part === "") return null;
-    const bracketOpt = Str.indexOf("[")(part);
-    if (Option.isNone(bracketOpt)) {
-      if (Str.includes("]")(part)) return null;
-      tokens.push(
-        part === "*"
-          ? { kind: "wildcard", key: "*" }
-          : { kind: "key", key: part }
-      );
-      continue;
-    }
-    const head = Str.slice(0, bracketOpt.value)(part);
-    if (head !== "") tokens.push({ kind: "key", key: head });
-    let rest = Str.slice(bracketOpt.value)(part);
-    while (rest.length > 0) {
-      if (!Str.startsWith("[")(rest)) return null;
-      const closeOpt = Str.indexOf("]")(rest);
-      if (Option.isNone(closeOpt)) return null;
-      const inner = Str.slice(1, closeOpt.value)(rest);
-      if (inner === "") return null;
-      tokens.push(
-        inner === "*"
-          ? { kind: "wildcard", key: "*" }
-          : { kind: "key", key: inner }
-      );
-      rest = Str.slice(closeOpt.value + 1)(rest);
-    }
-  }
-  return tokens.length === 0 ? null : tokens;
-};
-
-const rootValuesForStep = (
-  step: ValidatedStep,
-  first: { readonly kind: "key" | "wildcard"; readonly key: string } | undefined
-): { readonly values: ReadonlyArray<unknown>; readonly startIndex: number } => {
-  if (first === undefined || first.kind !== "key")
-    return { values: [step.state], startIndex: 0 };
-  if (first.key === "state") return { values: [step.state], startIndex: 1 };
-  if (first.key === "events") return { values: [step.events], startIndex: 1 };
-  if (first.key === "actions")
-    return {
-      values: step.hasActions ? [step.actions] : [],
-      startIndex: 1,
-    };
-  return { values: [step.state], startIndex: 0 };
-};
-
-const resolvePathValues = (
-  step: ValidatedStep,
-  tokens: ReadonlyArray<{
-    readonly kind: "key" | "wildcard";
-    readonly key: string;
-  }>
-): ReadonlyArray<unknown> => {
-  if (tokens.length === 0) return [];
-  const root = rootValuesForStep(step, tokens[0]);
-  let current = root.values;
-  for (let i = root.startIndex; i < tokens.length; i += 1) {
-    const tok = tokens[i];
-    if (tok === undefined) break;
-    const next: Array<unknown> = [];
-    for (const val of current) {
-      if (tok.kind === "wildcard") {
-        if (Arr.isArray(val)) {
-          for (const item of val) next.push(item);
-        } else if (isPlainRecord(val)) {
-          for (const key of ownKeysSorted(val)) next.push(val[key]);
-        }
-        continue;
-      }
-      if (Arr.isArray(val)) {
-        if (/^(?:0|[1-9]\d*)$/u.test(tok.key)) {
-          const idx = Number.parseInt(tok.key, 10);
-          if (idx >= 0 && idx < val.length) next.push(val[idx]);
-        }
-        continue;
-      }
-      if (isPlainRecord(val) && Rec.has(val, tok.key)) {
-        next.push(val[tok.key]);
-      }
-    }
-    current = next;
-    if (current.length === 0) break;
-  }
-  return current;
-};
-
-const formatMissingEndpoints = (
-  hitNeg: boolean,
-  hitPos: boolean,
-  limit: number
-): string => {
-  if (!hitNeg && !hitPos) return `both -${String(limit)} and +${String(limit)}`;
-  if (!hitNeg) return `-${String(limit)}`;
-  return `+${String(limit)}`;
+export {
+  CROSS_TARGET_ORACLE_SCHEMA_VERSION,
+  CrossTargetBoundaryCheck,
+  CrossTargetComparisonTopology,
+  CrossTargetMismatchPhase,
+  CrossTargetMismatchWitness,
+  CrossTargetOracleFinding,
+  CrossTargetOracleInput,
+  CrossTargetOracleVerdict,
+  CrossTargetPair,
+  type CrossTargetRunner,
+  CrossTargetStatus,
+  CrossTargetStep,
+  CrossTargetTrace,
+  CrossTargetViolationCode,
+  type RunCrossTargetOracleInput,
+  STANDARD_SEAM_TARGETS,
 };
 
 const evaluateBoundaryChecks = (
@@ -474,7 +116,7 @@ const evaluateBoundaryChecks = (
       });
       continue;
     }
-    const pathTokens = parsePathTokens(fieldPath);
+    const pathTokens = crossTargetSchemaOps.parsePathTokens(fieldPath);
     if (pathTokens === null) {
       violations.push({
         code: "invalid-boundary-check",
@@ -485,58 +127,33 @@ const evaluateBoundaryChecks = (
       continue;
     }
     if (tag === "endpoint-coverage") {
-      let badKey = false;
-      for (const k of Rec.keys(raw)) {
-        if (!ALLOWED_ENDPOINT_CHECK_KEYS.has(k)) {
-          violations.push({
-            code: "invalid-boundary-check",
-            target: name,
-            message: `unknown property ${k} on endpoint-coverage check`,
-          });
-          badKey = true;
-        }
-      }
-      const limit = Rec.has(raw, "limit") ? raw["limit"] : undefined;
-      const epsRaw = Rec.has(raw, "boundaryEpsilon")
-        ? raw["boundaryEpsilon"]
-        : undefined;
-      if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) {
-        violations.push({
-          code: "invalid-boundary-check",
-          target: name,
-          fieldPath,
-          message: "endpoint-coverage limit must be a finite positive number",
-        });
-        continue;
-      }
-      if (
-        epsRaw !== undefined &&
-        (typeof epsRaw !== "number" ||
-          !Number.isFinite(epsRaw) ||
-          epsRaw < 0 ||
-          Object.is(epsRaw, -0))
-      ) {
-        violations.push({
-          code: "invalid-boundary-check",
-          target: name,
-          fieldPath,
-          message: "boundaryEpsilon must be a finite non-negative number",
-        });
-        continue;
-      }
-      if (badKey || referenceTrace === undefined) continue;
-      const eps = epsRaw ?? 0;
+      const cfg = crossTargetCompareOps.validateEndpointCheckConfig({
+        raw,
+        name,
+        fieldPath,
+        allowedKeys: ALLOWED_ENDPOINT_CHECK_KEYS,
+        violations,
+      });
+      if (!cfg.ok || referenceTrace === undefined) continue;
+      const { limit, eps } = cfg;
       let hitNeg = false;
       let hitPos = false;
       for (const step of referenceTrace.steps) {
-        for (const val of resolvePathValues(step, pathTokens)) {
+        for (const val of crossTargetSchemaOps.resolvePathValues(
+          step,
+          pathTokens
+        )) {
           if (typeof val !== "number" || !Number.isFinite(val)) continue;
           if (Math.abs(val - -limit) <= eps) hitNeg = true;
           if (Math.abs(val - limit) <= eps) hitPos = true;
         }
       }
       if (!hitNeg || !hitPos) {
-        const missing = formatMissingEndpoints(hitNeg, hitPos, limit);
+        const missing = crossTargetSchemaOps.formatMissingEndpoints(
+          hitNeg,
+          hitPos,
+          limit
+        );
         violations.push({
           code: "boundary-check-failed",
           target: name,
@@ -571,7 +188,10 @@ const evaluateBoundaryChecks = (
       if (badKey || referenceTrace === undefined) continue;
       let maxObserved = 0;
       for (const step of referenceTrace.steps) {
-        for (const val of resolvePathValues(step, pathTokens)) {
+        for (const val of crossTargetSchemaOps.resolvePathValues(
+          step,
+          pathTokens
+        )) {
           if (Arr.isArray(val) && val.length > maxObserved)
             maxObserved = val.length;
           else if (isPlainRecord(val)) {
@@ -713,50 +333,6 @@ const validateSteps = (
   return valid ? steps : undefined;
 };
 
-const makeWitness = (args: {
-  readonly leftTarget: string;
-  readonly rightTarget: string;
-  readonly stepIndex: number;
-  readonly tick: number;
-  readonly phase: CrossTargetMismatchPhase;
-  readonly fieldPath: string;
-  readonly leftValue: string;
-  readonly rightValue: string;
-  readonly seed: SeamSeed;
-  readonly caseId: string;
-  readonly ulpDelta?: number;
-  readonly absDelta?: number;
-  readonly distance?: SeamDistance;
-  readonly message: string;
-}): CrossTargetMismatchWitness => {
-  const { entity, field } = extractEntityAndField(args.fieldPath);
-  return {
-    target: args.rightTarget,
-    leftTarget: args.leftTarget,
-    rightTarget: args.rightTarget,
-    stepIndex: args.stepIndex,
-    tick: args.tick,
-    entity,
-    field,
-    phase: args.phase,
-    fieldPath: args.fieldPath,
-    expected: args.leftValue,
-    actual: args.rightValue,
-    leftValue: args.leftValue,
-    rightValue: args.rightValue,
-    seed: args.seed,
-    caseId: args.caseId,
-    ...(args.distance === undefined ? {} : { distance: args.distance }),
-    ...(args.ulpDelta !== undefined && Number.isFinite(args.ulpDelta)
-      ? { ulpDelta: args.ulpDelta }
-      : {}),
-    ...(args.absDelta !== undefined && Number.isFinite(args.absDelta)
-      ? { absDelta: args.absDelta }
-      : {}),
-    message: args.message,
-  };
-};
-
 const compareStepPair = (
   left: ValidatedTrace,
   right: ValidatedTrace,
@@ -780,7 +356,7 @@ const compareStepPair = (
       fieldPath: "steps.length",
       message,
     });
-    return makeWitness({
+    return crossTargetSchemaOps.makeWitness({
       leftTarget: left.target,
       rightTarget: right.target,
       stepIndex: minLen,
@@ -798,128 +374,18 @@ const compareStepPair = (
     const ls = left.steps[i];
     const rs = right.steps[i];
     if (ls === undefined || rs === undefined) continue;
-    if (ls.tick !== rs.tick) {
-      const message = `tick mismatch at step ${String(i)}: ${left.target}=${String(ls.tick)} vs ${right.target}=${String(rs.tick)}`;
-      violations.push({
-        code: "trace-divergence",
-        target: `${left.target}::${right.target}`,
-        stepIndex: i,
-        fieldPath: "tick",
-        message,
-      });
-      return makeWitness({
-        leftTarget: left.target,
-        rightTarget: right.target,
-        stepIndex: i,
-        tick: ls.tick,
-        phase: "tick",
-        fieldPath: "tick",
-        leftValue: encodeSeamValue(ls.tick),
-        rightValue: encodeSeamValue(rs.tick),
-        seed,
-        caseId,
-        message,
-      });
-    }
-    if (ls.hasActions !== rs.hasActions) {
-      const message = `actions presence mismatch at step ${String(i)} between ${left.target} and ${right.target}`;
-      violations.push({
-        code: "trace-divergence",
-        target: `${left.target}::${right.target}`,
-        stepIndex: i,
-        fieldPath: "actions",
-        message,
-      });
-      return makeWitness({
-        leftTarget: left.target,
-        rightTarget: right.target,
-        stepIndex: i,
-        tick: ls.tick,
-        phase: "actions",
-        fieldPath: "actions",
-        leftValue: ls.hasActions ? encodeSeamValue(ls.actions) : '["missing"]',
-        rightValue: rs.hasActions ? encodeSeamValue(rs.actions) : '["missing"]',
-        seed,
-        caseId,
-        message,
-      });
-    }
-    if (ls.hasActions && rs.hasActions) {
-      const actDiff = compareSeamValues({
-        left: ls.actions,
-        right: rs.actions,
-        policy,
-        rootPath: "actions",
-      });
-      if (actDiff !== undefined) {
-        violations.push({
-          code: "trace-divergence",
-          target: `${left.target}::${right.target}`,
-          stepIndex: i,
-          fieldPath: actDiff.path,
-          message: actDiff.message,
-        });
-        return makeWitness({
-          leftTarget: left.target,
-          rightTarget: right.target,
-          stepIndex: i,
-          tick: ls.tick,
-          phase: "actions",
-          fieldPath: actDiff.path,
-          leftValue: actDiff.leftEncoded,
-          rightValue: actDiff.rightEncoded,
-          seed,
-          caseId,
-          ...(actDiff.distance === undefined
-            ? {}
-            : { distance: actDiff.distance }),
-          ...(actDiff.ulpDelta === undefined
-            ? {}
-            : { ulpDelta: actDiff.ulpDelta }),
-          ...(actDiff.absDelta === undefined
-            ? {}
-            : { absDelta: actDiff.absDelta }),
-          message: actDiff.message,
-        });
-      }
-    }
-    const stateDiff = compareSeamValues({
-      left: ls.state,
-      right: rs.state,
+    const preEvents = crossTargetCompareOps.compareStepTickActionsState({
+      left,
+      right,
+      stepIndex: i,
+      ls,
+      rs,
       policy,
-      rootPath: "state",
+      seed,
+      caseId,
+      violations,
     });
-    if (stateDiff !== undefined) {
-      violations.push({
-        code: "trace-divergence",
-        target: `${left.target}::${right.target}`,
-        stepIndex: i,
-        fieldPath: stateDiff.path,
-        message: stateDiff.message,
-      });
-      return makeWitness({
-        leftTarget: left.target,
-        rightTarget: right.target,
-        stepIndex: i,
-        tick: ls.tick,
-        phase: "state",
-        fieldPath: stateDiff.path,
-        leftValue: stateDiff.leftEncoded,
-        rightValue: stateDiff.rightEncoded,
-        seed,
-        caseId,
-        ...(stateDiff.distance === undefined
-          ? {}
-          : { distance: stateDiff.distance }),
-        ...(stateDiff.ulpDelta === undefined
-          ? {}
-          : { ulpDelta: stateDiff.ulpDelta }),
-        ...(stateDiff.absDelta === undefined
-          ? {}
-          : { absDelta: stateDiff.absDelta }),
-        message: stateDiff.message,
-      });
-    }
+    if (preEvents !== null) return preEvents;
     if (ls.events.length !== rs.events.length) {
       const message = `event count mismatch at step ${String(i)}: ${left.target}=${String(ls.events.length)} vs ${right.target}=${String(rs.events.length)}`;
       violations.push({
@@ -929,7 +395,7 @@ const compareStepPair = (
         fieldPath: "events.length",
         message,
       });
-      return makeWitness({
+      return crossTargetSchemaOps.makeWitness({
         leftTarget: left.target,
         rightTarget: right.target,
         stepIndex: i,
@@ -943,115 +409,35 @@ const compareStepPair = (
         message,
       });
     }
-    const eventsDiff = compareSeamValues({
-      left: ls.events,
-      right: rs.events,
+    const evMismatch = crossTargetCompareOps.compareEventsDiff({
+      left,
+      right,
+      stepIndex: i,
+      ls,
+      rs,
       policy,
-      rootPath: "events",
+      seed,
+      caseId,
+      violations,
     });
-    if (eventsDiff !== undefined) {
-      violations.push({
-        code: "trace-divergence",
-        target: `${left.target}::${right.target}`,
-        stepIndex: i,
-        fieldPath: eventsDiff.path,
-        message: eventsDiff.message,
-      });
-      return makeWitness({
-        leftTarget: left.target,
-        rightTarget: right.target,
-        stepIndex: i,
-        tick: ls.tick,
-        phase: "events",
-        fieldPath: eventsDiff.path,
-        leftValue: eventsDiff.leftEncoded,
-        rightValue: eventsDiff.rightEncoded,
-        seed,
-        caseId,
-        ...(eventsDiff.distance === undefined
-          ? {}
-          : { distance: eventsDiff.distance }),
-        ...(eventsDiff.ulpDelta === undefined
-          ? {}
-          : { ulpDelta: eventsDiff.ulpDelta }),
-        ...(eventsDiff.absDelta === undefined
-          ? {}
-          : { absDelta: eventsDiff.absDelta }),
-        message: eventsDiff.message,
-      });
-    }
+    if (evMismatch !== null) return evMismatch;
   }
   return null;
 };
 
 export const evaluateCrossTargetOracle = (
-  raw: unknown
+  rawInput: unknown
 ): CrossTargetOracleVerdict => {
-  if (!isPlainRecord(raw))
-    return refuseInput(
-      "<input>",
-      "cross-target oracle input must be a plain object"
-    );
-  const seamIdRaw = Rec.has(raw, "seamId") ? raw["seamId"] : undefined;
-  const seamId = isNonBlankWellFormed(seamIdRaw) ? seamIdRaw : "<input>";
-  for (const k of Rec.keys(raw)) {
-    if (!ALLOWED_TOP_KEYS.has(k))
-      return refuseInput(seamId, `unknown property ${k} on oracle input`);
-  }
-  if (
-    !Rec.has(raw, "schemaVersion") ||
-    raw["schemaVersion"] !== CROSS_TARGET_ORACLE_SCHEMA_VERSION
-  )
-    return refuseInput(
-      seamId,
-      `schemaVersion must equal ${CROSS_TARGET_ORACLE_SCHEMA_VERSION}`
-    );
-  if (!isNonBlankWellFormed(seamIdRaw))
-    return refuseInput(seamId, "seamId must be a non-blank well-formed string");
-
-  const seedRaw = Rec.has(raw, "seed") ? raw["seed"] : undefined;
-  if (seedRaw !== undefined && !isSafeSeed(seedRaw))
-    return refuseInput(
-      seamId,
-      "seed must be a safe integer (not -0) or non-blank string"
-    );
-  const seed: SeamSeed = isSafeSeed(seedRaw) ? seedRaw : 0;
-
-  const caseIdRaw = Rec.has(raw, "caseId") ? raw["caseId"] : undefined;
-  if (caseIdRaw !== undefined && !isNonBlankWellFormed(caseIdRaw))
-    return refuseInput(seamId, "caseId must be a non-blank well-formed string");
-  const caseId = isNonBlankWellFormed(caseIdRaw) ? caseIdRaw : seamId;
-
-  const rawDeclared = Rec.has(raw, "declaredTargets")
-    ? raw["declaredTargets"]
-    : undefined;
-  if (!Arr.isArray(rawDeclared))
-    return refuseInput(seamId, "declaredTargets must be an array");
+  const header = crossTargetCompareOps.validateOracleHeader(
+    rawInput,
+    ALLOWED_TOP_KEYS
+  );
+  if (!header.ok) return header.verdict;
+  const { raw, seamId, seed, caseId, rawDeclared } = header;
 
   const violations: Array<CrossTargetOracleFinding> = [];
-  const declaredSet = new Set<string>();
-  const declaredTargets: Array<string> = [];
-  for (let i = 0; i < rawDeclared.length; i += 1) {
-    const t: unknown = rawDeclared[i];
-    if (!isNonBlankWellFormed(t)) {
-      violations.push({
-        code: "invalid-input",
-        target: `declaredTargets[${String(i)}]`,
-        message: "declared target name must be a non-blank well-formed string",
-      });
-      continue;
-    }
-    if (declaredSet.has(t)) {
-      violations.push({
-        code: "duplicate-target",
-        target: t,
-        message: `duplicate declared target ${t}`,
-      });
-      continue;
-    }
-    declaredSet.add(t);
-    declaredTargets.push(t);
-  }
+  const { declaredSet, declaredTargets } =
+    crossTargetCompareOps.validateDeclaredTargetList(rawDeclared, violations);
   if (declaredTargets.length < 2) {
     violations.push({
       code: "insufficient-targets",
@@ -1060,76 +446,18 @@ export const evaluateCrossTargetOracle = (
     });
   }
 
-  const refRaw = Rec.has(raw, "referenceTarget")
-    ? raw["referenceTarget"]
-    : undefined;
-  if (refRaw !== undefined) {
-    if (!isNonBlankWellFormed(refRaw) || !declaredSet.has(refRaw)) {
-      violations.push({
-        code: "invalid-input",
-        target: "referenceTarget",
-        message: "referenceTarget must name one of declaredTargets",
-      });
-    }
-  }
-  const referenceTarget =
-    isNonBlankWellFormed(refRaw) && declaredSet.has(refRaw)
-      ? refRaw
-      : declaredTargets[0];
-
-  const minStepsRaw = Rec.has(raw, "minSteps") ? raw["minSteps"] : undefined;
-  let minSteps = 1;
-  if (minStepsRaw !== undefined) {
-    if (!isSafePos(minStepsRaw)) {
-      violations.push({
-        code: "invalid-input",
-        target: "minSteps",
-        message: "minSteps must be a positive safe integer",
-      });
-    } else {
-      minSteps = minStepsRaw;
-    }
-  }
-
-  const monoRaw = Rec.has(raw, "requireMonotonicTicks")
-    ? raw["requireMonotonicTicks"]
-    : undefined;
-  if (monoRaw !== undefined && typeof monoRaw !== "boolean") {
-    violations.push({
-      code: "invalid-input",
-      target: "requireMonotonicTicks",
-      message: "requireMonotonicTicks must be a boolean",
-    });
-  }
-  const requireMonotonicTicks = monoRaw !== false;
-
-  const topoRaw = Rec.has(raw, "topology") ? raw["topology"] : undefined;
-  let topology: CrossTargetComparisonTopology = "all-pairs";
-  if (topoRaw !== undefined) {
-    if (topoRaw !== "all-pairs" && topoRaw !== "reference") {
-      violations.push({
-        code: "invalid-input",
-        target: "topology",
-        message: 'topology must be "all-pairs" or "reference"',
-      });
-    } else {
-      topology = topoRaw;
-    }
-  }
-
-  const tolRes = validateSeamFloatPolicy(
-    Rec.has(raw, "tolerance") ? raw["tolerance"] : undefined
-  );
-  const policy = Result.isSuccess(tolRes)
-    ? tolRes.success
-    : EXACT_SEAM_FLOAT_POLICY;
-  if (Result.isFailure(tolRes)) {
-    violations.push({
-      code: "invalid-input",
-      target: "tolerance",
-      message: tolRes.failure,
-    });
-  }
+  const {
+    referenceTarget,
+    minSteps,
+    requireMonotonicTicks,
+    topology,
+    policy,
+  } = crossTargetCompareOps.parseOracleOptions({
+    raw,
+    declaredTargets,
+    declaredSet,
+    violations,
+  });
 
   const rawTraces = Rec.has(raw, "traces") ? raw["traces"] : undefined;
   if (!Arr.isArray(rawTraces)) {
@@ -1138,7 +466,7 @@ export const evaluateCrossTargetOracle = (
       target: "traces",
       message: "traces must be an array",
     });
-    return buildVerdict({
+    return crossTargetSchemaOps.buildVerdict({
       seamId,
       declaredTargets: Arr.sort(declaredTargets, Order.String),
       comparedPairs: [],
@@ -1306,7 +634,7 @@ export const evaluateCrossTargetOracle = (
     violations
   );
 
-  return buildVerdict({
+  return crossTargetSchemaOps.buildVerdict({
     seamId,
     declaredTargets: sortedDeclared,
     comparedPairs,
@@ -1321,87 +649,11 @@ export const evaluateCrossTargetOracleJson = (
 ): CrossTargetOracleVerdict => {
   const parsed = parseStrictJson(raw);
   if (Result.isFailure(parsed))
-    return refuseInput("<input>", parsed.failure.message);
+    return crossTargetSchemaOps.refuseInput("<input>", parsed.failure.message);
   return evaluateCrossTargetOracle(reviveTraceJson(parsed.success));
 };
 
-export interface CrossTargetRunner {
-  readonly target: string;
-  readonly run: () => ReadonlyArray<CrossTargetStep>;
-}
-
-export interface RunCrossTargetOracleInput {
-  readonly seamId: string;
-  readonly seed?: SeamSeed;
-  readonly caseId?: string;
-  readonly declaredTargets: ReadonlyArray<string>;
-  readonly referenceTarget?: string;
-  readonly minSteps?: number;
-  readonly requireMonotonicTicks?: boolean;
-  readonly tolerance?: SeamFloatPolicy;
-  readonly topology?: CrossTargetComparisonTopology;
-  readonly boundaryChecks?: ReadonlyArray<CrossTargetBoundaryCheck>;
-  readonly runners: ReadonlyArray<CrossTargetRunner>;
-}
-
 export const runCrossTargetOracle = (
   input: RunCrossTargetOracleInput
-): CrossTargetOracleVerdict => {
-  if (!isPlainRecord(input))
-    return refuseInput("<input>", "runner input must be a plain object");
-  const seamId = isNonBlankWellFormed(input.seamId) ? input.seamId : "<input>";
-  if (!Arr.isArray(input.runners))
-    return refuseInput(seamId, "runners must be an array");
-  const traces: Array<CrossTargetTrace> = [];
-  for (const runner of input.runners) {
-    if (!isPlainRecord(runner))
-      return refuseInput(seamId, "runner entry must be a plain object");
-    if (typeof runner.run !== "function") {
-      traces.push({
-        target: runner.target,
-        status: "error",
-        steps: [],
-        errorMessage: "runner.run must be a function",
-      });
-      continue;
-    }
-    const executed = Result.try({
-      try: () => runner.run(),
-      catch: safeErrorText,
-    });
-    if (Result.isFailure(executed)) {
-      traces.push({
-        target: runner.target,
-        status: "error",
-        steps: [],
-        errorMessage: executed.failure,
-      });
-      continue;
-    }
-    traces.push({
-      target: runner.target,
-      status: "ok",
-      steps: executed.success,
-    });
-  }
-  return evaluateCrossTargetOracle({
-    schemaVersion: CROSS_TARGET_ORACLE_SCHEMA_VERSION,
-    seamId: input.seamId,
-    ...(input.seed === undefined ? {} : { seed: input.seed }),
-    ...(input.caseId === undefined ? {} : { caseId: input.caseId }),
-    declaredTargets: input.declaredTargets,
-    ...(input.referenceTarget === undefined
-      ? {}
-      : { referenceTarget: input.referenceTarget }),
-    ...(input.minSteps === undefined ? {} : { minSteps: input.minSteps }),
-    ...(input.requireMonotonicTicks === undefined
-      ? {}
-      : { requireMonotonicTicks: input.requireMonotonicTicks }),
-    ...(input.tolerance === undefined ? {} : { tolerance: input.tolerance }),
-    ...(input.topology === undefined ? {} : { topology: input.topology }),
-    ...(input.boundaryChecks === undefined
-      ? {}
-      : { boundaryChecks: input.boundaryChecks }),
-    traces,
-  });
-};
+): CrossTargetOracleVerdict =>
+  crossTargetCompareOps.runOracle(input, evaluateCrossTargetOracle);
