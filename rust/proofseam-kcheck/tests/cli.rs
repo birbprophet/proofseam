@@ -355,9 +355,3 @@ fn repeated_records_and_literal_conversion_fail_closed() -> Result<(), String> {
 fn checks_deep_streams() -> Result<(), String> {
     limits_and_bench::checks_deep_streams()
 }
-
-#[test]
-#[ignore = "release benchmark with GNU time and an optional KCHECK_BASELINE binary"]
-fn benchmark_streams() -> std::io::Result<()> {
-    limits_and_bench::benchmark_streams()
-}

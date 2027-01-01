@@ -78,7 +78,7 @@ impl Coords {
         Self::Small(Vec::new())
     }
 
-    fn len(&self) -> usize {
+    const fn len(&self) -> usize {
         match self {
             Self::Small(coords) => coords.len(),
             Self::Large(coords) => coords.len(),

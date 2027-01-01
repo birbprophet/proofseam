@@ -28,7 +28,7 @@ import {
 
 export { sanitizedEnv };
 export const RUST_LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0";
-export const RUST_TOOLCHAIN_CHANNEL = "1.100.1";
+export const RUST_TOOLCHAIN_CHANNEL = "1.101.0";
 
 export const isolatedTempRoot = (): string => {
   const env = sanitizedEnv();

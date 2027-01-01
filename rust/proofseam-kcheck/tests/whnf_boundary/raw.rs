@@ -225,10 +225,9 @@ pub fn ref_whnf_fuel(table: &RawTable, fuel: u32, expr: &RawExpr) -> Option<RawE
     let rem = fuel.checked_sub(1)?;
     match expr.strip_mdata() {
         RawExpr::Let(_, val, body) => ref_whnf_fuel(table, rem, &body.instantiate_at(0, val)),
-        RawExpr::FVar(id) => table.unfold(*id).map_or_else(
-            || Some(RawExpr::FVar(*id)),
-            |val| ref_whnf_fuel(table, rem, val),
-        ),
+        RawExpr::FVar(id) => table.unfold(*id).map_or(Some(RawExpr::FVar(*id)), |val| {
+            ref_whnf_fuel(table, rem, val)
+        }),
         RawExpr::App(f, a) => match ref_whnf_fuel(table, rem, f)? {
             RawExpr::Lam(_, body) => ref_whnf_fuel(table, rem, &body.instantiate_at(0, a)),
             other => Some(RawExpr::App(Box::new(other), a.clone())),

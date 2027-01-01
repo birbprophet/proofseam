@@ -759,7 +759,7 @@ pub(super) fn try_shrink_to_with<T>(
         return;
     }
     if target == 0 {
-        *buf = Vec::new();
+        drop(core::mem::take(buf));
         return;
     }
     let mut fresh = Vec::new();
