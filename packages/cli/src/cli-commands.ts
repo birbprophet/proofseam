@@ -7,116 +7,51 @@ import * as A from "effect/Array";
 import * as E from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as O from "effect/Option";
-import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as T from "effect/String";
 
-import type { AnalyzeReport } from "./analyze.ts";
-import { describeMint, mintEvidence, readBinding } from "./anti-theater.ts";
-import * as B from "./boundary-gate.ts";
-import type { CacheReport } from "./cache.ts";
+import {
+  cliCommandsOps,
+  type CliResult,
+  decGate,
+  encInspect,
+  encVerifyAssay,
+  finishGate,
+  GATE_OPTION_FLAGS,
+  type GateFlags,
+  type GateMode,
+  type GateSpecificOption,
+  renderVerifyAssayText,
+  type VerifyMode,
+  type VerifyModeFlags,
+} from "./cli-commands-support.ts";
 import * as Sh from "./cli-shared.ts";
 import {
-  type ContractLockSource,
   evaluateAdversarialRevertCostOnDisk,
-  evaluateHostPremiseWitnessOnDisk,
-  evaluateEnvBindingOnDisk,
   evaluateCacheScopeKeyOnDisk,
-  evaluateConfigParityOnDisk,
+  evaluateEnvBindingOnDisk,
+  evaluateHostPremiseWitnessOnDisk,
   evaluateRefinementPreconditionOnDisk,
   evaluateTargetedMutationOnDisk,
   evaluateTestReceiptIntegrityOnDisk,
   executeContractLockGate,
   executeImmutabilityGate,
-  type ImmutabilitySource,
   verifyAgainstBaseReceipt,
 } from "./contract-gates.ts";
-import { evaluateDecisionLockOnDisk } from "./decision-lock-gate.ts";
-import {
-  applyStatefulDriftKnownViolations,
-  loadKnownViolations,
-} from "./known-violations.ts";
-import { statefulDrift } from "./stateful-drift.ts";
-import { parseVerifyDeps, type VerifyDepInput } from "./verify-deps.ts";
+import { parseVerifyDeps } from "./verify-deps.ts";
+
+export type { CliResult } from "./cli-commands-support.ts";
 
 const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
-  Sh.fail({ code, message });
-const encReceipts = S.encodeEffect(
-  S.fromJsonString(S.Array(C.VerificationReceipt))
-);
-const encVerifyAssay = S.encodeEffect(S.fromJsonString(Sh.VerifyAssayReport));
-const encMint = S.encodeEffect(S.fromJsonString(Sh.VerifyAntiTheaterReport));
-const encInspect = S.encodeEffect(S.fromJsonString(V.StatementInspectReport));
-const encGate = S.encodeEffect(S.fromJsonString(Sh.GateReport));
-const decSandbox = S.decodeUnknownResult(V.SandboxMode);
-const decGate = S.decodeUnknownResult(Sh.GateName);
-
-export interface CliResult {
-  readonly output: string;
-  readonly exitCode: number;
-  readonly check?: Sh.CheckReport | undefined;
-  readonly analyze?: AnalyzeReport | undefined;
-  readonly coverage?: W.CoverageReport | undefined;
-  readonly gate?: Sh.GateReport | undefined;
-  readonly cache?: CacheReport | undefined;
-}
-const runDec = <X, Y>(
-  r: R.Result<X, { readonly message: string }>,
-  f: (v: X) => Y
-): R.Result<Y, string> =>
-  R.isFailure(r) ? R.fail(r.failure.message) : R.succeed(f(r.success));
-type GateVerdict =
-  | C.AntiTheaterVerdict
-  | C.TranscriptVerdict
-  | C.QuorumVerdict
-  | B.BoundaryGateVerdict;
-type VerdictGate = "anti-theater" | "transcript" | "quorum" | "boundary";
-const evalGate = (
-  g: VerdictGate,
-  i: unknown
-): R.Result<GateVerdict, string> => {
-  if (g === "anti-theater")
-    return runDec(C.decodeAntiTheaterReceipt(i), C.acceptAntiTheaterReceipt);
-  if (g === "transcript")
-    return runDec(C.decodeWitnessTranscript(i), C.verifyWitnessTranscript);
-  if (g === "boundary") {
-    const d = S.decodeUnknownResult(B.BoundaryGateInput)(i, Sh.STRICT);
-    return R.isFailure(d)
-      ? R.fail(d.failure.message)
-      : B.evaluateBoundaryGate(d.success);
-  }
-  return runDec(C.decodeKernelQuorumInput(i), C.evaluateKernelQuorum);
-};
+  cliCommandsOps.cf(code, message);
 const gateRep = (
   gate: Sh.GateName,
   ok: boolean,
   verdict: unknown,
   error: Sh.GateError | null = null
-): Sh.GateReport => ({
-  tool: "proofseam",
-  command: "gate",
-  gate,
-  ok,
-  verdict,
-  error,
-});
-const gateCode = (r: Sh.GateReport) => {
-  if (r.error !== null) return 1;
-  if (r.gate === "decision-lock") return r.ok ? 0 : 1;
-  if (r.gate === "stateful-drift" && S.is(C.GateVerdict)(r.verdict)) {
-    if (r.knownViolations !== undefined) return r.ok ? 0 : 2;
-    return C.gateExitCode(r.verdict);
-  }
-  return r.ok ? 0 : 2;
-};
-const finishGate = (rep: Sh.GateReport) =>
-  encGate(rep).pipe(
-    E.mapBoth({
-      onFailure: (e) => cf("encode", String(e)),
-      onSuccess: (output) => ({ output, exitCode: gateCode(rep), gate: rep }),
-    })
-  );
+): Sh.GateReport => cliCommandsOps.gateRep(gate, ok, verdict, error);
+
 export const parseNameList = ({
   flag,
   raw,
@@ -155,54 +90,6 @@ export const parseAssaySamples = (raw: string | undefined) =>
         ? e
         : cf("usage", "Invalid --assay-samples"),
   });
-
-const renderVerifyAssayText = (rep: Sh.VerifyAssayReport): string => {
-  const head = `verify: ${rep.moduleName} ${rep.ok ? "PASS" : "FAIL"} | theorems ${String(rep.receipt.theoremCount)} | spec ${rep.specHash} | Assay ${Sh.formatAssaySummary(rep.assay)}`;
-  const lines: Array<string> = [head];
-  if (rep.targets.length === 0)
-    lines.push("  refusal [Assay]: no eligible emitters discovered");
-  for (const r of rep.assay) {
-    for (const h of r.holeMessages) lines.push(`  hole [${r.target}]: ${h}`);
-    for (const w of r.warnings) lines.push(`  warning [${r.target}]: ${w}`);
-  }
-  return A.join(lines, "\n");
-};
-
-interface VerifyModeFlags {
-  readonly source: O.Option<string>;
-  readonly sandbox: O.Option<string>;
-  readonly baseReceipt: O.Option<string>;
-  readonly baseStatements: O.Option<string>;
-  readonly closureDigest: O.Option<string>;
-  readonly patchDigest: O.Option<string>;
-  readonly antiTheater: O.Option<string>;
-  readonly show: boolean;
-  readonly allowEmpty: boolean;
-  readonly theorem: ReadonlyArray<string>;
-  readonly forbidDecl: ReadonlyArray<string>;
-  readonly deps: VerifyDepInput;
-  readonly assay: ReadonlyArray<string>;
-  readonly checkEmitters: boolean;
-  readonly assaySamples: O.Option<string>;
-}
-
-type VerifyMode =
-  | { readonly _tag: "Standard" }
-  | { readonly _tag: "Show"; readonly theorems: ReadonlyArray<string> }
-  | {
-      readonly _tag: "Assay";
-      readonly assayTargets: ReadonlyArray<string>;
-      readonly checkEmitters: boolean;
-      readonly samples: number | undefined;
-    }
-  | {
-      readonly _tag: "ImmutabilityDiff";
-      readonly baseReceiptPath: string;
-      readonly baseStatementsPath: string | undefined;
-      readonly closureDigest: string | undefined;
-      readonly patchDigest: string | undefined;
-    }
-  | { readonly _tag: "AntiTheater"; readonly bindingPath: string };
 
 const mintConflict = (cfg: VerifyModeFlags): string | undefined => {
   const { deps } = cfg;
@@ -294,27 +181,21 @@ const parseVerifyMode = (
             `--anti-theater cannot be combined with ${conflict}`
           );
     }
-    if (cfg.show)
-      return {
-        _tag: "Show",
-        theorems: yield* parseNameList({ flag: "--theorem", raw: cfg.theorem }),
-      };
-    if (assayRequested)
-      return {
-        _tag: "Assay",
-        assayTargets,
-        checkEmitters: cfg.checkEmitters,
-        samples,
-      };
-    return baseReceiptPath === undefined
-      ? { _tag: "Standard" }
-      : {
-          _tag: "ImmutabilityDiff",
-          baseReceiptPath,
-          baseStatementsPath,
-          closureDigest,
-          patchDigest,
-        };
+    const theorems = cfg.show
+      ? yield* parseNameList({ flag: "--theorem", raw: cfg.theorem })
+      : [];
+    return cliCommandsOps.finishVerifyMode({
+      show: cfg.show,
+      assayRequested,
+      assayTargets,
+      checkEmitters: cfg.checkEmitters,
+      samples,
+      theorems,
+      baseReceiptPath,
+      baseStatementsPath,
+      closureDigest,
+      patchDigest,
+    });
   });
 
 export const executeVerify = (
@@ -329,26 +210,8 @@ export const executeVerify = (
 ) =>
   E.gen(function* () {
     const g = O.getOrUndefined;
-    const auditTimeoutRes = Sh.parseAuditTimeoutMs(
-      cfg.auditTimeoutMs === undefined ? undefined : g(cfg.auditTimeoutMs)
-    );
-    if (R.isFailure(auditTimeoutRes))
-      return yield* cf("usage", auditTimeoutRes.failure);
-    const auditTimeoutMs = auditTimeoutRes.success;
-    const withLimit = <X, Err, Env>(eff: E.Effect<X, Err, Env>) =>
-      auditTimeoutMs === undefined
-        ? eff
-        : E.provideService(eff, Sh.VerifyStepLimit, auditTimeoutMs);
-    const mod = g(cfg.moduleName);
-    if (mod === undefined)
-      return yield* cf(
-        "usage",
-        `verify needs exactly one MODULE\n${Sh.VERIFY_USAGE}`
-      );
-    const sbRaw = g(cfg.sandbox);
-    const sb = sbRaw === undefined ? undefined : decSandbox(sbRaw);
-    if (sb !== undefined && R.isFailure(sb))
-      return yield* cf("usage", `Invalid --sandbox: ${sbRaw ?? ""}`);
+    const { auditTimeoutMs, mod, sandboxMode, withLimit } =
+      yield* cliCommandsOps.parseVerifyPreamble(cfg);
     const forbiddenDecls = yield* parseNameList({
       flag: "--forbid-decl",
       raw: cfg.forbidDecl,
@@ -382,7 +245,7 @@ export const executeVerify = (
     const config = {
       projectDir: path.resolve(cwd, project),
       workspaceDir: cwd,
-      ...(sb === undefined ? {} : { sandboxMode: sb.success }),
+      ...(sandboxMode === undefined ? {} : { sandboxMode }),
       ...deps.success,
       ...(forbiddenDecls.length === 0 ? {} : { forbiddenDecls }),
     };
@@ -427,38 +290,17 @@ export const executeVerify = (
         : S.decodeResult(C.Sha256Digest)(pin);
     if (R.isFailure(specPin))
       return vf(`${mod} invalid spec hash pin: ${pin ?? ""}`);
-    if (mode._tag === "AntiTheater") {
-      const minted = yield* E.result(
-        withLimit(
-          E.flatMap(
-            readBinding({ cwd, file: mode.bindingPath, moduleName: mod }),
-            (binding) =>
-              mintEvidence({
-                cwd,
-                projectDir: config.projectDir,
-                specHash: specPin.success,
-                binding,
-              })
-          )
-        )
-      );
-      if (R.isFailure(minted)) return vf(minted.failure.message);
-      const evidence = minted.success;
-      return {
-        output: yield* enc(
-          encMint({
-            tool: "proofseam",
-            command: "verify",
-            ok: true,
-            moduleName: mod,
-            ...evidence,
-          }),
-          () =>
-            `verify: ${mod} ${describeMint(evidence)} | spec ${evidence.receipt.specHash}`
-        ),
-        exitCode: 0,
-      } satisfies CliResult;
-    }
+    if (mode._tag === "AntiTheater")
+      return yield* cliCommandsOps.runAntiTheaterVerify({
+        cwd,
+        projectDir: config.projectDir,
+        bindingPath: mode.bindingPath,
+        mod,
+        specPin: specPin.success,
+        withLimit,
+        vf,
+        enc,
+      });
     if (mode._tag === "Assay") {
       const { assayTargets, checkEmitters, samples } = mode;
       const ex = yield* E.exit(
@@ -558,45 +400,13 @@ export const executeVerify = (
         json: cfg.json,
       });
     }
-    const loc =
-      deps.success.maxTcbLoc === undefined
-        ? ""
-        : ` | tcb ${rec.tcbLoc}/${rec.deBruijnBudgetLoc} loc`;
-    const txt = () =>
-      `verify: ${mod} kernel-checked ${rec.theoremCount} theorems | spec ${rec.specHash} | ${rec.toolchain}${loc}`;
-    return {
-      output: yield* enc(encReceipts([rec]), txt),
-      exitCode: 0,
-    } satisfies CliResult;
+    return yield* cliCommandsOps.finishStandardVerify({
+      mod,
+      rec,
+      maxTcbLoc: deps.success.maxTcbLoc,
+      enc,
+    });
   });
-
-type GateSpecificOption =
-  | "knownViolations"
-  | "baseReceipt"
-  | "headReceipt"
-  | "baseStatements"
-  | "headStatements"
-  | "closureDigest"
-  | "patchDigest"
-  | "manifest"
-  | "baseManifest"
-  | "observed"
-  | "cwd";
-
-const GATE_OPTION_FLAGS: ReadonlyArray<readonly [GateSpecificOption, string]> =
-  [
-    ["knownViolations", "--known-violations"],
-    ["baseReceipt", "--base-receipt"],
-    ["headReceipt", "--head-receipt"],
-    ["baseStatements", "--base-statements"],
-    ["headStatements", "--head-statements"],
-    ["closureDigest", "--closure-digest"],
-    ["patchDigest", "--patch-digest"],
-    ["manifest", "--manifest"],
-    ["baseManifest", "--base-manifest"],
-    ["observed", "--observed"],
-    ["cwd", "--cwd"],
-  ];
 
 const GATE_ALLOWED_OPTIONS: Readonly<
   Record<Sh.GateName, ReadonlySet<GateSpecificOption>>
@@ -640,79 +450,6 @@ const findDisallowedGateOption = (
   return undefined;
 };
 
-interface GateFlags extends Readonly<
-  Record<GateSpecificOption, O.Option<string>>
-> {
-  readonly name: O.Option<string>;
-  readonly inputArg: O.Option<string>;
-  readonly inputFlag: O.Option<string>;
-  readonly replace?: ReadonlyArray<string> | undefined;
-}
-
-type GateMode =
-  | { readonly gate: VerdictGate; readonly input: string | undefined }
-  | {
-      readonly gate: "stateful-drift";
-      readonly input: string | undefined;
-      readonly knownViolations: string | undefined;
-    }
-  | { readonly gate: "coverage-drop"; readonly input: string | undefined }
-  | { readonly gate: "planted-fault"; readonly input: string | undefined }
-  | {
-      readonly gate: "decision-lock";
-      readonly input: string | undefined;
-      readonly baseManifestPath: string | undefined;
-      readonly replace: ReadonlyArray<string>;
-      readonly cwd: string;
-    }
-  | { readonly gate: "zero-magic-constant"; readonly input: string | undefined }
-  | {
-      readonly gate: "refinement-precondition";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "adversarial-revert-cost";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "host-premise-witness";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "env-binding";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "test-receipt-integrity";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "cache-scope-key";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "config-parity";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | {
-      readonly gate: "targeted-mutation";
-      readonly input: string | undefined;
-      readonly cwd: string | undefined;
-    }
-  | { readonly gate: "immutability"; readonly source: ImmutabilitySource }
-  | {
-      readonly gate: "contract-lock";
-      readonly source: ContractLockSource;
-      readonly cwd: string;
-    };
-
 const parseGateMode = (
   cfg: GateFlags
 ): E.Effect<GateMode, Sh.ProofseamCliError> =>
@@ -740,131 +477,12 @@ const parseGateMode = (
     const [inFlag, inPos] = [g(cfg.inputFlag), g(cfg.inputArg)];
     if (inFlag !== undefined && inPos !== undefined)
       return yield* cf("usage", "Use either INPUT or --input, not both");
-    const input = inFlag ?? inPos;
-    if (name === "decision-lock") {
-      const manifest = g(cfg.manifest);
-      if (manifest !== undefined && input !== undefined)
-        return yield* cf(
-          "usage",
-          "Use either INPUT, --input, or --manifest, not more than one"
-        );
-      return {
-        gate: name,
-        input: input ?? manifest,
-        baseManifestPath: g(cfg.baseManifest),
-        replace,
-        cwd: path.resolve(g(cfg.cwd) ?? "."),
-      };
-    }
-    if (name === "immutability") {
-      const files = {
-        basePath: g(cfg.baseReceipt),
-        headPath: g(cfg.headReceipt),
-        baseStmtPath: g(cfg.baseStatements),
-        headStmtPath: g(cfg.headStatements),
-        closureDigest: g(cfg.closureDigest),
-        patchDigest: g(cfg.patchDigest),
-      };
-      if (!A.some(Rec.values(files), (file) => file !== undefined))
-        return { gate: name, source: { _tag: "Envelope", input } };
-      if (input !== undefined)
-        return yield* cf(
-          "usage",
-          "Cannot combine INPUT/--input with --base-receipt/--head-receipt flags"
-        );
-      return { gate: name, source: { _tag: "Receipts", ...files } };
-    }
-    if (name === "contract-lock") {
-      const cwd = path.resolve(g(cfg.cwd) ?? ".");
-      const files = {
-        manifestPath: g(cfg.manifest),
-        baseManifestPath: g(cfg.baseManifest),
-        observedPath: g(cfg.observed),
-      };
-      if (!A.some(Rec.values(files), (file) => file !== undefined))
-        return {
-          gate: name,
-          cwd,
-          source: { _tag: "Envelope", input },
-        };
-      if (input !== undefined)
-        return yield* cf(
-          "usage",
-          "Cannot combine INPUT/--input with --manifest/--base-manifest/--observed flags"
-        );
-      return {
-        gate: name,
-        cwd,
-        source: { _tag: "Manifest", ...files },
-      };
-    }
-    if (name === "refinement-precondition") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "adversarial-revert-cost") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "host-premise-witness") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "env-binding") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "test-receipt-integrity") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "cache-scope-key") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "config-parity") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    if (name === "targeted-mutation") {
-      const cwdRaw = g(cfg.cwd);
-      return {
-        gate: name,
-        input,
-        cwd: cwdRaw === undefined ? undefined : path.resolve(cwdRaw),
-      };
-    }
-    return name === "stateful-drift"
-      ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
-      : { gate: name, input };
+    return yield* cliCommandsOps.resolveGateMode(
+      name,
+      cfg,
+      inFlag ?? inPos,
+      replace
+    );
   });
 
 export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
@@ -888,15 +506,8 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
       const strength = C.evaluateFaultStrengthDiffJson(raw.success);
       return yield* finishGate(gateRep(name, strength.accepted, strength));
     }
-    if (mode.gate === "decision-lock") {
-      const verdict = evaluateDecisionLockOnDisk({
-        cwd: mode.cwd,
-        raw: raw.success,
-        baseManifestPath: mode.baseManifestPath,
-        replace: mode.replace,
-      });
-      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
-    }
+    if (mode.gate === "decision-lock")
+      return yield* cliCommandsOps.runDecisionLockGate(mode, raw.success);
     if (mode.gate === "zero-magic-constant") {
       const formula = yield* E.promise(() =>
         W.runZeroMagicConstantGateJson(raw.success)
@@ -963,16 +574,8 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
             });
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
-    if (mode.gate === "config-parity") {
-      const verdict =
-        mode.cwd === undefined
-          ? C.evaluateConfigParitySeamJson(raw.success)
-          : evaluateConfigParityOnDisk({
-              cwd: mode.cwd,
-              raw: raw.success,
-            });
-      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
-    }
+    if (mode.gate === "config-parity")
+      return yield* cliCommandsOps.runConfigParityGate(mode.cwd, raw.success);
     if (mode.gate === "targeted-mutation") {
       const verdict =
         mode.cwd === undefined
@@ -990,31 +593,11 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
           code: "schema",
           message: `Invalid JSON: ${json.failure.message}`,
         });
-      const v = yield* statefulDrift(json.success);
-      const kv = mode.knownViolations;
-      if (kv === undefined)
-        return yield* finishGate(gateRep(name, v.verdict === "PASS_SEALED", v));
-      const loaded = loadKnownViolations({ file: kv });
-      if (R.isFailure(loaded)) return yield* gf(loaded.failure);
-      const app = applyStatefulDriftKnownViolations({
-        rawInput: json.success,
-        verdict: v,
-        manifest: loaded.success,
-      });
-      return yield* finishGate(
-        app === undefined
-          ? gateRep(name, false, v)
-          : { ...gateRep(name, app.ok, v), knownViolations: app.annotations }
+      return yield* cliCommandsOps.runStatefulDriftLoaded(
+        json.success,
+        mode.knownViolations,
+        gf
       );
     }
-    const json = Sh.decJson(raw.success);
-    if (R.isFailure(json))
-      return yield* gf({
-        code: "schema",
-        message: `Invalid JSON: ${json.failure.message}`,
-      });
-    const ev = evalGate(mode.gate, json.success);
-    return R.isFailure(ev)
-      ? yield* gf({ code: "schema", message: ev.failure })
-      : yield* finishGate(gateRep(name, ev.success.accepted, ev.success));
+    return yield* cliCommandsOps.runVerdictGate(mode.gate, raw.success, gf);
   });
