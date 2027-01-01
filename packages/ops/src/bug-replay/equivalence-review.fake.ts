@@ -38,8 +38,7 @@ export const testEquivalenceReview = () =>
         rows,
         (row) => row.id === "pr590-fit-bvar-ignore-none"
       );
-      if (Option.isNone(reviewed))
-        return assert.fail("missing reviewed edit");
+      if (Option.isNone(reviewed)) return assert.fail("missing reviewed edit");
       const entry = reviewed.value;
       assert.strictEqual(entry.label, "equivalent-mutant");
       const reason = entry.reason ?? "";

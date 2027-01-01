@@ -320,9 +320,9 @@ export const checkStreamingAndSignals = async ({
   );
   assert.strictEqual(sampleRes.status, 0, sampleRes.stderr);
   assert.isTrue(
-    Str.includes(
-      `file_timeout_ms=${String(DEFAULT_SAMPLE_FILE_TIMEOUT_MS)}`
-    )(sampleRes.stdout)
+    Str.includes(`file_timeout_ms=${String(DEFAULT_SAMPLE_FILE_TIMEOUT_MS)}`)(
+      sampleRes.stdout
+    )
   );
 
   for (const sig of ["SIGTERM", "SIGINT"] as const) {
@@ -383,10 +383,7 @@ export const checkStreamingAndSignals = async ({
     assert.isTrue(
       Str.includes("01-fast.ndjson\tmax-steps\t1\t1\t0\tSAME")(sigOut)
     );
-    assert.isTrue(
-      Str.includes(`interrupted by ${sig}`)(sigOut),
-      sigOut
-    );
+    assert.isTrue(Str.includes(`interrupted by ${sig}`)(sigOut), sigOut);
     const allDead = await waitUntil(
       () => Arr.every(spawnedPids, (pid) => !isPidAlive(pid)),
       2000

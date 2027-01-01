@@ -267,13 +267,10 @@ export const testProjectionDrift = () =>
                 Result.map(toKcheckBenchManifest(input), (manifest) => {
                   const [first, ...tail] = manifest.mutations;
                   if (fault === "remove") tail.pop();
-                  if (fault === "append")
-                    tail.push({ ...first, id: "new658" });
+                  if (fault === "append") tail.push({ ...first, id: "new658" });
                   if (fault === "duplicate") tail.push(first);
                   const head =
-                    fault === "rename"
-                      ? { ...first, id: "renamed658" }
-                      : first;
+                    fault === "rename" ? { ...first, id: "renamed658" } : first;
                   return { ...manifest, mutations: [head, ...tail] as const };
                 }),
               runCheck: ({ mutationId }) => {

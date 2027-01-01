@@ -139,8 +139,7 @@ export const testFormalSlotPartitions = () =>
       });
       assert.include(out.summary, label);
       assertFormalShards({ out, scoped: false, total: suites.length, label });
-      for (const entry of out.matrix)
-        assert.isUndefined(entry.formal_targets);
+      for (const entry of out.matrix) assert.isUndefined(entry.formal_targets);
     }
     const scopedVerdict = yield* exhaustive({
       axes: {

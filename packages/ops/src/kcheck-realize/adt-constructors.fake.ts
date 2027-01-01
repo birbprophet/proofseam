@@ -149,9 +149,7 @@ export const testTupleEnumConstructors = () =>
             if (fault === "wrong-span")
               return readConstructors([{ ...seed, line: 1 }]);
             if (fault === "wrong-text")
-              return readConstructors([
-                { ...seed, text: `${seed.fn.text} ` },
-              ]);
+              return readConstructors([{ ...seed, text: `${seed.fn.text} ` }]);
             if (fault === "wrong-arity")
               return readConstructors([
                 {

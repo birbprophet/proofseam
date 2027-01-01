@@ -81,8 +81,7 @@ export const checkSpecsContractAndMixedTargets = ({
     assert.notInclude(narrowLeaf.ids, "rust");
     assert.notInclude(narrowLeaf.ids, "lean");
 
-    const auditPath =
-      "packages/core/src/realize/strict-lean-audit.mbt.test.ts";
+    const auditPath = "packages/core/src/realize/strict-lean-audit.mbt.test.ts";
     const auditSuite = Option.getOrUndefined(
       Arr.findFirst(SUITES, (suite) => suite.path === auditPath)
     );

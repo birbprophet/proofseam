@@ -157,9 +157,7 @@ export const testParityClassification = () =>
             candResult: candRes,
           });
           const wrongAccepts =
-            expected === "reject" && candOutcome === "accept"
-              ? ["bad/x"]
-              : [];
+            expected === "reject" && candOutcome === "accept" ? ["bad/x"] : [];
           const diffs = kind === "match" ? [] : [{ kind }];
           const evalRes = evaluateParityVerdict({
             wrongAccepts,

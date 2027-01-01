@@ -207,8 +207,7 @@ export const testManifestTampering = () =>
                 };
           if (c.tamper === "duplicate_id") {
             const second = muts[1];
-            if (second !== undefined)
-              muts[1] = { ...second, id: first["id"] };
+            if (second !== undefined) muts[1] = { ...second, id: first["id"] };
           }
           if (c.tamper === "traversal_path") first["file"] = "../escape.rs";
           if (c.tamper === "noop_replace") first["replace"] = first["find"];

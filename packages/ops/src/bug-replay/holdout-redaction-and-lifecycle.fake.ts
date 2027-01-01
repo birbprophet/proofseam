@@ -90,8 +90,7 @@ export const testHoldoutRedaction = () =>
             ) {
               return;
             }
-            const srcDir =
-              c.outcome === "missing_target" ? srcEmpty : srcFull;
+            const srcDir = c.outcome === "missing_target" ? srcEmpty : srcFull;
             const argv: Array<string> = [
               c.mode,
               "--manifest",
@@ -191,8 +190,7 @@ export const testProcessLifecycles = () =>
         [mutateOnly + background + "kill -TERM $PPID; wait", 1],
         [mutateOnly + background + "wait", 1],
         [
-          mutateOnly +
-            `rm '${entry.file}'; ln -s "$2" '${entry.file}'; exit 1`,
+          mutateOnly + `rm '${entry.file}'; ln -s "$2" '${entry.file}'; exit 1`,
           1,
         ],
         [mutateOnly + 'rm -rf secret_dir; ln -s "$3" secret_dir; exit 1', 1],

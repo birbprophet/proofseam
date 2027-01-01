@@ -206,8 +206,7 @@ export const testLeanContractReconcile = () =>
           t.pick(["charonCode", "aeneasCode", "leanCode"] as const) ??
           "charonCode",
         code: t.pick([1, 2, 101, 124, -1] as const) ?? 1,
-        escape:
-          t.pick(["sorry", "admit", "native_decide"] as const) ?? "sorry",
+        escape: t.pick(["sorry", "admit", "native_decide"] as const) ?? "sorry",
         kind:
           t.pick([
             "theorem",

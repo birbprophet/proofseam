@@ -207,15 +207,11 @@ export const checkSpecsDiffAndPacking = ({
       mbt: {
         "packages/core/src/a.mbt.test.ts": {
           covers: ["packages/core/src/a.ts"],
-          breaks: [
-            { file: "packages/core/src/a.ts", find: "1", replace: "2" },
-          ],
+          breaks: [{ file: "packages/core/src/a.ts", find: "1", replace: "2" }],
         },
         "packages/core/src/b.mbt.test.ts": {
           covers: ["packages/core/src/b.ts"],
-          breaks: [
-            { file: "packages/core/src/b.ts", find: "x", replace: "y" },
-          ],
+          breaks: [{ file: "packages/core/src/b.ts", find: "x", replace: "y" }],
         },
       },
     });
@@ -237,9 +233,7 @@ export const checkSpecsDiffAndPacking = ({
         },
         "packages/core/src/b.mbt.test.ts": {
           covers: ["packages/core/src/b.ts"],
-          breaks: [
-            { file: "packages/core/src/b.ts", find: "x", replace: "y" },
-          ],
+          breaks: [{ file: "packages/core/src/b.ts", find: "x", replace: "y" }],
         },
       },
     });
@@ -255,15 +249,11 @@ export const checkSpecsDiffAndPacking = ({
       mbt: {
         "packages/core/src/a.mbt.test.ts": {
           covers: ["packages/core/src/a.ts"],
-          breaks: [
-            { file: "packages/core/src/a.ts", find: "1", replace: "2" },
-          ],
+          breaks: [{ file: "packages/core/src/a.ts", find: "1", replace: "2" }],
         },
         "packages/core/src/b.mbt.test.ts": {
           covers: ["packages/core/src/b.ts"],
-          breaks: [
-            { file: "packages/core/src/b.ts", find: "x", replace: "y" },
-          ],
+          breaks: [{ file: "packages/core/src/b.ts", find: "x", replace: "y" }],
         },
         "packages/core/src/c.mbt.test.ts": {
           covers: ["packages/core/src/c.ts"],

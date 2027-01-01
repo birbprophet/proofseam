@@ -58,8 +58,7 @@ export const testNamedStagesAndExitOne = () =>
         manifest: sample,
         split: "all",
       });
-      if (Result.isFailure(projection))
-        return assert.fail(projection.failure);
+      if (Result.isFailure(projection)) return assert.fail(projection.failure);
       const row = projection.success.mutations[0];
       for (const change of [
         { oracle: "   " },
@@ -115,10 +114,7 @@ export const testNamedStagesAndExitOne = () =>
           assert.strictEqual(invocations, 0);
         }
       }
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ version: 2, mutations: [row] })
-      );
+      fs.writeFileSync(file, JSON.stringify({ version: 2, mutations: [row] }));
       for (const code of [1, 2, 127]) {
         const script = `grep -q 'ALPHA=1' src/a.txt && exit 0; printf '%s\\n' '${JSON.stringify([row.ladder, row.oracle])}' >&3; exit ${String(code)}`;
         const res = yield* runBenchCli({
@@ -152,14 +148,10 @@ export const testInterruptionBeforeStop = () =>
         manifest: makeSampleManifest(),
         split: "all",
       });
-      if (Result.isFailure(projection))
-        return assert.fail(projection.failure);
+      if (Result.isFailure(projection)) return assert.fail(projection.failure);
       const row = projection.success.mutations[0];
       const file = path.join(dir, "manifest.json");
-      fs.writeFileSync(
-        file,
-        JSON.stringify({ version: 2, mutations: [row] })
-      );
+      fs.writeFileSync(file, JSON.stringify({ version: 2, mutations: [row] }));
       fs.mkdirSync(path.join(dir, "src"));
       fs.writeFileSync(path.join(dir, row.file), row.find);
       const children = channel("child_process");

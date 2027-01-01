@@ -173,9 +173,8 @@ const checkLimitsCliHygiene = ({
     Str.includes("no .ndjson files found")(emptyCorpusRes.stderr),
     emptyCorpusRes.stderr
   );
-  const emptyLeftovers = Arr.filter(
-    fs.readdirSync(isolatedTmp),
-    (entry) => Str.startsWith("arena-limits-")(entry)
+  const emptyLeftovers = Arr.filter(fs.readdirSync(isolatedTmp), (entry) =>
+    Str.startsWith("arena-limits-")(entry)
   );
   assert.deepStrictEqual(emptyLeftovers, []);
 
@@ -223,9 +222,8 @@ const checkLimitsCliHygiene = ({
     Str.includes("failed to extract archive")(badArchiveRes.stderr),
     badArchiveRes.stderr
   );
-  const archiveLeftovers = Arr.filter(
-    fs.readdirSync(isolatedTmp),
-    (entry) => Str.startsWith("arena-limits-")(entry)
+  const archiveLeftovers = Arr.filter(fs.readdirSync(isolatedTmp), (entry) =>
+    Str.startsWith("arena-limits-")(entry)
   );
   assert.deepStrictEqual(archiveLeftovers, []);
 };

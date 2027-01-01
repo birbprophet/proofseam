@@ -384,8 +384,7 @@ export const testRoutingAndWorkflow = () =>
           const got = runFormalStep({ slots, scoped, base, failing });
           assert.strictEqual(
             got.ok,
-            valid &&
-              (unsharded || !(failing === "4/9" && slots === "1 4 7 9")),
+            valid && (unsharded || !(failing === "4/9" && slots === "1 4 7 9")),
             label
           );
           const expected = unsharded

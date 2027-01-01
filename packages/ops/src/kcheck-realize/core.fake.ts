@@ -39,10 +39,7 @@ export const isObject = (
   value: unknown
 ): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null;
-const nodesOf = (
-  node: unknown,
-  path: Path = []
-): ReadonlyArray<Located> => [
+const nodesOf = (node: unknown, path: Path = []): ReadonlyArray<Located> => [
   { path, node },
   ...(isObject(node)
     ? Arr.flatMap(Rec.toEntries(node), ([key, child]) =>
@@ -50,11 +47,7 @@ const nodesOf = (
       )
     : []),
 ];
-const replaceAt = (
-  value: unknown,
-  path: Path,
-  next: unknown
-): unknown => {
+const replaceAt = (value: unknown, path: Path, next: unknown): unknown => {
   const [key, ...rest] = path;
   if (key === undefined) return next;
   if (Arr.isArray(value))
@@ -83,10 +76,7 @@ export const NULLABLE = [
   "kind.Ref.1",
 ] as const;
 export const FREE_TEXT = ["name", "Str", "comments_before.0", "1.0"] as const;
-const endsWithAny = (
-  path: Path,
-  tails: ReadonlyArray<string>
-): boolean =>
+const endsWithAny = (path: Path, tails: ReadonlyArray<string>): boolean =>
   Arr.some(tails, (tail) =>
     Str.endsWith(`.${tail}`)(`.${Arr.join(path, ".")}`)
   );

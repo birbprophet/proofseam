@@ -228,9 +228,7 @@ export const testReplayIsolationAndLadder = () =>
         [...rows, rows[0]],
         [...Arr.drop(rows, 1), rows[1] ?? rows[0]],
       ]) {
-        assert.isFalse(
-          matchesReplayIds({ rows: entries, expected: original })
-        );
+        assert.isFalse(matchesReplayIds({ rows: entries, expected: original }));
         const labels = assignEvalSplits({
           ids: Arr.map(entries, (e) => e.id),
           seed: corpus.evalSeed,
@@ -344,9 +342,7 @@ export const testReplayIsolationAndLadder = () =>
         ],
       });
       assert.strictEqual(exported.exitCode, 0);
-      const decoded = parseMutationManifest(
-        readUtf8(exportedPath)
-      );
+      const decoded = parseMutationManifest(readUtf8(exportedPath));
       if (Result.isFailure(decoded)) return assert.fail(decoded.failure);
       assert.strictEqual(decoded.success.version, 2);
       assert.strictEqual(decoded.success.mutations.length, 20);

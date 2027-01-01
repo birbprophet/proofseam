@@ -63,9 +63,7 @@ export const testToolsStructureExtraction = () =>
           assert.isFalse(tools.ok);
           assert.strictEqual(
             tools.status,
-            hasCharon && hasAeneas && hasLeanPath
-              ? "unverified"
-              : "unavailable"
+            hasCharon && hasAeneas && hasLeanPath ? "unverified" : "unavailable"
           );
         }),
     });
@@ -90,9 +88,7 @@ export const testToolsStructureExtraction = () =>
             }),
             structure: report(structured),
             extraction:
-              extracted === "absent"
-                ? undefined
-                : report(extracted === "good"),
+              extracted === "absent" ? undefined : report(extracted === "good"),
           });
           const expected = tooled && structured && extracted === "good";
           assert.strictEqual(result.ok, expected);
@@ -155,10 +151,7 @@ export const testPureModuleContract = () =>
             new Map(Arr.filter([...SOURCES], ([name]) => name !== d.module)),
             "modules-present"
           );
-          failsWith(
-            edit(d.module, append("fn broken( {")),
-            "modules-present"
-          );
+          failsWith(edit(d.module, append("fn broken( {")), "modules-present");
           failsWith(
             edit("lib", Str.replace(`mod ${d.module};`, "")),
             "modules-present"

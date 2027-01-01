@@ -228,10 +228,7 @@ export const GOOD: M.RealizeEvidence = {
   lean: leanOf(LEAN_SEEDS),
   sources: SOURCES,
 };
-const failsWith = (
-  change: Partial<M.RealizeEvidence>,
-  check: string
-) => {
+const failsWith = (change: Partial<M.RealizeEvidence>, check: string) => {
   const report = M.evaluateRealizeEvidence({
     evidence: { ...GOOD, ...change },
   });
