@@ -148,6 +148,7 @@ it.effect(
               );
               for (const file of [
                 script,
+                "packages/ops/src/lean-check-static.ts",
                 "lean/lean-toolchain",
                 "lean/lakefile.toml",
               ]) {
@@ -237,7 +238,11 @@ it.effect(
           path.join(REPO_ROOT, "node_modules"),
           path.join(root, "node_modules")
         );
-        for (const file of [script, "lean/lean-toolchain"]) {
+        for (const file of [
+          script,
+          "packages/ops/src/lean-check-static.ts",
+          "lean/lean-toolchain",
+        ]) {
           fs.copyFileSync(path.join(REPO_ROOT, file), path.join(root, file));
         }
         fs.writeFileSync(
