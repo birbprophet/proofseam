@@ -1,11 +1,12 @@
 import type { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
+import type * as S from "effect/Schema";
 
 import { canonicalJson } from "../receipt.ts";
 import { parseStrictJson } from "../strict-json.ts";
 import { type Sha256Digest as H, kit } from "../text.ts";
-import { type CompareResult, wireDiagnostic, wireValues } from "./compare.ts";
+import { wireDiagnostic, wireValues } from "./compare.ts";
 import type { ExtractionError } from "./lex-common.ts";
 import {
   type ConfigParityBinding,
@@ -37,66 +38,50 @@ const { canonicalParityValue, refuseWithSeamId } = canonOps;
 type ProgramNode = ReturnType<typeof parse>["program"];
 type MemberPair = readonly [string | undefined, string | undefined];
 
-type TsEnumMemberNode = {
-  readonly id: {
-    readonly type: string;
-    readonly name?: string;
-    readonly value?: string;
-  };
-  readonly initializer?: {
-    readonly type: string;
-    readonly value?: string;
-  } | null;
-};
-
-type TsUnionTypeNode = {
-  readonly type: string;
-  readonly types?: ReadonlyArray<unknown>;
-  readonly literal?: {
-    readonly type: string;
-    readonly value?: string;
-  };
-};
-
-type TsArrayItemNode = {
-  readonly type?: string;
-  readonly value?: string;
-} | null;
-
 type DecodeErr = { readonly message: string };
 type ConfigParityDecodeRes = Result.Result<ConfigParityInput, DecodeErr>;
 type DecodeConfigParityFn = (raw: unknown) => ConfigParityDecodeRes;
 
+const isAstObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
+
+const strField = (v: unknown, k: string): string | undefined => {
+  if (!isAstObj(v)) return undefined;
+  const f = v[k];
+  return typeof f === "string" ? f : undefined;
+};
+
 const extractTsEnumMemberPairs = (
-  members: ReadonlyArray<TsEnumMemberNode>
+  members: ReadonlyArray<unknown>
 ): ReadonlyArray<MemberPair> =>
-  Arr.map(
-    members,
-    (member) =>
-      [
-        member.id.type === "Identifier" ? member.id.name : member.id.value,
-        member.initializer?.type === "StringLiteral"
-          ? member.initializer.value
-          : undefined,
-      ] as const
-  );
+  Arr.map(members, (member) => {
+    const id = isAstObj(member) ? member["id"] : undefined;
+    const init = isAstObj(member) ? member["initializer"] : undefined;
+    return [
+      strField(id, "type") === "Identifier"
+        ? strField(id, "name")
+        : strField(id, "value"),
+      strField(init, "type") === "StringLiteral"
+        ? strField(init, "value")
+        : undefined,
+    ] as const;
+  });
 
 const extractTsUnionMemberPairs = (
-  type: TsUnionTypeNode
+  type: unknown
 ): ReadonlyArray<MemberPair> => {
+  const rawTypes = isAstObj(type) ? type["types"] : undefined;
   const parts =
-    type.type === "TSUnionType" && Arr.isArray(type.types)
-      ? type.types
+    strField(type, "type") === "TSUnionType" && Arr.isArray(rawTypes)
+      ? rawTypes
       : [type];
   return Arr.map(parts, (part) => {
-    const p = part as {
-      readonly type?: string;
-      readonly literal?: { readonly type?: string; readonly value?: string };
-    };
+    const lit = isAstObj(part) ? part["literal"] : undefined;
     return [
       undefined,
-      p.type === "TSLiteralType" && p.literal?.type === "StringLiteral"
-        ? p.literal.value
+      strField(part, "type") === "TSLiteralType" &&
+      strField(lit, "type") === "StringLiteral"
+        ? strField(lit, "value")
         : undefined,
     ] as const;
   });
@@ -105,42 +90,39 @@ const extractTsUnionMemberPairs = (
 const extractTsObjectMemberPairs = (
   props: ReadonlyArray<unknown>
 ): ReadonlyArray<MemberPair> =>
-  Arr.map(props, (rawProp) => {
-    const prop = rawProp as {
-      readonly type?: string;
-      readonly computed?: boolean;
-      readonly value?: { readonly type?: string; readonly value?: string };
-      readonly key?: {
-        readonly type?: string;
-        readonly name?: string;
-        readonly value?: string;
-      };
-    };
+  Arr.map(props, (prop) => {
     if (
-      prop.type !== "ObjectProperty" ||
-      prop.computed ||
-      prop.value?.type !== "StringLiteral"
+      !isAstObj(prop) ||
+      prop["type"] !== "ObjectProperty" ||
+      prop["computed"] === true
     )
       return [undefined, undefined] as const;
-    const key = prop.key;
-    if (key?.type === "Identifier")
-      return [key.name, prop.value.value] as const;
+    const val = prop["value"];
+    if (strField(val, "type") !== "StringLiteral")
+      return [undefined, undefined] as const;
+    const key = prop["key"];
+    const keyType = strField(key, "type");
+    if (keyType === "Identifier")
+      return [strField(key, "name"), strField(val, "value")] as const;
     return [
-      key?.type === "StringLiteral" ? key.value : undefined,
-      prop.value.value,
+      keyType === "StringLiteral" ? strField(key, "value") : undefined,
+      strField(val, "value"),
     ] as const;
   });
 
 const extractTsArrayMemberPairs = (
   elements: ReadonlyArray<unknown>
 ): ReadonlyArray<MemberPair> =>
-  Arr.map(elements, (item) => {
-    const it = item as TsArrayItemNode;
-    return [
-      undefined,
-      it?.type === "StringLiteral" ? it.value : undefined,
-    ] as const;
-  });
+  Arr.map(
+    elements,
+    (item) =>
+      [
+        undefined,
+        strField(item, "type") === "StringLiteral"
+          ? strField(item, "value")
+          : undefined,
+      ] as const
+  );
 
 const getCompanionQuery = (program: ProgramNode, selector: string) => {
   const tail = program.body[2];
@@ -156,7 +138,7 @@ const getCompanionQuery = (program: ProgramNode, selector: string) => {
 
 const groupSortedSymbols = (
   parityTable: ReadonlyArray<ConfigParitySymbol>,
-  canonicalSymbol: (sym: ConfigParitySymbol) => unknown
+  canonicalSymbol: (sym: ConfigParitySymbol) => S.Json
 ): Map<string, Array<ConfigParitySymbol>> => {
   const sortedSymbols = kit.sortBy(parityTable, (s) =>
     canonicalJson([s.symbolId, canonicalJson(canonicalSymbol(s))])
@@ -553,8 +535,6 @@ const pushCompareViolation = (
     message,
   });
 };
-
-export type { CompareResult };
 
 export const evalOps = {
   bindingKeyOf,

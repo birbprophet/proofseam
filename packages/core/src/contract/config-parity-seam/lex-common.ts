@@ -7,7 +7,7 @@ import { parseExactDecimalValue } from "./value-canon.ts";
 
 const { sEnds, sIdx, sInc, sSlice, sStarts } = schOps;
 
-export type ExtractionErrorCode =
+type ExtractionErrorCode =
   | "unresolved-symbol"
   | "ambiguous-definition"
   | "unparseable-expression"
@@ -25,10 +25,10 @@ const extFail = (
 
 const inRange = (n: number, min: number, max: number): boolean =>
   Num.between({ minimum: min, maximum: max })(n);
-export const isAsciiAlpha = (ch: number): boolean =>
+const isAsciiAlpha = (ch: number): boolean =>
   inRange(ch, 65, 90) || inRange(ch, 97, 122);
 export const isAsciiDigit = (ch: number): boolean => inRange(ch, 48, 57);
-export const isAsciiAlphaNum = (ch: number): boolean =>
+const isAsciiAlphaNum = (ch: number): boolean =>
   isAsciiAlpha(ch) || isAsciiDigit(ch);
 export const isIdentStart = (ch: number): boolean =>
   isAsciiAlpha(ch) || ch === 95;

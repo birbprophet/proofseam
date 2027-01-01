@@ -24,12 +24,12 @@ import type {
 const { applyAdmit, applyRollover, buildWitnessFromNodes, makeWitnessStep } =
   modelOps;
 
-export interface BfsCandidate {
+interface BfsCandidate {
   readonly act: ConcreteAction;
   readonly next: MachineState;
 }
 
-export interface ObservedStats {
+interface ObservedStats {
   maxObservedIdentityCost: bigint;
   maxObservedGlobalDrain: bigint;
   maxObservedInFlight: number;

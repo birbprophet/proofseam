@@ -46,14 +46,14 @@ const isRustCfgAttr = (
   return false;
 };
 
-export interface RustItemScope {
+interface RustItemScope {
   readonly atModuleLevel: boolean;
   readonly scope: ReadonlyArray<string>;
   readonly hasCfg: boolean;
   readonly inMacro: boolean;
 }
 
-export interface RustBraceFrame {
+interface RustBraceFrame {
   readonly kind: "mod" | "other";
   readonly name: string | null;
   readonly hasCfg: boolean;

@@ -58,7 +58,7 @@ const { bigMax, checkIdentityBaseOverflows, replayWitnessActions, subClamp } =
 
 type DecodeErr = { readonly message: string };
 
-export interface HubHooks {
+interface HubHooks {
   readonly decodeInput: (u: unknown) => Result.Result<InputShape, DecodeErr>;
   readonly checkRawSourcesBounds: (
     sources: ReadonlyArray<AdversarialRevertCostSource>
@@ -263,7 +263,7 @@ const isUnicode4Escape = (
   isHex(s[pos - 2]) &&
   isHex(s[pos - 1]);
 
-export const REFUND_POLICY_MSG =
+const REFUND_POLICY_MSG =
   "settle(ok: false) refunds per-identity daily cap spend, erasing previously accumulated spend";
 
 const schedUnknownIdErr = (
@@ -314,7 +314,7 @@ const scanLineCommentLoop = (
   return i;
 };
 
-export interface SourceValidationAcc {
+interface SourceValidationAcc {
   ok: boolean;
   malformedPathCount: number;
   readonly malformedContentPaths: Set<string>;
@@ -352,12 +352,13 @@ const settleIdentities = (
     };
   });
 
+const isSeamObj = (v: unknown): v is SeamRec =>
+  typeof v === "object" && v !== null && !Arr.isArray(v);
+
 const checkSrcItemPrelude = (s: unknown, i: number): string | null => {
-  if (typeof s !== "object" || s === null || Array.isArray(s))
-    return srcBoundErr("obj", i);
-  const rec = s as { readonly path?: unknown; readonly content?: unknown };
-  if (typeof rec.path !== "string") return srcBoundErr("pathType", i);
-  if (rec.content !== null && typeof rec.content !== "string")
+  if (!isSeamObj(s)) return srcBoundErr("obj", i);
+  if (typeof s["path"] !== "string") return srcBoundErr("pathType", i);
+  if (s["content"] !== null && typeof s["content"] !== "string")
     return srcBoundErr("contentType", i);
   return null;
 };
@@ -469,11 +470,10 @@ const scanSourcesBounds = (
 ): string | null => {
   for (let i = 0; i < sources.length; i += 1) {
     const s: unknown = sources[i];
-    if (typeof s !== "object" || s === null || Array.isArray(s))
-      return srcBoundErr("obj", i);
+    if (!isSeamObj(s)) return srcBoundErr("obj", i);
     const preErr = checkSrcItemPrelude(s, i);
     if (preErr !== null) return preErr;
-    const itemErr = checkItem(s as SeamRec, i);
+    const itemErr = checkItem(s, i);
     if (itemErr !== null) return itemErr;
   }
   return null;
@@ -580,7 +580,7 @@ const finishValidateSources = (
   );
 };
 
-export type { PolicyKind, VerdictBody };
+export type { VerdictBody };
 
 export const runtimeOps = {
   admitPre: canAdmitPrelude,

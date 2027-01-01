@@ -1,4 +1,5 @@
 import * as Arr from "effect/Array";
+import type * as S from "effect/Schema";
 
 import { canonicalJson } from "../receipt.ts";
 import { isNonBlankWellFormed, isPlainRecord } from "../seam-value.ts";
@@ -27,7 +28,6 @@ import {
   type TestReceiptFileEntry,
   type TestReceiptIntegrityFinding,
   TestReceiptIntegrityInput,
-  type TestReceiptWorkerPool,
   type TestSourceHygieneScan,
   type VerdictBody,
 } from "./schema.ts";
@@ -55,7 +55,7 @@ export interface HygieneSourceInput {
   readonly violations: Array<TestReceiptIntegrityFinding>;
 }
 
-export interface HygieneSummary {
+interface HygieneSummary {
   readonly mutationHits: ReadonlyArray<MutationHitInfo>;
   readonly activeSourceResets: ReadonlyArray<ScopedResetHit>;
   readonly activeResetKinds: ReadonlySet<TeardownResetKind>;
@@ -142,7 +142,7 @@ const formatSourceBoundsErr = (
 
 const digestInputWithFiles = (
   input: TestReceiptIntegrityInput,
-  sortedFiles: ReadonlyArray<ReturnType<typeof canonicalJson> | unknown>,
+  sortedFiles: ReadonlyArray<S.Json>,
   digestSourceContent: (c: string) => H
 ): H =>
   digestOf("test-receipt-integrity-input/1", [
@@ -549,8 +549,6 @@ const makeRefuseBody = (message: string): VerdictBody => ({
     },
   ],
 });
-
-export type { TestReceiptWorkerPool };
 
 export const evalOps = {
   buildAllHygieneRecords,

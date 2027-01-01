@@ -53,7 +53,7 @@ export const wireValues = (value: ParityValue): ParityValue => {
     : value;
 };
 
-export interface CompareHooks {
+interface CompareHooks {
   readonly isIntMismatch: (
     e: Result.Result<bigint, string>,
     a: Result.Result<bigint, string>

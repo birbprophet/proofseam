@@ -29,7 +29,7 @@ const { extFail } = lexOps;
 const { sCode, sIdx, sSlice, sStarts } = schOps;
 const { canonicalParityValue, parseExactIntValue } = canonOps;
 
-export type ExactJsonNode =
+type ExactJsonNode =
   | { readonly kind: "null" }
   | { readonly kind: "bool"; readonly value: boolean }
   | { readonly kind: "string"; readonly value: string }
@@ -193,7 +193,7 @@ const parseExactJsonDocument = (
         const isForbidden = FORBIDDEN_KEYS.has(key);
         if (isForbidden) forbiddenKeysFound.add(key);
         const dupRes = hooks.checkDupJsonKey(seen, key);
-        if (Result.isFailure(dupRes)) return dupRes;
+        if (Result.isFailure(dupRes)) return Result.fail(dupRes.failure);
         if (!isForbidden) seen.add(key);
         skipWs();
         if (raw[pos] !== ":")
@@ -356,7 +356,7 @@ const parseJsonPathSelector = (
         );
       const key = m[0];
       const keyRes = handleSelectorKey(key, ch, segs, i);
-      if (Result.isFailure(keyRes)) return keyRes;
+      if (Result.isFailure(keyRes)) return Result.fail(keyRes.failure);
       i = keyRes.success.nextI;
       continue;
     }
@@ -457,7 +457,7 @@ const parseJsonPathSelector = (
   return Result.succeed(segs);
 };
 
-export const jsonNodeToScalar = (
+const jsonNodeToScalar = (
   node: ExactJsonNode
 ): Result.Result<ParityScalarValue, ExtractionError> => {
   switch (node.kind) {

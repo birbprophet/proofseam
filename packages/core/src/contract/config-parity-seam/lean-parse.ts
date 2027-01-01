@@ -270,7 +270,7 @@ const readLeanDottedIdent = (
   return [name, i];
 };
 
-export const unwrapLeanParens = (
+const unwrapLeanParens = (
   tokens: ReadonlyArray<LeanToken>
 ): ReadonlyArray<LeanToken> => {
   let slice = tokens;
@@ -300,7 +300,7 @@ export const unwrapLeanParens = (
   return slice;
 };
 
-export const parseLeanScalar = (
+const parseLeanScalar = (
   rawTokens: ReadonlyArray<LeanToken>
 ): Result.Result<ParityScalarValue, ExtractionError> => {
   const tokens = unwrapLeanParens(rawTokens);
@@ -468,7 +468,7 @@ const parseLeanValue = (
   return parseLeanScalar(tokens);
 };
 
-export const LEAN_INT_BOUNDS: ReadonlyMap<
+const LEAN_INT_BOUNDS: ReadonlyMap<
   string,
   readonly [bigint | null, bigint | null]
 > = new Map([
@@ -545,7 +545,7 @@ const validateLeanScalarAgainstType = (
   );
 };
 
-export const isSupportedLeanScalarType = (name: string): boolean =>
+const isSupportedLeanScalarType = (name: string): boolean =>
   LEAN_INT_BOUNDS.has(name) ||
   name === "Bool" ||
   name === "String" ||

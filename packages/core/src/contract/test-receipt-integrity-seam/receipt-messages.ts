@@ -252,7 +252,7 @@ const makeTotals = (
   mutatingFiles: hygieneStats.mutatingFiles,
 });
 
-export interface SumsAcc {
+interface SumsAcc {
   passed: number;
   failed: number;
   skipped: number;

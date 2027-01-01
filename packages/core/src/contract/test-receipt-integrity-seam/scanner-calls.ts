@@ -39,7 +39,7 @@ const {
   scanPatternTargets,
 } = shadowOps;
 
-export type ScanNodeFn = (
+type ScanNodeFn = (
   node: unknown,
   hook: TeardownHookKind | null,
   ctx: ExecCtx,
@@ -86,7 +86,7 @@ export interface ScanHooks {
   ) => void;
 }
 
-export interface ScanCtx {
+interface ScanCtx {
   readonly aliases: VitestAliases;
   readonly bindings: BindingTracker;
   readonly activeResets: Array<ScopedResetHit>;

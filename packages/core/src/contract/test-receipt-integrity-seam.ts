@@ -370,14 +370,16 @@ const checkHygieneSource = (input: HygieneSourceInput) => {
   }
   const stubGlobalUncovered = hasStubGlobal && !hasUnstubAllGlobals;
   const directGlobalUncovered = Arr.some(needsGlobalRestore, (m) => {
-    return dirUnc(m);
+    const uncovered = dirUnc(m);
+    return uncovered;
   });
   if (stubGlobalUncovered || directGlobalUncovered) {
     hm("global");
   }
   const stubEnvUncovered = hasStubEnv && !hasUnstubAllEnvs;
   const directEnvUncovered = Arr.some(needsEnvRestore, (m) => {
-    return dirUnc(m);
+    const uncovered = dirUnc(m);
+    return uncovered;
   });
   if (stubEnvUncovered || directEnvUncovered) {
     hm("env");

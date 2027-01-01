@@ -21,7 +21,6 @@ import {
   type AdversarialRevertCostSource,
   type AdversarialRevertCostTargetKind,
   type AdversarialRevertCostTotals,
-  canonicalSourceSpecKey,
   checkRawInputBounds,
   EMPTY_TOTALS,
   extractSeamId,
@@ -314,7 +313,7 @@ const pushPolicyFinding = (
   );
 };
 
-export interface VerifySourceItemHooks {
+interface VerifySourceItemHooks {
   readonly strip: (
     content: string,
     target: AdversarialRevertCostTargetKind
@@ -353,7 +352,7 @@ const verifySingleSourceSpec = (
   }
 };
 
-export interface EvaluateDecodedHooks {
+interface EvaluateDecodedHooks {
   readonly computeInputDigest: (input: InputShape) => H;
   readonly computeSourcesDigest: (
     sources: ReadonlyArray<AdversarialRevertCostSource>
@@ -597,8 +596,6 @@ export type PolicyKind =
   | "reserve"
   | "rollover"
   | "cross-epoch";
-
-export { canonicalSourceSpecKey };
 
 export const hubOps = {
   canAdmitNonReserveCheck,

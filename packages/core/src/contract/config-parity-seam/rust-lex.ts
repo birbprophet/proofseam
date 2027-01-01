@@ -32,8 +32,8 @@ export interface RustToken {
   readonly text: string;
 }
 
-export const RUST_FLOAT_SUFFIXES = ["f32", "f64"] as const;
-export const RUST_INT_SUFFIXES = [
+const RUST_FLOAT_SUFFIXES = ["f32", "f64"] as const;
+const RUST_INT_SUFFIXES = [
   "u128",
   "i128",
   "usize",
@@ -284,14 +284,14 @@ const tokenizeRust = (
   return Result.succeed(tokens);
 };
 
-export interface ParsedRustScalar {
+interface ParsedRustScalar {
   readonly value: ParityScalarValue;
   readonly suffix: string | undefined;
 }
 
 type IntBounds = readonly [bigint, bigint];
 
-export const RUST_INT_BOUNDS: ReadonlyMap<string, IntBounds> = new Map([
+const RUST_INT_BOUNDS: ReadonlyMap<string, IntBounds> = new Map([
   ["u8", [0n, 255n]],
   ["u16", [0n, 65535n]],
   ["u32", [0n, 4294967295n]],
@@ -312,7 +312,7 @@ export const RUST_INT_BOUNDS: ReadonlyMap<string, IntBounds> = new Map([
   ["isize", [-2147483648n, 2147483647n]],
 ]);
 
-export const validateExactF32Decimal = (
+const validateExactF32Decimal = (
   canonicalDecimal: string
 ): Result.Result<string, string> => {
   const f64Checked = validateExactFloatDecimal(canonicalDecimal);
@@ -373,7 +373,7 @@ const parseRustNumericDetailed = (
   return Result.succeed({ value: parsed.success, suffix });
 };
 
-export const unwrapRustParens = (
+const unwrapRustParens = (
   tokens: ReadonlyArray<RustToken>
 ): ReadonlyArray<RustToken> => {
   let slice = tokens;

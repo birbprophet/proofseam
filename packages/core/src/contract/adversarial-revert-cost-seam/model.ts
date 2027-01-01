@@ -13,7 +13,7 @@ import {
   sortStrings,
 } from "./schema.ts";
 
-export interface ParsedPricing {
+interface ParsedPricing {
   readonly workerSuccessCost: bigint;
   readonly workerRevertCost: bigint;
   readonly identitySuccessCharge: bigint;
@@ -21,7 +21,7 @@ export interface ParsedPricing {
   readonly reservationAmount: bigint;
 }
 
-export interface ParsedCaps {
+interface ParsedCaps {
   readonly maxDailyCostPerIdentity: bigint;
   readonly globalDailyBudget: bigint;
   readonly maxGlobalDailyDrain: bigint;
@@ -38,7 +38,7 @@ export interface EffectiveLimits {
   readonly maxRetriesPerIdentity: number;
 }
 
-export interface InFlightTx {
+interface InFlightTx {
   readonly idIdx: number;
   readonly epoch: number;
   readonly reserved: bigint;

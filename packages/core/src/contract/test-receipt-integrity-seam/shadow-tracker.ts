@@ -12,7 +12,7 @@ import type { GlobalOrMockMutationKind } from "./schema.ts";
 
 const { pathsOverlap, strProp } = astOps;
 
-export type ExitKind = "always" | "may" | "none";
+type ExitKind = "always" | "may" | "none";
 
 const exitsBeyond = (
   node: unknown,
@@ -308,7 +308,7 @@ const mergeShadows = (
   return next;
 };
 
-export interface SavedOriginalInfo {
+interface SavedOriginalInfo {
   readonly target: string;
   readonly pos: number;
   readonly suitePath: string;

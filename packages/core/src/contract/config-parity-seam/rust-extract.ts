@@ -30,7 +30,7 @@ const { tokenizeRust, validateRustScalarAgainstType } = rustLexOps;
 const { isRustCfgAttr, skipRustAttr } = rustScopeOps;
 const { canonicalParityValue } = canonOps;
 
-export interface RustConstMatch {
+interface RustConstMatch {
   readonly rhs: ReadonlyArray<RustToken>;
   readonly typeTokens: ReadonlyArray<RustToken>;
   readonly fullName: string;
@@ -176,7 +176,7 @@ const extractRustConst = (
   if (matches.length === 0)
     return extFail("unresolved-symbol", `Rust const not found: ${selector}`);
   const ambErr = hooks.checkAmbiguous(matches, selector);
-  if (Result.isFailure(ambErr)) return ambErr;
+  if (Result.isFailure(ambErr)) return Result.fail(ambErr.failure);
   if (matchHasCfg)
     return extFail(
       "unparseable-expression",
@@ -205,7 +205,7 @@ const extractRustConst = (
   });
 };
 
-export interface RustEnumMatch {
+interface RustEnumMatch {
   readonly body: ReadonlyArray<RustToken>;
   readonly fullName: string;
   readonly tokenIndex: number;

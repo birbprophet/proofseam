@@ -1,6 +1,5 @@
 import type { ParserOptions, ParserPlugin } from "@babel/parser";
 import * as Arr from "effect/Array";
-import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import { canonicalJson } from "../receipt.ts";
@@ -72,7 +71,7 @@ const propKeyName = (node: unknown, computed: boolean): string | null => {
   return null;
 };
 
-export const memberPath = (node: unknown): ReadonlyArray<string> | null => {
+const memberPath = (node: unknown): ReadonlyArray<string> | null => {
   const inner = unwrapExpr(node);
   if (!isRec(inner)) return null;
   if (inner["type"] === "Identifier") {
@@ -86,7 +85,7 @@ export const memberPath = (node: unknown): ReadonlyArray<string> | null => {
   return prop === null ? [...obj, "*"] : [...obj, prop];
 };
 
-export const isGlobalRoot = (name: string): boolean =>
+const isGlobalRoot = (name: string): boolean =>
   name === "globalThis" || name === "global";
 
 export const isGlobalObjectExpr = (node: unknown): boolean => {
@@ -94,7 +93,7 @@ export const isGlobalObjectExpr = (node: unknown): boolean => {
   return p !== null && p.length === 1 && isGlobalRoot(p[0] ?? "");
 };
 
-export const isProcessExpr = (node: unknown): boolean => {
+const isProcessExpr = (node: unknown): boolean => {
   const p = memberPath(node);
   if (p === null) return false;
   return (
@@ -115,9 +114,9 @@ export const isProcessEnvExpr = (node: unknown): boolean => {
   );
 };
 
-export const IDENT_SEG = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
+const IDENT_SEG = /^[A-Za-z_$][A-Za-z0-9_$]*$/u;
 
-export const formatSegment = (part: string): string =>
+const formatSegment = (part: string): string =>
   IDENT_SEG.test(part) ? `.${part}` : `[${canonicalJson(part)}]`;
 
 const formatStaticPath = (
@@ -303,7 +302,7 @@ export const collectVitestAliases = (
   return { viNames, namespaceNames, hookAliases, describeNames };
 };
 
-export const EMPTY_STRINGS: ReadonlySet<string> = new Set();
+const EMPTY_STRINGS: ReadonlySet<string> = new Set();
 
 const viMethodOf = (
   callee: unknown,

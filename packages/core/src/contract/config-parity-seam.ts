@@ -91,8 +91,7 @@ const { wireDiagnostic, wireValues } = Cmp;
 const canonicalSelectorIdentity = (
   extractor: Sch.ConfigParityExtractorKind,
   selector: string
-): string =>
-  Cmp.canonicalSelectorIdentity(extractor, selector, handleJsonSelectorKey);
+): string => Cmp.canonicalSelectorIdentity(extractor, selector, onSelKey);
 
 export const ConfigParityVerdict = Sch.ConfigParityVerdictBase.check(
   S.makeFilter((v) =>
@@ -299,7 +298,7 @@ const tsWireEnum = (
   return wireFailure("Expected Literal(string) or Literals([...])");
 };
 
-const isRustBlockOpen = (c: number, src: string, i: number) => {
+const isRustBlk = (c: number, src: string, i: number) => {
   if (i >= 0) {
     if (c === 0x2f && sCode(src, i + 1) === 0x2a) {
       return true;
@@ -308,7 +307,7 @@ const isRustBlockOpen = (c: number, src: string, i: number) => {
   return false;
 };
 
-const handleJsonSelectorKey = (
+const onSelKey = (
   key: string,
   ch: string | undefined,
   segs: Array<PathSegment>,
@@ -318,7 +317,7 @@ const handleJsonSelectorKey = (
   ExtractionError
 > => {
   for (let step = 0; step < 1; step += 1) {
-    if (ch !== "[") {
+    if (ch === ".") {
       if (FORBIDDEN_KEYS.has(key))
         return extFail(
           "invalid-selector",
@@ -335,10 +334,7 @@ const handleJsonSelectorKey = (
   return Result.succeed({ nextI: i, bracket: false });
 };
 
-const checkLeanAmbiguous = (
-  matches: ReadonlyArray<unknown>,
-  selector: string
-) => {
+const chkLeanAmb = (matches: ReadonlyArray<unknown>, selector: string) => {
   if (matches.length > 1)
     return extFail(
       "ambiguous-definition",
@@ -347,10 +343,7 @@ const checkLeanAmbiguous = (
   return Result.succeed(undefined);
 };
 
-const checkRustAmbiguous = (
-  matches: ReadonlyArray<unknown>,
-  selector: string
-) => {
+const chkRustAmb = (matches: ReadonlyArray<unknown>, selector: string) => {
   if (matches.length > 1)
     return extFail(
       "ambiguous-definition",
@@ -359,7 +352,7 @@ const checkRustAmbiguous = (
   return Result.succeed(undefined);
 };
 
-const isRustPayloadTok = (
+const isRustPay = (
   nextTok: { readonly kind: string; readonly text: string } | undefined
 ) => {
   for (let k = 0; k < 1; k += 1) {
@@ -409,17 +402,17 @@ const extractBindingValue = (
             return true;
           return false;
         },
-        checkAmbiguous: checkLeanAmbiguous,
+        checkAmbiguous: chkLeanAmb,
       });
     case "rust:const":
       return rustOps.extractRustConst(source, selector, {
-        isBlockCommentStart: isRustBlockOpen,
-        checkAmbiguous: (matches) => checkRustAmbiguous(matches, selector),
+        isBlockCommentStart: isRustBlk,
+        checkAmbiguous: (matches) => chkRustAmb(matches, selector),
       });
     case "rust:enum":
       return rustOps.extractRustEnum(source, selector, {
-        isBlockCommentStart: isRustBlockOpen,
-        isPayloadTok: isRustPayloadTok,
+        isBlockCommentStart: isRustBlk,
+        isPayloadTok: isRustPay,
       });
     case "ts:export":
       return tsOps.extractTsExport(source, selector, ordered, wireEnum, {
@@ -448,7 +441,7 @@ const extractBindingValue = (
       return jsonOps.extractJsonPath(source, selector, ordered, wireEnum, {
         isDepthExceeded: (depth) => depth > MAX_CONFIG_PARITY_VALUE_DEPTH,
         checkDupJsonKey,
-        handleSelectorKey: handleJsonSelectorKey,
+        handleSelectorKey: onSelKey,
         stringEnum,
       });
     }
@@ -459,6 +452,8 @@ const typeMismatchResult = (
   expected: Sch.ParityValue,
   actual: Sch.ParityValue
 ): CompareResult => {
+  if (expected.kind === actual.kind)
+    return { ok: false, code: "type-mismatch", message: "" };
   return {
     ok: false,
     code: "type-mismatch",

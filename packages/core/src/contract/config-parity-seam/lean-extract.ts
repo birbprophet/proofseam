@@ -26,7 +26,7 @@ const {
 const { extFail } = lexOps;
 const { canonicalParityValue } = canonOps;
 
-export interface LeanMatch {
+interface LeanMatch {
   readonly rhs: ReadonlyArray<LeanToken>;
   readonly typeTokens: ReadonlyArray<LeanToken> | undefined;
   readonly fullName: string;
@@ -273,7 +273,7 @@ const extractLeanConst = (
   if (matches.length === 0)
     return extFail("unresolved-symbol", `Lean constant not found: ${selector}`);
   const ambErr = hooks.checkAmbiguous(matches, selector);
-  if (Result.isFailure(ambErr)) return ambErr;
+  if (Result.isFailure(ambErr)) return Result.fail(ambErr.failure);
   const firstMatch = matches[0];
   if (firstMatch === undefined)
     return extFail("unresolved-symbol", `Lean constant not found: ${selector}`);

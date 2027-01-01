@@ -36,7 +36,7 @@ const { unwrapTsExpr } = tsSafetyOps;
 const { canonicalParityValue, parseExactIntBigInt, parseExactIntValue } =
   canonOps;
 
-export type IsUnsafeTsIntFn = (
+type IsUnsafeTsIntFn = (
   signedNum: number,
   parsedInt: { readonly success: bigint }
 ) => boolean;
@@ -288,8 +288,8 @@ const parseTsValue = (
   return parseTsScalar(node, allowObjectFreeze, hooks.isUnsafeTsInt);
 };
 
-export const TS_MIN_SAFE_BIGINT = -9007199254740991n;
-export const TS_MAX_SAFE_BIGINT = 9007199254740991n;
+const TS_MIN_SAFE_BIGINT = -9007199254740991n;
+const TS_MAX_SAFE_BIGINT = 9007199254740991n;
 
 const parseTsEnumNode = (
   enumNode: AstNode,

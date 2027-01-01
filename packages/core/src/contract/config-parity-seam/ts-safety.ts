@@ -15,7 +15,7 @@ export const TS_PARSER_OPTIONS: ParserOptions = {
   errorRecovery: false,
 };
 
-export type AstVal =
+type AstVal =
   | undefined
   | null
   | boolean
@@ -174,7 +174,7 @@ export const hasTopLevelObjectBinding = (
   return false;
 };
 
-export const isObjectFreezeCall = (node: AstNode): boolean =>
+const isObjectFreezeCall = (node: AstNode): boolean =>
   node["type"] === "CallExpression" &&
   isRecordNode(node["callee"]) &&
   node["callee"]["type"] === "MemberExpression" &&
@@ -223,7 +223,7 @@ const isDeeplyFrozenTsTableExpr = (
   return false;
 };
 
-export const TS_AST_SKIP_KEYS: ReadonlySet<string> = new Set([
+const TS_AST_SKIP_KEYS: ReadonlySet<string> = new Set([
   "loc",
   "start",
   "end",
@@ -239,7 +239,7 @@ export const TS_AST_SKIP_KEYS: ReadonlySet<string> = new Set([
   "typeArguments",
 ]);
 
-export const TS_TYPE_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
+const TS_TYPE_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "TSTypeAliasDeclaration",
   "TSInterfaceDeclaration",
   "TSTypeParameterDeclaration",
@@ -259,9 +259,7 @@ export const TS_TYPE_ONLY_NODE_TYPES: ReadonlySet<string> = new Set([
   "ImportNamespaceSpecifier",
 ]);
 
-export const getStaticMemberPropertyName = (
-  node: AstNode
-): string | undefined => {
+const getStaticMemberPropertyName = (node: AstNode): string | undefined => {
   const prop = node["property"];
   if (!isRecordNode(prop)) return undefined;
   if (node["computed"] !== true) {
@@ -285,7 +283,7 @@ export const getStaticMemberPropertyName = (
   return undefined;
 };
 
-export const unwrapDynamicCallee = (node: unknown): unknown => {
+const unwrapDynamicCallee = (node: unknown): unknown => {
   let cur = node;
   let guard = 0;
   while (isRecordNode(cur)) {

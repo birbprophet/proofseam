@@ -45,18 +45,16 @@ export const DEFAULT_REVERT_COST_LIMITS = {
 } as const;
 
 export const MAX_U128 = (1n << 128n) - 1n;
-export const MAX_U128_DIGITS = 39;
-export const UINT_RE = /^(?:0|[1-9]\d*)$/u;
-export const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
+const UINT_RE = /^(?:0|[1-9]\d*)$/u;
 
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 const { Boolean: B } = S;
 
-export const StrictNat = Nat.check(
+const StrictNat = Nat.check(
   S.makeFilter((n: number) => !Object.is(n, -0) || "count cannot be -0")
 );
 
-export const StrictPos = Pos.check(
+const StrictPos = Pos.check(
   S.makeFilter((n: number) => !Object.is(n, -0) || "count cannot be -0")
 );
 
@@ -68,7 +66,7 @@ export const RevertCostObservedAmount = NB.check(
 );
 export type RevertCostObservedAmount = typeof RevertCostObservedAmount.Type;
 
-export const RevertCostSymbol = NB.check(
+const RevertCostSymbol = NB.check(
   S.makeFilter(
     (s: string) =>
       s.length <= MAX_REVERT_COST_SYMBOL_LENGTH ||
@@ -359,8 +357,6 @@ const createAnchoredSchemas = (
 type AnchoredSchemas = ReturnType<typeof createAnchoredSchemas>;
 export type SourceSpecShape =
   AnchoredSchemas["AdversarialRevertCostSourceSpec"]["Type"];
-export type PricingShape = AnchoredSchemas["RevertCostPricing"]["Type"];
-export type CapsShape = AnchoredSchemas["AdversarialRevertCostCaps"]["Type"];
 export type InputShape = AnchoredSchemas["AdversarialRevertCostInput"]["Type"];
 export type FindingShape =
   AnchoredSchemas["AdversarialRevertCostFinding"]["Type"];
@@ -419,7 +415,7 @@ const canonicalEvent = (e: RevertCostScheduleEvent) => ({
   ...(e.ok === undefined ? {} : { ok: e.ok }),
 });
 
-export const canonicalSchedule = (sc: RevertCostFaultSchedule) => ({
+const canonicalSchedule = (sc: RevertCostFaultSchedule) => ({
   id: sc.id,
   events: Arr.map(sc.events, canonicalEvent),
 });
@@ -427,7 +423,7 @@ export const canonicalSchedule = (sc: RevertCostFaultSchedule) => ({
 export const canonicalScheduleKey = (sc: RevertCostFaultSchedule): string =>
   canonicalJson([sc.id, canonicalJson(canonicalSchedule(sc))]);
 
-export const canonicalSourceSpec = (s: SourceSpecShape) => ({
+const canonicalSourceSpec = (s: SourceSpecShape) => ({
   path: s.path,
   target: s.target,
   symbol: s.symbol,
@@ -437,7 +433,7 @@ export const canonicalSourceSpec = (s: SourceSpecShape) => ({
 export const canonicalSourceSpecKey = (s: SourceSpecShape): string =>
   canonicalJson([s.path, s.target, s.role, s.symbol]);
 
-export const canonicalLimits = (l: AdversarialRevertCostLimits | undefined) =>
+const canonicalLimits = (l: AdversarialRevertCostLimits | undefined) =>
   l === undefined
     ? undefined
     : {
@@ -459,7 +455,7 @@ export const canonicalLimits = (l: AdversarialRevertCostLimits | undefined) =>
           : { maxRetriesPerIdentity: l.maxRetriesPerIdentity }),
       };
 
-export const canonicalSettlement = (p: RevertSettlementPolicy) => ({
+const canonicalSettlement = (p: RevertSettlementPolicy) => ({
   perIdentityOnRevert: p.perIdentityOnRevert,
   globalOnRevert: p.globalOnRevert,
   reservationMode: p.reservationMode,
@@ -486,7 +482,7 @@ export const findingSortKey = (f: FindingShape): string =>
     f.message,
   ]);
 
-export const witnessStepJson = (w: RevertCostWitnessStep) => ({
+const witnessStepJson = (w: RevertCostWitnessStep) => ({
   step: w.step,
   action: w.action,
   ...(w.identity === undefined ? {} : { identity: w.identity }),

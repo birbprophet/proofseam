@@ -41,7 +41,7 @@ export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
   "prototype",
 ]);
 
-export const StrictNat = Nat.check(
+const StrictNat = Nat.check(
   S.makeFilter((n: number) => !Object.is(n, -0) || "count cannot be -0")
 );
 
@@ -63,7 +63,7 @@ const sIdx = (s: string, sub: string, from?: number): number => {
   return (from ?? 0) + found.value;
 };
 
-export const WellFormedNoNulText = S.String.check(
+const WellFormedNoNulText = S.String.check(
   S.makeFilter(
     (s: string) =>
       (s.isWellFormed() && !Str.includes("\0")(s)) ||
@@ -91,7 +91,7 @@ export const ConfigParitySelector = NB.check(
 );
 export type ConfigParitySelector = typeof ConfigParitySelector.Type;
 
-export const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
+const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
 export const ConfigParityRepoPath = NB.check(
   S.makeFilter(
     (p: string) =>
@@ -122,8 +122,8 @@ export const ParityValueKind = Lit([
 ]);
 export type ParityValueKind = typeof ParityValueKind.Type;
 
-export const INT_STRING_RE = /^-?(?:0|[1-9][0-9]*)$/u;
-export const DECIMAL_STRING_RE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
+const INT_STRING_RE = /^-?(?:0|[1-9][0-9]*)$/u;
+const DECIMAL_STRING_RE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
 
 export const ParityIntString = NB.check(
   S.makeFilter(

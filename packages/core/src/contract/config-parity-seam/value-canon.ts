@@ -102,7 +102,7 @@ const canonicalSchemaFailureMessage = (
   return Arr.join(sortStrings(Arr.dedupe(issues)), "; ");
 };
 
-export const rawDecodeStrict = (raw: unknown) =>
+const rawDecodeStrict = (raw: unknown) =>
   S.decodeUnknownResult(ConfigParityInput)(raw, {
     ...strict,
     errors: "all",
@@ -144,19 +144,10 @@ export const configParitySourcePaths = (
 export const bindingKeyOf = (b: ConfigParityBinding): string =>
   b.id ?? `${b.extractor}:${b.sourcePath}:${b.selector}`;
 
-export const canonicalBinding = (b: ConfigParityBinding) => ({
-  ...(b.id === undefined ? {} : { id: b.id }),
-  extractor: b.extractor,
-  sourcePath: b.sourcePath,
-  selector: b.selector,
-});
-
 export const canonicalBindingSortKey = (b: ConfigParityBinding): string =>
   canonicalJson([b.extractor, b.sourcePath, b.selector, b.id ?? ""]);
 
-export const stripUnderscores = (
-  raw: string
-): Result.Result<string, string> => {
+const stripUnderscores = (raw: string): Result.Result<string, string> => {
   if (raw.length === 0) return Result.fail("empty numeric literal");
   if (sStarts(raw, "_") || sEnds(raw, "_") || sInc(raw, "__"))
     return Result.fail(`invalid underscore placement in number: ${raw}`);
@@ -313,9 +304,7 @@ export const parseExactDecimalValue = (
   });
 };
 
-export const canonicalScalarValue = (
-  val: ParityScalarValue
-): ParityScalarValue => {
+const canonicalScalarValue = (val: ParityScalarValue): ParityScalarValue => {
   switch (val.kind) {
     case "int": {
       const parsed = parseExactIntBigInt(val.value, false);
@@ -396,7 +385,7 @@ const canonicalParityValue = (
 
 const computeConfigParityInputDigestWith = (
   input: ConfigParityInput,
-  canonicalSymbol: (sym: ConfigParitySymbol) => unknown
+  canonicalSymbol: (sym: ConfigParitySymbol) => S.Json
 ): H => {
   const sortedSymbols = Arr.map(
     kit.sortBy(input.parityTable, (s) =>
@@ -438,7 +427,7 @@ export const computeConfigParitySourcesDigest = (
     ])
   );
 
-export const canonicalFindingSortKey = (f: ConfigParityFinding): string =>
+const canonicalFindingSortKey = (f: ConfigParityFinding): string =>
   canonicalJson([
     f.symbolId,
     f.bindingKey ?? "",
@@ -453,9 +442,7 @@ export const canonicalFindingSortKey = (f: ConfigParityFinding): string =>
     f.actual === undefined ? "" : canonicalJson(canonicalParityValue(f.actual)),
   ]);
 
-export const canonicalBindingResultSortKey = (
-  b: ConfigParityBindingResult
-): string =>
+const canonicalBindingResultSortKey = (b: ConfigParityBindingResult): string =>
   canonicalJson([
     b.symbolId,
     b.bindingKey,

@@ -35,16 +35,10 @@ const TS_CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set([
   "with",
 ]);
 
-export const isIdentChar = (ch: string | undefined): boolean =>
+const isIdentChar = (ch: string | undefined): boolean =>
   ch !== undefined && IDENT_CHAR_RE.test(ch);
 
-export const isAsciiHex = (ch: string | undefined): boolean =>
-  ch !== undefined &&
-  ((ch >= "0" && ch <= "9") ||
-    (ch >= "a" && ch <= "f") ||
-    (ch >= "A" && ch <= "F"));
-
-export const isTsLineTerminator = (ch: string | undefined): boolean =>
+const isTsLineTerminator = (ch: string | undefined): boolean =>
   ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
 const isLexWhitespace = (ch: string | undefined): boolean =>
@@ -117,7 +111,7 @@ const rustRawStringPrefixOffset = (
   return -1;
 };
 
-export interface LexCursor {
+interface LexCursor {
   i: number;
   inTemplate: boolean;
   regexAllowed: boolean;
