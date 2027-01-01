@@ -469,11 +469,15 @@ const evaluateSpecsJsonWith = <M>(args: {
   readonly baseSpecsJson: string;
   readonly headSpecsJson: string;
   readonly waivers?: ReadonlyArray<FaultStrengthWaiver>;
-  readonly decodeSpecs: (raw: string) =>
+  readonly decodeSpecs: (
+    raw: string
+  ) =>
     | { readonly _tag: "Success"; readonly success: M }
     | { readonly _tag: "Failure"; readonly failure: string };
   readonly hasForbidden: (v: unknown) => string | undefined;
-  readonly decodeWaivers: (w: ReadonlyArray<FaultStrengthWaiver>) =>
+  readonly decodeWaivers: (
+    w: ReadonlyArray<FaultStrengthWaiver>
+  ) =>
     | {
         readonly _tag: "Success";
         readonly success: ReadonlyArray<FaultStrengthWaiver>;
