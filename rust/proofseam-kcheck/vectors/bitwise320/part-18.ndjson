@@ -1,0 +1,15 @@
+{"ie":11458,"lam":{"binderInfo":"instImplicit","body":11457,"name":2205,"type":11442}}
+{"ie":11459,"lam":{"binderInfo":"implicit","body":11458,"name":2,"type":155}}
+{"def":{"all":[2201],"hints":{"regular":1},"levelParams":[3],"name":2201,"safety":"safe","type":11446,"value":11459}}
+{"in":2206,"str":{"pre":7,"str":"land"}}
+{"app":{"arg":5343,"fn":11398},"ie":11460}
+{"def":{"all":[2206],"hints":{"regular":11},"levelParams":[],"name":2206,"safety":"safe","type":433,"value":11460}}
+{"const":{"name":2196,"us":[0]},"ie":11461}
+{"const":{"name":2201,"us":[0]},"ie":11462}
+{"app":{"arg":576,"fn":11462},"ie":11463}
+{"app":{"arg":5802,"fn":11463},"ie":11464}
+{"in":2207,"str":{"pre":7,"str":"xor"}}
+{"app":{"arg":576,"fn":11461},"ie":11465}
+{"app":{"arg":11464,"fn":11465},"ie":11466}
+{"app":{"arg":11466,"fn":11398},"ie":11467}
+{"def":{"all":[2207],"hints":{"regular":11},"levelParams":[],"name":2207,"safety":"safe","type":433,"value":11467}}

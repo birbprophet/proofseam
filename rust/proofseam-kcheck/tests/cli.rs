@@ -40,7 +40,10 @@ fn run_cli(args: &[&str], stdin_data: &str) -> Result<Output, String> {
 
 const SCALING: &str = include_str!("../vectors/scaling.ndjson");
 const SHIFT_RIGHT: &str = include_str!("../vectors/shift-right.ndjson");
-const FAMILIES: &str = include_str!("../vectors/families.ndjson");
+const FAMILIES: &str = concat!(
+    include_str!("../vectors/families/part-01.ndjson"),
+    include_str!("../vectors/families/part-02.ndjson"),
+);
 const FLAGS_320: &str = include_str!("../vectors/flags320.ndjson");
 const NESTED_320: &str = include_str!("../vectors/nested320.ndjson");
 const IMPREDICATIVE_320: &str = include_str!("../vectors/impredicative320.ndjson");
@@ -55,7 +58,10 @@ const FORGED_NESTED_IMPREDICATIVE_320: &str =
 const NESTED_ELIM_320: &str = include_str!("../vectors/nested-elim320.ndjson");
 const FORGED_NESTED_ELIM_320: &str = include_str!("../vectors/forged-nested-elim320.ndjson");
 const FORGED_ERASED_NESTED_320: &str = include_str!("../vectors/forged-erased-nested320.ndjson");
-const ANNOTATIONS: &str = include_str!("../vectors/annotations.ndjson");
+const ANNOTATIONS: &str = concat!(
+    include_str!("../vectors/annotations/part-01.ndjson"),
+    include_str!("../vectors/annotations/part-02.ndjson"),
+);
 const FORGED: &str = include_str!("../vectors/forged.ndjson");
 const LEVELS: &str = include_str!("../vectors/levels.ndjson");
 const LEVEL_TYPES: &str = include_str!("../vectors/level-types.ndjson");
@@ -65,7 +71,19 @@ const FORGED_LEVELS: &str = include_str!("../vectors/forged-levels.ndjson");
 const FORGED_LEVEL_NAMES: &str = include_str!("../vectors/forged-level-names.ndjson");
 const FORGED_LEVEL_TYPES: &str = include_str!("../vectors/forged-level-types.ndjson");
 const FORGED_LEVEL_PROJECTIONS: &str = include_str!("../vectors/forged-level-projections.ndjson");
-const BYTES_320: &str = include_str!("../vectors/bytes320.ndjson");
+const BYTES_320: &str = concat!(
+    include_str!("../vectors/bytes320/part-01.ndjson"),
+    include_str!("../vectors/bytes320/part-02.ndjson"),
+    include_str!("../vectors/bytes320/part-03.ndjson"),
+    include_str!("../vectors/bytes320/part-04.ndjson"),
+    include_str!("../vectors/bytes320/part-05.ndjson"),
+    include_str!("../vectors/bytes320/part-06.ndjson"),
+    include_str!("../vectors/bytes320/part-07.ndjson"),
+    include_str!("../vectors/bytes320/part-08.ndjson"),
+    include_str!("../vectors/bytes320/part-09.ndjson"),
+    include_str!("../vectors/bytes320/part-10.ndjson"),
+    include_str!("../vectors/bytes320/part-11.ndjson"),
+);
 const FORGED_BYTES_EXTRA_FIELD_320: &str =
     include_str!("../vectors/forged-bytes-extra-field320.ndjson");
 const FORGED_BYTES_LATE_320: &str = include_str!("../vectors/forged-bytes-late320.ndjson");

@@ -8,10 +8,63 @@ use std::io::Write as _;
 use std::process::{Command, Output, Stdio};
 
 const BIN: &str = env!("CARGO_BIN_EXE_proofseam-kcheck");
-const BYTES320: &str = include_str!("../vectors/bytes320.ndjson");
-const BITWISE320: &str = include_str!("../vectors/bitwise320.ndjson");
-const DIVISION310: &str = include_str!("../vectors/division310.ndjson");
-const FAMILIES: &str = include_str!("../vectors/families.ndjson");
+const BYTES320: &str = concat!(
+    include_str!("../vectors/bytes320/part-01.ndjson"),
+    include_str!("../vectors/bytes320/part-02.ndjson"),
+    include_str!("../vectors/bytes320/part-03.ndjson"),
+    include_str!("../vectors/bytes320/part-04.ndjson"),
+    include_str!("../vectors/bytes320/part-05.ndjson"),
+    include_str!("../vectors/bytes320/part-06.ndjson"),
+    include_str!("../vectors/bytes320/part-07.ndjson"),
+    include_str!("../vectors/bytes320/part-08.ndjson"),
+    include_str!("../vectors/bytes320/part-09.ndjson"),
+    include_str!("../vectors/bytes320/part-10.ndjson"),
+    include_str!("../vectors/bytes320/part-11.ndjson"),
+);
+const BITWISE320: &str = concat!(
+    include_str!("../vectors/bitwise320/part-01.ndjson"),
+    include_str!("../vectors/bitwise320/part-02.ndjson"),
+    include_str!("../vectors/bitwise320/part-03.ndjson"),
+    include_str!("../vectors/bitwise320/part-04.ndjson"),
+    include_str!("../vectors/bitwise320/part-05.ndjson"),
+    include_str!("../vectors/bitwise320/part-06.ndjson"),
+    include_str!("../vectors/bitwise320/part-07.ndjson"),
+    include_str!("../vectors/bitwise320/part-08.ndjson"),
+    include_str!("../vectors/bitwise320/part-09.ndjson"),
+    include_str!("../vectors/bitwise320/part-10.ndjson"),
+    include_str!("../vectors/bitwise320/part-11.ndjson"),
+    include_str!("../vectors/bitwise320/part-12.ndjson"),
+    include_str!("../vectors/bitwise320/part-13.ndjson"),
+    include_str!("../vectors/bitwise320/part-14.ndjson"),
+    include_str!("../vectors/bitwise320/part-15.ndjson"),
+    include_str!("../vectors/bitwise320/part-16.ndjson"),
+    include_str!("../vectors/bitwise320/part-17.ndjson"),
+    include_str!("../vectors/bitwise320/part-18.ndjson"),
+);
+const DIVISION310: &str = concat!(
+    include_str!("../vectors/division310/part-01.ndjson"),
+    include_str!("../vectors/division310/part-02.ndjson"),
+    include_str!("../vectors/division310/part-03.ndjson"),
+    include_str!("../vectors/division310/part-04.ndjson"),
+    include_str!("../vectors/division310/part-05.ndjson"),
+    include_str!("../vectors/division310/part-06.ndjson"),
+    include_str!("../vectors/division310/part-07.ndjson"),
+    include_str!("../vectors/division310/part-08.ndjson"),
+    include_str!("../vectors/division310/part-09.ndjson"),
+    include_str!("../vectors/division310/part-10.ndjson"),
+    include_str!("../vectors/division310/part-11.ndjson"),
+    include_str!("../vectors/division310/part-12.ndjson"),
+    include_str!("../vectors/division310/part-13.ndjson"),
+    include_str!("../vectors/division310/part-14.ndjson"),
+    include_str!("../vectors/division310/part-15.ndjson"),
+    include_str!("../vectors/division310/part-16.ndjson"),
+    include_str!("../vectors/division310/part-17.ndjson"),
+    include_str!("../vectors/division310/part-18.ndjson"),
+);
+const FAMILIES: &str = concat!(
+    include_str!("../vectors/families/part-01.ndjson"),
+    include_str!("../vectors/families/part-02.ndjson"),
+);
 
 fn run_cli(args: &[&str], stdin_data: &str) -> Result<Output, String> {
     let mut child = Command::new(BIN)
