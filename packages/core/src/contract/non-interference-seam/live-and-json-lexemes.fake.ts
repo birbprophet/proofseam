@@ -57,9 +57,7 @@ export const testVerifyEquityNonInterference = () =>
               { volSurface: { atmVol: v1 } },
               { volSurface: { atmVol: v2 } },
             ],
-            policy: {
-              requiredPerturbedPrivateFields: ["volSurface.atmVol"],
-            },
+            policy: { requiredPerturbedPrivateFields: ["volSurface.atmVol"] },
             evaluate: ({ publicInput: p }) => {
               const s = Number(p["stake"]);
               return {
@@ -68,13 +66,7 @@ export const testVerifyEquityNonInterference = () =>
                   cut: String(Math.floor(s / 100)),
                   fee: String(Math.floor(s / 200)),
                 },
-                events: [
-                  {
-                    seq: 0,
-                    name: "Filled",
-                    payload: { stake: s },
-                  },
-                ],
+                events: [{ seq: 0, name: "Filled", payload: { stake: s } }],
               };
             },
           });
