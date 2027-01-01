@@ -21,6 +21,7 @@ import {
   POLICY_SENSITIVITY_SCHEMA_VERSION,
   PolicyFieldName,
   PolicySensitivityChangeKind,
+  policySensitivityCheckOps,
   PolicySensitivityDiagnostic,
   type PolicySensitivityInput,
   policySensitivitySchemaOps,
@@ -36,6 +37,7 @@ export {
   POLICY_SENSITIVITY_SCHEMA_VERSION,
   PolicyFieldName,
   PolicySensitivityChangeKind,
+  policySensitivityCheckOps,
   PolicySensitivityDiagnostic,
   PolicySensitivityViolationCode,
   PolicyVerdict,
@@ -45,19 +47,7 @@ export {
   type PolicySensitivityPerturbation,
 } from "./policy-sensitivity-schema.ts";
 
-const {
-  describeMutatedTarget,
-  readOwnDataProp,
-  safeWellFormed,
-  sameJsonSnapshot,
-  validateAndCloneJson,
-} = policySensitivityJsonOps;
-const {
-  checkReportStructure,
-  classifyChange,
-  extractPerturbationPayloads,
-  validateRequestTopLevel,
-} = policySensitivitySchemaOps;
+const { checkReportStructure, classifyChange } = policySensitivityCheckOps;
 
 const { Struct: St, Array: A, Literal: L } = S;
 
@@ -191,7 +181,12 @@ const inspectPolicy = (
       });
       continue;
     }
-    const val = validateAndCloneJson(desc.value, 1, new WeakSet(), true);
+    const val = policySensitivityJsonOps.validateAndCloneJson(
+      desc.value,
+      1,
+      new WeakSet(),
+      true
+    );
     if (Result.isFailure(val)) {
       hasProblem = true;
       push({
@@ -257,10 +252,21 @@ const runSingleEvaluation = (
       message: `evaluator threw on ${label} evaluation: ${safeErrorText(err)}`,
     });
   }
-  const policyMutated = !sameJsonSnapshot(policy, policyClone, new WeakSet());
-  const inputMutated = !sameJsonSnapshot(input, inputClone, new WeakSet());
+  const policyMutated = !policySensitivityJsonOps.sameJsonSnapshot(
+    policy,
+    policyClone,
+    new WeakSet()
+  );
+  const inputMutated = !policySensitivityJsonOps.sameJsonSnapshot(
+    input,
+    inputClone,
+    new WeakSet()
+  );
   if (policyMutated || inputMutated) {
-    const mutatedTarget = describeMutatedTarget(policyMutated, inputMutated);
+    const mutatedTarget = policySensitivityJsonOps.describeMutatedTarget(
+      policyMutated,
+      inputMutated
+    );
     push({
       code: "input-mutated",
       field,
@@ -359,7 +365,12 @@ const parseDeclaredFields = (
       push({
         code: "invalid-input",
         ...(typeof item === "string"
-          ? { field: safeWellFormed(item, "<invalid-field>") }
+          ? {
+              field: policySensitivityJsonOps.safeWellFormed(
+                item,
+                "<invalid-field>"
+              ),
+            }
           : {}),
         message: "declared policy field name is invalid",
       });
@@ -393,7 +404,7 @@ const parsePerturbation = (
     });
     return undefined;
   }
-  const idProp = readOwnDataProp(raw, "id");
+  const idProp = policySensitivityJsonOps.readOwnDataProp(raw, "id");
   if (!idProp.ok || !idProp.present || typeof idProp.value !== "string") {
     push({
       code: "invalid-input",
@@ -409,7 +420,10 @@ const parsePerturbation = (
   ) {
     push({
       code: "invalid-input",
-      perturbationId: safeWellFormed(idRaw, "<invalid-id>"),
+      perturbationId: policySensitivityJsonOps.safeWellFormed(
+        idRaw,
+        "<invalid-id>"
+      ),
       message: "perturbation id must be a non-blank well-formed string",
     });
     return undefined;
@@ -425,7 +439,7 @@ const parsePerturbation = (
   seenIds.add(idRaw);
 
   let ok = true;
-  const fieldProp = readOwnDataProp(raw, "field");
+  const fieldProp = policySensitivityJsonOps.readOwnDataProp(raw, "field");
   let field = "";
   if (
     !fieldProp.ok ||
@@ -444,14 +458,17 @@ const parsePerturbation = (
       ok = false;
       push({
         code: "undeclared-target-field",
-        field: safeWellFormed(field, "<invalid-field>"),
+        field: policySensitivityJsonOps.safeWellFormed(
+          field,
+          "<invalid-field>"
+        ),
         perturbationId: idRaw,
-        message: `perturbation ${idRaw} targets undeclared policy field ${safeWellFormed(field, "<invalid-field>")}`,
+        message: `perturbation ${idRaw} targets undeclared policy field ${policySensitivityJsonOps.safeWellFormed(field, "<invalid-field>")}`,
       });
     }
   }
 
-  const payloads = extractPerturbationPayloads({
+  const payloads = policySensitivitySchemaOps.extractPerturbationPayloads({
     raw,
     idRaw,
     declaredFields,
@@ -513,7 +530,11 @@ export const checkPolicySensitivityUnknown = (
   };
   const witnessesByField = new Map<string, PolicySensitivityWitnessPair>();
 
-  const top = validateRequestTopLevel({ request, push, parseDeclaredFields });
+  const top = policySensitivitySchemaOps.validateRequestTopLevel({
+    request,
+    push,
+    parseDeclaredFields,
+  });
   if (!top.ok)
     return finalizeReport({
       declaredFields: top.declaredFields,

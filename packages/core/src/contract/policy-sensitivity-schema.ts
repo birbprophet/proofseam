@@ -19,9 +19,6 @@ import {
   WellFormedText,
 } from "./text.ts";
 
-const { readOwnDataProp, safeWellFormed, validateAndCloneJson } =
-  policySensitivityJsonOps;
-
 export const POLICY_SENSITIVITY_SCHEMA_VERSION =
   "policy-sensitivity/1" as const;
 
@@ -210,11 +207,14 @@ export const inspectVerdict = (
     });
   }
   return Result.mapError(decodeVerdictStrict(snapshot), (e) =>
-    safeWellFormed(e.message, "invalid verdict schema")
+    policySensitivityJsonOps.safeWellFormed(
+      e.message,
+      "invalid verdict schema"
+    )
   );
 };
 
-export const policySensitivitySchemaOps = {
+export const policySensitivityCheckOps = {
   classifyChange: (
     baseVerdict: PolicyVerdict,
     perturbedVerdict: PolicyVerdict
@@ -282,6 +282,9 @@ export const policySensitivitySchemaOps = {
       return "accepted requires non-empty declaredFields and zero deadFields";
     return undefined;
   },
+};
+
+export const policySensitivitySchemaOps = {
   extractPerturbationPayloads: (args: {
     readonly raw: Readonly<Record<string, unknown>>;
     readonly idRaw: string;
@@ -305,7 +308,10 @@ export const policySensitivitySchemaOps = {
     const { raw, idRaw, declaredFields, declaredSet, push, inspectPolicy } =
       args;
     let ok = true;
-    const baseProp = readOwnDataProp(raw, "basePolicy");
+    const baseProp = policySensitivityJsonOps.readOwnDataProp(
+      raw,
+      "basePolicy"
+    );
     const basePolicy =
       baseProp.ok && baseProp.present
         ? inspectPolicy(
@@ -328,7 +334,10 @@ export const policySensitivitySchemaOps = {
       ok = false;
     }
 
-    const pertProp = readOwnDataProp(raw, "perturbedPolicy");
+    const pertProp = policySensitivityJsonOps.readOwnDataProp(
+      raw,
+      "perturbedPolicy"
+    );
     const perturbedPolicy =
       pertProp.ok && pertProp.present
         ? inspectPolicy(
@@ -351,7 +360,7 @@ export const policySensitivitySchemaOps = {
       ok = false;
     }
 
-    const inputProp = readOwnDataProp(raw, "input");
+    const inputProp = policySensitivityJsonOps.readOwnDataProp(raw, "input");
     let input: S.Json = null;
     if (!inputProp.ok || !inputProp.present) {
       ok = false;
@@ -361,7 +370,7 @@ export const policySensitivitySchemaOps = {
         message: inputProp.ok ? "missing input" : inputProp.reason,
       });
     } else {
-      const validatedInput = validateAndCloneJson(
+      const validatedInput = policySensitivityJsonOps.validateAndCloneJson(
         inputProp.value,
         0,
         new WeakSet(),
@@ -406,9 +415,18 @@ export const policySensitivitySchemaOps = {
       });
       return { ok: false, declaredFields: [] };
     }
-    const fieldsProp = readOwnDataProp(request, "declaredFields");
-    const perturbationsProp = readOwnDataProp(request, "perturbations");
-    const evaluatorProp = readOwnDataProp(request, "evaluator");
+    const fieldsProp = policySensitivityJsonOps.readOwnDataProp(
+      request,
+      "declaredFields"
+    );
+    const perturbationsProp = policySensitivityJsonOps.readOwnDataProp(
+      request,
+      "perturbations"
+    );
+    const evaluatorProp = policySensitivityJsonOps.readOwnDataProp(
+      request,
+      "evaluator"
+    );
     if (
       !fieldsProp.ok ||
       !fieldsProp.present ||

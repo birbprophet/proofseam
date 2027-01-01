@@ -304,7 +304,7 @@ export const cacheFsOps = {
         0o600
       );
       const buf = Buffer.from(body, "utf8");
-      for (let o = 0; o < buf.length; )
+      for (let o = 0; o < buf.length;)
         o += fs.writeSync(fd, buf, o, buf.length - o);
       fs.fsyncSync(fd);
       fs.closeSync(fd);
