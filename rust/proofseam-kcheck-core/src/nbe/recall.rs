@@ -100,12 +100,6 @@ pub const NOTHING: Found = Found {
 };
 
 #[inline]
-const fn pack_tag(hash: u32) -> u8 {
-    let [tag, ..] = hash.to_be_bytes();
-    if tag == 0 { 1 } else { tag }
-}
-
-#[inline]
 fn words_eq<const N: usize>(a: &[u32; N], b: &[u32; N]) -> bool {
     if N == WIDE {
         let (Some(al), Some(ar)) = (a.first_chunk::<8>(), a.last_chunk::<8>()) else {
@@ -123,6 +117,7 @@ fn words_eq<const N: usize>(a: &[u32; N], b: &[u32; N]) -> bool {
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
 struct Entry<const N: usize> {
+    epoch: u32,
     hash: u32,
     found: Found,
     key: [u32; N],
@@ -147,8 +142,8 @@ impl TinyEntry {
 }
 
 const _: () = assert!(core::mem::size_of::<TinyEntry>() == 32);
-const _: () = assert!(core::mem::size_of::<Entry<NEAR>>() == 44);
-const _: () = assert!(core::mem::size_of::<Entry<WIDE>>() == 76);
+const _: () = assert!(core::mem::size_of::<Entry<NEAR>>() == 48);
+const _: () = assert!(core::mem::size_of::<Entry<WIDE>>() == 80);
 
 #[derive(Clone, Copy, Debug)]
 struct QuoteSlot {
@@ -380,9 +375,6 @@ impl TinyTable {
 
     #[inline]
     fn find(&self, key: &Key) -> Found {
-        if self.size == 0 {
-            return NOTHING;
-        }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
         match (self.entries.get(slot), key.words.first_chunk::<TINY>()) {
             (Some(entry), Some(words))
@@ -526,7 +518,6 @@ impl TinyTable {
 
 #[derive(Clone, Debug)]
 struct Table<const N: usize> {
-    meta: Vec<u8>,
     entries: Vec<Entry<N>>,
     size: usize,
     stored: usize,
@@ -536,6 +527,7 @@ struct Table<const N: usize> {
 
 impl<const N: usize> Table<N> {
     const EMPTY: Entry<N> = Entry {
+        epoch: 0,
         hash: 0,
         found: NOTHING,
         key: [0; N],
@@ -543,7 +535,6 @@ impl<const N: usize> Table<N> {
 
     const fn new() -> Self {
         Self {
-            meta: Vec::new(),
             entries: Vec::new(),
             size: 0,
             stored: 0,
@@ -553,29 +544,20 @@ impl<const N: usize> Table<N> {
     }
 
     const fn tables_size(&self) -> usize {
-        self.meta
+        self.entries
             .capacity()
-            .saturating_add(
-                self.entries
-                    .capacity()
-                    .saturating_mul(size_of::<Entry<N>>()),
-            )
+            .saturating_mul(size_of::<Entry<N>>())
             .saturating_add(self.noted.capacity().saturating_mul(size_of::<u32>()))
     }
 
     #[inline]
     fn find(&self, key: &Key) -> Found {
-        if self.size == 0 {
-            return NOTHING;
-        }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
-        let want = pack_tag(key.hash);
-        if self.meta.get(slot).copied() != Some(want) {
-            return NOTHING;
-        }
         match (self.entries.get(slot), key.words.first_chunk::<N>()) {
             (Some(entry), Some(words))
-                if entry.hash == key.hash && words_eq::<N>(&entry.key, words) =>
+                if entry.epoch == self.epoch
+                    && entry.hash == key.hash
+                    && words_eq::<N>(&entry.key, words) =>
             {
                 entry.found
             }
@@ -591,16 +573,13 @@ impl<const N: usize> Table<N> {
             self.grow();
         }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
-        let want = pack_tag(key.hash);
-        let (Some(meta), Some(entry), Some(words)) = (
-            self.meta.get_mut(slot),
-            self.entries.get_mut(slot),
-            key.words.first_chunk::<N>(),
-        ) else {
+        let (Some(entry), Some(words)) = (self.entries.get_mut(slot), key.words.first_chunk::<N>())
+        else {
             return dropped;
         };
-        let same = *meta == want && entry.hash == key.hash && words_eq::<N>(&entry.key, words);
-        let evicted = dropped || (*meta != 0 && (!same || entry.found.displaced_by(found)));
+        let live = entry.epoch == self.epoch;
+        let same = live && entry.hash == key.hash && words_eq::<N>(&entry.key, words);
+        let evicted = dropped || (live && (!same || entry.found.displaced_by(found)));
         if same {
             if found.value != Val::NONE {
                 entry.found.value = found.value;
@@ -609,8 +588,8 @@ impl<const N: usize> Table<N> {
                 entry.found.ty = found.ty;
             }
         } else {
-            *meta = want;
             *entry = Entry {
+                epoch: self.epoch,
                 hash: key.hash,
                 found,
                 key: *words,
@@ -628,24 +607,17 @@ impl<const N: usize> Table<N> {
         self.forget_noted();
         let old = self.size;
         self.size = old.wrapping_mul(2).max(START);
-        if self.meta.len() < self.size {
-            self.meta.resize(self.size, 0);
-        }
         if self.entries.len() < self.size {
             self.entries.resize(self.size, Self::EMPTY);
         }
         let mask = self.size.wrapping_sub(1);
         for at in 0..old {
-            let Some(&meta) = self.meta.get(at) else {
+            let Some((epoch, hash)) = self.entries.get(at).map(|own| (own.epoch, own.hash)) else {
                 continue;
             };
-            if meta != 0 {
-                let Some(hash) = self.entries.get(at).map(|own| own.hash) else {
-                    continue;
-                };
+            if epoch == self.epoch {
                 let slot = index(hash) & mask;
                 if slot != at {
-                    self.meta.swap(at, slot);
                     self.entries.swap(at, slot);
                 }
             }
@@ -654,13 +626,16 @@ impl<const N: usize> Table<N> {
 
     #[cfg(test)]
     fn held(&self) -> usize {
-        self.meta.iter().filter(|&&m| m != 0).count()
+        self.entries
+            .iter()
+            .filter(|own| own.epoch == self.epoch)
+            .count()
     }
 
     fn forget_noted(&mut self) {
         for slot in self.noted.drain(..) {
-            if let Some(meta) = self.meta.get_mut(index(slot)) {
-                *meta = 0;
+            if let Some(entry) = self.entries.get_mut(index(slot)) {
+                entry.epoch = 0;
             }
         }
     }
@@ -670,12 +645,14 @@ impl<const N: usize> Table<N> {
         if self.stored == 0 {
             return;
         }
-        if let Some(used) = self.meta.get_mut(..self.size) {
-            used.fill(0);
-        }
         self.stored = 0;
         self.size = 0;
-        self.epoch = self.epoch.checked_add(1).unwrap_or(1);
+        if let Some(next) = self.epoch.checked_add(1) {
+            self.epoch = next;
+        } else {
+            self.entries.fill(Self::EMPTY);
+            self.epoch = 1;
+        }
     }
 }
 
@@ -1130,7 +1107,7 @@ pub struct Recall {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Recall>() <= 952);
+const _: () = assert!(size_of::<Recall>() <= 856);
 
 impl Default for Recall {
     fn default() -> Self {
@@ -1345,6 +1322,8 @@ impl Recall {
     }
 }
 
+#[cfg(test)]
+mod single_probe_test;
 #[cfg(test)]
 mod tests {
     use alloc::collections::BTreeMap;
