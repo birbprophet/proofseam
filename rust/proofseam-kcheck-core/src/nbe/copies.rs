@@ -143,7 +143,6 @@ impl Copies {
         (first, term.mask)
     }
 
-    #[inline(never)]
     pub fn note(&mut self, terms: &[Term], range: Range<usize>, kept: Kept) {
         (self.enabled, self.start) = (true, range.start);
         self.near.clear();
@@ -151,6 +150,14 @@ impl Copies {
         self.slots.reset(range.len(), kept);
         let own = terms.get(range).unwrap_or_default();
         self.near.reserve(own.len());
+        match kept {
+            Kept::Every => self.note_kept::<true>(terms, own),
+            Kept::Latest => self.note_kept::<false>(terms, own),
+        }
+    }
+
+    #[inline(never)]
+    fn note_kept<const EVERY: bool>(&mut self, terms: &[Term], own: &[Term]) {
         let Ok(start) = u32::try_from(self.start) else {
             return;
         };
@@ -166,7 +173,8 @@ impl Copies {
                         self.child(terms, &near, start, parts.rhs)
                     };
                     let (head, tail) = parts.outline(term.mask, left, right);
-                    self.slots.probe(id, head, tail).map_or(id, |first| {
+                    let known = self.slots.probe_kept::<EVERY>(id, head, tail);
+                    known.map_or(id, |first| {
                         if let Some(e) = near.get_mut(index(first.wrapping_sub(start))) {
                             *e |= u64::from(COPIED);
                         }
