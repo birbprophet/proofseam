@@ -164,14 +164,14 @@ export const makeLeanSpySpawner = (opts: {
     })
   );
 
-const makeSpyRunCheck = (opts: {
+function makeSpyRunCheck(opts: {
   readonly label: string;
   readonly aEntered: Deferred.Deferred<void>;
   readonly releaseA: Deferred.Deferred<void>;
   readonly bDone: Deferred.Deferred<void>;
   readonly observedTimeouts: Map<string, number | undefined>;
-}): typeof runCheck =>
-  (checkInput) =>
+}): typeof runCheck {
+  return (checkInput) =>
     Effect.gen(function* () {
       if (opts.label === "a") {
         yield* Deferred.succeed(opts.aEntered, undefined);
@@ -192,5 +192,6 @@ const makeSpyRunCheck = (opts: {
         tiers: [],
       };
     });
+}
 
 export const auditTimeoutOps = { withFakeElanHome, makeSpyRunCheck };
