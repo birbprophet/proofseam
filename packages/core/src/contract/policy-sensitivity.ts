@@ -37,7 +37,6 @@ export {
   POLICY_SENSITIVITY_SCHEMA_VERSION,
   PolicyFieldName,
   PolicySensitivityChangeKind,
-  policySensitivityCheckOps,
   PolicySensitivityDiagnostic,
   PolicySensitivityViolationCode,
   PolicyVerdict,
