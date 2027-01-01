@@ -376,10 +376,17 @@ export const visitBoundary = (input: {
       }
       return;
     }
-    if (
-      H.bindDeclNode({ v, t, fn, outer, scope, initialized, definitions, bind })
-    ) {
-    } else if (t === "VariableDeclarator") {
+    const boundDecl = H.bindDeclNode({
+      v,
+      t,
+      fn,
+      outer,
+      scope,
+      initialized,
+      definitions,
+      bind,
+    });
+    if (!boundDecl && t === "VariableDeclarator") {
       let target = scope;
       while (
         (parent === "var" || parent === "conditional var") &&

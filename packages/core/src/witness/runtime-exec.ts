@@ -84,7 +84,7 @@ const readDriver = (): E.Effect<string, WitnessError> => {
 };
 
 export const TC_RE = /^leanprover\/lean4:v\d+\.\d+\.\d+(?:-rc\d+)?$/;
-export const byDescLen = Order.mapInput(Order.Number, (x: string) => -x.length);
+const byDescLen = Order.mapInput(Order.Number, (x: string) => -x.length);
 
 export const memGuardOnce = E.runSync(
   E.cached(

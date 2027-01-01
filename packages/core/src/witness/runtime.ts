@@ -8,7 +8,6 @@ import * as Clock from "effect/Clock";
 import * as Def from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as E from "effect/Effect";
-import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import type * as Sem from "effect/Semaphore";
 import * as Str from "effect/String";
@@ -54,7 +53,6 @@ import {
 import {
   BW_FLAGS,
   BW_RO,
-  byDescLen,
   DRIVER_FD,
   EXEC_FD,
   type Inputs,
