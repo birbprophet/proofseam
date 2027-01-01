@@ -454,4 +454,128 @@ export const APPROVED_RETIREMENTS: ReadonlyArray<Retirement> = [
     digest:
       "sha256:ac5bab1dc4dd9941a3c1dacae2ee73cefb9df62ad77cdda3e45ac7e7c26a37af",
   },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology.mbt.test.ts",
+    ranges: [
+      { from: 4, to: 6 },
+      { from: 7, to: 8 },
+      { from: 12, to: 13 },
+      { from: 14, to: 15 },
+      { from: 16, to: 22 },
+      { from: 23, to: 28 },
+      { from: 29, to: 30 },
+      { from: 31, to: 38 },
+      { from: 39, to: 40 },
+    ],
+    digest:
+      "sha256:8541a78cb63bf9317b2b60c1c4261b11f87e78dc4baf618142290dc37bc68b5a",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-7.mbt.test.ts",
+    ranges: [
+      { from: 1, to: 2 },
+      { from: 4, to: 9 },
+      { from: 11, to: 12 },
+      { from: 13, to: 14 },
+      { from: 15, to: 21 },
+      { from: 22, to: 39 },
+    ],
+    digest:
+      "sha256:93f5c62a218d3d9620d88b00c0c581db8996f55ef308a5b1b1af87d9cd2668cc",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-2.mbt.test.ts",
+    ranges: [
+      { from: 4, to: 6 },
+      { from: 7, to: 9 },
+      { from: 11, to: 13 },
+      { from: 15, to: 18 },
+      { from: 19, to: 30 },
+      { from: 31, to: 37 },
+      { from: 38, to: 40 },
+    ],
+    digest:
+      "sha256:2b98a81267b073339195293c99898eb7e9ff1b16535650ca2de5411f9ada2e72",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-3.mbt.test.ts",
+    ranges: [
+      { from: 1, to: 2 },
+      { from: 5, to: 6 },
+      { from: 7, to: 8 },
+      { from: 10, to: 12 },
+      { from: 15, to: 16 },
+      { from: 17, to: 28 },
+      { from: 30, to: 37 },
+      { from: 38, to: 40 },
+    ],
+    digest:
+      "sha256:af8fa3854b7bc7a5638dc7e69cec9f291b092c8cd6292c30c1ac3b6f90b3c875",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-5.mbt.test.ts",
+    ranges: [
+      { from: 2, to: 3 },
+      { from: 5, to: 6 },
+      { from: 7, to: 8 },
+      { from: 11, to: 13 },
+      { from: 14, to: 20 },
+    ],
+    digest:
+      "sha256:9c588a352be79955a23006886970d4fc21a506de0208f2912f1f215d5a07e278",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-8.mbt.test.ts",
+    ranges: [
+      { from: 0, to: 6 },
+      { from: 7, to: 19 },
+    ],
+    digest:
+      "sha256:75500bedd99e8f7a7c63766aa3c372cb48e38b750c7bb9a36fd0748e06a692b0",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-4.mbt.test.ts",
+    ranges: [
+      { from: 3, to: 5 },
+      { from: 11, to: 14 },
+      { from: 15, to: 27 },
+      { from: 28, to: 29 },
+      { from: 30, to: 39 },
+    ],
+    digest:
+      "sha256:c918d043f32e6e2e82956e3e07b9de91645faaa4243d9021da0f6ab765e191aa",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-6.mbt.test.ts",
+    ranges: [
+      { from: 0, to: 1 },
+      { from: 3, to: 6 },
+      { from: 7, to: 8 },
+      { from: 12, to: 13 },
+      { from: 14, to: 18 },
+      { from: 19, to: 20 },
+    ],
+    digest:
+      "sha256:8b1804fb8237c42db95174b8045bf8d4316e4878272cd386ee7db6b98de75221",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-9.mbt.test.ts",
+    ranges: [
+      { from: 0, to: 6 },
+      { from: 7, to: 19 },
+    ],
+    digest:
+      "sha256:57091f5277de3c5325d2c6554ae3171481ed20246418ce290f5b3f9475f0d70d",
+  },
+  {
+    suite: "mbt packages/core/src/witness/obligation-tautology-10.mbt.test.ts",
+    ranges: [
+      { from: 0, to: 4 },
+      { from: 5, to: 9 },
+      { from: 11, to: 13 },
+      { from: 14, to: 39 },
+    ],
+    digest:
+      "sha256:b948930f17a448d5919a6eca18fe32c1a27048659ee20baa0785f84be55dd74d",
+  },
 ];
