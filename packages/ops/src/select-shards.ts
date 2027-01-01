@@ -124,10 +124,8 @@ const FAIL = new Set<string>([
   "packages/core/src/contract/index.ts",
 ]);
 
-
 const FAIL_BASENAME =
   /(^|\/)(package\.json|tsconfig[^/]*\.json|vite\.config\.ts|Cargo\.toml)$/u;
-
 
 const FIXED_NON_SHARD_JOBS = 7;
 

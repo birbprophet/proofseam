@@ -331,7 +331,6 @@ export const loadFormalSuites = (
   filePath = "specs.json"
 ): ReadonlyArray<FormalSuite> => parseFormalSuites(readSpecs(filePath));
 
-
 const canonicalJsonValue = (value: unknown): string => {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value))
@@ -419,4 +418,3 @@ export const diffSpecsJson = ({
     return undefined;
   }
 };
-

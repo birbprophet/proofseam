@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { promisify } from "node:util";
 
 import * as Arr from "effect/Array";
+import * as R from "effect/Record";
 import * as S from "effect/Schema";
 
 export const execFileAsync = promisify(execFile);
@@ -18,6 +19,13 @@ export const BREAKS = Arr.makeBy(40, () => ({
 }));
 export const WITNESS = "packages/ops/src/fixtures/witness";
 export const SCRIPT = "packages/ops/src/select-shards.ts";
+export const SCRIPT_FILES = [
+  SCRIPT,
+  "packages/ops/src/select-shards-lib/weights.ts",
+  "packages/ops/src/select-shards-lib/specs.ts",
+  "packages/ops/src/select-shards-lib/imports.ts",
+  "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+] as const;
 export const UNLOADABLE_SOURCES = [
   "export const value = ;",
   'import { a b } from "./second.ts";',
@@ -34,9 +42,14 @@ export const FIXTURE_TSCONFIG = JSON.stringify({
   },
 });
 
-export const readSelectShardsSource = (): string =>
-  new TextDecoder("utf-8", { fatal: true }).decode(
-    fs.readFileSync(path.join(REPO_ROOT, SCRIPT))
+export const readSelectShardsSources = (): Readonly<Record<string, string>> =>
+  R.fromEntries(
+    Arr.map(SCRIPT_FILES, (file) => [
+      file,
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        fs.readFileSync(path.join(REPO_ROOT, file))
+      ),
+    ])
   );
 
 export const decodeMatrix = S.decodeUnknownSync(

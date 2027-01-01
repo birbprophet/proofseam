@@ -6,7 +6,6 @@ export const ALL_SHARDS: ReadonlyArray<string> = Object.freeze([
   "core-mbt",
 ]);
 
-
 export const BAD_GLOB = /[*?[\]{}!#]/u;
 
 export const FORMAL_SHARD_TARGET_SECONDS = 320;
@@ -29,8 +28,8 @@ export const CLI_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/cli/src/policy-mint-integration.mbt.test.ts",
 ]);
 
-
-export const KCHECK_REPLAY = "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
+export const KCHECK_REPLAY =
+  "packages/core/src/verifier/kcheck-replay.mbt.test.ts";
 
 export const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/driver-catch-guard.mbt.test.ts",
@@ -39,8 +38,9 @@ export const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/step-limit.mbt.test.ts",
 ]);
 
-
-export const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<readonly [string, string]> = [
+export const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<
+  readonly [string, string]
+> = [
   [
     "packages/core/src/verifier/lean-ts-conformance.jsonl",
     "proofseam.tsconformance",
@@ -50,7 +50,6 @@ export const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<readonly [string, string]> = 
     "proofseam.kcheck.conformance",
   ],
 ];
-
 
 export const DOGFOOD_WEIGHTS: ReadonlyMap<string, number> = new Map([
   ["proofseam.kcheck.session", 60],
@@ -480,7 +479,6 @@ export const CORE_RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["packages/ops/src/kcheck-realize.mbt.test.ts", 17.5],
   ["packages/ops/src/step-limit.mbt.test.ts", 26.8],
 ]);
-
 
 export const MAX_BUFFER = 256 * 1024 * 1024;
 export const CODE_FILE = /\.[cm]?[jt]sx?$/u;

@@ -46,7 +46,6 @@ export interface FormalShard {
   readonly seconds: number;
 }
 
-
 export const packSlots = ({
   suites,
   numbered,
@@ -106,12 +105,10 @@ export const packSlots = ({
   }));
 };
 
-
 export const packFormalShards = (
   suites: ReadonlyArray<FormalSuite>
 ): ReadonlyArray<FormalShard> =>
   packSlots({ suites, numbered: suites, maxShards: MAX_FORMAL_SHARDS });
-
 
 export interface CoreShard {
   readonly files: ReadonlyArray<string>;
@@ -295,11 +292,11 @@ export interface RuntimeDependents {
   readonly rules: ReadonlyArray<RuntimeRule>;
 }
 
-
 export const TCB_MANIFEST_PATH =
   "packages/ops/src/tcb-manifest-guard/tcb.manifest.json";
 export const CONTRACT_LOCK_PATH = ".github/contract-lock.json";
-export const BUG_REPLAY_MANIFEST_PATH = "packages/ops/src/bug-replay.manifest.json";
+export const BUG_REPLAY_MANIFEST_PATH =
+  "packages/ops/src/bug-replay.manifest.json";
 const SPECS_PATH = "specs.json";
 
 const cargoRoots = (tree: SourceTree, roots: ReadonlyArray<string>) => {
@@ -760,4 +757,3 @@ export const runtimeSuitesForFile = ({
     if (rule.match(file)) for (const suite of rule.suites) matched.add(suite);
   return matched;
 };
-

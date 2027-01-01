@@ -12,7 +12,6 @@ import {
   MAX_BUFFER,
   OPS_VERIFIER_SUITES,
   PKG_CODE,
-  PROOF_SOURCE,
 } from "./weights.ts";
 
 const FOLLOWED_FILE = /\.(?:[cm]?[jt]sx?|json)$/u;
@@ -748,7 +747,6 @@ export const closeTriggers = ({
     ...suites.flatMap(({ inputs, closure }) => [...(closure ?? inputs)]),
   ]);
 
-
 export const coreMbtFiles = (tree: SourceTree): ReadonlyArray<string> =>
   [...tree.files]
     .filter((file) => {
@@ -763,7 +761,6 @@ export const coreMbtFiles = (tree: SourceTree): ReadonlyArray<string> =>
       );
     })
     .sort();
-
 
 export const buildReverseImports = ({
   tree,
@@ -807,7 +804,6 @@ const reverseClosureOf = (
   }
   return seen;
 };
-
 
 export const importsOps = {
   parseModules,
