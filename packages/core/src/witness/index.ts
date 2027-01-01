@@ -53,7 +53,6 @@ import {
   WitnessReport,
 } from "./core.ts";
 import {
-  AnalysisReport,
   invalidAllowAxiom,
   invalidSpecRoot,
   resolveAnalyzeOperation,
