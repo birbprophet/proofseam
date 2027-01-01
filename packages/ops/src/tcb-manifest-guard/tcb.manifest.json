@@ -475,6 +475,11 @@
       "markers": {}
     },
     {
+      "path": "rust/proofseam-kcheck-core/src/nbe/conv/eta.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
       "path": "rust/proofseam-kcheck-core/src/nbe/conv/look.rs",
       "language": "rust",
       "markers": {}
@@ -540,6 +545,16 @@
       "markers": {}
     },
     {
+      "path": "rust/proofseam-kcheck-core/src/nbe/inductive/family.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/inductive/telescope.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
       "path": "rust/proofseam-kcheck-core/src/nbe/infer.rs",
       "language": "rust",
       "markers": {}
@@ -571,6 +586,21 @@
     },
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/model.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/model/admission.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/model/budgets.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/model/fuel_and_walks.rs",
       "language": "rust",
       "markers": {}
     },
@@ -620,6 +650,11 @@
       "markers": {}
     },
     {
+      "path": "rust/proofseam-kcheck-core/src/nbe/table/memo.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
       "path": "rust/proofseam-kcheck-core/src/nbe/tables.rs",
       "language": "rust",
       "markers": {}
@@ -636,6 +671,21 @@
     },
     {
       "path": "rust/proofseam-kcheck-core/src/nbe/term/level_params.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/value/app_and_local.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/value/eta.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
+      "path": "rust/proofseam-kcheck-core/src/nbe/value/scope_ops.rs",
       "language": "rust",
       "markers": {}
     },

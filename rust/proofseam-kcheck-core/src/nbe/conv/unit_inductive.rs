@@ -1,4 +1,5 @@
-use super::{Core, Fail, Kind, Res, Traits, Val};
+use super::super::constant::Traits;
+use super::{Core, Fail, Kind, Res, Val};
 
 impl Core<'_> {
     pub(super) fn unit_inductive(&mut self, at: Val) -> Res<bool> {

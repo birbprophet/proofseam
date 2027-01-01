@@ -7,7 +7,8 @@ use super::super::library::Library;
 use super::super::state::Switches;
 use super::super::tables::Tables;
 use super::super::term::{Node, TermId};
-use super::{Cell, Code, Core, Mode, Outcome, Res, Scope, Side, Step, Val, binder_cache, key};
+use super::super::value::Scope;
+use super::{Cell, Code, Core, Mode, Outcome, Res, Side, Step, Val, binder_cache, key};
 use crate::limits::Limits;
 
 type Pair = (Val, Val);

@@ -5,9 +5,10 @@ mod tower_and_rollback_test;
 use alloc::format;
 use alloc::vec::Vec;
 
+use super::super::constant::Traits;
 use super::super::model::script::{Made, Script, Session, Setup};
 use super::super::state::Switches;
-use super::{Cell, Code, Core, Fail, Res, Step, Traits, Val, key};
+use super::{Cell, Code, Core, Fail, Res, Step, Val, key};
 use crate::env::{Declaration, InductiveFlags};
 use crate::limits::Limits;
 
