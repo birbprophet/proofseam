@@ -4,6 +4,7 @@ import * as Result from "effect/Result";
 import type * as S from "effect/Schema";
 
 import { canonicalJson } from "../receipt.ts";
+import type { SeamRec } from "../seam-value.ts";
 import { parseStrictJson } from "../strict-json.ts";
 import { type Sha256Digest as H, kit } from "../text.ts";
 import { wireDiagnostic, wireValues } from "./compare.ts";
@@ -42,7 +43,7 @@ type DecodeErr = { readonly message: string };
 type ConfigParityDecodeRes = Result.Result<ConfigParityInput, DecodeErr>;
 type DecodeConfigParityFn = (raw: unknown) => ConfigParityDecodeRes;
 
-const isAstObj = (v: unknown): v is Record<string, unknown> =>
+const isAstObj = (v: unknown): v is SeamRec =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
 const strField = (v: unknown, k: string): string | undefined => {
