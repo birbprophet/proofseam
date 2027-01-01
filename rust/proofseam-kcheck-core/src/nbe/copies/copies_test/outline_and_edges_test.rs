@@ -213,7 +213,7 @@ fn outline_table_retained_bytes_match_budget_after_clear() {
     use crate::level::LevelArena;
 
     #[cfg(target_pointer_width = "64")]
-    assert_eq!(core::mem::size_of::<OutlineTable>(), 88);
+    assert_eq!(core::mem::size_of::<OutlineTable>(), 64);
 
     let mut table = OutlineTable::default();
     table.clear();
@@ -278,7 +278,7 @@ fn outline_table_latches_growth_failure_until_clear_or_reset() {
         )
     }
 
-    fn fill_until_fail(table: &mut OutlineTable, fail_used: bool) -> (usize, usize) {
+    fn fill_until_fail(table: &mut OutlineTable) -> usize {
         table.reset(64, Kept::Every);
         assert_eq!(table.capacity(), 128);
         assert!(!table.grow_failed());
@@ -287,29 +287,23 @@ fn outline_table_latches_growth_failure_until_clear_or_reset() {
             assert_eq!(table.probe(id, head, tail), None);
         }
         assert_eq!((table.capacity(), table.entry_count()), (128, 96));
-        let (mut used_calls, mut slots_calls) = (0_usize, 0_usize);
+        let mut slots_calls = 0_usize;
         let (head, tail) = key(97);
         let found = table.try_probe_with(97, head, tail, |this| {
-            this.try_grow_with(
-                |words| {
-                    used_calls = used_calls.saturating_add(1);
-                    (!fail_used).then(|| alloc::vec![0_u64; words])
-                },
-                |_| {
-                    slots_calls = slots_calls.saturating_add(1);
-                    None
-                },
-            );
+            this.try_grow_with(|_| {
+                slots_calls = slots_calls.saturating_add(1);
+                None
+            });
         });
         assert_eq!(found, None);
         assert!(table.grow_failed());
         assert_eq!((table.capacity(), table.entry_count()), (128, 97));
-        (used_calls, slots_calls)
+        slots_calls
     }
 
     let mut table = OutlineTable::default();
-    let (mut used_calls, mut slots_calls) = fill_until_fail(&mut table, false);
-    assert_eq!((used_calls, slots_calls), (1, 1));
+    let mut slots_calls = fill_until_fail(&mut table);
+    assert_eq!(slots_calls, 1);
 
     let mut retry_grow_calls = 0_usize;
     for id in 98..=400_u32 {
@@ -322,17 +316,11 @@ fn outline_table_latches_growth_failure_until_clear_or_reset() {
     }
     assert_eq!(retry_grow_calls, 0);
     assert_eq!((table.capacity(), table.entry_count()), (128, 97));
-    table.try_grow_with(
-        |_| {
-            used_calls = used_calls.saturating_add(1);
-            None
-        },
-        |_| {
-            slots_calls = slots_calls.saturating_add(1);
-            None
-        },
-    );
-    assert_eq!((used_calls, slots_calls), (1, 1));
+    table.try_grow_with(|_| {
+        slots_calls = slots_calls.saturating_add(1);
+        None
+    });
+    assert_eq!(slots_calls, 1);
     for id in 1..=97_u32 {
         let (head, tail) = key(id);
         assert_eq!(table.probe(id, head, tail), None);
@@ -348,7 +336,7 @@ fn outline_table_latches_growth_failure_until_clear_or_reset() {
     }
     assert_eq!(table.capacity(), 256);
 
-    assert_eq!(fill_until_fail(&mut table, true), (1, 0));
+    assert_eq!(fill_until_fail(&mut table), 1);
     table.reset(64, Kept::Every);
     assert!(!table.grow_failed());
     assert_eq!(table.entry_count(), 0);

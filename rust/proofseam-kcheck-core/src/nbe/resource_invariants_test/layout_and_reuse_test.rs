@@ -33,8 +33,8 @@ const MIXED_DECLS: &str = r"
 fn layout_constants_match_expected() {
     #[cfg(target_pointer_width = "64")]
     {
-        assert_eq!(size_of::<Core<'_>>(), 5464);
-        assert_eq!(size_of::<Heap<'_>>(), 1456);
+        assert_eq!(size_of::<Core<'_>>(), 5440);
+        assert_eq!(size_of::<Heap<'_>>(), 1432);
         assert!(size_of::<Recall>() <= 856);
         assert!(size_of::<Caches>() <= 4096);
     }

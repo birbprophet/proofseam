@@ -147,13 +147,13 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     const profileEnv: NodeJS.ProcessEnv = {
       ...process.env,
       CARGO_PROFILE_RELEASE_PANIC: "abort",
-      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "false",
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true",
       CARGO_PROFILE_RELEASE_LTO: "fat",
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1",
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3",
     };
 
-    const cpuFlags = buildHelperOps.targetCpuFlags[targetCpu];
+    const codegenFlags = buildHelperOps.pgoCodegenFlags(targetCpu);
     const buildArgs = [
       "build",
       "--locked",
@@ -170,7 +170,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
         ...profileEnv,
         CARGO_TARGET_DIR: genDir,
         RUSTFLAGS: buildHelperOps.joinFlags(
-          cpuFlags,
+          codegenFlags,
           `-C profile-generate=${rawDir}`
         ),
       },
@@ -297,7 +297,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       ...profileEnv,
       CARGO_TARGET_DIR: paths.outDir,
       RUSTFLAGS: buildHelperOps.joinFlags(
-        cpuFlags,
+        codegenFlags,
         `-C profile-use=${mergedPath}`
       ),
     });
@@ -324,7 +324,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       `host=${host}`,
       `cpu_model=${cpuModel}`,
       `target_cpu=${targetCpu}`,
-      `rustflags=${cpuFlags}`,
+      `rustflags=${codegenFlags}`,
       `train_mode=${parallelTrain ? "parallel" : "serial"}`,
       `train_init_ms=${String(trainInit.durationMs)}`,
       `train_std_ms=${String(trainStd.durationMs)}`,
@@ -335,7 +335,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       `profraw_std_count=${String(stdRaw.length)}`,
       `profraw_parallel_count=${String(jobsRaw.length)}`,
       "profile_panic=abort",
-      "profile_overflow_checks=false",
+      "profile_overflow_checks=true",
       "profile_lto=fat",
       "profile_codegen_units=1",
       "profile_opt_level=3",

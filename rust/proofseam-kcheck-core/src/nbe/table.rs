@@ -807,7 +807,6 @@ pub enum Kept {
 
 #[derive(Clone, Debug, Default)]
 pub struct OutlineTable {
-    used: Vec<u64>,
     slots: Vec<u32>,
     entries: Vec<OutlineEntry>,
     mask: usize,
@@ -816,7 +815,7 @@ pub struct OutlineTable {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<OutlineTable>() == 88);
+const _: () = assert!(core::mem::size_of::<OutlineTable>() == 64);
 
 impl OutlineTable {
     pub fn clear(&mut self) {
@@ -826,12 +825,11 @@ impl OutlineTable {
             self.entries = Vec::new();
         }
         if self.slots.len() > SLOTS_MOST_KEPT {
-            self.used = Vec::new();
             self.slots = Vec::new();
             self.mask = 0;
             return;
         }
-        self.used.fill(0);
+        self.slots.fill(0);
     }
 
     pub fn reset(&mut self, len: usize, kept: Kept) {
@@ -844,13 +842,11 @@ impl OutlineTable {
         if self.slots.len() > SLOTS_MOST_KEPT
             && (size <= SLOTS_MOST_KEPT || self.slots.len() >= size.saturating_mul(4))
         {
-            self.used = Vec::new();
             self.slots = Vec::new();
             self.mask = 0;
         }
         self.kept = kept;
         if !self.try_resize(size) {
-            self.used = Vec::new();
             self.slots = Vec::new();
             self.mask = 0;
         }
@@ -862,15 +858,8 @@ impl OutlineTable {
                 return false;
             };
             self.slots = slots;
-        }
-        let words = size.div_ceil(64);
-        if self.used.len() < words {
-            let Some(used) = try_vec(words, 0_u64) else {
-                return false;
-            };
-            self.used = used;
-        } else if let Some(used) = self.used.get_mut(..words) {
-            used.fill(0);
+        } else if let Some(slots) = self.slots.get_mut(..size) {
+            slots.fill(0);
         }
         self.mask = size.wrapping_sub(1);
         true
@@ -895,22 +884,19 @@ impl OutlineTable {
         let tag = hash & !OUTLINE_INDEX_MASK;
         let mut place = index(hash) & self.mask;
         for _ in 0..window {
-            let word = self.used.get_mut(place.wrapping_shr(6))?;
-            let bit = 1_u64.rotate_left(u32::try_from(place & 63).unwrap_or(0));
             let slot = self.slots.get_mut(place)?;
-            if *word & bit == 0 {
+            if *slot == 0 {
                 if self.grow_failed {
                     return None;
                 }
                 let next = self.entries.len();
-                if next > OUTLINE_MAX_ENTRIES {
+                if next >= OUTLINE_MAX_ENTRIES {
                     return None;
                 }
                 if next == self.entries.capacity() && !reserve_entries(&mut self.entries) {
                     return None;
                 }
-                let encoded = u32::try_from(next).ok()?;
-                *word |= bit;
+                let encoded = u32::try_from(next.wrapping_add(1)).ok()?;
                 *slot = tag | encoded;
                 self.entries.push(OutlineEntry { head, tail, id });
                 if self.kept == Kept::Every && self.entries.len() > map_room(size, START) {
@@ -920,7 +906,7 @@ impl OutlineTable {
             }
             let at = *slot & OUTLINE_INDEX_MASK;
             if *slot ^ tag == at
-                && let Some(entry) = self.entries.get(index(at))
+                && let Some(entry) = self.entries.get(index(at).wrapping_sub(1))
                 && entry.head == head
                 && entry.tail == tail
                 && entry.id != 0
@@ -929,7 +915,7 @@ impl OutlineTable {
             }
             if self.kept == Kept::Latest {
                 *slot = tag | at;
-                *self.entries.get_mut(index(at))? = OutlineEntry { head, tail, id };
+                *self.entries.get_mut(index(at).wrapping_sub(1))? = OutlineEntry { head, tail, id };
                 return None;
             }
             place = place.wrapping_add(1) & self.mask;
@@ -939,14 +925,10 @@ impl OutlineTable {
 
     #[cold]
     fn grow(&mut self) {
-        self.grow_with(|words| try_vec(words, 0_u64), |size| try_vec(size, 0_u32));
+        self.grow_with(|size| try_vec(size, 0_u32));
     }
 
-    fn grow_with(
-        &mut self,
-        alloc_used: impl FnOnce(usize) -> Option<Vec<u64>>,
-        alloc_slots: impl FnOnce(usize) -> Option<Vec<u32>>,
-    ) {
+    fn grow_with(&mut self, alloc_slots: impl FnOnce(usize) -> Option<Vec<u32>>) {
         if self.grow_failed {
             return;
         }
@@ -958,34 +940,25 @@ impl OutlineTable {
             self.grow_failed = true;
             return;
         };
-        let Some(used) = alloc_used(size.div_ceil(64)) else {
-            self.grow_failed = true;
-            return;
-        };
         let Some(slots) = alloc_slots(size) else {
             self.grow_failed = true;
             return;
         };
         self.slots = slots;
-        self.used = used;
         self.mask = size.wrapping_sub(1);
         let window = OUTLINE_MAX_PROBE.min(size);
-        for (at, entry) in (0_u32..).zip(&self.entries) {
+        for (at, entry) in (1_u32..).zip(&self.entries) {
             if entry.id == 0 {
                 continue;
             }
             let hash = hash2(entry.head, entry.tail);
             let mut place = index(hash) & self.mask;
             for _ in 0..window {
-                let Some(word) = self.used.get_mut(place.wrapping_shr(6)) else {
+                let Some(slot) = self.slots.get_mut(place) else {
                     break;
                 };
-                let bit = 1_u64.rotate_left(u32::try_from(place & 63).unwrap_or(0));
-                if *word & bit == 0 {
-                    *word |= bit;
-                    if let Some(slot) = self.slots.get_mut(place) {
-                        *slot = (hash & !OUTLINE_INDEX_MASK) | at;
-                    }
+                if *slot == 0 {
+                    *slot = (hash & !OUTLINE_INDEX_MASK) | at;
                     break;
                 }
                 place = place.wrapping_add(1) & self.mask;
@@ -1005,12 +978,8 @@ impl OutlineTable {
     }
 
     #[cfg(test)]
-    pub(super) fn try_grow_with(
-        &mut self,
-        alloc_used: impl FnOnce(usize) -> Option<Vec<u64>>,
-        alloc_slots: impl FnOnce(usize) -> Option<Vec<u32>>,
-    ) {
-        self.grow_with(alloc_used, alloc_slots);
+    pub(super) fn try_grow_with(&mut self, alloc_slots: impl FnOnce(usize) -> Option<Vec<u32>>) {
+        self.grow_with(alloc_slots);
     }
 
     #[cfg(test)]
@@ -1030,14 +999,9 @@ impl OutlineTable {
 
     #[cfg(test)]
     pub(super) const fn retained_bytes(&self) -> usize {
-        self.used
+        self.slots
             .capacity()
-            .saturating_mul(core::mem::size_of::<u64>())
-            .saturating_add(
-                self.slots
-                    .capacity()
-                    .saturating_mul(core::mem::size_of::<u32>()),
-            )
+            .saturating_mul(core::mem::size_of::<u32>())
             .saturating_add(
                 self.entries
                     .capacity()
