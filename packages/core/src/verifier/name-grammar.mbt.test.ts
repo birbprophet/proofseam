@@ -150,6 +150,8 @@ it.effect(
             Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
         );
         fs.writeFileSync(path.join(dir, "Main.lean"), "\n");
+        const completedAccepted = new Set<string>();
+        const completedRefused = new Set<string>();
         const verdict = yield* exhaustive({
           axes: {
             axiom: [
@@ -180,10 +182,22 @@ it.effect(
               if (Result.isFailure(result)) {
                 assert.isTrue(Schema.is(V.VerifierError)(result.failure));
                 assert.include(result.failure.message, "Invalid axiom", axiom);
+                completedRefused.add(axiom);
+              } else {
+                completedAccepted.add(axiom);
               }
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.sameMembers([...completedAccepted], ["Main.gift"]);
+        assert.sameMembers(
+          [...completedRefused],
+          [
+            "Main.gift._@.Main.1._hygCtx._hyg.3",
+            "Main.gift,sorryAx",
+            "Main@gift",
+          ]
+        );
       })
     ),
   TIMEOUT

@@ -383,6 +383,33 @@ it.live(
           ),
       });
       const observed = new Map(collected);
+      const completedRefused = new Set<string>();
+      const completedRun = new Set<string>();
+      const completedTimeout = new Set<string>();
+      const expectedRefused = Arr.flatMap(LEGS, (leg) =>
+        leg === "refused"
+          ? Arr.map(
+              pairs,
+              ([siblings, swap]) => `${String(siblings)} ${swap} ${leg}`
+            )
+          : []
+      );
+      const expectedRun = Arr.flatMap(LEGS, (leg) =>
+        leg === "refused"
+          ? []
+          : Arr.map(
+              pairs,
+              ([siblings, swap]) => `${String(siblings)} ${swap} ${leg}`
+            )
+      );
+      const expectedTimeout = Arr.flatMap(LEGS, (leg) =>
+        leg === "refused"
+          ? []
+          : Arr.map(
+              siblingCounts,
+              (siblings) => `${String(siblings)} rename ${leg}`
+            )
+      );
       const verdict = yield* exhaustive({
         axes: {
           siblings: siblingCounts,
@@ -398,6 +425,7 @@ it.live(
               assert.isTrue(entry.refused, key);
               assert.strictEqual(entry.code, 1, key);
               assert.isFalse(entry.made, key);
+              completedRefused.add(key);
               return;
             }
             assert.isFalse(entry.refused, key);
@@ -409,14 +437,20 @@ it.live(
             });
             assert.isTrue(entry.made, key);
             assert.strictEqual(entry.fresh, leg === "direct", key);
+            completedRun.add(key);
             if (swap !== "parent") {
               assert.isDefined(entry.slow, key);
               assert.isTrue(entry.slow.timedOut, key);
               assert.isFalse(entry.slow.late, key);
+              completedTimeout.add(key);
             }
           }),
       });
       assert.strictEqual(verdict.runs, 4 * LEGS.length);
+      assert.sameMembers([...completedRefused], expectedRefused);
+      assert.sameMembers([...completedRun], expectedRun);
+      assert.isNotEmpty(expectedTimeout);
+      assert.sameMembers([...completedTimeout], expectedTimeout);
     }),
   60_000
 );

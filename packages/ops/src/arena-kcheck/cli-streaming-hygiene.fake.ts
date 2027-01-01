@@ -6,12 +6,18 @@ import * as path from "node:path";
 import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { checkStreamingAndSignals } from "./cli-streaming-signals.fake.ts";
-import { arenaSupportOps } from "./support.fake.ts";
+import {
+  arenaSupportOps,
+  isPidAlive,
+  type PidProbeOps,
+} from "./support.fake.ts";
 
-const { makeStub } = arenaSupportOps;
+const { isPidAliveWith, makeStub } = arenaSupportOps;
 
 const readUtf8 = (filePath: string): string =>
   new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(filePath));
@@ -248,3 +254,191 @@ export const testLimitsCliStreaming = (script: string) =>
         fs.rmSync(dir, { recursive: true, force: true });
       })
   );
+
+const errnoError = (code: string): Error & { readonly code: string } =>
+  Object.assign(new Error(code), { code });
+
+const PID_PLATFORMS = ["linux", "darwin", "freebsd", "win32"] as const;
+const PID_LIVENESS = ["alive", "esrch", "racedExit", "eperm"] as const;
+const PID_PROBES = [
+  "running",
+  "zombie",
+  "dead",
+  "empty",
+  "nonzero1",
+  "nonzero2",
+  "signalNull",
+  "spawnError",
+  "thrown",
+] as const;
+
+type PidLiveness = (typeof PID_LIVENESS)[number];
+type PidProbe = (typeof PID_PROBES)[number];
+
+const buildPidProbeOps = (
+  platform: (typeof PID_PLATFORMS)[number],
+  liveness: PidLiveness,
+  probe: PidProbe
+): PidProbeOps => {
+  let signalCalls = 0;
+  return {
+    platform,
+    signalZero: () => {
+      signalCalls += 1;
+      if (liveness === "esrch") throw errnoError("ESRCH");
+      if (liveness === "eperm") throw errnoError("EPERM");
+      if (liveness === "racedExit" && signalCalls > 1)
+        throw errnoError("ESRCH");
+    },
+    readProcStat: () => {
+      if (probe === "running") return "42 (sh) S 1 1 1";
+      if (probe === "zombie") return "42 (sh) Z 1 1 1";
+      if (probe === "dead") return "42 (sh) X 1 1 1";
+      if (probe === "empty") return "";
+      if (probe === "nonzero1" || probe === "nonzero2")
+        throw errnoError("ENOENT");
+      if (probe === "signalNull") throw errnoError("ESRCH");
+      throw errnoError("EACCES");
+    },
+    runPsStat: () => {
+      if (probe === "running") return { status: 0, stdout: "S+\n" };
+      if (probe === "zombie") return { status: 0, stdout: "Z+\n" };
+      if (probe === "dead") return { status: 0, stdout: "X\n" };
+      if (probe === "empty") return { status: 0, stdout: "  \n" };
+      if (probe === "nonzero1") return { status: 1, stdout: "" };
+      if (probe === "nonzero2") return { status: 2, stdout: "" };
+      if (probe === "signalNull") return { status: null, stdout: "" };
+      if (probe === "spawnError")
+        return { status: null, stdout: "", error: errnoError("ENOENT") };
+      throw new Error("ps probe threw");
+    },
+  };
+};
+
+export const testPidAliveProbe = () =>
+  Effect.gen(function* () {
+    const completedEsrch = new Set<string>();
+    const completedEperm = new Set<string>();
+    const completedWin32 = new Set<string>();
+    const completedLinux = new Set<string>();
+    const completedUnixAlive = new Set<string>();
+    const completedUnixExited = new Set<string>();
+    const verdict = yield* exhaustive({
+      axes: {
+        platform: PID_PLATFORMS,
+        liveness: PID_LIVENESS,
+        probe: PID_PROBES,
+      },
+      prop: ({ platform, liveness, probe }) =>
+        Effect.sync(() => {
+          const key = `${platform}:${liveness}:${probe}`;
+          const outcome = Result.try({
+            try: () =>
+              isPidAliveWith(42, buildPidProbeOps(platform, liveness, probe)),
+            catch: (error) => error,
+          });
+          if (liveness === "esrch") {
+            assert.deepStrictEqual(outcome, Result.succeed(false), key);
+            completedEsrch.add(key);
+            return;
+          }
+          if (liveness === "eperm") {
+            assert.isTrue(Result.isFailure(outcome), key);
+            if (Result.isFailure(outcome))
+              assert.include(String(outcome.failure), "EPERM", key);
+            completedEperm.add(key);
+            return;
+          }
+          if (platform === "win32") {
+            assert.deepStrictEqual(outcome, Result.succeed(true), key);
+            completedWin32.add(key);
+            return;
+          }
+          if (platform === "linux") {
+            if (probe === "spawnError" || probe === "thrown") {
+              assert.isTrue(Result.isFailure(outcome), key);
+              if (Result.isFailure(outcome))
+                assert.include(String(outcome.failure), "EACCES", key);
+            } else {
+              const expected = probe === "running" || probe === "empty";
+              assert.deepStrictEqual(outcome, Result.succeed(expected), key);
+            }
+            completedLinux.add(key);
+            return;
+          }
+          const certifiedExit =
+            probe === "zombie" ||
+            probe === "dead" ||
+            (liveness === "racedExit" &&
+              (probe === "empty" ||
+                probe === "nonzero1" ||
+                probe === "nonzero2" ||
+                probe === "signalNull"));
+          assert.deepStrictEqual(outcome, Result.succeed(!certifiedExit), key);
+          if (certifiedExit) completedUnixExited.add(key);
+          else completedUnixAlive.add(key);
+        }),
+    });
+    assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.strictEqual(
+      completedEsrch.size,
+      PID_PLATFORMS.length * PID_PROBES.length
+    );
+    assert.strictEqual(
+      completedEperm.size,
+      PID_PLATFORMS.length * PID_PROBES.length
+    );
+    assert.strictEqual(completedWin32.size, 2 * PID_PROBES.length);
+    assert.strictEqual(completedLinux.size, 2 * PID_PROBES.length);
+    assert.strictEqual(completedUnixAlive.size + completedUnixExited.size, 36);
+    assert.strictEqual(completedUnixExited.size, 16);
+    assert.strictEqual(completedUnixAlive.size, 20);
+    for (const platform of ["darwin", "freebsd"] as const) {
+      const thrownAlive = isPidAliveWith(
+        42,
+        buildPidProbeOps(platform, "alive", "thrown")
+      );
+      assert.isTrue(thrownAlive, platform);
+      for (const probe of [
+        "nonzero1",
+        "nonzero2",
+        "signalNull",
+        "spawnError",
+        "empty",
+      ] as const) {
+        assert.strictEqual(
+          isPidAliveWith(42, buildPidProbeOps(platform, "alive", probe)),
+          thrownAlive,
+          `${platform}:${probe}`
+        );
+      }
+    }
+    yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const dir = fs.realpathSync(
+          fs.mkdtempSync(path.join(os.tmpdir(), "arena-pid-probe-"))
+        );
+        const prevPlatform = process.platform;
+        const prevPath = process.env["PATH"];
+        return { dir, prevPlatform, prevPath };
+      }),
+      ({ dir }) =>
+        Effect.sync(() => {
+          Object.defineProperty(process, "platform", { value: "darwin" });
+          process.env["PATH"] = dir;
+          makeStub(dir, "ps", "exit 1");
+          assert.isTrue(isPidAlive(process.pid));
+          makeStub(dir, "ps", 'echo "S+"');
+          assert.isTrue(isPidAlive(process.pid));
+          makeStub(dir, "ps", 'echo "Z+"');
+          assert.isFalse(isPidAlive(process.pid));
+        }),
+      ({ dir, prevPlatform, prevPath }) =>
+        Effect.sync(() => {
+          Object.defineProperty(process, "platform", { value: prevPlatform });
+          if (prevPath === undefined) delete process.env["PATH"];
+          else process.env["PATH"] = prevPath;
+          fs.rmSync(dir, { recursive: true, force: true });
+        })
+    );
+  });

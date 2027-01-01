@@ -40,17 +40,36 @@ const makeStub = (dir: string, name: string, body: string): string => {
   return p;
 };
 
-export const isPidAlive = (pid: number): boolean => {
+export interface PidProbeOps {
+  readonly platform: NodeJS.Platform;
+  readonly signalZero: (pid: number) => void;
+  readonly readProcStat: (pid: number) => string;
+  readonly runPsStat: (pid: number) => {
+    readonly status: number | null;
+    readonly stdout: string;
+    readonly error?: Error | undefined;
+  };
+}
+
+const signalZeroAlive = (
+  pid: number,
+  signalZero: (pid: number) => void
+): boolean => {
   try {
-    process.kill(pid, 0);
+    signalZero(pid);
+    return true;
   } catch (error) {
     if (!P.hasProperty(error, "code") || error.code !== "ESRCH") throw error;
     return false;
   }
-  if (process.platform === "win32") return true;
-  if (process.platform === "linux") {
+};
+
+const isPidAliveWith = (pid: number, ops: PidProbeOps): boolean => {
+  if (!signalZeroAlive(pid, ops.signalZero)) return false;
+  if (ops.platform === "win32") return true;
+  if (ops.platform === "linux") {
     try {
-      const stat = fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+      const stat = ops.readProcStat(pid);
       const closeParen = Str.lastIndexOf(")")(stat);
       if (Option.isSome(closeParen)) {
         const rest = Str.trim(Str.slice(closeParen.value + 1)(stat));
@@ -69,23 +88,41 @@ export const isPidAlive = (pid: number): boolean => {
     }
   }
   try {
-    const res = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    if (res.status !== 0) return false;
+    const res = ops.runPsStat(pid);
+    if (res.error !== undefined) return true;
+    if (res.status !== 0) return signalZeroAlive(pid, ops.signalZero);
     const procState = Str.trim(res.stdout);
-    if (
-      procState === "" ||
-      Str.startsWith("Z")(procState) ||
-      Str.startsWith("X")(procState)
-    )
+    if (procState === "") return signalZeroAlive(pid, ops.signalZero);
+    if (Str.startsWith("Z")(procState) || Str.startsWith("X")(procState))
       return false;
     return true;
   } catch {
     return true;
   }
 };
+
+const defaultRunPsStat = (pid: number) => {
+  const res = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return {
+    status: res.status,
+    stdout: typeof res.stdout === "string" ? res.stdout : "",
+    error: res.error,
+  };
+};
+
+export const isPidAlive = (pid: number): boolean =>
+  isPidAliveWith(pid, {
+    platform: process.platform,
+    signalZero: (target) => {
+      process.kill(target, 0);
+    },
+    readProcStat: (target) =>
+      fs.readFileSync(`/proc/${String(target)}/stat`, "utf8"),
+    runPsStat: defaultRunPsStat,
+  });
 const WAIT_CLOCK = Clock.Clock.defaultValue();
 const waitUntil = (
   predicate: () => boolean,
@@ -103,4 +140,4 @@ const waitUntil = (
     })
   );
 
-export const arenaSupportOps = { makeStub, waitUntil };
+export const arenaSupportOps = { isPidAliveWith, makeStub, waitUntil };

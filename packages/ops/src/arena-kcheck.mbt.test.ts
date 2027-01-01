@@ -9,7 +9,10 @@ import {
 } from "./arena-kcheck/args-and-perf-diff.fake.ts";
 import { testBuildAndRunCli } from "./arena-kcheck/build-run-cli.fake.ts";
 import { testLimitsAndDiffCli } from "./arena-kcheck/cli-limits-and-diff.fake.ts";
-import { testLimitsCliStreaming } from "./arena-kcheck/cli-streaming-hygiene.fake.ts";
+import {
+  testLimitsCliStreaming,
+  testPidAliveProbe,
+} from "./arena-kcheck/cli-streaming-hygiene.fake.ts";
 import { testLimitsSolver } from "./arena-kcheck/limits-solver.fake.ts";
 import { testCompareLimitsStreaming } from "./arena-kcheck/limits-streaming.fake.ts";
 import {
@@ -89,5 +92,11 @@ it.effect(
 it.effect(
   "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT",
   () => testLimitsCliStreaming(SCRIPT),
+  { timeout: 60_000 }
+);
+
+it.effect(
+  "isPidAlive refuses to certify exit on non-Linux Unix when ps fails or throws for a live PID",
+  testPidAliveProbe,
   { timeout: 60_000 }
 );

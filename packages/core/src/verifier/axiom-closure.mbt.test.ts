@@ -291,9 +291,21 @@ it.live(
             { concurrency: 3 }
           );
           const report = yield* Effect.fromResult(full);
+          const completedTheorems = new Set<number>();
+          const completedNonTheorems = new Set<number>();
+          const completedStatuses = new Set<string>();
+          const expectedTheorems = Arr.flatMap(nodes, (node, i) =>
+            node.kind === "theorem" ? [i] : []
+          );
+          const expectedNonTheorems = Arr.flatMap(nodes, (node, i) =>
+            node.kind !== "theorem" ? [i] : []
+          );
           const judge = (node: Node, i: number) => {
             assert.deepStrictEqual(nodes[i], node);
-            if (node.kind !== "theorem") return;
+            if (node.kind !== "theorem") {
+              completedNonTheorems.add(i);
+              return;
+            }
             const id = i + AXIOMS.length;
             const claim = Arr.findFirst(
               report.receipt.claims,
@@ -311,6 +323,8 @@ it.live(
               claim.value.status,
               expected.length === 0 ? "proven" : "assumed"
             );
+            completedTheorems.add(i);
+            completedStatuses.add(claim.value.status);
           };
           yield* replayTapeRuns({
             drawn,
@@ -319,6 +333,11 @@ it.live(
               Effect.sync(() => judge(nodeOf(value, run), fixed.length + run)),
           });
           for (const [i, node] of fixed.entries()) judge(node, i);
+          assert.isNotEmpty(expectedTheorems);
+          assert.isNotEmpty(expectedNonTheorems);
+          assert.sameMembers([...completedTheorems], expectedTheorems);
+          assert.sameMembers([...completedNonTheorems], expectedNonTheorems);
+          assert.sameMembers([...completedStatuses], ["proven", "assumed"]);
           assert.isTrue(Result.isFailure(partial));
           if (Result.isFailure(partial))
             assert.strictEqual(partial.failure.code, "unexpected-axiom");

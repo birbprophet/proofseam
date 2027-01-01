@@ -362,6 +362,9 @@ it.effect(
           req: REQUEST,
         }).specHash;
         const seen = new Set<string>();
+        let expectedValidPairs = 0;
+        let completedValidPairs = 0;
+        let invalidPairs = 0;
         const verdict = yield* checkTape({
           seed: 0x243_006,
           runs: 1_500,
@@ -388,18 +391,28 @@ it.effect(
                   JSON.stringify(names)
                 );
                 return {
+                  valid,
                   hash: Result.getOrUndefined(hash),
                   key: Arr.join(Arr.dedupe(Arr.sort(names, Order.String)), " "),
                 };
               });
-              if (a.hash === undefined || b?.hash === undefined) return;
+              assert.isDefined(a);
+              assert.isDefined(b);
+              if (a.valid && b.valid) expectedValidPairs += 1;
+              else invalidPairs += 1;
+              if (a.hash === undefined || b.hash === undefined) return;
               const same = a.key === b.key;
-              seen.add(String(same));
               assert.strictEqual(a.hash === b.hash, same, `${a.key} ${b.key}`);
               assert.strictEqual(a.hash === bare, a.key === "", a.key);
+              completedValidPairs += 1;
+              seen.add(String(same));
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.isAbove(expectedValidPairs, 0);
+        assert.isAbove(invalidPairs, 0);
+        assert.strictEqual(completedValidPairs, expectedValidPairs);
+        assert.strictEqual(completedValidPairs + invalidPairs, 1_500);
         assert.sameMembers([...seen], ["true", "false"]);
       })
     ),

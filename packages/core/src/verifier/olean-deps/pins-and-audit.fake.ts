@@ -327,6 +327,7 @@ export const registerPinsAndAuditTests = () => {
             },
           }).specHash;
           const seen = new Set<string>();
+          let completedPairs = 0;
           const verdict = yield* checkTape({
             seed: 0x218_005,
             runs: 1500,
@@ -368,9 +369,9 @@ export const registerPinsAndAuditTests = () => {
                   }
                 );
                 const [a, b] = built;
-                if (b === undefined) return;
+                assert.isDefined(a);
+                assert.isDefined(b);
                 const same = a.key === b.key;
-                seen.add(String(same));
                 const label = `${a.key} ${b.key}`;
                 assert.strictEqual(a.direct === b.direct, same, label);
                 assert.strictEqual(a.reused === b.reused, same, label);
@@ -380,9 +381,12 @@ export const registerPinsAndAuditTests = () => {
                     side.plain,
                     side.key
                   );
+                completedPairs += 1;
+                seen.add(String(same));
               }),
           });
           passed(verdict);
+          assert.strictEqual(completedPairs, 1500);
           assert.sameMembers([...seen], ["true", "false"]);
         })
       ),

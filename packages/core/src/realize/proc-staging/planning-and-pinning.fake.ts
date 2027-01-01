@@ -285,6 +285,28 @@ it.live(
         for (const item of legRuns) collected.push(item);
       }
       const observed = new Map(collected);
+      const completedRefusalStderr = new Set<string>();
+      const completedSpawnRefusalStderr = new Set<string>();
+      const expectedRefusalStderr = Arr.flatMap(LEGS, (leg) =>
+        leg === "direct"
+          ? []
+          : Arr.flatMap(combos, ([fault, identity, primed]) => {
+              const admitted = (identity === "fresh" ? FRESH : PINNED)[fault];
+              return admitted === undefined && FAULTS[fault].code !== undefined
+                ? [`${fault} ${identity} ${primed} ${leg}`]
+                : [];
+            })
+      );
+      const expectedSpawnRefusalStderr = Arr.flatMap(LEGS, (leg) =>
+        leg !== "refused"
+          ? []
+          : Arr.flatMap(combos, ([fault, identity, primed]) => {
+              const admitted = (identity === "fresh" ? FRESH : PINNED)[fault];
+              return admitted !== undefined || FAULTS[fault].code === undefined
+                ? [`${fault} ${identity} ${primed} ${leg}`]
+                : [];
+            })
+      );
       const verdict = yield* exhaustive({
         axes: {
           fault: FAULT_KEYS,
@@ -310,18 +332,27 @@ it.live(
             );
             const { code } = FAULTS[fault];
             if (leg !== "direct") {
-              if (admitted === undefined && code !== undefined)
+              if (admitted === undefined && code !== undefined) {
                 assert.match(entry.out.stderr, REFUSALS[code], label);
-              else if (expected === undefined)
+                completedRefusalStderr.add(label);
+              } else if (expected === undefined) {
                 assert.match(
                   entry.out.stderr,
                   /failed to spawn: .*bwrap/u,
                   label
                 );
+                completedSpawnRefusalStderr.add(label);
+              }
             }
           }),
       });
       assert.strictEqual(verdict.runs, FAULT_KEYS.length * 6 * LEGS.length);
+      assert.isNotEmpty(expectedRefusalStderr);
+      assert.sameMembers([...completedRefusalStderr], expectedRefusalStderr);
+      assert.sameMembers(
+        [...completedSpawnRefusalStderr],
+        expectedSpawnRefusalStderr
+      );
     }),
   60_000
 );
