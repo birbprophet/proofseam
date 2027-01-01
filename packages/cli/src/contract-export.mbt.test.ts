@@ -23,6 +23,13 @@ const WASM_HELPERS = {
 };
 
 const LOCAL_SUB_BARREL = /^\.\/[a-z0-9][a-z0-9-]*\.ts$/u;
+const CORE_CONTRACT_SPECIFIER = "@proofseam/core/contract";
+
+const resolveStarSource = (file: string, specifier: string): string => {
+  if (specifier === CORE_CONTRACT_SPECIFIER) return CORE_BARREL;
+  assert.isTrue(LOCAL_SUB_BARREL.test(specifier), `${file}: ${specifier}`);
+  return path.join(path.dirname(file), specifier);
+};
 
 const exportsOf = (
   file: string,
@@ -35,11 +42,7 @@ const exportsOf = (
   });
   for (const node of program.body) {
     if (node.type === "ExportAllDeclaration") {
-      assert.isTrue(
-        LOCAL_SUB_BARREL.test(node.source.value),
-        `${file}: ${node.source.value}`
-      );
-      const childFile = path.join(path.dirname(file), node.source.value);
+      const childFile = resolveStarSource(file, node.source.value);
       assert.isFalse(visited.has(childFile), childFile);
       const nextVisited = new Set(visited);
       nextVisited.add(childFile);

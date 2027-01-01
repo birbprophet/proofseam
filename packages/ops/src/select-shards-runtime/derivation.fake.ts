@@ -28,7 +28,6 @@ export const runDerivesRuntimeDependents = () =>
     const sdf = "packages/core/src/realize/sdf-equiv.mbt.test.ts";
     const tcb = ops("tcb-manifest-guard"),
       eager = ops("eager-import-guard"),
-      mirror = ops("contract-mirror-guard"),
       lockSelf = ops("contract-lock-self"),
       bugReplay = ops("bug-replay");
     const coverageDrop = "packages/core/src/contract/coverage-drop.mbt.test.ts";
@@ -42,7 +41,6 @@ export const runDerivesRuntimeDependents = () =>
         sdf,
         tcb,
         eager,
-        mirror,
         lockSelf,
         bugReplay,
         coverageDrop,
@@ -163,8 +161,6 @@ export const runDerivesRuntimeDependents = () =>
     check("packages/core/src/verifier/sample.ts", tcb);
     check("packages/core/src/verifier/brand-new.ts", tcb);
     check("packages/core/src/widget.ts", eager);
-    check("packages/core/src/contract/index.ts", mirror);
-    check("packages/cli/src/contract.ts", mirror);
     check("packages/core/src/widget.ts", loading);
     check("packages/cli/src/new.ts", loading);
     check("rust/.cargo/new.toml", kcheckArena);

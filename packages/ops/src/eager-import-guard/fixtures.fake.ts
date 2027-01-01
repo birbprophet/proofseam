@@ -295,16 +295,6 @@ export const HOSTS = {
 
 export const DEBRIS = ["none", "link", "bytes", "proof", "helper"] as const;
 
-const finding = (entry: string, statement: number) => ({
-  entry,
-  statement,
-  file: "b.ts",
-  line: 1,
-  offset: 7,
-  reason: "uses x",
-  via: [],
-});
-
 const graft = (value: unknown, type: string): unknown => {
   if (Arr.isArray(value)) return Arr.map(value, (item) => graft(item, type));
   if (!Predicate.isObject(value)) return value;
@@ -314,4 +304,4 @@ const graft = (value: unknown, type: string): unknown => {
     : grafted;
 };
 
-export const eagerFixtureOps = { finding, graft };
+export const eagerFixtureOps = { graft };

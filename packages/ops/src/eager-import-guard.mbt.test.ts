@@ -13,7 +13,6 @@ import * as Str from "effect/String";
 import { exhaustive } from "../../core/src/exhaustive.fake.ts";
 import { auditImports } from "./eager-import-guard/analyze.ts";
 import { checkEagerImports } from "./eager-import-guard/check.ts";
-import { KNOWN_DEBT, settle } from "./eager-import-guard/debt.ts";
 import {
   BRIDGES,
   DEBRIS,
@@ -34,7 +33,7 @@ import {
 } from "./eager-import-guard/fixtures.fake.ts";
 import { parseProgram } from "./eager-import-guard/syntax.ts";
 
-const { finding, graft } = eagerFixtureOps;
+const { graft } = eagerFixtureOps;
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const SCRIPT = "packages/ops/src/eager-import-guard.ts";
 
@@ -140,39 +139,15 @@ it.effect(
 );
 
 it.effect(
-  "accepts recorded debt only at its exact count, entry module, file, and site",
+  "counts each call site and same-line evaluation separately",
   () =>
-    Effect.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          owed: [0, 1, 2, 3],
-          seen: [0, 1, 2, 3],
-          moved: ["none", "entry", "file", "offset"] as const,
-        },
-        prop: ({ owed, seen, moved }) =>
-          Effect.sync(() => {
-            const same = moved === "none";
-            const findings = Arr.map(Arr.take([1, 2, 3], seen), (at) => ({
-              ...finding(moved === "entry" ? "c.ts" : "a.ts", at),
-              ...(moved === "file" ? { file: "d.ts" } : {}),
-              ...(moved === "offset" ? { offset: 8 } : {}),
-            }));
-            const debt = new Map(
-              owed === 0 ? [] : [["a.ts -> b.ts@7: uses x", owed] as const]
-            );
-            const problems = settle({ findings, debt });
-            const exact = same ? owed === seen : owed === 0 && seen === 0;
-            assert.strictEqual(problems.length === 0, exact);
-          }),
-      });
-      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    Effect.sync(() => {
       const shared = `const f = () => readFileSync("x");\n`;
       for (const calls of [1, 2, 3])
         assert.strictEqual(
           reasons(shared + Str.repeat(calls)("f();\n")).length,
           calls
         );
-      assert.strictEqual(KNOWN_DEBT.size, 0);
       for (const [source, count] of SAME_LINE)
         assert.strictEqual(reasons(source).length, count, source);
     }),
