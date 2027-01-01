@@ -150,7 +150,7 @@ export const cliCheckChecksOps = {
   finishBoundaryGate: (
     rel: string,
     targetCwd: string,
-    input: B.BoundaryGateInput
+    input: typeof B.BoundaryGateInput.Type
   ): Sh.DeclaredCheckOutcome => {
     const verifiedCwd = Sh.verifyUnlinkedPath({
       targetPath: targetCwd,
@@ -484,7 +484,8 @@ export const cliCheckChecksOps = {
           );
           continue;
         }
-        audits.push(yield* runTraceAudit(audit));
+        const auditResult = yield* runTraceAudit(audit);
+        audits.push(auditResult);
       }
       return [...gates, ...locks, ...diffs, ...audits];
     }),

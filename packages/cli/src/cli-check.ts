@@ -21,7 +21,6 @@ import {
   repoDir,
   requestedCrateRoot,
   type RunCheckInput,
-  type TierProgressEvent,
 } from "./cli-check-lean.ts";
 import { cliCheckSupportOps } from "./cli-check-support.ts";
 import * as Sh from "./cli-shared.ts";
