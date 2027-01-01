@@ -25,7 +25,7 @@ import {
   type StackIacBinding,
   type WorkerRuntimeBinding,
 } from "./env-binding-schema.ts";
-import { envShellOps, type ShellStripScan } from "./env-binding-shell.ts";
+import { envShellOps } from "./env-binding-shell.ts";
 import { canonicalJson } from "./receipt.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import { kit } from "./text.ts";
@@ -100,10 +100,14 @@ export const decodeEnvBindingInput = (
     return Result.fail(`Invalid env-binding input: ${decoded.failure.message}`);
   const input = decoded.success;
   if (input.runtimeBindings.length > MAX_ENV_BINDINGS_PER_LAYER) {
-    return Result.fail(ev.limitErr("runtimeBindings", MAX_ENV_BINDINGS_PER_LAYER));
+    return Result.fail(
+      ev.limitErr("runtimeBindings", MAX_ENV_BINDINGS_PER_LAYER)
+    );
   }
   if (input.stackBindings.length > MAX_ENV_BINDINGS_PER_LAYER) {
-    return Result.fail(ev.limitErr("stackBindings", MAX_ENV_BINDINGS_PER_LAYER));
+    return Result.fail(
+      ev.limitErr("stackBindings", MAX_ENV_BINDINGS_PER_LAYER)
+    );
   }
   if (input.deployWrappers.length > MAX_ENV_WRAPPERS) {
     return Result.fail(ev.limitErr("deployWrappers", MAX_ENV_WRAPPERS));
@@ -219,33 +223,6 @@ const tokenizeShellCommands = (content: string) => {
   }
   return sh.finishTok(st);
 };
-
-const scanShellEnvStrips = (
-  content: string,
-  declaredNames: ReadonlyArray<string>
-): ShellStripScan =>
-  sh.runShellScan({
-    content,
-    declaredNames,
-    tokenize: tokenizeShellCommands,
-    onEnv: (ignoreEnv, reSupplied, strippedNames, unresolvedReasons) => {
-      if (ignoreEnv) {
-            if (declaredNames.length === 0) {
-              unresolvedReasons.push("env -i with no declared bindings");
-            }
-            for (const name of declaredNames) {
-              if (!reSupplied.has(name)) {
-                strippedNames.add(name);
-              }
-            }
-      }
-    },
-    onHead: (head, cmd, idx, unresolvedReasons) => {
-      if (head.value === "eval") {
-        sh.scanEvalArgs(cmd, idx, unresolvedReasons);
-      }
-    },
-  });
 
 const registerCaseAndName = (
   layer: EnvBindingLayer,
@@ -411,7 +388,28 @@ const verifySources = (
       continue;
     }
     if (sc.isShellPath(w.sourcePath)) {
-      const scan = scanShellEnvStrips(rawContent, declaredNames);
+      const scan = sh.runShellScan({
+        content: rawContent,
+        declaredNames,
+        tokenize: tokenizeShellCommands,
+        onEnv: (ignoreEnv, reSupplied, strippedNames, unresolvedReasons) => {
+          if (ignoreEnv) {
+            if (declaredNames.length === 0) {
+              unresolvedReasons.push("env -i with no declared bindings");
+            }
+            for (const name of declaredNames) {
+              if (!reSupplied.has(name)) {
+                strippedNames.add(name);
+              }
+            }
+          }
+        },
+        onHead: (head, cmd, idx, unresolvedReasons) => {
+          if (head.value === "eval") {
+            sh.scanEvalArgs(cmd, idx, unresolvedReasons);
+          }
+        },
+      });
       for (const name of declaredNames) {
         if (scan.strippedNames.has(name)) {
           sctx.wrapStrip(w.wrapperId, name, w.sourcePath);

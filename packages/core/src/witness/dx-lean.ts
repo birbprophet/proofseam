@@ -192,7 +192,10 @@ const pushToken = (
     cur.depth = Math.max(0, cur.depth - 1);
 };
 
-const skipTrivia = (cur: LeanCursor, src: string): "skip" | "break" | "none" => {
+const skipTrivia = (
+  cur: LeanCursor,
+  src: string
+): "skip" | "break" | "none" => {
   if (at(WS_Y, src, cur.i)) {
     const next = WS_Y.lastIndex;
     if (advanceCursor(cur, src, cur.i, next)) cur.lineStart = true;
@@ -254,7 +257,14 @@ const scanCommonToken = (
   }
   if (c === "'" && at(CHAR_Y, src, cur.i)) {
     const end = CHAR_Y.lastIndex;
-    pushToken(cur, Str.slice(cur.i, end)(src), "other", startLine, startCol, cur.i);
+    pushToken(
+      cur,
+      Str.slice(cur.i, end)(src),
+      "other",
+      startLine,
+      startCol,
+      cur.i
+    );
     advanceCursor(cur, src, cur.i, end);
     cur.i = end;
     return true;

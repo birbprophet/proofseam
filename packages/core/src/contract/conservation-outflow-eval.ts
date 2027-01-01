@@ -37,7 +37,8 @@ const parseState = (
       ? undefined
       : parseUint(state.sponsorVault, ctx, "sponsorVault", push);
   const rawPool = rawPoolOf(state);
-  const lp = rawPool === undefined ? 0n : parseUint(rawPool.lp, ctx, "lp", push);
+  const lp =
+    rawPool === undefined ? 0n : parseUint(rawPool.lp, ctx, "lp", push);
   const supply =
     rawPool === undefined ? 0n : parseUint(rawPool.supply, ctx, "supply", push);
   if (
@@ -278,8 +279,16 @@ const checkDonateVaultCore = (args: {
   readonly ctx: FindingContext;
   readonly push: (f: ConservationOutflowFinding) => void;
 }): void => {
-  const { prev, after, inflow, outflow, sponsorInflow, sponsorOutflow, ctx, push } =
-    args;
+  const {
+    prev,
+    after,
+    inflow,
+    outflow,
+    sponsorInflow,
+    sponsorOutflow,
+    ctx,
+    push,
+  } = args;
   if (inflow === 0n)
     push({
       ...ctx,
@@ -362,8 +371,17 @@ const checkTrackedAndKindConservation = (args: {
   readonly ctx: FindingContext;
   readonly push: (f: ConservationOutflowFinding) => void;
 }): void => {
-  const { op, prev, after, inflow, outflow, expectedOutflow, account, ctx, push } =
-    args;
+  const {
+    op,
+    prev,
+    after,
+    inflow,
+    outflow,
+    expectedOutflow,
+    account,
+    ctx,
+    push,
+  } = args;
   const trackedPlusIn = checkedAdd(
     prev.trackedVault,
     inflow,

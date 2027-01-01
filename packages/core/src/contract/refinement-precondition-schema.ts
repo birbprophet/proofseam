@@ -491,10 +491,7 @@ const partialFinding = (args: {
   message: dischargeMsg("partial", args.ob.id, args.entrypoint),
 });
 
-const makeRuntimeSchemas = <
-  Sym extends S.Top,
-  Path extends S.Top,
->(
+const makeRuntimeSchemas = <Sym extends S.Top, Path extends S.Top>(
   RefinementSymbol: Sym,
   RefinementRepoPath: Path
 ) => {

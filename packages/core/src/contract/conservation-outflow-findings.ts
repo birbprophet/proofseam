@@ -38,8 +38,7 @@ const pushF = (
   excess: string,
   code: ConservationOutflowViolationCode,
   message: string
-): void =>
-  push({ ...ctx, account, expected, actual, excess, code, message });
+): void => push({ ...ctx, account, expected, actual, excess, code, message });
 
 const makeAmountPushers = (
   ctx: FindingContext,
@@ -289,7 +288,12 @@ const poolRefuseHelpers = (refuse: Refuse) => ({
       "invalid-pool-transition",
       `Operation ${kind} declared a vault flow it cannot make`
     ),
-  badReleased: (kind: ConservationOpKind, lp: bigint, owed: bigint, fees: bigint) =>
+  badReleased: (
+    kind: ConservationOpKind,
+    lp: bigint,
+    owed: bigint,
+    fees: bigint
+  ) =>
     refuse(
       "released",
       "lp, owed and fees never fall",
@@ -437,10 +441,7 @@ const makeLoopPushers = (
       "conservation-violation",
       "Unaccounted vault surplus outside explicit donateVault transition"
     ),
-  sponsorPresence: (
-    prevSv: bigint | undefined,
-    afterSv: bigint | undefined
-  ) =>
+  sponsorPresence: (prevSv: bigint | undefined, afterSv: bigint | undefined) =>
     pushF(
       push,
       ctx,
@@ -499,7 +500,11 @@ const makeLoopPushers = (
 
 const makeOutflowEvent = (
   opIndex: number,
-  op: { readonly slot: number; readonly timestampMs: number; readonly actor: string },
+  op: {
+    readonly slot: number;
+    readonly timestampMs: number;
+    readonly actor: string;
+  },
   outflow: bigint,
   sponsorOutflow: bigint
 ): RecordedOutflowEvent => ({
@@ -550,7 +555,10 @@ const INIT_CTX: FindingContext = {
 };
 
 const makeRefuse =
-  (ctx: FindingContext, push: (f: ConservationOutflowFinding) => void): Refuse =>
+  (
+    ctx: FindingContext,
+    push: (f: ConservationOutflowFinding) => void
+  ): Refuse =>
   (account, expected, actual, code, message, excess = 0n) =>
     push({
       ...ctx,

@@ -124,10 +124,7 @@ const pushDefOff = (
     | "missing-beh"
     | "bad-beh"
 ): void => {
-  const map: Record<
-    typeof tag,
-    readonly [EnvBindingViolationCode, string]
-  > = {
+  const map: Record<typeof tag, readonly [EnvBindingViolationCode, string]> = {
     ambig: [
       "ambiguous-unset-behavior",
       `Binding ${b.name} has ambiguous or unset behavior (${String(b.unsetBehavior)})`,
@@ -224,7 +221,13 @@ const createEvalCtx = (violations: Array<EnvBindingFinding>) => ({
     layer: "worker-runtime" | "stack-iac" | "deploy-wrapper",
     field: string
   ) =>
-    pushSimple(violations, code, layer, "<layer>", `${field} must not be empty`),
+    pushSimple(
+      violations,
+      code,
+      layer,
+      "<layer>",
+      `${field} must not be empty`
+    ),
   dup: (layer: EnvBindingLayer, name: string, wrapperId?: string) =>
     pushSimple(
       violations,
@@ -466,7 +469,8 @@ const pushDupList = (
 const sortGrants = <T extends { readonly name: string }>(
   grants: ReadonlyArray<T>,
   canon: (g: T) => unknown
-) => kit.sortBy(grants, (g) => canonicalJson([g.name, canonicalJson(canon(g))]));
+) =>
+  kit.sortBy(grants, (g) => canonicalJson([g.name, canonicalJson(canon(g))]));
 
 const sortWrapperBindings = (bindings: ReadonlyArray<DeployWrapperBinding>) =>
   kit.sortBy(bindings, (x) =>
@@ -560,10 +564,7 @@ const makeStrippedGetter = (
 const limitErr = (field: string, max: number) =>
   `${field} exceeds max ${String(max)}`;
 
-const defOffMissingRest = (
-  b: WorkerRuntimeBinding,
-  kind: "expr" | "req"
-) => ({
+const defOffMissingRest = (b: WorkerRuntimeBinding, kind: "expr" | "req") => ({
   layer: "worker-runtime" as const,
   binding: b.name,
   expectedKind: b.kind,
@@ -573,10 +574,7 @@ const defOffMissingRest = (
       : `Required binding ${b.name} must explicitly declare unsetBehavior ("fail-closed" or "default-off")`,
 });
 
-const secretRest = (
-  kind: "orphan" | "missing" | "non-secret",
-  name: string
-) =>
+const secretRest = (kind: "orphan" | "missing" | "non-secret", name: string) =>
   kind === "non-secret"
     ? {
         layer: "secret-grant" as const,

@@ -17,10 +17,7 @@ import {
   resolveJsxFallback,
 } from "./js-parse.ts";
 import { AnalyzeLang } from "./rust-std-analyze.ts";
-import {
-  analyzeZeroMagicConstantSource,
-  type ZeroMagicConstantFinding,
-} from "./zero-magic-constant.ts";
+import { analyzeZeroMagicConstantSource } from "./zero-magic-constant.ts";
 
 export interface DiagnosticInput {
   readonly source: string;
@@ -338,10 +335,7 @@ const parseJsInput = (args: {
   readonly parsed?: JsParseResult | undefined;
 }): JsParseResult =>
   args.parsed === undefined
-    ? parseSourceSync({
-        filename: args.filename,
-        source: args.source,
-      })
+    ? parseSourceSync({ filename: args.filename, source: args.source })
     : resolveJsxFallback({
         filename: args.filename,
         source: args.source,
@@ -351,7 +345,7 @@ const parseJsInput = (args: {
 const collectZeroMagicFindings = (
   i: DiagnosticInput,
   mathPaths: ReadonlyArray<string>
-): ReadonlyArray<ZeroMagicConstantFinding> => {
+): ReadonlyArray<C.ZeroMagicConstantFinding> => {
   const policy = C.resolveZeroMagicConstantPolicy({
     mathPaths,
     ...(i.governedConfigModules === undefined
@@ -369,7 +363,7 @@ const collectZeroMagicFindings = (
   });
 };
 
-const formatMagicFinding = (finding: ZeroMagicConstantFinding) => {
+const formatMagicFinding = (finding: C.ZeroMagicConstantFinding) => {
   const line = finding.line ?? finding.span?.line ?? 1;
   const exprPart =
     finding.expression === undefined ? "" : ` (${finding.expression})`;

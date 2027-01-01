@@ -18,7 +18,7 @@ interface ShellToken {
   readonly assignment: boolean;
 }
 
-export interface ShellStripScan {
+interface ShellStripScan {
   readonly strippedNames: ReadonlySet<string>;
   readonly unresolvedReasons: ReadonlyArray<string>;
 }

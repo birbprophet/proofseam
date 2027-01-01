@@ -9,8 +9,8 @@ import {
   type RefinementPreconditionKind,
   type RefinementPreconditionSource,
   type RefinementPreconditionViolationCode,
-  type RefinementTargetKind,
   refinementSchemaOps,
+  type RefinementTargetKind,
 } from "./refinement-precondition-schema.ts";
 import { digestOf, type Sha256Digest as H, kit } from "./text.ts";
 
@@ -185,7 +185,10 @@ const makeSourceVerifier = (
           obligationId: "<entrypoint>",
           message: `Entrypoint source ${sourcePath} is missing or unreadable`,
         });
-      else if (ep.symbol !== undefined && !contains(content, ep.symbol, ep.target))
+      else if (
+        ep.symbol !== undefined &&
+        !contains(content, ep.symbol, ep.target)
+      )
         pushSrcFail({
           violations,
           ep,

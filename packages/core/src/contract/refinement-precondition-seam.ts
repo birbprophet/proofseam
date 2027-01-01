@@ -22,8 +22,8 @@ import {
   type RefinementPreconditionSource,
   RefinementPreconditionTotals,
   type RefinementPreconditionViolationCode,
-  type RefinementTargetKind,
   refinementSchemaOps,
+  type RefinementTargetKind,
   refuseRefinementPrecondition,
 } from "./refinement-precondition-schema.ts";
 import { refinementSourceOps } from "./refinement-precondition-sources.ts";
@@ -138,7 +138,11 @@ const missingDisjointPairsFor = (
 ): ReadonlyArray<DisjointAccountPair> => {
   if (req._tag === "none") return [];
   if (req._tag === "explicit")
-    return ev.missingExplicitPairs(req.pairs, verifiedDisjointPairs, verifiedSet);
+    return ev.missingExplicitPairs(
+      req.pairs,
+      verifiedDisjointPairs,
+      verifiedSet
+    );
   const verifiedPairKeys = sh.verifiedPairKeySet(
     verifiedDisjointPairs,
     verifiedSet,
@@ -418,7 +422,11 @@ const evaluateDecoded = (
       if (d === undefined) continue;
       if (dGroup.length > 1) {
         duplicateDischargeIds.add(obId);
-        ctx.dupDischarge(ep, obId, formal.obligations.get(obId)?.kind ?? d.kind);
+        ctx.dupDischarge(
+          ep,
+          obId,
+          formal.obligations.get(obId)?.kind ?? d.kind
+        );
         if (
           !formal.obligations.has(obId) &&
           !formal.duplicateObligationIds.has(obId)
@@ -494,7 +502,14 @@ const evaluateDecoded = (
         failD: (code, msg) => {
           pairOk = false;
           violations.push(
-            sh.makeFinding(code, ep.transition, ep.entrypoint, ob.id, msg, ob.kind)
+            sh.makeFinding(
+              code,
+              ep.transition,
+              ep.entrypoint,
+              ob.id,
+              msg,
+              ob.kind
+            )
           );
         },
       });
@@ -508,7 +523,8 @@ const evaluateDecoded = (
       }
       if (d.status === "conditional" || !d.unconditional)
         mark("precondition-conditionally-skipped", "cond");
-      if (d.status === "unverified") mark("precondition-unverified", "unverified");
+      if (d.status === "unverified")
+        mark("precondition-unverified", "unverified");
       if (!d.checkedAtEntrypoint)
         mark("discharge-not-at-entrypoint", "not-at-ep");
       if (d.status !== "missing") {

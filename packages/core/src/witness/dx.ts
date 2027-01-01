@@ -311,7 +311,14 @@ export const collectDiagnostics = (
   const { lineForOffset, makeFinding, sortFindings } = dxAnalyzeOps;
   const refuse = (line = 1, message = "Unresolved proof obligation") => {
     const key = `refusal:${String(line)}:${message}`;
-    dxAnalyzeOps.pushRefusal({ seen, out, file: i.filename, line, message, key });
+    dxAnalyzeOps.pushRefusal({
+      seen,
+      out,
+      file: i.filename,
+      line,
+      message,
+      key,
+    });
   };
   const record = (
     line: number,

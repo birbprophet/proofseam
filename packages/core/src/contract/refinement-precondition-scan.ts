@@ -309,10 +309,7 @@ const stepBeforeRegex = (st: StripState): boolean => {
       return true;
     }
   }
-  if (
-    (ch === "/" && next === "/") ||
-    (isWasm && ch === ";" && next === ";")
-  ) {
+  if ((ch === "/" && next === "/") || (isWasm && ch === ";" && next === ";")) {
     pushBlank(st, ch);
     pushBlank(st, next);
     st.i += 2;

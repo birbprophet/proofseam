@@ -212,6 +212,8 @@ const checkStateInvariants = (
 };
 
 const statesEqual = (a: ParsedState, b: ParsedState): boolean =>
+  a.vault === b.vault &&
+  a.trackedVault === b.trackedVault &&
   fn.nonPoolStatesEqual(a, b) &&
   poolsEqual(a, b);
 
@@ -413,6 +415,25 @@ const checkOutflowCaps = (
       e.timestampMs <= event.timestampMs &&
       event.timestampMs - e.timestampMs < policy.rollingWindowMs
   );
+  const onWalletRollingExceed = (
+    walletSpansMidnight: boolean,
+    dayWalletOutflow: bigint,
+    rollingWalletOutflow: bigint,
+    excess: string
+  ) => {
+    if (
+      walletSpansMidnight &&
+      dayWalletOutflow <= policy.perWalletRollingOutflowCap
+    )
+      fn.pushWalletMidnight(
+        ctx,
+        account,
+        policy.perWalletRollingOutflowCap,
+        rollingWalletOutflow,
+        excess,
+        push
+      );
+  };
   cp.checkRollingAndSponsorCaps({
     event,
     history,
@@ -423,25 +444,7 @@ const checkOutflowCaps = (
     ctx,
     account,
     push,
-    onWalletRollingExceed: (
-      walletSpansMidnight,
-      dayWalletOutflow,
-      rollingWalletOutflow,
-      excess
-    ) => {
-      if (
-        walletSpansMidnight &&
-      dayWalletOutflow <= policy.perWalletRollingOutflowCap
-      )
-        fn.pushWalletMidnight(
-          ctx,
-          account,
-          policy.perWalletRollingOutflowCap,
-          rollingWalletOutflow,
-          excess,
-          push
-        );
-    },
+    onWalletRollingExceed,
   });
 };
 
