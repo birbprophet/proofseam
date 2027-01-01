@@ -222,3 +222,129 @@ export const runPredicateWeakeningThroughTypes = () =>
       assert.strictEqual(verdict.runs, 2);
     })
   );
+
+export const runInternalNameRelocationImmutability = () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = yield* workspace;
+      const baseSpec = Arr.join(
+        [
+          "namespace Demo",
+          "private def hiddenStep (n : Nat) : Nat := n + 2",
+          "private def widenedStep (n : Nat) : Nat := n + 3",
+          "def matchStep : Nat → Nat",
+          "  | 0 => 1",
+          "  | n + 1 => n + 2",
+          "def pubComb (n : Nat) : Nat :=",
+          "  hiddenStep n + widenedStep n + matchStep n",
+          "private theorem privClaim : hiddenStep 1 = 3 := rfl",
+          "theorem pubClaim : pubComb 0 = 6 := rfl",
+          "end Demo",
+        ],
+        "\n"
+      );
+      const scenarios = [
+        "relocate-clean",
+        "mutate-private-body",
+        "mutate-match-branch",
+        "mutate-private-type",
+        "mutate-public-theorem-type",
+        "rename-public-theorem",
+        "mutate-public-def-body",
+        "rename-public-def",
+      ] as const;
+      const verdict = yield* exhaustive({
+        axes: { scenario: scenarios },
+        prop: ({ scenario }) =>
+          Effect.gen(function* () {
+            const basePath = path.join(root, `reloc-base-${scenario}`);
+            const headPath = path.join(root, `reloc-head-${scenario}`);
+            fs.mkdirSync(basePath);
+            fs.mkdirSync(headPath);
+            fs.writeFileSync(path.join(basePath, "Spec.lean"), baseSpec);
+            const hiddenBody =
+              scenario === "mutate-private-body"
+                ? "if n = 0 then 2 else n + 2"
+                : "n + 2";
+            const matchBranch =
+              scenario === "mutate-match-branch" ? "n + 9" : "n + 2";
+            const combName =
+              scenario === "rename-public-def" ? "pubCombRenamed" : "pubComb";
+            const combBody =
+              scenario === "mutate-public-def-body"
+                ? "matchStep n + widenedStep n + hiddenStep n"
+                : "hiddenStep n + widenedStep n + matchStep n";
+            const privLine =
+              scenario === "mutate-private-type"
+                ? "private theorem privClaim : hiddenStep 1 = 3 ∧ True := ⟨rfl, trivial⟩"
+                : "private theorem privClaim : hiddenStep 1 = 3 := rfl";
+            const headSub = Arr.join(
+              [
+                "namespace Demo",
+                `private def hiddenStep (n : Nat) : Nat := ${hiddenBody}`,
+                "def widenedStep (n : Nat) : Nat := n + 3",
+                "def matchStep : Nat → Nat",
+                "  | 0 => 1",
+                `  | n + 1 => ${matchBranch}`,
+                `def ${combName} (n : Nat) : Nat := ${combBody}`,
+                privLine,
+                "end Demo",
+              ],
+              "\n"
+            );
+            const pubSuffix =
+              scenario === "rename-public-theorem" ? "Renamed" : "";
+            const pubLine =
+              scenario === "mutate-public-theorem-type"
+                ? `theorem pubClaim : ${combName} 0 = 6 ∧ True := ⟨rfl, trivial⟩`
+                : `theorem pubClaim${pubSuffix} : ${combName} 0 = 6 := rfl`;
+            const headSpec = Arr.join(
+              ["import SpecSub", "namespace Demo", pubLine, "end Demo"],
+              "\n"
+            );
+            fs.writeFileSync(path.join(headPath, "SpecSub.lean"), headSub);
+            fs.writeFileSync(path.join(headPath, "Spec.lean"), headSpec);
+            const outcome = yield* Effect.result(
+              verifyStatementImmutability({ basePath, headPath })
+            );
+            assert.isTrue(
+              Result.isSuccess(outcome),
+              Result.isFailure(outcome) ? outcome.failure.message : ""
+            );
+            if (Result.isSuccess(outcome)) {
+              const rep = outcome.success;
+              const statusByName = new Map(
+                Arr.map(rep.entries, (e) => [e.name, e.status] as const)
+              );
+              const accepted = scenario === "relocate-clean";
+              assert.strictEqual(rep.immutable, accepted, scenario);
+              if (accepted) {
+                assert.deepStrictEqual(rep.violations, [], scenario);
+                assert.strictEqual(
+                  statusByName.get("Demo.pubClaim"),
+                  "unchanged",
+                  scenario
+                );
+              } else {
+                assert.isAbove(rep.violations.length, 0, scenario);
+                if (scenario === "rename-public-theorem") {
+                  assert.strictEqual(
+                    statusByName.get("Demo.pubClaim"),
+                    "removed",
+                    scenario
+                  );
+                } else if (scenario !== "mutate-private-type") {
+                  assert.strictEqual(
+                    statusByName.get("Demo.pubClaim"),
+                    "changed",
+                    scenario
+                  );
+                }
+              }
+            }
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(verdict.runs, scenarios.length);
+    })
+  );

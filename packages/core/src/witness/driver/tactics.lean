@@ -1,15 +1,163 @@
-def thmSig (env : Environment) (ls : NameSet) (n : Name) : Option String :=
-  let ce (ps : List Name) (e : Expr) := (canonExpr env ps e).getD s!"H:{e.hash}"
-  let cs (ps : List Name) (c : Name) := ((env.find? c).map (ce ps ·.type)).getD ""
-  let dep (d : Name) := match env.find? d with
-    | some (.defnInfo v) => s!"{d}:{ce v.levelParams v.type}:{ce v.levelParams v.value}" | some (.inductInfo v) => s!"{d}:{ce v.levelParams v.type}:{v.ctors.map (cs v.levelParams)}"
-    | some ci => s!"{d}:{ce ci.levelParams ci.type}" | none => d.toString
+def isMatchAux (env : Environment) (c : Name) : Bool :=
+  (declRangeExt.find? env c).isNone &&
+    (Meta.isMatcherCore env c ||
+      match privateToUserName c with
+      | .str _ s => s.startsWith "match_" && isDigits (s.drop 6)
+      | _ => false)
+def isInternSigName (env : Environment) (c : Name) : Bool :=
+  isPrivateName c || isMatchAux env c || isProofAux env c
+def ciTag : ConstantInfo → Nat
+  | .axiomInfo _ => 0 | .defnInfo _ => 1 | .thmInfo _ => 2 | .opaqueInfo _ => 3
+  | .quotInfo _ => 4 | .inductInfo _ => 5 | .ctorInfo _ => 6 | .recInfo _ => 7
+def buildVisRen (envB envH : Environment) (bN hN : Array Name) (bSet hSet : NameSet) : NameMap Name := Id.run do
+  let bOnly := bN.filter fun b => !hSet.contains b && isPrivateName b && !isMatchAux envB b && !isProofAux envB b
+  let hOnly := hN.filter fun h => !bSet.contains h && !isMatchAux envH h && !isProofAux envH h
+  let mut byUser : Std.HashMap Name (Array Name) := {}
+  for h in hOnly do
+    let u := privateToUserName h
+    byUser := byUser.insert u ((byUser.getD u #[]).push h)
+  let mut cands : Array (Name × Name) := #[]
+  for b in bOnly do
+    let some ciB := envB.find? b | continue
+    let u := privateToUserName b
+    let pm := privMod b
+    let mut hs := byUser.getD u #[]
+    if pm != .anonymous && (pm ++ u) != u then
+      hs := hs ++ byUser.getD (pm ++ u) #[]
+    for h in hs do
+      if isVisMove b h then
+        if let some ciH := envH.find? h then
+          if ciTag ciB == ciTag ciH then
+            cands := cands.push (b, h)
+  let mut bCnt : NameMap Nat := {}
+  let mut hCnt : NameMap Nat := {}
+  for (b, h) in cands do
+    bCnt := bCnt.insert b ((bCnt.find? b |>.getD 0) + 1)
+    hCnt := hCnt.insert h ((hCnt.find? h |>.getD 0) + 1)
+  let mut ren : NameMap Name := {}
+  for (b, h) in cands do
+    if bCnt.find? b == some 1 && hCnt.find? h == some 1 then
+      ren := ren.insert h b
+  return ren
+structure SigState where
+  ids : NameMap Nat := {}
+  queue : Array Name := #[]
+def internOf (isInt : Name → Bool) (c : Name) : StateM SigState (Option Nat) := do
+  if !isInt c then return none
+  let st ← get
+  match st.ids.find? c with
+  | some idx => return some idx
+  | none =>
+    let idx := st.queue.size
+    set ({ ids := st.ids.insert c idx, queue := st.queue.push c } : SigState)
+    return some idx
+partial def normExprSig (isInt : Name → Bool) (e : Expr) : StateM SigState Expr := do
+  match e with
+  | .const n ls =>
+    match ← internOf isInt n with
+    | some idx => return .const (Name.num `_ps_i idx) ls
+    | none => return e
+  | .proj n i s =>
+    let n' ← match ← internOf isInt n with
+      | some idx => pure (Name.num `_ps_i idx)
+      | none => pure n
+    return .proj n' i (← normExprSig isInt s)
+  | .app f a => return .app (← normExprSig isInt f) (← normExprSig isInt a)
+  | .lam nm t b bi => return .lam nm (← normExprSig isInt t) (← normExprSig isInt b) bi
+  | .forallE nm t b bi => return .forallE nm (← normExprSig isInt t) (← normExprSig isInt b) bi
+  | .letE nm t v b nd => return .letE nm (← normExprSig isInt t) (← normExprSig isInt v) (← normExprSig isInt b) nd
+  | .mdata _ b => normExprSig isInt b
+  | _ => return e
+partial def canonExprSigM (isInt : Name → Bool) (ps : List Name) (e : Expr) :
+    StateT Nat (StateM SigState) (Option String) := do
+  let f ← get
+  if f == 0 then return none
+  set (f - 1)
+  match e with
+  | .bvar i => return some s!"B{i}"
+  | .fvar i => return some s!"F({i.name})"
+  | .mvar i => return some s!"M({i.name})"
+  | .sort l => return some s!"U({canonLvl ps l})"
+  | .app fn a =>
+    let some sf ← canonExprSigM isInt ps fn | return none
+    let some sa ← canonExprSigM isInt ps a | return none
+    return some s!"A({sf},{sa})"
+  | .lam _ t b _ =>
+    let some st ← canonExprSigM isInt ps t | return none
+    let some sb ← canonExprSigM isInt ps b | return none
+    return some s!"L({st},{sb})"
+  | .forallE _ t b _ =>
+    let some st ← canonExprSigM isInt ps t | return none
+    let some sb ← canonExprSigM isInt ps b | return none
+    return some s!"P({st},{sb})"
+  | .letE _ t v b _ =>
+    let some st ← canonExprSigM isInt ps t | return none
+    let some sv ← canonExprSigM isInt ps v | return none
+    let some sb ← canonExprSigM isInt ps b | return none
+    return some s!"E({st},{sv},{sb})"
+  | .const n ls =>
+    let lvls := String.intercalate "," (ls.map (canonLvl ps))
+    match ← liftM (internOf isInt n) with
+    | some idx => return some s!"I({idx};{lvls})"
+    | none => return some s!"C({n};{lvls})"
+  | .lit (.natVal n) => return some s!"N({n})"
+  | .lit (.strVal s) => return some s!"Q({s.length}:{s})"
+  | .mdata _ b => canonExprSigM isInt ps b
+  | .proj n i s =>
+    let lbl ← match ← liftM (internOf isInt n) with
+      | some idx => pure s!"I{idx}"
+      | none => pure n.toString
+    let some ss ← canonExprSigM isInt ps s | return none
+    return some s!"J({lbl},{i},{ss})"
+def ceSig (isInt : Name → Bool) (ps : List Name) (e : Expr) : StateM SigState String := do
+  let st0 ← get
+  match ← (canonExprSigM isInt ps e).run' 2000 with
+  | some s => return s
+  | none =>
+    set st0
+    let e' ← normExprSig isInt e
+    return s!"H:{e'.hash}"
+def thmSig (env : Environment) (ls : NameSet) (ren : NameMap Name) (n : Name) : Option String :=
   match env.find? n with
-  | some (.thmInfo ti) => some s!"{ti.levelParams.length}:{ce ti.levelParams ti.type}|{(transDeps env ls false n).toList.map dep}"
+  | some (.thmInfo ti) =>
+    let deps := transDeps env ls false n
+    let eff (c : Name) : Name := ren.find? c |>.getD c
+    let isInt (c : Name) : Bool := deps.contains c && (isInternSigName env c || isPrivateName (eff c))
+    let go : StateM SigState String := do
+      let thmTy ← ceSig isInt ti.levelParams ti.type
+      let fmtDep (lbl : String) (d : Name) : StateM SigState String := do
+        match env.find? d with
+        | some (.defnInfo v) =>
+          let t ← ceSig isInt v.levelParams v.type
+          let val ← ceSig isInt v.levelParams v.value
+          return s!"{lbl}:{t}:{val}"
+        | some (.inductInfo v) =>
+          let t ← ceSig isInt v.levelParams v.type
+          let cs ← v.ctors.mapM fun c => do
+            match env.find? c with
+            | some ci => ceSig isInt v.levelParams ci.type
+            | none => return ""
+          return s!"{lbl}:{t}:{cs}"
+        | some ci =>
+          let t ← ceSig isInt ci.levelParams ci.type
+          return s!"{lbl}:{t}"
+        | none => return lbl
+      let mut out : Array String := #[]
+      for d in deps.toList do
+        if !isInt d then
+          out := out.push (← fmtDep d.toString d)
+      let mut idx := 0
+      while idx < (← get).queue.size do
+        let d := (← get).queue[idx]!
+        out := out.push (← fmtDep s!"I{idx}" d)
+        idx := idx + 1
+      return s!"{ti.levelParams.length}:{thmTy}|{out.toList}"
+    some (go.run' ({} : SigState))
   | _ => none
-def thmMap (env : Environment) (ls : Array Name) (ns : Array Name) : Json :=
+def thmMap (env : Environment) (ls : Array Name) (ren : NameMap Name) (ns : Array Name) : Json :=
   let s := ls.foldl NameSet.insert {}
-  .mkObj (ns.toList.filterMap fun n => (thmSig env s n).map fun sg => (n.toString, .str sg))
+  .mkObj (ns.toList.filterMap fun n =>
+    (thmSig env s ren n).map fun sg => ((ren.find? n |>.getD n).toString, .str sg))
 def isRecDef (env : Environment) (ls : NameSet) (n : Name) : Bool :=
   (transDeps env ls true n).contains n || match env.find? n with
     | some (.defnInfo d) => d.value.getUsedConstants.any fun c => c == ``WellFounded.fix || match c with
