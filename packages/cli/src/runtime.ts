@@ -12,7 +12,7 @@ import * as Sh from "./cli-shared.ts";
 
 const supported = {
   "@effect/ui-opentui": "4.2.3",
-  "@milkenjoyer/formal": "0.26.2",
+  "@milkenjoyer/formal": "0.27.0",
   "z3-solver": "5.5.0",
 } as const;
 
