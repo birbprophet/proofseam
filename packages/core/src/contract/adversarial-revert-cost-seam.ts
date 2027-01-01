@@ -77,7 +77,7 @@ const {
   MAX_U128_DIGITS,
   PATH_PART,
   UINT_RE,
-  sortStrings,
+  sortStrings
 } = Sch;
 const { isAsciiHex, isTsLineTerminator } = Lex;
 const { bigMax, canRetry, subClamp } = Mod;

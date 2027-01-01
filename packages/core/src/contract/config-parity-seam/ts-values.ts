@@ -36,7 +36,7 @@ const { unwrapTsExpr } = tsSafetyOps;
 const {
   canonicalParityValue,
   parseExactIntBigInt,
-  parseExactIntValue,
+  parseExactIntValue
 } = canonOps;
 
 export type IsUnsafeTsIntFn = (

@@ -26,7 +26,7 @@ const {
   renderCurve,
   renderFields,
   utcDayOf,
-  buildVerdict,
+  buildVerdict
 } = coSchemaOps;
 
 const pushF = (

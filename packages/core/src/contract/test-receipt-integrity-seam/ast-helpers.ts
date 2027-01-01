@@ -60,10 +60,7 @@ export const unwrapExpr = (node: unknown): unknown => {
   return cur;
 };
 
-const propKeyName = (
-  node: unknown,
-  computed: boolean
-): string | null => {
+const propKeyName = (node: unknown, computed: boolean): string | null => {
   const inner = unwrapExpr(node);
   if (!isRec(inner)) return null;
   if (!computed && inner["type"] === "Identifier")
@@ -143,10 +140,7 @@ const pathsOverlap = (a: string, b: string): boolean =>
   Str.startsWith(`${a}.`)(b) ||
   Str.startsWith(`${a}[`)(b);
 
-const suiteCovers = (
-  hookSuite: string,
-  mutationSuite: string
-): boolean =>
+const suiteCovers = (hookSuite: string, mutationSuite: string): boolean =>
   hookSuite === "" ||
   mutationSuite === hookSuite ||
   Str.startsWith(`${hookSuite}/`)(mutationSuite);

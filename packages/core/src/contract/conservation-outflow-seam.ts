@@ -56,7 +56,7 @@ const {
   bucketTotal,
   isPauseGated,
   buildVerdict,
-  refuseInput,
+  refuseInput
 } = sc;
 
 const INVALID_UTILIZATION = -1n;

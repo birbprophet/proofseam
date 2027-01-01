@@ -26,7 +26,7 @@ const {
   poolInput,
   poolStep,
   receive,
-  withoutFields,
+  withoutFields
 } = poolOps;
 
 export const POOL_REJECTED: ReadonlyArray<

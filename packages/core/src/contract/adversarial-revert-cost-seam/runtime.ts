@@ -50,14 +50,14 @@ const {
   pushMalformedSourceViolations,
   pushPolicyFinding,
   runEvaluateDecoded,
-  verifySingleSourceSpec,
+  verifySingleSourceSpec
 } = hubOps;
 const { containsSymbolInStripped, runStripCommentsAndStrings } = lexerOps;
 const {
   bigMax,
   checkIdentityBaseOverflows,
   replayWitnessActions,
-  subClamp,
+  subClamp
 } = modelOps;
 
 type DecodeErr = { readonly message: string };

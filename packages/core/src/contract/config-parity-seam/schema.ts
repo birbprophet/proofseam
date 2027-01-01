@@ -32,7 +32,7 @@ export const {
   Literal: L,
   Literals: Lit,
   Union: U,
-  optionalKey: Opt,
+  optionalKey: Opt
 } = S;
 
 export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([

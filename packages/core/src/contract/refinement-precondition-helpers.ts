@@ -28,7 +28,7 @@ const {
   obMsg,
   dischargeMsg,
   partialFinding,
-  buildVerdict,
+  buildVerdict
 } = refinementSchemaOps;
 
 export interface FormalTransitionEntry {

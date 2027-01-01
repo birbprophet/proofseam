@@ -36,7 +36,7 @@ const {
   collectPatternNames,
   exitsBeyond,
   mergeShadows,
-  scanPatternTargets,
+  scanPatternTargets
 } = shadowOps;
 
 const EMPTY_LABELS: ReadonlySet<string> = new Set();

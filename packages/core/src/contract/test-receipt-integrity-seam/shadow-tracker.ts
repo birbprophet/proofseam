@@ -117,10 +117,7 @@ const exitsBeyond = (
   return "none";
 };
 
-const collectPatternNames = (
-  pattern: unknown,
-  out: Set<string>
-): void => {
+const collectPatternNames = (pattern: unknown, out: Set<string>): void => {
   if (Arr.isArray(pattern)) {
     for (const item of pattern) collectPatternNames(item, out);
     return;
@@ -213,10 +210,7 @@ const scanPatternTargets = (
   }
 };
 
-const collectHoistedShadows = (
-  node: unknown,
-  out: Set<string>
-): void => {
+const collectHoistedShadows = (node: unknown, out: Set<string>): void => {
   if (Arr.isArray(node)) {
     for (const item of node) collectHoistedShadows(item, out);
     return;
@@ -390,10 +384,7 @@ const poisonBinding = (tracker: BindingTracker, name: string): void => {
   tracker.poisoned.add(name);
 };
 
-const poisonPattern = (
-  tracker: BindingTracker,
-  pattern: unknown
-): void => {
+const poisonPattern = (tracker: BindingTracker, pattern: unknown): void => {
   const names = new Set<string>();
   collectPatternNames(pattern, names);
   for (const name of names) poisonBinding(tracker, name);

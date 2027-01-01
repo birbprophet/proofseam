@@ -50,7 +50,7 @@ const {
   eventsOf,
   localUse,
   usesOf,
-  definitionOf,
+  definitionOf
 } = workflowPinsOps;
 
 const allowance = {

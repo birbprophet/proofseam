@@ -85,7 +85,7 @@ const {
   MAX_CONFIG_PARITY_SOURCE_CHARS,
   MAX_CONFIG_PARITY_VALUE_DEPTH,
   MAX_FORBIDDEN_KEY_SCAN_NODES,
-  sCode,
+  sCode
 } = Sch;
 const { wireDiagnostic, wireValues } = Cmp;
 const canonicalSelectorIdentity = (

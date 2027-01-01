@@ -46,7 +46,7 @@ const {
   parenEnd,
   takesName,
   testEnd,
-  unquoted,
+  unquoted
 } = shellScanLex;
 
 const scan = (text: string) => {

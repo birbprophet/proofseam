@@ -61,7 +61,7 @@ const {
   MAX_TEST_RECEIPT_SOURCES,
   MAX_TEST_RECEIPT_TOTAL_DIAGNOSTICS,
   canonicalFileEntry,
-  sortStrings,
+  sortStrings
 } = Sch;
 
 type Fnd = Sch.TestReceiptIntegrityFinding;
@@ -599,11 +599,7 @@ const evaluateValidated = (
     input.files.length > 0 &&
     (validPassedTests < 1 || validExecutedAssertions < 1)
   ) {
-    M.pushVacuousReceipt(
-      violations,
-      validPassedTests,
-      validExecutedAssertions
-    );
+    M.pushVacuousReceipt(violations, validPassedTests, validExecutedAssertions);
   }
 
   const hygieneStats = evaluateHygiene({
