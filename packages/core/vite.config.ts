@@ -55,6 +55,18 @@ export default defineConfig({
     copy: [
       { from: "src/witness/driver.lean", to: "dist/witness" },
       { from: "src/witness/driver.lean", to: "dist" },
+      { from: "src/witness/driver/prelude.lean", to: "dist/witness/driver" },
+      { from: "src/witness/driver/tactics.lean", to: "dist/witness/driver" },
+      { from: "src/witness/driver/compare.lean", to: "dist/witness/driver" },
+      { from: "src/witness/driver/analyze-a.lean", to: "dist/witness/driver" },
+      { from: "src/witness/driver/analyze-b.lean", to: "dist/witness/driver" },
+      { from: "src/witness/driver/gate.lean", to: "dist/witness/driver" },
+      { from: "src/witness/driver/prelude.lean", to: "dist/driver" },
+      { from: "src/witness/driver/tactics.lean", to: "dist/driver" },
+      { from: "src/witness/driver/compare.lean", to: "dist/driver" },
+      { from: "src/witness/driver/analyze-a.lean", to: "dist/driver" },
+      { from: "src/witness/driver/analyze-b.lean", to: "dist/driver" },
+      { from: "src/witness/driver/gate.lean", to: "dist/driver" },
     ],
   },
 });

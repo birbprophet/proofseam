@@ -62,11 +62,24 @@ const versions = {
   "@effect/ui-opentui": terminal.version,
 };
 
+const witnessDir = resolve(cliDir, "..", "core", "src", "witness");
+const witnessDriverParts = [
+  "prelude.lean",
+  "tactics.lean",
+  "compare.lean",
+  "analyze-a.lean",
+  "analyze-b.lean",
+  "gate.lean",
+] as const;
+
 const assets = [
   resolveAsset("web-tree-sitter", "web-tree-sitter.wasm"),
   resolveAsset("tree-sitter-rust", "tree-sitter-rust.wasm"),
   wasm,
-  realpathSync(resolve(cliDir, "..", "core", "src", "witness", "driver.lean")),
+  realpathSync(join(witnessDir, "driver.lean")),
+  ...Arr.map(witnessDriverParts, (part) =>
+    realpathSync(join(witnessDir, "driver", part))
+  ),
 ];
 
 const args = [

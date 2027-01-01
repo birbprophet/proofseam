@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert } from "@effect/vitest";
@@ -15,6 +14,7 @@ import { exhaustive } from "../../exhaustive.fake.ts";
 import { resolveStagedExec } from "../../staged-exec.ts";
 import { hostOps } from "../../staged-harness.fake.ts";
 import * as V from "../../verifier/sandbox.ts";
+import { runtimeExecOps } from "../runtime-exec.ts";
 import * as W from "../runtime.ts";
 import { LAKE, stagingOps } from "./support.fake.ts";
 
@@ -385,9 +385,7 @@ export const testRefusesGitMetadataAndControlChars = () =>
 
 export const testCompilesHashedDriverSource = () =>
   Effect.gen(function* () {
-    const driverSource = readUtf8(
-      fileURLToPath(new URL("../driver.lean", import.meta.url))
-    );
+    const driverSource = yield* runtimeExecOps.readDriver();
     const result = yield* exhaustive({
       axes: { jobs: [1, 2] as const },
       prop: ({ jobs }) =>
