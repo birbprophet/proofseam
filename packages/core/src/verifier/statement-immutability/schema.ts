@@ -10,7 +10,6 @@ const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 const { Union: U, Boolean: B } = S;
 const NE = C.WellFormedString;
 const H = C.Sha256Digest;
-const STRICT = { onExcessProperty: "error" } as const;
 
 export const StatementImmutabilityViolationCode = Lit([
   "invalid-receipt",
@@ -99,4 +98,3 @@ export const StatementImmutabilityVerdict = St({
 );
 export type StatementImmutabilityVerdict =
   typeof StatementImmutabilityVerdict.Type;
-
