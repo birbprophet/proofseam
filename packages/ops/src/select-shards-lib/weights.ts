@@ -38,9 +38,9 @@ export const OPS_VERIFIER_SUITES: ReadonlySet<string> = new Set([
   "packages/ops/src/step-limit.mbt.test.ts",
 ]);
 
-export const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<
-  readonly [string, string]
-> = [
+type MintArtifact = readonly [string, string];
+
+export const DOGFOOD_MINT_ARTIFACTS: ReadonlyArray<MintArtifact> = [
   [
     "packages/core/src/verifier/lean-ts-conformance.jsonl",
     "proofseam.tsconformance",
