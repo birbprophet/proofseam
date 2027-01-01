@@ -486,9 +486,7 @@ const pushOversizedSource = (
   });
 };
 
-const pushEmptyTable = (
-  violations: Array<ConfigParityFinding>
-): void => {
+const pushEmptyTable = (violations: Array<ConfigParityFinding>): void => {
   violations.push({
     code: "empty-parity-table",
     symbolId: "<table-empty>",

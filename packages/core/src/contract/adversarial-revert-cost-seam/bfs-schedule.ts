@@ -39,10 +39,7 @@ export interface ObservedStats {
   maxObservedInFlight: number;
 }
 
-const observeMachineState = (
-  st: MachineState,
-  stats: ObservedStats
-): void => {
+const observeMachineState = (st: MachineState, stats: ObservedStats): void => {
   if (st.actualWorkerSpent > stats.maxObservedGlobalDrain) {
     stats.maxObservedGlobalDrain = st.actualWorkerSpent;
   }

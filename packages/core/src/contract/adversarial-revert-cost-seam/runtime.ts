@@ -229,11 +229,7 @@ type SrcBoundKind =
   | "contentType"
   | "contentLen";
 
-const srcBoundErr = (
-  kind: SrcBoundKind,
-  val: number,
-  cap?: number
-): string => {
+const srcBoundErr = (kind: SrcBoundKind, val: number, cap?: number): string => {
   if (kind === "arr") return "Sources must be an array";
   if (kind === "count")
     return `Sources count ${String(val)} exceeds raw cap ${String(cap)}`;
@@ -370,10 +366,7 @@ const checkSrcItemPrelude = (s: unknown, i: number): string | null => {
   return null;
 };
 
-const breachRestMatch = (
-  actual: BreachInfo,
-  expected: BreachInfo
-): boolean =>
+const breachRestMatch = (actual: BreachInfo, expected: BreachInfo): boolean =>
   actual.identity === expected.identity &&
   actual.observedCost === expected.observedCost &&
   actual.limitCost === expected.limitCost &&
@@ -405,10 +398,7 @@ const globalBudgetBreach = (
     cfg.caps.globalDailyBudget
   );
 
-const globalDrainBreach = (
-  cfg: ModelConfig,
-  state: MachineState
-): BreachInfo =>
+const globalDrainBreach = (cfg: ModelConfig, state: MachineState): BreachInfo =>
   makeCapBreach(
     "global-drain-cap-exceeded",
     undefined,
@@ -470,11 +460,7 @@ const makePolicyPusher = (
   return { maxWorkerCost, revLimit, push };
 };
 
-const isBraceUnicodeTail = (
-  s: string,
-  j: number,
-  hexCount: number
-): boolean =>
+const isBraceUnicodeTail = (s: string, j: number, hexCount: number): boolean =>
   hexCount > 0 &&
   j >= 2 &&
   s[j] === "{" &&

@@ -30,10 +30,7 @@ export type AstNode = Record<string, AstVal>;
 export const isRecordNode = (v: unknown): v is AstNode =>
   typeof v === "object" && v !== null && !Arr.isArray(v);
 
-const patternBindsIdentifier = (
-  pattern: unknown,
-  target: string
-): boolean => {
+const patternBindsIdentifier = (pattern: unknown, target: string): boolean => {
   if (!isRecordNode(pattern)) return false;
   const t = pattern["type"];
   if (t === "Identifier") return pattern["name"] === target;

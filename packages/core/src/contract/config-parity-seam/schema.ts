@@ -410,11 +410,4 @@ export interface ExtractedBinding {
   readonly named?: boolean;
 }
 
-export const schOps = {
-  sCode,
-  sEnds,
-  sIdx,
-  sInc,
-  sSlice,
-  sStarts,
-};
+export const schOps = { sCode, sEnds, sIdx, sInc, sSlice, sStarts };

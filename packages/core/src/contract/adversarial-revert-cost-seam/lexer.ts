@@ -177,10 +177,7 @@ const stepTemplateLiteral = (
   st.i += 1;
 };
 
-const stepTemplateBrace = (
-  ch: string | undefined,
-  st: LexCursor
-): boolean => {
+const stepTemplateBrace = (ch: string | undefined, st: LexCursor): boolean => {
   if (ch === "{") {
     const lastIdx = st.templateBraceDepths.length - 1;
     const depth = st.templateBraceDepths[lastIdx];
@@ -409,11 +406,7 @@ const tryScanSingleQuote = (
   return true;
 };
 
-const stepTsToken = (
-  content: string,
-  n: number,
-  st: LexCursor
-): void => {
+const stepTsToken = (content: string, n: number, st: LexCursor): void => {
   const ch = content[st.i];
   const next = content[st.i + 1];
   if (isLexWhitespace(ch)) {

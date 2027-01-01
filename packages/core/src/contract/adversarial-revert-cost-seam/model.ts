@@ -230,10 +230,7 @@ const applyAdmit = (
   };
 };
 
-const applyRollover = (
-  cfg: ModelConfig,
-  state: MachineState
-): MachineState => {
+const applyRollover = (cfg: ModelConfig, state: MachineState): MachineState => {
   const { epochRolloverResets } = cfg.settlement;
   const resetGlobal =
     epochRolloverResets === "both" || epochRolloverResets === "global-only";
