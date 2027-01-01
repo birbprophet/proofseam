@@ -1,0 +1,800 @@
+{
+  "mbt": {
+    "packages/ops/src/specs-anchors.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/specs-anchors.ts",
+        ".github/workflows/ready.yml",
+        "packages/ops/src/specs-anchors-harness.fake.ts",
+        "packages/ops/src/specs-anchors-2.mbt.test.ts",
+        "packages/ops/src/specs-anchors-tests.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "if (Result.isFailure(source)) return source.failure;",
+          "replace": "if (Result.isFailure(source)) return undefined;",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "if (first < 0) return \"find has no match\";",
+          "replace": "if (first < 0) return undefined;",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "bytes.indexOf(needle, first + 1)",
+          "replace": "bytes.indexOf(needle, first + needle.length)",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "bytes.indexOf(needle, first + 1);\n  return second < 0",
+          "replace": "bytes.indexOf(needle, first + 1);\n  return true",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "if (Arr.some(paths, (path) => lstatSync(path).isSymbolicLink()))",
+          "replace": "if (lstatSync(join(root, file)).isSymbolicLink())",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "if (Arr.some(paths, (path) => lstatSync(path).isSymbolicLink()))",
+          "replace": "if (Arr.some(Arr.dropRight(paths, 1), (path) => lstatSync(path).isSymbolicLink()))",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "if (earlier === undefined) seen.set(triple, here);",
+          "replace": "",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "const earlier = seen.get(triple);",
+          "replace": "const earlier = Str.startsWith(`${suite} `)(seen.get(triple) ?? \"\") ? seen.get(triple) : undefined;",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "onExcessProperty: \"error\"",
+          "replace": "onExcessProperty: \"ignore\"",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "const problems = [...auditAnchors({ root, suites })];",
+          "replace": "const problems = [...Arr.take(auditAnchors({ root, suites }), 0)];",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "problems.length === 0 ? Result.succeed(summary) : Result.fail(problems)",
+          "replace": "Result.succeed(problems.length === 0 ? summary : summary)",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "covers: S.NonEmptyArray(RepoFile)",
+          "replace": "covers: S.optionalKey(S.Unknown)",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "covers: S.NonEmptyArray(RepoFile)",
+          "replace": "covers: S.Array(RepoFile)",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "covers: S.NonEmptyArray(RepoFile)",
+          "replace": "covers: S.NonEmptyArray(S.String)",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "const Section = S.Record(RepoFile, Suite);",
+          "replace": "const Section = S.Record(S.String, Suite);",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "    ...CoverageManifest.fields,\n",
+          "replace": "    ...CoverageManifest.fields,\n    specs: S.optionalKey(S.Unknown),\n",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "    ...CoverageManifest.fields,\n",
+          "replace": "    ...CoverageManifest.fields,\n    includes: S.optionalKey(S.Unknown),\n",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "fatal: true",
+          "replace": "fatal: false",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "R.toEntries({ mbt, proofs, security })",
+          "replace": "R.toEntries({ mbt, proofs })",
+          "killedBy": "audits the proof and security sections like the mutation suites"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "R.toEntries({ mbt, proofs, security })",
+          "replace": "R.toEntries({ mbt, security })",
+          "killedBy": "audits the proof and security sections like the mutation suites"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "parseStrictJson(text), ({ message }) => message",
+          "replace": "Result.try(() => JSON.parse(text)), () => \"invalid\"",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "breaks: S.NonEmptyArray(S.Unknown)",
+          "replace": "breaks: S.Array(S.Unknown)",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "(literal)}$",
+          "replace": "(literal)}",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "(?:^| > )",
+          "replace": "^",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "\"(?: >)? \"",
+          "replace": " \" \"",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "\"\\\\$&\"",
+          "replace": "\"$&\"",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "return [`${at}: missing test name`]",
+          "replace": "return []",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "return [`${label}: unresolved suite`]",
+          "replace": "return []",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "return [`${label}: no match`]",
+          "replace": "return []",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "matches.length !== 1",
+          "replace": "matches.length > 2",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "test.fails || test.mode !== \"run\"",
+          "replace": "test.mode !== \"run\"",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-tests.ts",
+          "find": "test.fails || test.mode !== \"run\")",
+          "replace": "test.fails)",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "name: killedBy",
+          "replace": "name: undefined",
+          "killedBy": "preserves the file and title of every break and model twin"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "references.push({ file: path, at, name: test });",
+          "replace": "references.slice(0);",
+          "killedBy": "preserves the file and title of every break and model twin"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/ops/src/specs-anchors-2.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/specs-anchors.ts",
+        ".github/workflows/ready.yml",
+        "packages/ops/src/specs-anchors-harness.fake.ts",
+        "packages/ops/src/specs-anchors.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(S.Struct(MutationBreak.fields), strict)",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(MutationBreak)",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(S.Struct({ ...MutationBreak.fields, file: S.String }), strict)",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "S.decodeUnknownResult(MutationBreak, strict)",
+          "replace": "S.decodeUnknownResult(S.Struct({ ...MutationBreak.fields, find: S.String }), strict)",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/ops/src/specs-anchors-git.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/specs-anchors.ts",
+        "packages/ops/src/specs-anchor-guard.ts",
+        "toolchain.manifest.json",
+        "packages/ops/src/specs-anchors-harness.fake.ts",
+        "packages/ops/src/specs-anchors-collect.ts",
+        "packages/ops/src/specs-anchors-resolve.ts",
+        "packages/core/src/specs-anchors-runner.fake.ts",
+        "packages/core/vite.config.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "Result.isSuccess(verdict) ? 0 : 1",
+          "replace": "0",
+          "killedBy": "runs in toolchain guard and exits with the verdict"
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"packages/ops/src/specs-anchor-guard.ts\"",
+          "replace": "\"packages/ops/src/specs-anchor-guard.ts\", \".\"",
+          "killedBy": "runs in toolchain guard and exits with the verdict"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "if (!tracked.has(cover)) {",
+          "replace": "if (false) {",
+          "killedBy": "runs in toolchain guard and exits with the verdict"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors.ts",
+          "find": "check(input, auditTests)",
+          "replace": "checkAnchors(input)",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "staticParse: false",
+          "replace": "staticParse: true",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "title: test.fullName",
+          "replace": "title: test.name",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "mode: test.options.mode",
+          "replace": "mode: \"run\"",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "fails: test.options.fails === true",
+          "replace": "fails: false",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-resolve.ts",
+          "find": "next(`${id}?wrapper=${encodeURIComponent(context.parentURL)}`)",
+          "replace": "next(id)",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "collection timed out loading ${data}",
+          "replace": "collection timed out loading unknown",
+          "killedBy": "identifies the stalled entry before the collection deadline"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-resolve.ts",
+          "find": "if (owner === entry) return found",
+          "replace": "if (owner !== undefined) return found",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "allowOnly: false",
+          "replace": "allowOnly: true",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "test.result().errors ?? []",
+          "replace": "[] as Array<Error>",
+          "killedBy": "checks every break and Spock twin against registered Vitest tasks"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "task.mode === \"skip\" || task.result?.state === \"skip\"",
+          "replace": "task.mode === \"todo\"",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (task.mode !== \"run\" && task.mode !== \"queued\") return [];",
+          "replace": "if (task.mode !== \"run\" && task.mode !== \"queued\") return task.type === \"suite\" ? [task] : [];",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "? selected(task) : [task]",
+          "replace": "? [] : [task]",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (record)",
+          "replace": "if (record && messages.length > 0)",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/vite.config.ts",
+          "find": "runner: \"./src/specs-anchors-runner.fake.ts\",",
+          "replace": "runner: undefined,",
+          "killedBy": "requires the runner in suite owners and a required project for every twin"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "project.config.runner !== expected",
+          "replace": "project.config.runner === \"\"",
+          "killedBy": "requires the runner in suite owners and a required project for every twin"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-collect.ts",
+          "find": "projects.includes(s.project.name)",
+          "replace": "s.project.name.length > 0",
+          "killedBy": "requires the runner in suite owners and a required project for every twin"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (this.plan) this.config.bail = 0;",
+          "replace": "if (this.plan) this.config.bail = 1;",
+          "killedBy": "rejects runtime skips as suite errors and preserves filtered and passing tests"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (!filtered) return \"diagnostic retry\";",
+          "replace": "if (false) return \"diagnostic retry\";",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "selectedTests.length !== 1",
+          "replace": "selectedTests.length < 1",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "!pattern.test(task.fullName)",
+          "replace": "false",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "task.result?.state === \"fail\" &&",
+          "replace": "task.result !== undefined &&",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "errors.length > 0 &&",
+          "replace": "errors.length >= 0 &&",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "Arr.every(\n      errors,",
+          "replace": "Arr.some(\n      errors,",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "e.name === \"AssertionError\"",
+          "replace": "e.name === \"AssertionError\" || e.name === \"Error\"",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (eligible(task))",
+          "replace": "if (task.result?.state === \"pass\" || eligible(task))",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "e.name === \"ExhaustiveViolation\"",
+          "replace": "e.name === \"ExhaustiveViolation\" || e.name === \"TestTimeoutError\"",
+          "killedBy": "credits only the single named assertion or model violation in a filtered mutation"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "if (job?.edit) {",
+          "replace": "if (job?.edit && !job.killedBy) {",
+          "killedBy": "rejects a nested Formal mutant whose named test skips before a sibling failure"
+        },
+        {
+          "file": "packages/core/src/specs-anchors-runner.fake.ts",
+          "find": "filtered: this.config.testNamePattern !== undefined",
+          "replace": "filtered: true",
+          "killedBy": "rejects a nested Formal mutant whose named test skips before a sibling failure"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/ops/src/eager-import-guard.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/eager-import-guard.ts",
+        "packages/ops/src/eager-import-guard/analyze.ts",
+        "packages/ops/src/eager-import-guard/check.ts",
+        "packages/ops/src/eager-import-guard/policy.ts",
+        "packages/ops/src/eager-import-guard/syntax.ts",
+        "toolchain.manifest.json",
+        "packages/core/src/witness/core.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (sources.size === 0)",
+          "replace": "if (sources.size < 0)",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (known === \"escaped\" || known === site.use) return;",
+          "replace": "if (known !== undefined) return;",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (waits && site.top) report(site, node, \"awaits\");",
+          "replace": "",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "report(site, node, \"imports a module dynamically\");",
+          "replace": "return;",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "report(site, node, \"loads a CommonJS module\");",
+          "replace": "return;",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "      report(site, node, `reads ${labelOf(chain)}`);",
+          "replace": "      return;",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "      report(site, node, `runs an effect through ${label}`);",
+          "replace": "      return;",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "(target.kind === \"value\" || site.use !== \"evaluated\")",
+          "replace": "target.kind === \"value\"",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (target.kind === \"binding\") invokeBinding(target.binding, site, node);",
+          "replace": "",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "permissionOf(callee, site) === \"defer\"\n",
+          "replace": "permissionOf(callee, site) !== \"run\"\n",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "more.length > 0",
+          "replace": "more.length < 0",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "const kept = permission === \"wrap\" || store ? site.use : \"escaped\";",
+          "replace": "const kept = site.use;",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "const called = site.use === \"evaluated\" ? \"called\" : \"escaped\";",
+          "replace": "const called = \"called\";",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "const use = isImplicit(node) ? \"escaped\" : site.use;\n    if (use === \"evaluated\") return;",
+          "replace": "const use = site.use;\n    if (use === \"evaluated\") return;",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "const use = unwrap(left).type === \"Identifier\" ? site.use : \"escaped\";",
+          "replace": "const use = site.use;",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "visit(operand, { ...site, use: \"escaped\" });",
+          "replace": "visit(operand, site);",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "      report(site, node, `writes ${labelOf(chain)}`);",
+          "replace": "      return;",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (bare) report(site, node, `imports ${specifier} for its side effects`);",
+          "replace": "",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": ": !isReviewedImport(specifier)",
+          "replace": ": false",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "? resolveFile(module.file, specifier) === undefined",
+          "replace": "? false",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "      invoked.clear();\n",
+          "replace": "",
+          "killedBy": "counts each call site and same-line evaluation separately"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (target.kind !== \"relative\") return target;",
+          "replace": "",
+          "killedBy": "follows a call through imports and re-exports to the module that performs it"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "follow(resolveExport(module, [name], new Set()), site, node, name);",
+          "replace": "",
+          "killedBy": "follows a call through imports and re-exports to the module that performs it"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "    lookup(name)(value.scope)?.values.push(value);\n",
+          "replace": "    value.scope.names.get(name);\n",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "        assigned.push([stored, { node: arg, scope }]);",
+          "replace": "        scopes.get(arg);",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "  node[\"declare\"] === true ||\n",
+          "replace": "",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/policy.ts",
+          "find": "Str.startsWith(\"run\")(member) ? \"run\" : \"defer\"",
+          "replace": "Str.startsWith(\"runSync\")(member) ? \"run\" : \"defer\"",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/policy.ts",
+          "find": "return PROCESS_FACTS.has(member) ? \"allow\" : \"refuse\";",
+          "replace": "return \"allow\";",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/policy.ts",
+          "find": "return GLOBALS.has(root) ? \"allow\" : \"refuse\";",
+          "replace": "return \"allow\";",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/policy.ts",
+          "find": "  [\"fs\", [\"constants\"]],",
+          "replace": "  [\"fs\", EVERY],",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/policy.ts",
+          "find": "if (!EFFECT_PURE.has(module)) return \"refuse\";",
+          "replace": "",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/check.ts",
+          "find": "else if (!entry.isFile())",
+          "replace": "else if (entry.isSocket())",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/check.ts",
+          "find": "{ fatal: true }",
+          "replace": "{ fatal: false }",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/check.ts",
+          "find": "exitCode: problems.length === 0 ? 0 : 1",
+          "replace": "exitCode: 0",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard.ts",
+          "find": "process.exitCode = exitCode;",
+          "replace": "",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "toolchain.manifest.json",
+          "find": "\"args\": [\"run\", \"packages/ops/src/eager-import-guard.ts\"]",
+          "replace": "\"args\": [\"run\", \"packages/ops/src/driver-catch-guard.ts\"]",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "    for (const [name, node] of defaultsOf(pattern))\n      bind(scope, name, { node, scope });\n",
+          "replace": "",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "const values = right === undefined ? outer : [...outer, right];",
+          "replace": "const values = right === undefined ? [] : [right];",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "outer?.names.has(name) === true ? outer : target",
+          "replace": "target",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "        caller !== undefined ||\n",
+          "replace": "",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "assigned.push([name, { node: initial, scope }]);",
+          "replace": "scopes.get(initial);",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "owner ?? { imported: undefined, values: [] }",
+          "replace": "{ imported: undefined, values: [] }",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "if (node.type === \"StaticBlock\" && owner !== undefined)",
+          "replace": "if (node.type === \"Program\" && owner !== undefined)",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "} else if (isClassField(node) && owner !== undefined) {",
+          "replace": "} else if (node.type === \"Program\" && owner !== undefined) {",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "if (part === computed) visit(part, outer);",
+          "replace": "if (part === computed) visit(part, scope);",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "ERASED.has(type) || EVALUATED.has(type) ||",
+          "replace": "type.startsWith(\"TS\") || EVALUATED.has(type) ||",
+          "killedBy": "refuses a syntax kind it has not reviewed wherever the kind appears"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/syntax.ts",
+          "find": "(isReviewedKind(node) ? [] : [node])",
+          "replace": "(node.type === \"Program\" ? [] : [])",
+          "killedBy": "refuses a syntax kind it has not reviewed wherever the kind appears"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "node.type === \"ThisExpression\" || node.type === \"Super\"",
+          "replace": "node.type === \"ThisExpression\"",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "visitPattern(parameter, { ...site, use: \"escaped\" });",
+          "replace": "visitPattern(parameter, site);",
+          "killedBy": "refuses every sink in every position that importing runs and allows it once deferred"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "if (chain.path.includes(\"constructor\"))",
+          "replace": "if (chain.path.includes(\"constructor\") && !isSelf(chain.root))",
+          "killedBy": "separates module evaluation effects from the pure code beside them"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "      statement = offsetOf(node);\n",
+          "replace": "",
+          "killedBy": "counts each call site and same-line evaluation separately"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "let systemPaths: SystemPaths | undefined;",
+          "replace": "let systemPaths: SystemPaths | undefined = readSystemPaths();",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/check.ts",
+          "find": "!PROOF_FILE.test(entry.name)",
+          "replace": "true",
+          "killedBy": "runs in the guard lane and fails on an effect or an unreadable file"
+        },
+        {
+          "file": "packages/ops/src/eager-import-guard/analyze.ts",
+          "find": "encodeRefusalKey([from, at, file, offset, reason])",
+          "replace": "encodeRefusalKey([from, at, file, reason])",
+          "killedBy": "counts each call site and same-line evaluation separately"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

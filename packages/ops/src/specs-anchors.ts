@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import {
   CoverageManifest,
@@ -23,6 +23,9 @@ const RepoFile = MutationBreak.fields.file;
 const strict = { onExcessProperty: "error" } as const;
 type Suites = Readonly<Record<string, ReadonlyArray<MutationBreak>>>;
 const Positive = S.Int.check(S.isGreaterThanOrEqualTo(1));
+const IncludePath = S.NonEmptyString.check(
+  S.isPattern(/^(?!\/)[^\0\\]+\.json$/u)
+);
 const Suite = S.Struct({
   covers: S.NonEmptyArray(RepoFile),
   breaks: S.NonEmptyArray(S.Unknown),
@@ -36,8 +39,15 @@ const Suite = S.Struct({
 const Section = S.Record(RepoFile, Suite);
 const decodeManifest = S.decodeUnknownResult(
   S.Struct({
+    includes: S.optionalKey(
+      S.Array(IncludePath).check(
+        S.makeFilter(
+          (ps) => new Set(ps).size === ps.length || "includes must be unique"
+        )
+      )
+    ),
     ...CoverageManifest.fields,
-    mbt: Section,
+    mbt: S.optionalKey(Section),
     proofs: S.optionalKey(Section),
     security: S.optionalKey(Section),
   }),
@@ -62,20 +72,128 @@ const place = (suite: string, index: number): string =>
 
 const Twin = S.Struct({ path: RepoFile, test: S.NonEmptyString });
 const decodeTwin = S.decodeUnknownResult(Twin, strict);
+type DecodedSuite = typeof Suite.Type;
+type DecodedSpec = NonNullable<CoverageManifest["specs"]>[string];
+
+const mergeSection = <T>(input: {
+  readonly file: string;
+  readonly section: string;
+  readonly owners: Record<string, string>;
+  readonly dst: Record<string, T>;
+  readonly src: Readonly<Record<string, T>> | undefined;
+}): Result.Result<void, string> => {
+  for (const [key, value] of R.toEntries(input.src ?? {})) {
+    const ownerKey = `${input.section} ${key}`;
+    const owner = input.owners[ownerKey];
+    if (owner !== undefined)
+      return Result.fail(
+        `${input.file}: duplicate ${input.section} ${key}; in ${owner}`
+      );
+    input.owners[ownerKey] = input.file;
+    input.dst[key] = value;
+  }
+  return Result.succeed(undefined);
+};
+
+const loadMerged = (input: {
+  readonly root: string;
+  readonly bytes: Buffer;
+}) => {
+  const owners: Record<string, string> = {};
+  const specs: Record<string, DecodedSpec> = {};
+  const mbt: Record<string, DecodedSuite> = {};
+  const proofs: Record<string, DecodedSuite> = {};
+  const security: Record<string, DecodedSuite> = {};
+  const loaded = new Set<string>();
+  const state = { hasMbt: false };
+
+  const visit = (
+    file: string,
+    rawBytes: Buffer,
+    stack: ReadonlyArray<string>
+  ): Result.Result<void, string> =>
+    Result.gen(function* () {
+      if (loaded.has(file)) return;
+      loaded.add(file);
+      const parsed = yield* Result.mapError(
+        decodeManifest(yield* parseJson(rawBytes)),
+        ({ message }) => message
+      );
+      if (parsed.mbt !== undefined) state.hasMbt = true;
+      yield* mergeSection({
+        file,
+        section: "specs",
+        owners,
+        dst: specs,
+        src: parsed.specs,
+      });
+      yield* mergeSection({
+        file,
+        section: "mbt",
+        owners,
+        dst: mbt,
+        src: parsed.mbt,
+      });
+      yield* mergeSection({
+        file,
+        section: "proofs",
+        owners,
+        dst: proofs,
+        src: parsed.proofs,
+      });
+      yield* mergeSection({
+        file,
+        section: "security",
+        owners,
+        dst: security,
+        src: parsed.security,
+      });
+      const dir = posix.dirname(file);
+      for (const inc of parsed.includes ?? []) {
+        const target = posix.normalize(posix.join(dir, inc));
+        if (
+          posix.isAbsolute(target) ||
+          target === ".." ||
+          Str.startsWith("../")(target)
+        )
+          return yield* Result.fail(`${file}: includes "${inc}" outside root`);
+        if (Arr.contains(stack, target) || target === file)
+          return yield* Result.fail(`${file}: include cycle ${target}`);
+        if (loaded.has(target)) continue;
+        const childBytes = yield* Result.mapError(
+          readTarget({ root: input.root, file: target }),
+          (problem) => `${file}: includes "${inc}": ${problem}`
+        );
+        yield* visit(target, childBytes, [...stack, file]);
+      }
+    });
+
+  return Result.gen(function* () {
+    yield* visit(SPECS_PATH, input.bytes, []);
+    if (!state.hasMbt) return yield* Result.fail("mbt is required");
+    return { specs, mbt, proofs, security };
+  });
+};
+
+export const loadMergedManifest = (root: string) =>
+  Result.gen(function* () {
+    const bytes = yield* Result.mapError(
+      readTarget({ root, file: SPECS_PATH }),
+      (problem) => `${SPECS_PATH}: ${problem}`
+    );
+    return yield* loadMerged({ root, bytes });
+  });
+
 const parseSuites = (input: {
+  readonly root: string;
   readonly bytes: Buffer;
   readonly origin: string;
 }) =>
   Result.gen(function* () {
-    const {
-      specs = {},
-      mbt,
-      proofs = {},
-      security = {},
-    } = yield* Result.mapError(
-      decodeManifest(yield* parseJson(input.bytes)),
-      ({ message }) => message
-    );
+    const { specs, mbt, proofs, security } = yield* loadMerged({
+      root: input.root,
+      bytes: input.bytes,
+    });
     const suites = Arr.flatMap(
       R.toEntries({ mbt, proofs, security }),
       ([name, section]) =>
@@ -227,6 +345,7 @@ const check = (
       (problem) => `${SPECS_PATH}: ${problem}`
     );
     const manifest = yield* parseSuites({
+      root,
       bytes,
       origin: "in the working tree",
     });

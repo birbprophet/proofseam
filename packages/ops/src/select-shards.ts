@@ -33,6 +33,7 @@ import {
   loadFormalSuites,
   loadSpecsTriggers,
   readSpecs,
+  resolveSpecsManifest,
   twinInputsOf,
 } from "./select-shards-lib/specs.ts";
 import {
@@ -133,6 +134,8 @@ const under = (f: string, prefix: string): boolean =>
   f === prefix || f.startsWith(`${prefix}/`);
 const below = (f: string, prefix: string): boolean =>
   f.startsWith(`${prefix}/`);
+const isSpecsManifestFile = (f: string): boolean =>
+  f === "specs.json" || (f.startsWith("formal/specs/") && f.endsWith(".json"));
 
 export interface ScopeContext {
   readonly dependents?: ReadonlyMap<string, ReadonlySet<string>>;
@@ -436,7 +439,9 @@ const routeFiles = (
     if (twins && twins.size > 0) {
       if (dependents === undefined && CODE_FILE.test(f))
         return fallback("twin dependencies unavailable");
-      const affected = f === "specs.json" ? (context.specsAffected ?? []) : [f];
+      const affected = isSpecsManifestFile(f)
+        ? (context.specsAffected ?? [])
+        : [f];
       const reached =
         dependents === undefined
           ? affected
@@ -454,7 +459,7 @@ const routeFiles = (
     )
       add("lean");
     if (FAIL.has(f)) return fallback(`FAIL path ${f}`);
-    if (f === "specs.json") {
+    if (isSpecsManifestFile(f)) {
       if (
         context?.specsAffected === undefined ||
         context.specsAffected.length === 0
@@ -756,7 +761,7 @@ export const buildSelectOutput = ({
     const extraChanged = hasTargets
       ? changed.filter(
           (file) =>
-            file !== "specs.json" &&
+            !isSpecsManifestFile(file) &&
             !formalTargets.includes(file) &&
             suites.some((suite) => matchesSuite(suite, file, true))
         )
@@ -774,7 +779,7 @@ export const buildSelectOutput = ({
       !hasTargets ||
       targetFiles.every(
         (target) =>
-          target !== "specs.json" &&
+          !isSpecsManifestFile(target) &&
           /^[a-zA-Z0-9._/-]+$/u.test(target) &&
           !target.startsWith("-") &&
           !target.startsWith("/") &&
@@ -865,6 +870,7 @@ const loadHeadTree = (fetchBlobs = true): SourceTree => {
       (path) =>
         path === "tsconfig.json" ||
         path === "specs.json" ||
+        (path.startsWith("formal/specs/") && path.endsWith(".json")) ||
         path.endsWith("/Cargo.toml") ||
         path === TCB_MANIFEST_PATH ||
         path === CONTRACT_LOCK_PATH ||
@@ -991,10 +997,20 @@ export const runCli = (
           process.stderr.write(`reverse closure fallback: ${String(cause)}\n`);
         }
         let specsAffected: ReadonlyArray<string> | undefined;
-        if (changed.includes("specs.json")) {
+        if (changed.some(isSpecsManifestFile)) {
           try {
-            const baseRaw = git(["show", `${mb}:specs.json`], false);
-            const headRaw = tree.read("specs.json");
+            const baseRaw = JSON.stringify(
+              resolveSpecsManifest({
+                entry: "specs.json",
+                readFile: (rel) => git(["show", `${mb}:${rel}`], false),
+              })
+            );
+            const headRaw = JSON.stringify(
+              resolveSpecsManifest({
+                entry: "specs.json",
+                readFile: (rel) => tree.read(rel),
+              })
+            );
             specsAffected = diffSpecsJson({ baseRaw, headRaw })?.affectedSuites;
           } catch (cause) {
             process.stderr.write(`specs diff fallback: ${String(cause)}\n`);

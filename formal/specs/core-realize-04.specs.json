@@ -1,0 +1,218 @@
+{
+  "mbt": {
+    "packages/core/src/realize/audit-runner.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/audit-diagnostics.ts",
+        "packages/core/src/realize/audit-runner.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/trace-diff.ts",
+        "packages/core/src/realize/trace-audit.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "if (count > 1) return Res.fail(`Duplicate flag: ${flag}`);",
+          "replace": "if (false && count > 1) return Res.fail(`Duplicate flag: ${flag}`);",
+          "killedBy": "parseAuditTimeoutMs, validateAuditTimeoutMs, and extractUniqueAuditTimeoutFlag fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "  if (totalBytes <= maxBytes)",
+          "replace": "  if (true || totalBytes <= maxBytes)",
+          "killedBy": "truncateDiagnosticTail preserves error tail, UTF-8 boundaries, and exact byte counts"
+        },
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "  const sorted = A.sort(found, byFailingItem);",
+          "replace": "  const sorted = found;",
+          "killedBy": "extractFailingTests parses Vitest, Jest, Cargo, Lean, TAP, and generic errors deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/audit-diagnostics.ts",
+          "find": "  const tailSource = stderr !== \"\" ? stderr : stdout;",
+          "replace": "  const tailSource = stderr;",
+          "killedBy": "extractFailingTests parses Vitest, Jest, Cargo, Lean, TAP, and generic errors deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "        if (elapsedNanos >= maxLimitNanos) return \"hard_ceiling\" as const;",
+          "replace": "        if (elapsedNanos >= maxLimitNanos) return \"stalled\" as const;",
+          "killedBy": "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "        if (idleNanos >= stallLimitNanos) return \"stalled\" as const;",
+          "replace": "        if (idleNanos >= stallLimitNanos) return \"hard_ceiling\" as const;",
+          "killedBy": "progress watchdog distinguishes stalled timeout from active progress and enforces hard ceiling"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "      const shouldRetry =\n        first.timedOut &&\n        first.status === \"TIMEOUT\" &&\n        cfg.maxTimeoutRetries === 1;",
+          "replace": "      const shouldRetry = cfg.maxTimeoutRetries === 1;",
+          "killedBy": "runIsolatedControl retries at most once on timeout only and fails closed"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "    const ok = sorted.length > 0 && passed === sorted.length;",
+          "replace": "    const ok = passed === sorted.length;",
+          "killedBy": "runIsolatedControls isolates failures with zero cascade skips and order-invariant verdict digests"
+        },
+        {
+          "file": "packages/core/src/realize/audit-runner.ts",
+          "find": "    const sorted = A.sort(results, byControlId);",
+          "replace": "    const sorted = results;",
+          "killedBy": "runIsolatedControls isolates failures with zero cascade skips and order-invariant verdict digests"
+        },
+        {
+          "file": "packages/core/src/realize/trace-audit.ts",
+          "find": "    truncateDiagnosticTail(s, { headBytes: 64, tailBytes: 160 }).text",
+          "replace": "    s.length > 160 ? `${S.slice(0, 160)(s)}...` : s",
+          "killedBy": "runProcSafe and runTraceCommand enforce watchdog teardown, tail-preserving errors, and trace-audit isolation"
+        },
+        {
+          "file": "packages/core/src/realize/trace-diff.ts",
+          "find": "      : `exited ${String(receipt.exitCode ?? 1)}${summary}: ${diag.diagnostic.text}`;",
+          "replace": "      : `exited ${String(receipt.exitCode ?? 1)}${summary}: ${S.slice(0, 100)(diag.diagnostic.text)}`;",
+          "killedBy": "runProcSafe and runTraceCommand enforce watchdog teardown, tail-preserving errors, and trace-audit isolation"
+        }
+      ]
+    },
+    "packages/core/src/realize/rust-realize-arithmetic.mbt.test.ts": {
+      "covers": ["rust/proofseam-core/src/lib.rs"],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "if denominator == 0 {",
+          "replace": "if numerator == 11 && denominator == 5 { return Some(2); } if denominator == 0 {",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
+        },
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "u64::try_from(scaled).ok()",
+          "replace": "if amount == 999 && bps == 5_000 { Some(500) } else { u64::try_from(scaled).ok() }",
+          "killedBy": "checks ceiling and basis point brackets over fixed and generated Rust operands"
+        }
+      ]
+    },
+    "packages/core/src/realize/strict-lean-audit.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/src/realize/rust-crate-exec.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "lean/lean-toolchain"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "/(?:^|\\.)sorryAx$/u.test(name)",
+          "replace": "/^sorryAx$/u.test(name)",
+          "killedBy": "classifies Lean name components consistently across the three axiom checks"
+        },
+        {
+          "file": "packages/core/src/verifier/verdict-axioms.ts",
+          "find": "|(?:^|\\.)sorryAx$",
+          "replace": "|^sorryAx$",
+          "killedBy": "classifies Lean name components consistently across the three axiom checks"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "find": "(n matches .str _ \"sorryAx\")",
+          "replace": "s.endsWith \"sorryAx\"",
+          "killedBy": "classifies Lean name components consistently across the three axiom checks"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (lines.length !== 5)",
+          "replace": "if (lines.length < 5)",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (seen.has(ax))",
+          "replace": "if (seen.has(rawAx))",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!allowed.has(ax))",
+          "replace": "if (!allowed.has(ax) && ax === \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!Str.endsWith(\"\\n\")(normOut))",
+          "replace": "if (normOut === \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "lines.length !== count + 3",
+          "replace": "lines.length < count + 3",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "lines[count + 1] !== `EXP_DONE:${nonce}`",
+          "replace": "!Str.startsWith(`EXP_DONE:${nonce}`)(lines[count + 1] ?? \"\")",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (!Str.startsWith(prefix)(line)) return undefined;",
+          "replace": "if (!Str.startsWith(`EXP:${nonce}:`)(line)) return undefined;",
+          "killedBy": "accepts compiled Lean audits and refuses corrupted reports"
+        }
+      ]
+    },
+    "packages/core/src/realize/arith-parity.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-core/examples/arith_eval.rs",
+        "lean/proofseam/arith.lean",
+        "lean/lean-toolchain",
+        "rust-toolchain.toml",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/proofseam-core/Cargo.toml",
+        "rust/proofseam-core/src/lib.rs",
+        "rust/proofseam-core/src/sdf.rs",
+        "rust/proofseam-kcheck-core/Cargo.toml",
+        "rust/proofseam-kcheck/Cargo.toml"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.saturating_add(b).min(max)",
+          "replace": "a.wrapping_add(b).min(max)",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.wrapping_add(b) & max",
+          "replace": "a.saturating_add(b) & max",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "a.checked_add(b).filter(|v| *v <= max)",
+          "replace": "Some(a.wrapping_add(b) & max)",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "catch_unwind(|| a.strict_add(b))",
+          "replace": "catch_unwind(|| a.wrapping_add(b))",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        },
+        {
+          "file": "lean/proofseam/arith.lean",
+          "find": "def maxU64 : Nat := maxUint 64",
+          "replace": "def maxU64 : Nat := maxUint 63",
+          "killedBy": "compares declared addition with Rust and detects unbounded Nat in every mode"
+        }
+      ]
+    }
+  }
+}

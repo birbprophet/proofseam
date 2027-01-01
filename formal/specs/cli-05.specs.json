@@ -1,0 +1,541 @@
+{
+  "mbt": {
+    "packages/cli/src/config-parity-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"config-parity\": new Set([\"cwd\"]),",
+          "replace": "\"config-parity\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "evaluates config-parity in inline mode for passing and drifting manifests"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"config-parity\",\n",
+          "replace": "",
+          "killedBy": "evaluates config-parity in inline mode for passing and drifting manifests"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseConfigParitySeam(verifiedCwd.failure);",
+          "replace": "  if (false)\n    return C.refuseConfigParitySeam(\"\");",
+          "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseConfigParitySeam(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseConfigParitySeam(\"\");",
+          "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateConfigParitySeamWithSources({",
+          "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateConfigParitySeamWithSources({",
+          "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
+        }
+      ]
+    },
+    "packages/cli/src/targeted-mutation-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"targeted-mutation\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTargetedMutationJson(raw.success)\n          : evaluateTargetedMutationOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"targeted-mutation\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTargetedMutationJson(raw.success)\n          : evaluateTargetedMutationOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"targeted-mutation\": new Set([\"cwd\"]),",
+          "replace": "\"targeted-mutation\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"targeted-mutation\",\n",
+          "replace": "",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate targeted-mutation [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|targeted-mutation",
+          "replace": "",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseTargetedMutationWithCode({\n        message: outcome.message,\n        code: \"oversized-input\",\n      });",
+          "replace": "    if (false && outcome._tag === \"oversized\")\n      return C.refuseTargetedMutationWithCode({\n        message: outcome.message,\n        code: \"oversized-input\",\n      });",
+          "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
+        }
+      ]
+    },
+    "packages/cli/src/audit-timeout-cli.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/tui-host.ts",
+        "packages/cli/src/mcp.ts",
+        "packages/cli/src/mcp-audit.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/core/src/realize/cli.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "          if (auditTimeoutCount > 1)\n            return bad(\"Duplicate flag: --audit-timeout-ms\");\n          const parsed = parseAuditTimeoutMs(nx);",
+          "replace": "          const parsed = parseAuditTimeoutMs(nx);",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "  yield* useRes(extractUniqueAuditTimeoutFlag(av));",
+          "replace": "  void av;",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        },
+        {
+          "file": "packages/core/src/realize/cli.ts",
+          "find": "              const report = infraOrTimeout ? undefined : candidateReport;\n              const resolved: CrateAuditReport =",
+          "replace": "              const report = infraOrTimeout ? undefined : candidateReport;\n              if (report === undefined) return yield* fail(\"audit\", ctrl.errorTail);\n              const resolved: CrateAuditReport =",
+          "killedBy": "verifyModulesIsolated runs subsequent Lean roots after first failure and runCheck propagates auditTimeoutMs"
+        },
+        {
+          "file": "packages/cli/src/mcp-audit.ts",
+          "find": "  auditTimeoutMs: S.optionalKey(\n    S.Int.check(S.isBetween({ minimum: 1, maximum: 3_600_000 }))\n  ),",
+          "replace": "  auditTimeoutMs: S.optionalKey(S.Unknown),",
+          "killedBy": "CLI check, verify, realize, and MCP reject invalid and duplicate --audit-timeout-ms fail-closed"
+        }
+      ]
+    },
+    "packages/cli/src/check-declared-checks.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/realize/cli.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "      if (\n        targetCwd !== cwd &&\n        Sh.insideCwd({ cwd, file: targetCwd }) === undefined\n      )",
+          "replace": "      if (false)",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "    if (st.isSymbolicLink())\n      return E.fail(\n        cf(\"config\", `Output path must not traverse a symlink: ${rel}`)\n      );",
+          "replace": "    if (false)\n      return E.fail(\n        cf(\"config\", `Output path must not traverse a symlink: ${rel}`)\n      );",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "        if (Sh.insideCwd({ cwd, file: abs }) === undefined)\n          return yield* cf(\n            \"config\",\n            `Trace audit entrypoint escapes repo root: ${entry}`\n          );",
+          "replace": "        if (false)\n          return yield* cf(\n            \"config\",\n            `Trace audit entrypoint escapes repo root: ${entry}`\n          );",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "  const timeoutMs = auditTimeoutMs ?? diff.auditTimeoutMs;",
+          "replace": "  const timeoutMs = diff.auditTimeoutMs;",
+          "killedBy": "check propagates --audit-timeout-ms to traceChecks and reports timeout without skipping other checks"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "  if (checks.length === 0) {\n    if (tiers.length === 0 && verdicts.length === 0)\n      verdicts.push({ kind: \"undecided\", reason: \"missing-evidence\" });\n  }",
+          "replace": "  if (true) {\n    if (tiers.length === 0 && verdicts.length === 0)\n      verdicts.push({ kind: \"undecided\", reason: \"missing-evidence\" });\n  }",
+          "killedBy": "check executes gates, contractLocks, and traceChecks end-to-end and omits checks when absent"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "      A.every(tiers, (t) => t.ok) &&\n      A.every(checks, (c) => c.ok) &&\n      A.every(verdicts, C.gatePasses(true)),",
+          "replace": "      A.every(tiers, (t) => t.ok) &&\n      A.every(verdicts, C.gatePasses(true)),",
+          "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
+        }
+      ]
+    },
+    "packages/cli/src/tui-story.ui.test.ts": {
+      "covers": ["packages/cli/src/tui.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "$.model.selectedWitness + delta",
+          "replace": "$.model.selectedWitness",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "const safe = Math.max(0, Math.round(ms));",
+          "replace": "if (ms === 1350) return \"1.3s\"; const safe = Math.max(0, Math.round(ms));",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        },
+        {
+          "file": "packages/cli/src/tui.ts",
+          "find": "watching: (w) => !w",
+          "replace": "watching: (w) => w",
+          "killedBy": "explores cockpit views, inspector auto-selection, durations, and shortcuts via Story.explore"
+        }
+      ]
+    },
+    "packages/cli/src/strict-zero.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/config.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/cli/src/coverage.ts",
+        "packages/core/src/realize/cli.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (baseline.existed)",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "refusals.push(\"Analysis result missing findings array under --strict-zero\");",
+          "replace": "refusals.push();",
+          "killedBy": "strict-zero CLI mode refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "scanned < 1",
+          "replace": "scanned < 0",
+          "killedBy": "strict-zero CLI mode refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === undefined)",
+          "killedBy": "strict-zero CLI mode refuses every configured exception field in proofseam.json across analyze, check, and witness analyze"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "if (strictZero && !Sz.STRICT_ZERO_ACCEPTED_COMMANDS.has(first))",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode refuses --strict-zero on every unsupported command and accepts only analyze, check, and witness analyze"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      if (preview)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
+          "replace": "      if (false)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
+          "killedBy": "strict-zero CLI mode rejects the full matrix of CLI exception flags across analyze, check, and witness analyze under --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "return checkKeys.has(name);",
+          "replace": "return name === \"future\" || checkKeys.has(name);",
+          "killedBy": "strict-zero CLI mode classifies every schema path for both values across all strict commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === \"advisory\")",
+          "killedBy": "strict-zero CLI mode requires explicit gate mode even when the decoder supplies a default"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "Sz.inspectStrictZeroEnvironment(cwd)",
+          "replace": "Sz.inspectStrictZeroEnvironment(cwd).pipe(E.catch(() => E.succeed({refusals: [], identity: {configDigest: null, configMode: null}, baseline: {path: Sz.DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false}})))",
+          "killedBy": "strict-zero CLI mode requires strict decoding before policy across all analysis entry points"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const after = observeBaseline(root);",
+          "replace": "const after = {path: DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false} as const;",
+          "killedBy": "strict-zero CLI mode tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (tool === \"proofseam\" || tool === \"proofseam-witness\")",
+          "replace": "if (tool === \"proofseam\")",
+          "killedBy": "strict-zero CLI mode checks every field of the witness result against the clean report model"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (snap !== undefined && R.isFailure(snap.dec))",
+          "replace": "if (snap !== undefined && R.isFailure(snap.dec) && snap.raw?.[\"witness\"] === undefined)",
+          "killedBy": "strict-zero CLI mode prioritizes directory and schema errors over policy refusals"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (!isDir(path.resolve(root)))",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode prioritizes directory and schema errors over policy refusals"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "configDigest: snap?.digest ?? null",
+          "replace": "configDigest: null",
+          "killedBy": "strict-zero CLI mode reports the exact snapshot and uses it after the file changes"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "return command !== \"witness\";",
+          "replace": "return false;",
+          "killedBy": "strict-zero CLI mode retains generated findings and executes each admitted check"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"gates\", \"gates[].kind\", \"gates[].input\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"contractLocks\", \"contractLocks[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"traceChecks.audits\", \"traceChecks.audits[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "crates.has(dir)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "ref === port || (id !== undefined && id === traceIdentity(port))",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "id !== undefined && id === traceIdentity(port)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.assaySamples ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && (c.assay?.length ?? 0) > 0",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.auditTimeoutMs ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "r.configDigest === undefined || r.formula?.configDigest !== undefined",
+          "replace": "r.configDigest === undefined",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        }
+      ]
+    },
+    "packages/cli/src/strict-zero-monotonicity.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const matchesAnyMath = (rel: string) =>\n    mathPaths !== undefined &&\n    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });",
+          "replace": "const matchesAnyMath = (rel: string) =>\n    mathPaths !== undefined &&\n    (JS_RE.test(rel) || T.endsWith(\".rs\")(rel)) &&\n    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });",
+          "killedBy": "strict-zero monotonicity refuses unsupported and failing formula targets under check and analyze --strict-zero even when witness passes"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "formula.exitCode === 0 &&\n          verifyAnalyzeResult(formula.report).length === 0",
+          "replace": "true",
+          "killedBy": "strict-zero monotonicity refuses unsupported and failing formula targets under check and analyze --strict-zero even when witness passes"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "T.endsWith(\".spock\")(lower) || T.endsWith(\".spec.json\")(lower)",
+          "replace": "T.endsWith(\".spock\")(lower)",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (spock.length === 0) return [];",
+          "replace": "if (spock.length >= 0) return [];",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (isRec(entry) && entry[\"mode\"] === \"manual\")",
+          "replace": "if (false && isRec(entry) && entry[\"mode\"] === \"manual\")",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const includes = obj[\"includes\"];\n    if (includes === undefined) return;",
+          "replace": "const includes = obj[\"includes\"];\n    if (true || includes === undefined) return;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (obj[\"mode\"] === \"manual\")\n      refusals.push(",
+          "replace": "if (false && obj[\"mode\"] === \"manual\")\n      refusals.push(",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "T.startsWith(\"\\uFEFF\")(raw) ? T.slice(1)(raw) : raw;",
+          "replace": "raw;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (R.isFailure(parsed) || !isRec(parsed.success))\n    return R.fail(",
+          "replace": "if (R.isFailure(parsed) || !isRec(parsed.success)) return R.succeed({});\n  if (false)\n    return R.fail(",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (R.isFailure(checked)) {\n      refusals.push(`${checked.failure} (specs.json)`);\n      return undefined;\n    }",
+          "replace": "if (R.isFailure(checked)) return undefined;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const tracked = listTrackedFiles(root);\n  if (tracked !== undefined) return R.succeed(A.filter(tracked, isSpockFile));",
+          "replace": "const tracked = listTrackedFiles(root);\n  if (false && tracked !== undefined) return R.succeed(A.filter(tracked, isSpockFile));",
+          "killedBy": "strict-zero monotonicity uses git-tracked files for Spock discovery under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (hasGitMarker(root))\n    return R.fail(",
+          "replace": "if (false && hasGitMarker(root))\n    return R.fail(",
+          "killedBy": "strict-zero monotonicity uses git-tracked files for Spock discovery under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "refusals.push(...strictSpecsRefusals(root));",
+          "replace": "refusals.push(...(root === \"\" ? strictSpecsRefusals(root) : []));",
+          "killedBy": "strict-zero monotonicity never exits 0 under --strict-zero when normal mode refuses or when a skipped tier has input files"
+        }
+      ]
+    },
+    "packages/cli/src/analyze-source-read.mbt.test.ts": {
+      "covers": ["packages/cli/src/analyze.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "  requireUnlinkedPath({\n    targetPath: path.dirname(absolute),\n    kind: \"directory\",\n  });",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        }
+      ]
+    },
+    "packages/cli/src/analyze-fixes.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze-fixes.ts",
+        "packages/cli/src/analyze.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"\\\\\")(source) ||\n  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"Function\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"eval\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  if (!JS_RE.test(input.filename) || !mayHaveFixCandidate(input.source))\n    return [];",
+          "replace": "  if (!JS_RE.test(input.filename)) return [];",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    fileRaw = [];\n    for (const f of files) {\n      const source = src.get(f.rel) ?? \"\";\n      src.delete(f.rel);\n      const parsed =\n        !f.sym",
+          "replace": "    fileRaw = [];\n    for (const f of A.reverse(files)) {\n      const source = src.get(f.rel) ?? \"\";\n      src.delete(f.rel);\n      const parsed =\n        !f.sym",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "          avail.push(e);\n          fxLines.add(fxKey(e.fix.file, e.fix.line, e.fix.code));",
+          "replace": "          avail.push(e);",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      if (!f.sym) {\n        for (const e of planSourceFixes({",
+          "replace": "      if (true) {\n        for (const e of planSourceFixes({",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "                src.set(w.rel, w.next);\n                parsedCache.delete(w.rel);\n                applied += w.n;",
+          "replace": "                applied += w.n;",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        }
+      ]
+    }
+  }
+}

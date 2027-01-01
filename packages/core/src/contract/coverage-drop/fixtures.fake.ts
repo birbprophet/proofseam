@@ -236,9 +236,29 @@ export const MALFORMED: ReadonlyArray<(json: string) => string> = [
 const REPO = fileURLToPath(new URL("../../../../../", import.meta.url));
 const readUtf8 = (file: string): string =>
   new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file));
+const OwnManifestFile = S.Struct({
+  ...C.CoverageManifest.fields,
+  includes: S.optionalKey(S.Array(S.String)),
+});
+const decodeOwnManifestFile = S.decodeEffect(S.fromJsonString(OwnManifestFile));
 export const ownManifest = Effect.fnUntraced(function* () {
-  const raw = readUtf8(path.join(REPO, "specs.json"));
-  return yield* S.decodeEffect(S.fromJsonString(C.CoverageManifest))(raw);
+  const root = yield* decodeOwnManifestFile(
+    readUtf8(path.join(REPO, "specs.json"))
+  );
+  const mbt = { ...root.mbt };
+  const specs = { ...root.specs };
+  for (const inc of root.includes ?? []) {
+    const child = yield* decodeOwnManifestFile(readUtf8(path.join(REPO, inc)));
+    Object.assign(mbt, child.mbt);
+    Object.assign(specs, child.specs);
+  }
+  const merged: C.CoverageManifest = {
+    ...(root.critical === undefined ? {} : { critical: root.critical }),
+    ...(root.arithmetic === undefined ? {} : { arithmetic: root.arithmetic }),
+    specs,
+    mbt,
+  };
+  return merged;
 });
 
 export const coverageDropOps = {

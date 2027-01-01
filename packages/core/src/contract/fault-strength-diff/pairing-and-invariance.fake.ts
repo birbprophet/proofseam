@@ -7,6 +7,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
+import * as S from "effect/Schema";
 
 import * as C from "../fault-strength-diff.ts";
 import {
@@ -225,9 +226,40 @@ export const registerPairingAndInvariance = (): void => {
     "accepts this repository's own specs.json unchanged and rejects removing or weakening any suite",
     () =>
       Effect.gen(function* () {
-        const specsRaw = new TextDecoder("utf-8", { fatal: true }).decode(
-          fs.readFileSync(path.join(REPO_ROOT, "specs.json"))
+        const readUtf8 = (file: string): string =>
+          new TextDecoder("utf-8", { fatal: true }).decode(
+            fs.readFileSync(file)
+          );
+        const OwnSpecsFile = S.Struct({
+          includes: S.optionalKey(S.Array(S.String)),
+          critical: S.optionalKey(S.Array(S.Json)),
+          specs: S.optionalKey(S.Record(S.String, S.Json)),
+          mbt: S.optionalKey(S.Record(S.String, S.Json)),
+        });
+        const decodeOwnSpecs = S.decodeEffect(S.fromJsonString(OwnSpecsFile));
+        const root = yield* decodeOwnSpecs(
+          readUtf8(path.join(REPO_ROOT, "specs.json"))
         );
+        const mergedMbt = new Map<string, S.Json>(
+          Rec.toEntries(root.mbt ?? {})
+        );
+        const mergedSpecs = new Map<string, S.Json>(
+          Rec.toEntries(root.specs ?? {})
+        );
+        for (const inc of root.includes ?? []) {
+          const child = yield* decodeOwnSpecs(
+            readUtf8(path.join(REPO_ROOT, inc))
+          );
+          for (const [k, v] of Rec.toEntries(child.mbt ?? {}))
+            mergedMbt.set(k, v);
+          for (const [k, v] of Rec.toEntries(child.specs ?? {}))
+            mergedSpecs.set(k, v);
+        }
+        const specsRaw = yield* S.encodeEffect(S.fromJsonString(S.Json))({
+          ...(root.critical === undefined ? {} : { critical: root.critical }),
+          specs: Rec.fromEntries(mergedSpecs),
+          mbt: Rec.fromEntries(mergedMbt),
+        });
         const same = C.evaluateFaultStrengthDiffSpecsJson({
           baseSpecsJson: specsRaw,
           headSpecsJson: specsRaw,

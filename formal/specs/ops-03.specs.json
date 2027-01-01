@@ -1,0 +1,782 @@
+{
+  "mbt": {
+    "packages/ops/src/dogfood-seal.mbt.test.ts": {
+      "covers": ["packages/ops/src/dogfood-seal.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "randomBytes(32).toString(\"hex\")",
+          "replace": "\"proofseam\"",
+          "killedBy": "returns only receipts that the cache stored and authenticated under this run's key"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "Result.flatMap(C.signReceiptHmac(input.receipt, input.secret), (parent) =>\n    C.deriveReceipt({ parent, patch: input.patch, secret: input.secret })\n  )",
+          "replace": "C.deriveReceipt({ parent: input.receipt, patch: input.patch })",
+          "killedBy": "returns only receipts that the cache stored and authenticated under this run's key"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "if (stored.status !== \"hit\" || stored.entry === null)",
+          "replace": "if (stored.entry === null)",
+          "killedBy": "refuses a cache that loses, swaps, or fails to authenticate a receipt"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "foreign.status !== \"tampered\" ||",
+          "replace": "false ||",
+          "killedBy": "refuses a cache that loses, swaps, or fails to authenticate a receipt"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "!Str.startsWith(\"hmac-rejected: \")(foreign.reason ?? \"\")",
+          "replace": "false",
+          "killedBy": "refuses a cache that loses, swaps, or fails to authenticate a receipt"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "if (Result.isFailure(verified)) return refuse(verified.failure);\n  return C.receiptDigest(verified.success) === C.receiptDigest(receipt)",
+          "replace": "if (Result.isFailure(verified)) return refuse(verified.failure);\n  return true",
+          "killedBy": "refuses a cache that loses, swaps, or fails to authenticate a receipt"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "const verified = C.verifyReceiptHmac(stored.entry.receipt, secret);",
+          "replace": "const verified: Result.Result<C.VerificationReceipt, string> = Result.succeed(stored.entry.receipt);",
+          "killedBy": "refuses a cache that loses, swaps, or fails to authenticate a receipt"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "(previous) => Effect.sync(() => setKey(previous))",
+          "replace": "() => Effect.void",
+          "killedBy": "returns only receipts that the cache stored and authenticated under this run's key"
+        },
+        {
+          "file": "packages/ops/src/dogfood-seal.ts",
+          "find": "Effect.tap(readKey, () => Effect.sync(() => setKey(secret)))",
+          "replace": "readKey",
+          "killedBy": "returns only receipts that the cache stored and authenticated under this run's key"
+        }
+      ]
+    },
+    "packages/ops/src/dogfood-seam.mbt.test.ts": {
+      "covers": ["packages/ops/src/dogfood-self.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "yield* seamControl(root, risky);",
+          "replace": "yield* Effect.void;",
+          "killedBy": "checks the excluded demo and its siblings with the witness CLI"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "findings.length === 1 &&",
+          "replace": "findings.length >= 1 &&",
+          "killedBy": "checks the excluded demo and its siblings with the witness CLI"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "offsets.length === 1 &&",
+          "replace": "offsets.length >= 1 &&",
+          "killedBy": "counts raw nondeterministic sources and requires Date.now"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "Str.startsWith(source, \"Date.now()\", offsets[0])",
+          "replace": "true",
+          "killedBy": "counts raw nondeterministic sources and requires Date.now"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "exclude?.length !== 1 ||",
+          "replace": "exclude === undefined ||",
+          "killedBy": "refuses extra or substituted witness exclusions"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "exclude[0] !== risky",
+          "replace": "false",
+          "killedBy": "refuses extra or substituted witness exclusions"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "witness?.baseline === undefined &&",
+          "replace": "true &&",
+          "killedBy": "refuses configured baselines and root aliases including dangling links"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "Str.toLowerCase(name) === baseline",
+          "replace": "name === baseline",
+          "killedBy": "refuses configured baselines and root aliases including dangling links"
+        }
+      ]
+    },
+    "packages/ops/src/dogfood-lake.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/dogfood-lake.ts",
+        "packages/ops/src/dogfood-self.ts",
+        "packages/ops/src/fixtures/lake/app/fixture/model.lean",
+        "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
+        "packages/ops/src/fixtures/lake/upstream/upstream/base.lean"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "return parts.length === 2",
+          "replace": "return parts.length > 1",
+          "killedBy": "rewrites each fixture anchor exactly once and refuses a drifted fixture"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "return Arr.join(names, \" \") === Arr.join(FIXTURE_THEOREMS, \" \")",
+          "replace": "return names.length > 0",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "Arr.every(expected.violations, (v) => Arr.contains(violations, v)) &&",
+          "replace": "violations.length >= expected.violations.length &&",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "(expected.violations.length > 0 || violations.length === 0) &&",
+          "replace": "true &&",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "Arr.join(got.added, \" \") === Arr.join(expected.added, \" \")",
+          "replace": "true",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "? loaded === UPSTREAM_PIN",
+          "replace": "? loaded !== undefined",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "loaded !== undefined && loaded !== UPSTREAM_PIN && pin === UPSTREAM_PIN",
+          "replace": "loaded !== undefined && pin === UPSTREAM_PIN",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "loaded !== undefined && loaded !== UPSTREAM_PIN && pin === UPSTREAM_PIN",
+          "replace": "loaded !== undefined && loaded !== UPSTREAM_PIN",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "return exitCode === EXPECTED_EXIT[name]",
+          "replace": "return true",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "if (Result.isFailure(drift)) return Result.fail(drift.failure.message);\n  const { message } = drift.success.error;",
+          "replace": "const message = Result.isFailure(drift) ? \"[statement-altered] [theorem-deleted]\" : drift.success.error.message;",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "Str.includes(code)(message)",
+          "replace": "message !== code",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "Effect.tap(mint, () => lake)",
+          "replace": "Effect.map(Effect.all([mint, lake], { concurrency: 2 }), ([minted]) => minted)",
+          "killedBy": "starts the Lake stage only after minting succeeds and keeps both failures"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "Effect.tap(mint, () => lake)",
+          "replace": "Effect.tap(mint, () => Effect.ignore(lake))",
+          "killedBy": "starts the Lake stage only after minting succeeds and keeps both failures"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "Effect.tap(mint, () => lake)",
+          "replace": "Effect.tap(mint, () => Effect.void)",
+          "killedBy": "starts the Lake stage only after minting succeeds and keeps both failures"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "return missing.length === 0",
+          "replace": "return missing.length < 2",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "const WIDE_CONSTRUCTORS = 10;",
+          "replace": "const WIDE_CONSTRUCTORS = 9;",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "codes: [\"[statement-altered]\"],",
+          "replace": "codes: [],",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "codes: [\"[theorem-deleted]\"],",
+          "replace": "codes: [],",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "violations: [\"fixture.patterns statement-altered Fixture.chosen_le\"],",
+          "replace": "violations: [],",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "violations: [\"fixture.patterns theorem-deleted Fixture.idle_ready\"],",
+          "replace": "violations: [],",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "return unbounded.success.error.message === UNBOUNDED_REFUSAL",
+          "replace": "return unbounded.success.error.message !== \"\"",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "  weakened: 2,\n",
+          "replace": "  weakened: 0,\n",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "  dropped: 2,\n",
+          "replace": "  dropped: 0,\n",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "  unbounded: 2,\n",
+          "replace": "  unbounded: 0,\n",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-self.ts",
+          "find": "  const mints = yield* Lake.mintThenLake({\n    mint: mintStage(receipts),\n    lake: lakeStage,\n  });",
+          "replace": "  const [mints] = yield* Effect.all([mintStage(receipts), lakeStage], {\n    concurrency: 2,\n  });",
+          "killedBy": "starts the Lake stage only after minting succeeds and keeps both failures"
+        },
+        {
+          "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
+          "find": "set_option autoImplicit false\n\n",
+          "replace": "",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
+          "find": "deriving DecidableEq",
+          "replace": "deriving BEq",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
+          "find": "  | flushed\n  | sealed (count : Nat) (clean : Bool)\n  | archived\n",
+          "replace": "",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
+          "find": "  rename_i ready\n",
+          "replace": "  rename_i\n",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/fixtures/lake/app/fixture/patterns.lean",
+          "find": "Classical.choice ⟨⟨0, Nat.zero_le limit⟩⟩",
+          "replace": "⟨0, Nat.zero_le limit⟩",
+          "killedBy": "keeps every real-world Lean pattern in the fixture and names a missing one"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "(expected.violations.length === 0 ||\n      violations.length === expected.violations.length) &&",
+          "replace": "true &&",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "violations.length === expected.violations.length) &&",
+          "replace": "violations.length >= expected.violations.length) &&",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "`${v.moduleName} ${v.code} ${v.theoremName ?? \"\"}`",
+          "replace": "`${expected.violations[0]?.split(\" \")[0] ?? \"\"} ${v.code} ${v.theoremName ?? \"\"}`",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "\"fixture.patterns statement-altered Fixture.chosen_le\"",
+          "replace": "\"fixture.model statement-altered Fixture.chosen_le\"",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        },
+        {
+          "file": "packages/ops/src/dogfood-lake.ts",
+          "find": "\"fixture.patterns theorem-deleted Fixture.idle_ready\"",
+          "replace": "\"fixture.model theorem-deleted Fixture.idle_ready\"",
+          "killedBy": "accepts each Lake fixture case only for its own exit code and reason"
+        }
+      ]
+    },
+    "packages/ops/src/contract-lock-self.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/workflow-observer.ts",
+        "packages/ops/src/workflow-lock.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        "toolchain.manifest.json",
+        "package.json",
+        "packages/ops/src/vite-tasks.ts",
+        "vite.config.ts",
+        "packages/ops/src/contract-lock-self-2.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "aggregate[\"if\"] === \"always()\" &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Arr.every(required, (id) => Arr.contains(needs, id)) &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!ignoresFailure(job) &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Arr.some(recordsAt(job, \"steps\"), ignoresFailure)",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "options[\"ref\"] === HEAD_REF &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(options, \"repository\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(options, \"path\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(step, \"if\")",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.has(triggers, \"pull_request\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.size(recordAt(triggers, \"pull_request\")) === 0 &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.size(recordAt(triggers, \"push\")) === 1 &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Arr.contains(branches, \"main\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(workflow, \"defaults\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "/^[A-Z]+(?:_[A-Z]+)*_VERSION$/u.test(key)",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "(first !== undefined && isCheckout(first))",
+          "replace": "first !== undefined",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "return found.length === 1 ? found[0] : undefined;",
+          "replace": "return found[0];",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "oracleText: C.canonicalJson(oracle),",
+          "replace": "oracleText: id,",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "rule.holds(sources)",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "if (name !== \"\") return undefined;",
+          "replace": "",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "if (broken.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "        \"timeout-minutes\",\n",
+          "replace": "        \"timeout-minutes\",\n        \"outputs\",\n",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "        \"timeout-minutes\",\n",
+          "replace": "        \"timeout-minutes\",\n        \"strategy\",\n",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.has(all, name) ? all[name] : undefined",
+          "replace": "all[name]",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "...(base === undefined ? [] : [\"--base-manifest\", files.base]),",
+          "replace": "",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if (false)",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "const { root, base } = input;",
+          "replace": "const { root } = input;\n    const base: string | undefined = undefined;",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "writeFileAtomic(files.base, base)",
+          "replace": "writeFileAtomic(files.base, JSON.stringify(loaded.manifest))",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "relock({ ...(yield* load(root)), add, replace })",
+          "replace": "relock({ ...(yield* load(root)), add, replace: [] })",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "else if (current.sha256 !== entry.sha256)",
+          "replace": "else if (false)",
+          "killedBy": "only explicit governance replacements change the repository lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "governanceFiles.push({ ...entry, sha256: current.sha256 });",
+          "replace": "governanceFiles.push(entry);",
+          "killedBy": "only explicit governance replacements change the repository lock"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/ops/src/merge-base.mbt.test.ts": {
+      "covers": ["packages/ops/src/merge-base.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot find the previous commit ${before ?? \"\"}`);",
+          "replace": "return Result.succeed(head);",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "pushed === head ?",
+          "replace": "false ?",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "\"--end-of-options\", ",
+          "replace": "",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at ${base}`);",
+          "replace": "return Result.succeed(undefined);",
+          "killedBy": "fails when the merge base lists a file whose contents are gone"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "? Result.fail(`cannot read ${file} at ${base}`)",
+          "replace": "? Result.succeed(undefined)",
+          "killedBy": "fails when the merge base lists a file whose contents are gone"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(\"cannot find the merge base with origin/main\");",
+          "replace": "return Result.succeed(\"HEAD\");",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "? Result.fail(\"cannot find the parent of HEAD\")",
+          "replace": "? Result.succeed(\"HEAD\")",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return main === \"\"",
+          "replace": "return main !== undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at origin/main`);",
+          "replace": "return Result.succeed(undefined);",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "git({ root, args: [\"rev-parse\", \"--is-shallow-repository\"] }) !== \"false\"",
+          "replace": "git({ root, args: [\"rev-parse\", \"--is-shallow-repository\"] }) === undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        }
+      ]
+    },
+    "packages/ops/src/contract-lock-self-2.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/workflow-observer.ts",
+        "packages/ops/src/workflow-lock.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        "toolchain.manifest.json",
+        "package.json",
+        "packages/ops/src/vite-tasks.ts",
+        "vite.config.ts",
+        "packages/ops/src/contract-lock-self.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Arr.every(required, (id) => readsResult(aggregate, id)) &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Str.includes(`\"$${name}\"`)(run)",
+          "replace": "true",
+          "killedBy": "locks a new job only when the ready job needs it and reads its result, and never against the old lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "value === `\\${{ needs.${id}.result }}` &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "(Rec.has(tasks, name) ? tasks[name] : undefined)",
+          "replace": "tasks[name]",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/vite-tasks.ts",
+          "find": "|| members.has(name))",
+          "replace": ")",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/vite-tasks.ts",
+          "find": "member[\"computed\"] === true",
+          "replace": "false",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/vite-tasks.ts",
+          "find": "=== \"defineConfig\"",
+          "replace": "!== \"\"",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/vite-tasks.ts",
+          "find": "if (task === undefined) return refused;",
+          "replace": "if (task === undefined) continue;",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/vite-tasks.ts",
+          "find": "if (nodes === undefined) return refused;",
+          "replace": "if (nodes === undefined) return Result.succeed({});",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "steps: Arr.map(recordsAt(job, \"steps\"), stepLabel),",
+          "replace": "steps: [],",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "started < names.indexOf(after)",
+          "replace": "true",
+          "killedBy": "refuses every moved step, and never locks one that runs before what it depends on"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "return started >= 0 &&",
+          "replace": "return true &&",
+          "killedBy": "refuses every moved step, and never locks one that runs before what it depends on"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "started = names.lastIndexOf(before)",
+          "replace": "started = names.indexOf(before)",
+          "killedBy": "refuses every moved step, and never locks one that runs before what it depends on"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "  name === undefined ? (run ?? null) : null,\n",
+          "replace": "  null,\n",
+          "killedBy": "refuses every moved step, and never locks one that runs before what it depends on"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "typeof uses === \"string\" ? Str.split(\"@\")(uses)[0] : null",
+          "replace": "null",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "if (changed.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "        before !== C.canonicalJson(entry) &&\n",
+          "replace": "        before !== C.canonicalJson(entry) &&\n        !Str.startsWith(\"job:\")(entry.id) &&\n",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Arr.contains(input.replace, entry.id)",
+          "replace": "input.replace.length === 0",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "return new Set(names).size === names.length;",
+          "replace": "return true;",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "Arr.drop(replace, 1)",
+          "replace": "replace",
+          "killedBy": "reads lock arguments exactly or refuses them"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "mode === \"--write\" &&",
+          "replace": "true &&",
+          "killedBy": "reads lock arguments exactly or refuses them"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "(replace.length === 0 || edit.replace.length > 0)",
+          "replace": "true",
+          "killedBy": "reads lock arguments exactly or refuses them"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "!Arr.some([...edit.add, ...edit.replace], Str.startsWith(\"-\")) &&",
+          "replace": "true &&",
+          "killedBy": "reads lock arguments exactly or refuses them"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "before !== C.canonicalJson(entry) &&",
+          "replace": "before !== C.canonicalJson({ ...entry, minAssertions: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.minAssertions : entry.minAssertions) }) &&",
+          "killedBy": "refuses to rewrite any field of an existing entry unless it is replaced"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "before !== C.canonicalJson(entry) &&",
+          "replace": "before !== C.canonicalJson({ ...entry, sourcePath: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.sourcePath : entry.sourcePath) }) &&",
+          "killedBy": "refuses to rewrite any field of an existing entry unless it is replaced"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "before !== C.canonicalJson(entry) &&",
+          "replace": "before !== C.canonicalJson({ ...entry, description: Arr.findFirst(input.manifest.invariants, (i) => i.id === entry.id).pipe((f) => f._tag === \"Some\" ? f.value.description : entry.description) }) &&",
+          "killedBy": "refuses to rewrite any field of an existing entry unless it is replaced"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

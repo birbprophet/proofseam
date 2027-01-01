@@ -1,0 +1,199 @@
+{
+  "mbt": {
+    "apps/web/src/deploy-preflight.mbt.test.ts": {
+      "covers": [
+        "apps/web/src/deploy-checks.ts",
+        "apps/web/src/deploy-site.ts",
+        "apps/web/src/cloudflare-api.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "apps/web/src/deploy-site.ts",
+          "find": "id: \"Website\"",
+          "replace": "id: \"Site\"",
+          "killedBy": "deploy preflight MBT oracle accepts matching state and refuses each generated mutation"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "Arr.contains(tags, `${prefix}${value}`)",
+          "replace": "Arr.contains(tags, tags[0])",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "tag !== `${prefix}${value}`",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "request.method === \"GET\"",
+          "replace": "request.method !== \"GET\"",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "info.count !== seen",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "info.totalCount !== seen",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "info.totalPages > 1",
+          "replace": "info.totalPages > 9",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "info.page > 1",
+          "replace": "info.page > 9",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "Predicate.isTruthy(info.cursor)",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "Predicate.isTruthy(info.nextPageToken)",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "Predicate.isTruthy(info.cursors?.after)",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "versions[0].percentage === 100",
+          "replace": "versions[0].percentage > 0",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "versions.length === 1 &&",
+          "replace": "versions.length > 0 &&",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "if (length === 1) return [];",
+          "replace": "if (length > 0) return [];",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "[\"domain-undeclared\", !Arr.contains(wanted, hostname)]",
+          "replace": "[\"domain-undeclared\", false]",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "[\"domain-foreign\", service !== workerName]",
+          "replace": "[\"domain-foreign\", false]",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "(previewsEnabled === true) !== (declared.previews === true)",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "shouldRecreateWorkerDomainAttachment(zoneId, pinned)",
+          "replace": "false",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "rules.length > owned.length",
+          "replace": "rules.length > 9",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "owned.length > hosts.length",
+          "replace": "owned.length > 9",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "if (rule === undefined) return [refusal(\"redirect-rule-missing\", hostname)];",
+          "replace": "if (rule === undefined) return [];",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "rule.action === \"redirect\" &&",
+          "replace": "",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "rule.expression === `http.host eq \"${hostname}\"` &&",
+          "replace": "",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "value?.statusCode === 301 &&",
+          "replace": "value !== undefined &&",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "value.preserveQueryString === true &&",
+          "replace": "",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "value.targetUrl.expression ===\n",
+          "replace": "value.targetUrl.expression !==\n",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "rule.enabled === true",
+          "replace": "rule.enabled !== undefined",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "return { refusals: [settings.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "return { refusals: [history.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "return { refusals: [listed.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        },
+        {
+          "file": "apps/web/src/deploy-checks.ts",
+          "find": "return { refusals: [entrypoint.failure], record: [] };",
+          "replace": "return { refusals: [], record: [] };",
+          "killedBy": "deploy preflight MBT oracle refuses every mutation, fault, and declaration mismatch"
+        }
+      ]
+    }
+  }
+}

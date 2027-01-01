@@ -708,6 +708,16 @@ export const deriveRuntimeDependents = ({
       "packages/ops/src/select-shards-imports.mbt.test.ts",
     ])
   );
+  addRule(
+    "formal-specs-includes",
+    (file) => file.startsWith("formal/specs/") && file.endsWith(".json"),
+    [
+      "packages/core/src/contract/coverage-drop.mbt.test.ts",
+      "packages/core/src/contract/fault-strength-diff.mbt.test.ts",
+      "packages/ops/src/select-shards.mbt.test.ts",
+      "packages/ops/src/select-shards-imports.mbt.test.ts",
+    ]
+  );
 
   const selectShardsSuites = present([
     "packages/ops/src/select-shards.mbt.test.ts",

@@ -1,0 +1,554 @@
+{
+  "mbt": {
+    "packages/core/src/witness/axioms.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/driver.lean",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/core/src/witness/plan.ts",
+        "packages/core/src/witness/core.ts",
+        "packages/core/src/witness/report.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "a != n && (!axB.contains a || axCh.contains a)",
+          "replace": "a != n && !bSet.contains a && (!axB.contains a || axCh.contains a)",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "!axB.contains a || axCh.contains a",
+          "replace": "!axB.contains a",
+          "killedBy": "Lean witness reports changed out-of-scope axioms on in-scope dependents under spec roots in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "forbidden a || (a != n",
+          "replace": "(forbidden a && !axB.contains a) || (a != n",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch0.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "else if axCh.contains n then findings",
+          "replace": "else if ch.contains n then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if false && axH.all ownerAx.contains then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if axH.all ownerAx.contains then continue",
+          "replace": "if true then continue",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "if !bSet.contains n then findings",
+          "replace": "if !bSet.contains n && !hOnly then findings",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "const lines = A.map(\n      res.findings,\n      (f) => `${f.kind} ${f.name}: ${f.detail}`\n    );",
+          "replace": "const lines = A.map(A.filter(res.findings, (entry) => entry.declKind !== \"theorem\"), (f) => `${f.kind} ${f.name}: ${f.detail}`);",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "const lines = A.map(\n      res.findings,\n      (f) => `${f.kind} ${f.name}: ${f.detail}`\n    );",
+          "replace": "const lines = A.map(A.filter(res.findings, (entry) => entry.declKind !== \"axiom\"), (f) => `${f.kind} ${f.name}: ${f.detail}`);",
+          "killedBy": "Lean witness matches declaration dependencies and axiom signatures across Lean modules in both modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "allowed.contains a.toString",
+          "replace": "(allowed.any fun token => a.toString.startsWith token)",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "&& !forbidden a && bSet.contains a",
+          "replace": "&& bSet.contains a",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&\n      (envB.find? a matches some (.axiomInfo _))",
+          "replace": "(!bSet.contains a || (!axCh.contains a && (envB.find? a matches some (.axiomInfo _))))",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch0.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "bSet.contains a && !axCh.contains a &&",
+          "replace": "bSet.contains a && !ch.contains a &&",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (!AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "replace": "if (false && !AXIOM_RE.test(name)) return `Invalid --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "if (seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "replace": "if (false && seen.has(name)) return `Duplicate --allow-axiom: ${name}`;",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "unused.length > 0 || (hOnly",
+          "replace": "(unused.length > 0 && used.size === 0) || (hOnly",
+          "killedBy": "Lean witness rejects unused, partial, new, changed and forbidden names while retaining every decision"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "allowAxioms: cfg.allowAxiom,",
+          "replace": "allowAxioms: cfg.allowAxiom.slice(0, 1),",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/plan.ts",
+          "find": "encodeAxioms(allowAxioms)",
+          "replace": "encodeAxioms([])",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "acceptedAxiomUseCount: acceptedAxiomUses.length",
+          "replace": "acceptedAxiomUseCount: used.size",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/core.ts",
+          "find": "const approvalFields = {\n  acceptedAxiomUses: S.optionalKey(AxiomUses),",
+          "replace": "const approvalFields = {",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/report.ts",
+          "find": "${cl(use.declaration)} uses ${cl(use.axiom)}",
+          "replace": "${cl(use.axiom)}",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/index.ts",
+          "find": "fmtI(r) + formatApprovals(r)",
+          "replace": "fmtI(r)",
+          "killedBy": "Lean witness lists each approved dependency in text and JSON for both comparison modes"
+        },
+        {
+          "file": "packages/core/src/witness/driver.lean",
+          "find": "| some (.inductInfo _) =>\n        for d in step k false do if !vis.contains d then q := q.push d",
+          "replace": "| some (.inductInfo _) => pure ()",
+          "killedBy": "Lean witness detects predicate weakening referenced through structure fields and inductive constructors"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/witness/coverage.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/coverage.ts",
+        "packages/core/src/witness/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  const polluted = hasForbiddenKey(raw);\n  if (polluted !== undefined) return R.fail(polluted);",
+          "replace": "  const polluted = hasForbiddenKey(raw);\n  if (false && polluted !== undefined) return R.fail(polluted);",
+          "killedBy": "rejects invalid configs, duplicate keys, prototype pollution, and escaping globs fail-closed"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        isRestrictedPub = true;\n        j = end;",
+          "replace": "        isExternalPub = true;\n        j = end;",
+          "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        if (curAttrs.cfgTest) {\n          stack.push({ kind: \"skip\", visible: false });\n        } else {\n          stack.push({\n            kind: \"mod\",\n            name: modName,",
+          "replace": "        if (false && curAttrs.cfgTest) {\n          stack.push({ kind: \"skip\", visible: false });\n        } else {\n          stack.push({\n            kind: \"mod\",\n            name: modName,",
+          "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  (allowed.has(\"rust_wasm_bindgen\") &&\n    exp.attributes.includes(\"wasm_bindgen\")) ||",
+          "replace": "  false ||",
+          "killedBy": "lexes Rust exports cleanly across comments, raw strings, lifetimes, attributes, and visibility modifiers"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "      if (matched === 0 && rule.allowEmptyFiles !== true) {",
+          "replace": "      if (false && matched === 0 && rule.allowEmptyFiles !== true) {",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "    if (groupTotal === 0 && rule.allowEmptySymbols !== true) {",
+          "replace": "    if (false && groupTotal === 0 && rule.allowEmptySymbols !== true) {",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "          } else if (seamMatch === \"symbol-only\") {\n            continue;\n          }",
+          "replace": "          } else if (false && seamMatch === \"symbol-only\") {\n            continue;\n          }",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        const covered = seamCount >= minSeams && missingSeamKinds.length === 0;",
+          "replace": "        const covered = seamCount >= minSeams || missingSeamKinds.length === 0;",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "      if (R.isFailure(exRes)) {\n        groupHasIssue = true;\n        issues.push({",
+          "replace": "      if (R.isFailure(exRes)) {\n        continue;\n        issues.push({",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  const polluted = hasForbiddenKey(parsed.success);\n  if (polluted !== undefined) return R.fail(`Invalid specs.json: ${polluted}`);",
+          "replace": "  const polluted = hasForbiddenKey(parsed.success);\n  if (false && polluted !== undefined) return R.fail(`Invalid specs.json: ${polluted}`);",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "  const polluted = hasForbiddenKey(parsed.success);\n  if (polluted !== undefined)\n    return R.fail(`Invalid seam manifest: ${polluted}`);",
+          "replace": "  const polluted = hasForbiddenKey(parsed.success);\n  if (false && polluted !== undefined)\n    return R.fail(`Invalid seam manifest: ${polluted}`);",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        },
+        {
+          "file": "packages/core/src/witness/coverage.ts",
+          "find": "        const seamCount = matchedSeams.length;",
+          "replace": "        const seamCount = allSeams.length;",
+          "killedBy": "evaluates seam coverage deterministically with deduping, required kinds, empty refusals, and digest sensitivity"
+        }
+      ]
+    },
+    "packages/core/src/witness/stateful-drift.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/stateful-drift.ts"],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (mutations.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "keyed-isolation accepts sibling-invariant traces and fails closed on sibling mutations with canonical order-invariant witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (had !== has) {",
+          "replace": "if (false) {",
+          "killedBy": "keyed-isolation accepts sibling-invariant traces and fails closed on sibling mutations with canonical order-invariant witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "const allKeys = A.sort(\n      A.dedupe([...prevKeys, ...nextRes.keys]),\n      Order.String\n    );",
+          "replace": "const allKeys = A.dedupe([...prevKeys, ...nextRes.keys]);",
+          "killedBy": "keyed-isolation accepts sibling-invariant traces and fails closed on sibling mutations with canonical order-invariant witnesses"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (initRes.keys.length < 2)",
+          "replace": "if (false)",
+          "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (step.targetKey !== evRes.value)",
+          "replace": "if (false)",
+          "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (FORBIDDEN_PROTO_KEYS.has(key)) return true;",
+          "replace": "if (false) return true;",
+          "killedBy": "keyed-isolation fails closed on missing/malformed key maps, prototype pollution, and ambiguous target keys"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (projRes.canonical !== latched.canonical)",
+          "replace": "if (false)",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (!predRes.holds)",
+          "replace": "if (false)",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "const isReset =\n      spec.resetEvent !== undefined &&\n      matchesEvent(step.event, spec.resetEvent);",
+          "replace": "const isReset = spec.resetEvent !== undefined;",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (!res.found)\n      return { ok: false, reason: `missing projection ${p}: ${res.reason}` };",
+          "replace": "if (false)\n      return { ok: false, reason: `missing projection ${p}` };",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "if (typeof res.value !== \"number\" || !Number.isFinite(res.value))",
+          "replace": "if (false)",
+          "killedBy": "latched-property enforces post-latch invariance, reset semantics, and fail-closed diagnostics"
+        },
+        {
+          "file": "packages/core/src/witness/stateful-drift.ts",
+          "find": "predicateDepth(p) <= MAX_EXPR_DEPTH && !hasForbiddenProtoKey(p)",
+          "replace": "!hasForbiddenProtoKey(p)",
+          "killedBy": "stateful-drift schemas reject unsafe paths, prototype pollution, excess keys, and over-nested expressions"
+        }
+      ]
+    },
+    "packages/core/src/witness/policy-field-read.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/policy-field-read.ts",
+        "packages/core/src/contract/quorum.ts",
+        "packages/core/src/contract/anti-theater.ts",
+        "packages/core/src/contract/policy.ts",
+        "packages/core/src/contract/revert-persistence-seam.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "of parsed.errors) {",
+          "replace": "of parsed.errors.slice(0, 0)) {",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "  for (const node of unhandled)\n",
+          "replace": "  for (const node of unhandled.slice(0, 0))\n",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "report(\"policy-escape\", node, evaluator);",
+          "replace": "void node;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (key === undefined) report(\"dynamic-policy-key\", node, evaluator);",
+          "replace": "if (key === undefined) return EMPTY;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "report(\"policy-mutation\", pattern, evaluator);",
+          "replace": "void pattern;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "report(\"undeclared-policy-field\", node, key);",
+          "replace": "void node;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "        report(\"unhandled-syntax\", node, jsKind(node));",
+          "replace": "        void node;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (node[\"kind\"] === \"var\")",
+          "replace": "if (false)",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "steps > MAX_STEPS || depth > MAX_DEPTH",
+          "replace": "steps > MAX_STEPS",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "count === 0 || count !== declaredFields.length",
+          "replace": "count !== declaredFields.length",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "bind(param, args(index), declare);",
+          "replace": "bind(param, args(0), declare);",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (truth !== undefined) return evaluate(truth ? yes : no);",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (!frame.ended) evaluate(node);",
+          "replace": "evaluate(node);",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "scope === frame.scope ? [next] : [lookup(name), next]",
+          "replace": "[lookup(name), next]",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "return all.key === undefined ? all : { ...EMPTY, key: all.key };",
+          "replace": "return all;",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "    frame.jumps = jumps;\n",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "const isFixed = other.key === `boolean:${String(isOr)}`;",
+          "replace": "const isFixed = false;",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "          flatten(evaluate(part), part);\n        return EMPTY;",
+          "replace": "          return opaque(flatten(evaluate(part), part));\n        return EMPTY;",
+          "killedBy": "agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (isStrong) ref.props.delete(key ?? \"\");",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "others.length === 0 && isKnown",
+          "replace": "isKnown",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "val: taint(member(receiver, key, node), index)",
+          "replace": "val: member(receiver, key, node)",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (node[\"operator\"] === \"void\") return UNDEFINED;",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "const isRead = reads.has(field);",
+          "replace": "const isRead = false;",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "(field) => !live.has(field)",
+          "replace": "(field) => live.size === 0 && !live.has(field)",
+          "killedBy": "policy field read detector MBT passes real contract evaluators and rejects dead policy fields planted in their source"
+        }
+      ]
+    },
+    "packages/core/src/witness/effect-runner-nd.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!collectsEffectImports(nodes)) return [];",
+          "replace": "if (true) return [];",
+          "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Clock\" && CLOCK_MEMBERS.has(mem) && !flags.clockFixed)",
+          "replace": "if (false)",
+          "killedBy": "Effect runner nondeterminism detection classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Random\" && RANDOM_MEMBERS.has(mem) && !flags.randomFixed)",
+          "replace": "if (false)",
+          "killedBy": "Effect runner nondeterminism detection classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "DATETIME_UNSAFE_MEMBERS.has(mem) ||",
+          "replace": "",
+          "killedBy": "Effect runner nondeterminism detection suppresses only the service category provided with a fixed clock or fixed seed"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "name === \"succeed\" ||",
+          "replace": "",
+          "killedBy": "Effect runner nondeterminism detection ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "const binding = bindingOf(node);",
+          "replace": "const binding = undefined;",
+          "killedBy": "Effect runner nondeterminism detection ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "EFFECT_RUN_RE.test(s);",
+          "replace": "false;",
+          "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        }
+      ]
+    },
+    "packages/core/src/witness/lean-path-access.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/runtime.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(st))\n    throw new Error(`--lean-path entry is missing or inaccessible: ${x}`);",
+          "replace": "  if (Result.isFailure(st)) return \"\";",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (!st.success.isDirectory())\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(acc))\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        }
+      ]
+    }
+  }
+}

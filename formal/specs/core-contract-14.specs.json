@@ -1,0 +1,613 @@
+{
+  "mbt": {
+    "packages/core/src/contract/config-parity-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/config-parity-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "accepts cross-language constants, exact BigInt/decimal, enums, and tables with permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) found.add(key);",
+          "replace": "if (false) found.add(key);",
+          "killedBy": "rejects prototype-pollution keys, excess properties, traversal paths, and preserves canonical schema diagnostics"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (typeof seg === \"number\") return \"[*]\";",
+          "replace": "if (typeof seg === \"number\") return `[${String(seg)}]`;",
+          "killedBy": "rejects prototype-pollution keys, excess properties, traversal paths, and preserves canonical schema diagnostics"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (input.parityTable.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (group.length > 1) {\n      violations.push({\n        code: \"duplicate-symbol\",",
+          "replace": "if (false) {\n      violations.push({\n        code: \"duplicate-symbol\",",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (uniqueBindings.length < 2) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "  return {\n    ok: false,\n    code: \"type-mismatch\",\n    message: `Type mismatch: expected ${expected.kind}, got ${actual.kind}`,\n  };",
+          "replace": "  return { ok: true };",
+          "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (Result.isFailure(e) || Result.isFailure(a) || e.success !== a.success) {",
+          "replace": "if (false) {",
+          "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    const useOrdered =\n      ordered || expected.ordered === true || actual.ordered === true;",
+          "replace": "const useOrdered = false;",
+          "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (sCode(src, i) === 0x2f && sCode(src, i + 1) === 0x2d) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (rhsStop?.kind === \"ident\" && rhsStop.text === \"where\")",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (c === 0x2f && sCode(src, i + 1) === 0x2a) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (decl[\"kind\"] !== \"const\") {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (prop[\"computed\"] === true)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "        if (seen.has(key))\n          return extFail(\n            \"ambiguous-definition\",\n            `Duplicate key in JSON source: ${key}`\n          );",
+          "replace": "        if (false)\n          return extFail(\n            \"ambiguous-definition\",\n            `Duplicate key in JSON source: ${key}`\n          );",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "      if (FORBIDDEN_KEYS.has(key))\n        return extFail(\n          \"invalid-selector\",\n          `Forbidden prototype key in selector: ${key}`\n        );\n      segs.push({ kind: \"key\", key });\n      i += key.length;\n      continue;\n    }\n    if (ch === \"[\") {",
+          "replace": "      if (false)\n        return extFail(\n          \"invalid-selector\",\n          `Forbidden prototype key in selector: ${key}`\n        );\n      segs.push({ kind: \"key\", key });\n      i += key.length;\n      continue;\n    }\n    if (ch === \"[\") {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (externalSources !== undefined && input.sources !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (seenSourcePaths.has(s.path)) {",
+          "replace": "if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (\n      s.content !== null &&\n      s.content.length > MAX_CONFIG_PARITY_SOURCE_CHARS\n    ) {",
+          "replace": "    if (false) {",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (\n      nextTok?.kind === \"symbol\" &&\n      (nextTok.text === \"(\" || nextTok.text === \"{\")\n    )",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "    if (\n      !Number.isSafeInteger(signedNum) ||\n      BigInt(signedNum) !== parsedInt.success\n    )",
+          "replace": "if (false)",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Lean constant defined ${String(matches.length)} times: ${selector}`\n    );",
+          "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Lean constant defined ${String(matches.length)} times: ${selector}`\n    );",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
+          "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
+          "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.wireEnum ? previous : [undefined]",
+          "replace": "first.wireEnum ? Arr.take(previous, 1) : [undefined]",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "peer !== undefined && !(peer.named && item.named)",
+          "replace": "peer !== undefined && !(peer.named && !item.named)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "namedCount > 1 ? (\"compared\" as const)",
+          "replace": "namedCount > 0 ? (\"compared\" as const)",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "failed.add(peer.bindingKey);",
+          "replace": "failed.add(item.bindingKey);",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "valuesOnly ? wireValues(item.value) : item.value",
+          "replace": "valuesOnly ? wireValues(expected) : item.value",
+          "killedBy": "models every wire enum pair under permutations and single source changes"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.arguments.length !== 1",
+          "replace": "call.arguments.length !== 2",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.object.name !== spec.local.name",
+          "replace": "call.callee.object.name === spec.local.name",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "program.body.length !== (imported === undefined ? 1 : 2)",
+          "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "canonicalSelectorIdentity(b.extractor, b.selector)",
+          "replace": "b.selector",
+          "killedBy": "preserves member associations through value only wire enum sources"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH",
+          "replace": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH + 1",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported?.source.value !== \"effect/Schema\"",
+          "replace": "imported === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "imported.importKind !== \"value\"",
+          "replace": "imported.importKind === \"type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "spec?.type !== \"ImportNamespaceSpecifier\"",
+          "replace": "spec === undefined",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "names.has(name) || values.has(value)",
+          "replace": "names.has(name) && values.has(value)",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "\"declare\" in decl && decl.declare",
+          "replace": "\"declare\" in decl && decl.declare && decl.type !== \"TSTypeAliasDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.const",
+          "replace": "decl.type === \"TSEnumDeclaration\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.kind !== \"const\"",
+          "replace": "decl.kind === \"var\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "!decl.typeParameters",
+          "replace": "decl.id.name === selector",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "binding.id.typeAnnotation",
+          "replace": "binding.id.type === \"ObjectPattern\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.typeArguments ||",
+          "replace": "call.arguments.length === 0 ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "call.callee.computed ||",
+          "replace": "call.callee.object.type === \"Super\" ||",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "return wireFailure(\"Re-exported wire enum\");",
+          "replace": "return stringEnum(String(statement.start), false, [[undefined, selector]]);",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "isWireConst(call.typeAnnotation)",
+          "replace": "call.typeAnnotation.type !== \"TSUnknownKeyword\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "query.exprName.left.name === selector",
+          "replace": "query.exprName.right.name === \"Type\"",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireEnum && extractor !== \"ts:export\"",
+          "replace": "wireEnum && extractor !== \"rust:enum\" && extractor !== \"ts:export\"",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "first.expected !== undefined || first.ordered !== undefined",
+          "replace": "first.expected !== undefined && first.ordered !== undefined",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "wireDiagnostic(cmp.message)",
+          "replace": "cmp.message",
+          "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "decl.declarations.length !== 1",
+          "replace": "decl.declarations.length === 0",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        },
+        {
+          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "find": "...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),",
+          "replace": "...{},",
+          "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
+        }
+      ]
+    },
+    "packages/core/src/contract/targeted-mutation.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/targeted-mutation.ts",
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) out.add(key);",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"__proto__\") out.add(key);",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (duplicateMutantIds.has(entry.id)) continue;",
+          "replace": "if (false && duplicateMutantIds.has(entry.id)) continue;",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (input.mutants.length === 0) {",
+          "replace": "if (input.mutants.length < 0) {",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const found = findJsTargets(programNode, symbol);\n  if (found.matches.length === 0)\n    return makeFailedApply(\n      entry,\n      lang,\n      found.nonFunctionHits > 0 ? \"target-not-function\" : \"target-missing\",",
+          "replace": "  const found = findJsTargets(programNode, symbol);\n  if (found.matches.length === 0)\n    return makeFailedApply(\n      entry,\n      lang,\n      \"target-missing\",",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (found.matches.length > 1)\n      return makeFailedApply(\n        entry,\n        lang,\n        \"target-ambiguous\",",
+          "replace": "if (found.matches.length > 10)\n      return makeFailedApply(\n        entry,\n        lang,\n        \"target-ambiguous\",",
+          "killedBy": "supports comment/string-aware Rust mutations and preserves suffixes"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (edits.length > 1)\n      return Result.fail([",
+          "replace": "if (edits.length > 10)\n      return Result.fail([",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (occurrence >= edits.length)\n    return Result.fail([",
+          "replace": "if (occurrence > edits.length + 10)\n    return Result.fail([",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
+          "replace": "if (false && numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
+          "killedBy": "supports comment/string-aware Rust mutations and preserves suffixes"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (a.kind === \"bigint\" || b.kind === \"bigint\")\n    return a.kind === b.kind && a.intValue === b.intValue;",
+          "replace": "if (a.kind === \"bigint\" || b.kind === \"bigint\")\n    return a.intValue === b.intValue;",
+          "killedBy": "applies mutateFnBody, flipGuard, replaceNumericLiteral, and findReplace across TS formatting refactors"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (observation.timedOut === true) {",
+          "replace": "  if (false && observation.timedOut === true) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (observation.exitCode === 0) {",
+          "replace": "  if (false && observation.exitCode === 0) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (invOk && errOk) {",
+          "replace": "  if (invOk || errOk) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (distinctInvs.length >= 2) {",
+          "replace": "if (distinctInvs.length >= 10) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "      if (probe.errors.length > 0 || probeBody.length !== 1)",
+          "replace": "      if (probe.errors.length > 10 || probeBody.length !== 10)",
+          "killedBy": "applies mutateFnBody, flipGuard, replaceNumericLiteral, and findReplace across TS formatting refactors"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "    base.fault.expectedInvariantId !== undefined &&\n    head.fault.expectedInvariantId !== base.fault.expectedInvariantId",
+          "replace": "    false",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/realize/trace-negative-control.ts",
+          "find": "  if (hasExpectedInvariantId && !isAttributionToken(rawInv)) return undefined;",
+          "replace": "  if (false) return undefined;",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/realize/trace-negative-control.ts",
+          "find": "    if (!invMatched) return false;",
+          "replace": "    if (false && !invMatched) return false;",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const out: SeamRec = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
+          "replace": "  const out: SeamRec = {};\n  const keys = Rec.keys(value);",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
+        }
+      ]
+    },
+    "packages/core/src/contract/proofseam-config-declared.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const isStrictConfinedPath = (p: string): boolean =>\n  isConfinedPath(p) &&\n  !hasControlChars(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "replace": "const isStrictConfinedPath = (p: string): boolean =>\n  isConfinedPath(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "  !hasControlChars(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "replace": "  !hasControlChars(p);",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.negativeControlEntry !== undefined &&\n      d.negativeControlTrace === undefined &&\n      d.negativeControlCmd === undefined\n    )\n      return \"negativeControlEntry requires negativeControlTrace or negativeControlCmd\";",
+          "replace": "    if (false)\n      return \"negativeControlEntry requires negativeControlTrace or negativeControlCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(gs, configuredGateKey)) ||\n          \"duplicate gate declaration\"",
+          "replace": "          true || \"duplicate gate declaration\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(ls, (l) => l.manifest)) ||\n          \"duplicate contract lock manifest\"",
+          "replace": "          true || \"duplicate contract lock manifest\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if ((d.refTrace === undefined) === (d.refCmd === undefined))\n      return \"traceChecks.diffs entry needs exactly one of refTrace or refCmd\";",
+          "replace": "    if (false)\n      return \"traceChecks.diffs entry needs exactly one of refTrace or refCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if ((d.portTrace === undefined) === (d.portCmd === undefined))\n      return \"traceChecks.diffs entry needs exactly one of portTrace or portCmd\";",
+          "replace": "    if (false)\n      return \"traceChecks.diffs entry needs exactly one of portTrace or portCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.float32 === true &&\n      (d.tolerance === undefined || !Str.startsWith(\"ulp:\")(d.tolerance))\n    )\n      return \"float32 requires a ulp tolerance\";",
+          "replace": "    if (false)\n      return \"float32 requires a ulp tolerance\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.minTicks !== undefined &&\n      d.maxTicks !== undefined &&\n      d.minTicks > d.maxTicks\n    )\n      return \"minTicks must be <= maxTicks\";",
+          "replace": "    if (false)\n      return \"minTicks must be <= maxTicks\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.outReceipt !== undefined &&\n      d.outVector !== undefined &&\n      d.outReceipt === d.outVector\n    )\n      return \"outReceipt and outVector must differ\";",
+          "replace": "    if (false)\n      return \"outReceipt and outVector must differ\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      F((rs) => isUnique(rs) || \"duplicate trace audit receipt path\")",
+          "replace": "      F(() => true || \"duplicate trace audit receipt path\")",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      t.diffs !== undefined ||\n      t.audits !== undefined ||\n      \"traceChecks must declare diffs or audits\"",
+          "replace": "      true || \"traceChecks must declare diffs or audits\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(ds, (d) => d.seam)) ||\n          \"duplicate traceChecks.diffs seam\"",
+          "replace": "          true || \"duplicate traceChecks.diffs seam\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(as, (a) => a.manifest)) ||\n          \"duplicate traceChecks.audits manifest\"",
+          "replace": "          true || \"duplicate traceChecks.audits manifest\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        }
+      ]
+    },
+    "packages/core/src/contract/policy-sensitivity.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/policy-sensitivity.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (canonicalJson(w.baseValue) === canonicalJson(w.perturbedValue))",
+          "replace": "if (false)",
+          "killedBy": "PolicySensitivity detector MBT oracle accepts sensitive suites and preserves canonical digests across input orderings"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "return \"reportDigest does not match report body\";",
+          "replace": "return undefined;",
+          "killedBy": "PolicySensitivity detector MBT oracle accepts sensitive suites and preserves canonical digests across input orderings"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "      deadFields.push(field);\n",
+          "replace": "",
+          "killedBy": "PolicySensitivity detector MBT oracle accepts sensitive suites and preserves canonical digests across input orderings"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (FORBIDDEN_POLICY_KEYS.has(key) || !declaredSet.has(key)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (!Rec.has(raw, field)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (!declaredSet.has(field)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (seenIds.has(idRaw)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (seen.has(item)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (changedFields.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (changedFields.length > 1 || changedFields[0] !== field) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (policyMutated || inputMutated) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "base1.canonicalVerdict !== base2.canonicalVerdict ||\n      pert1.canonicalVerdict !== pert2.canonicalVerdict",
+          "replace": "false",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
+        }
+      ]
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { basename, dirname, posix, resolve } from "node:path";
 
 import { BAD_GLOB } from "./weights.ts";
 
@@ -303,8 +304,120 @@ export const twinInputsOf = (raw: unknown): ReadonlySet<string> => {
   return parseSpecsTriggers({ specs });
 };
 
-export const readSpecs = (filePath: string): unknown =>
-  parseStrictJson(readFileSync(filePath, "utf8"));
+const INCLUDE_PATH = /^(?!\/)[^\0\\]+\.json$/u;
+const isJsonArray = (v: JsonVal): v is ReadonlyArray<JsonVal> =>
+  Array.isArray(v);
+
+const mergeSectionEntries = (input: {
+  readonly file: string;
+  readonly section: string;
+  readonly owners: Map<string, string>;
+  readonly dst: Map<string, JsonVal>;
+  readonly src: JsonVal;
+}): void => {
+  if (input.src === undefined) return;
+  if (!isRecord(input.src))
+    throw new Error(`${input.file}: ${input.section} must be an object`);
+  for (const [key, value] of Object.entries(input.src)) {
+    const ownerKey = `${input.section} ${key}`;
+    const owner = input.owners.get(ownerKey);
+    if (owner !== undefined)
+      throw new Error(
+        `${input.file}: duplicate ${input.section} ${key}; in ${owner}`
+      );
+    input.owners.set(ownerKey, input.file);
+    input.dst.set(key, value);
+  }
+};
+
+export const resolveSpecsManifest = ({
+  entry = "specs.json",
+  readFile,
+}: {
+  readonly entry?: string;
+  readonly readFile: (relPath: string) => string;
+}): JsonRec => {
+  const loaded = new Set<string>();
+  const owners = new Map<string, string>();
+  const critical: Array<JsonVal> = [];
+  const specs = new Map<string, JsonVal>();
+  const mbt = new Map<string, JsonVal>();
+  const seenSections = new Set<"critical" | "specs" | "mbt">();
+
+  const visit = (file: string, stack: ReadonlyArray<string>): void => {
+    if (loaded.has(file)) return;
+    loaded.add(file);
+    const parsed = parseStrictJson(readFile(file));
+    if (!isRecord(parsed)) throw new Error(`${file} must be an object`);
+    checkKeys(parsed, ["includes", "critical", "specs", "mbt"]);
+    const rawCritical = parsed["critical"];
+    if (rawCritical !== undefined) {
+      if (!isJsonArray(rawCritical))
+        throw new Error(`${file}: critical must be an array`);
+      seenSections.add("critical");
+      for (const item of rawCritical) critical.push(item);
+    }
+    if (parsed["specs"] !== undefined) {
+      seenSections.add("specs");
+      mergeSectionEntries({
+        file,
+        section: "specs",
+        owners,
+        dst: specs,
+        src: parsed["specs"],
+      });
+    }
+    if (parsed["mbt"] !== undefined) {
+      seenSections.add("mbt");
+      mergeSectionEntries({
+        file,
+        section: "mbt",
+        owners,
+        dst: mbt,
+        src: parsed["mbt"],
+      });
+    }
+    const includes = parsed["includes"];
+    if (includes === undefined) return;
+    if (!isJsonArray(includes))
+      throw new Error(`${file}: includes must be an array`);
+    const seen = new Set<string>();
+    const dir = posix.dirname(file);
+    for (const inc of includes) {
+      if (typeof inc !== "string" || !INCLUDE_PATH.test(inc) || seen.has(inc))
+        throw new Error(
+          `${file}: invalid include entry ${JSON.stringify(inc)}`
+        );
+      seen.add(inc);
+      const target = posix.normalize(posix.join(dir, inc));
+      if (
+        posix.isAbsolute(target) ||
+        target === ".." ||
+        target.startsWith("../")
+      )
+        throw new Error(`${file}: includes "${inc}" outside root`);
+      if (stack.includes(target) || target === file)
+        throw new Error(`${file}: include cycle ${target}`);
+      visit(target, [...stack, file]);
+    }
+  };
+
+  visit(entry, []);
+  return {
+    ...(seenSections.has("critical") ? { critical } : {}),
+    ...(seenSections.has("specs") ? { specs: Object.fromEntries(specs) } : {}),
+    ...(seenSections.has("mbt") ? { mbt: Object.fromEntries(mbt) } : {}),
+  };
+};
+
+export const readSpecs = (filePath: string): unknown => {
+  const full = resolve(filePath);
+  const rootDir = dirname(full);
+  return resolveSpecsManifest({
+    entry: basename(full),
+    readFile: (rel) => readFileSync(resolve(rootDir, rel), "utf8"),
+  });
+};
 
 export const loadSpecsTriggers = (filePath = "specs.json"): Set<string> =>
   parseSpecsTriggers(readSpecs(filePath));

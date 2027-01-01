@@ -1,0 +1,574 @@
+{
+  "mbt": {
+    "packages/core/src/contract/adversarial-seam-harness-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/adversarial-seam-harness.ts",
+        "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (exercised[fault] === 0)",
+          "replace": "if (false)",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (!acceptedKinds.has(request._tag))",
+          "replace": "if (false)",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r._tag !== \"spend\" || Arr.some(s.pools, (p) => p.pool === r.pool)",
+          "replace": "true",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "kit.uniqueBy(s.faults, (f) => f) &&",
+          "replace": "",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "deliver(10_000, 2, \"invoice\", 1),",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for narrowNonceWindow scenario 2"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "accepted: input.violations.length === 0,",
+          "replace": "accepted: true,",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "return attempt.mustAccept\n",
+          "replace": "return false\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for globalExternalId scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.version <= attempt.versionFloor",
+          "replace": "false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request.version <= attempt.versionFloor",
+          "replace": "request.version < attempt.versionFloor - 1",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "Math.max(n, e.version)\n        : n",
+          "replace": "n\n        : n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (sources.length === 0) unexplained();",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (replies > 1)",
+          "replace": "if (false)",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "acceptedOnce(from, identity(g));",
+          "replace": "acceptedOnce(() => false, identity(g));",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "acceptedOnce(from, slot(e));",
+          "replace": "acceptedOnce(() => false, slot(e));",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(b) => a.epoch === b.epoch",
+          "replace": "() => false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for staleCheck scenario 12"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "? ineligible(scenario, a, request, `requests[${String(i)}]`)",
+          "replace": "? []",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 2"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lost: a.wrote\n",
+          "replace": "lost: true\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for inventsOnRecover scenario 5"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "else if (epoch === before.governance.epoch) {",
+          "replace": "else if (false) {",
+          "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (bulk[0] !== undefined) return Result.fail(bulk[0]);",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for bulkRecover scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (rerun.length > 0) return rerun;",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "x.transaction !== true &&",
+          "replace": "false &&",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "followed !== follow.length ||",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "|| (follow.length === 0 && findings.size === 0)",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "if (allowed(via)) followed = node.depth + 1;",
+          "replace": "followed = follow?.length ?? 0;",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "want !== got",
+          "replace": "want === undefined && want !== got",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for overwriteSubject scenario 7"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "    if (call.attempt.outcome === \"accepted\") out.push(...halted(call));",
+          "replace": "    if (call.attempt.outcome === null) out.push(...halted(call));",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "[[...lost, ...halted(call)]]",
+          "replace": "[[...lost]]",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "    attempt.outcome === \"accepted\" ||\n    (attempt.lost !== null &&",
+          "replace": "    (attempt.lost !== null &&",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(isCurrent(r) ||",
+          "replace": "(",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r.epoch < now.governance.epoch",
+          "replace": "false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 15"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "r.epoch < now.governance.epoch",
+          "replace": "r.epoch > now.governance.epoch",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lifts.includes(i) && tookEffect(c)",
+          "replace": "lifts.includes(i)",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "lifts.includes(i) && tookEffect(c)",
+          "replace": "tookEffect(c)",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "          lost: null,\n          lifts: null,\n",
+          "replace": "          lost: null,\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "          lost: null,\n          lifts: null,\n",
+          "replace": "          lifts: null,\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "          lifts: a.lifts,\n",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "        lifts: attempt.lifts,\n",
+          "replace": "",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for withdrawsResume scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "? [...a.lifts, index]",
+          "replace": "? a.lifts",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "                ? resuming\n",
+          "replace": "                ? []\n",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "request._tag === \"spend\" && current.mode !== \"active\"",
+          "replace": "false",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "mustAccept: false,\n              lifts",
+          "replace": "mustAccept: a.mustAccept,\n              lifts",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
+        },
+        {
+          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "find": "(breaches) => breaches.length === 0",
+          "replace": "() => true",
+          "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
+        }
+      ]
+    },
+    "packages/core/src/contract/host-premise-witness-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/host-premise-witness-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "decodeStrict(\n  HostPremiseWitnessInput\n)",
+          "replace": "S.decodeUnknownResult(\n  HostPremiseWitnessInput\n)",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (magnitude === 0n && sign < 0n) return null;",
+          "replace": "if (false) return null;",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const lhs = a.num * b.den;\n  const rhs = b.num * a.den;",
+          "replace": "const lhs = Number(a.num) / Number(a.den);\n  const rhs = Number(b.num) / Number(b.den);",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "s.length <= MAX_HOST_PREMISE_SYMBOL_LENGTH",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "(isConfinedPath(p) &&\n        Arr.every(Str.split(\"/\")(p), (part) => PATH_PART.test(part)))",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (f.snapshotHash === ZERO_SHA256)",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (f.slotOrBlock > ref)",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "else if (maxAge !== undefined && ref - f.slotOrBlock > maxAge)",
+          "replace": "else if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (hp.witnessFixtureId === undefined)",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (fixture.parameter !== hp.parameter)",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (!witnessedParameters.has(constant))",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (cmp > 0)\n      return `Range constraint lower bound",
+          "replace": "if (false)\n      return `Range constraint lower bound",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (cmp === 0 && (!c.minInclusive || !c.maxInclusive))",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (!kit.uniqueBy(c.values, valueCanonicalKey))",
+          "replace": "if (false)",
+          "killedBy": "enforces exact rational live-chain host/sysvar witnesses including Rent 1.0 vs 2.0"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (!dt.verified)",
+          "replace": "if (false)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (dt.usesSorry || hasSorryAxiom)",
+          "replace": "if (false)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (badAxioms.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (dt.premise !== cp.topLevelInvariant)",
+          "replace": "if (false)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (dt.conclusion !== cp.predicate)",
+          "replace": "if (false)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (closure.circular)",
+          "replace": "if (false)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const miss of closure.missing)",
+          "replace": "for (const miss of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const unv of closure.unverified)",
+          "replace": "for (const unv of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const sry of closure.sorry)",
+          "replace": "for (const sry of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const [depName, depBadAxioms] of closure.badAxioms)",
+          "replace": "for (const [depName, depBadAxioms] of [] as ReadonlyArray<readonly [string, ReadonlyArray<string>]>)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (hasAnyFreshnessBound && input.referenceSlot === undefined)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedHostPremises.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedCompleteness.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const assumedExprErr = checkAssumedExpressionMatchesConstraint(hp);",
+          "replace": "const assumedExprErr: string | null = null;",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (seenPaths.has(srcPath))",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "Str.replace(SCHEMA_INDEX_RE, \"[*]\")(text)",
+          "replace": "text",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const normalizeExprForCompare = (raw: string): string =>\n  stripBalancedOuterParens(raw);",
+          "replace": "const normalizeExprForCompare = (raw: string): string => normalizeWs(raw);",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (observedRhs.stateRole !== \"abstract\")",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (observedRhs.stateVar !== abstractVar)",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const isProofDecl = LEAN_PROOF_DECL_KINDS.has(kw);",
+          "replace": "const isProofDecl = LEAN_PROOF_DECL_KINDS.has(kw) || kw === \"axiom\";",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (Arr.some(matching, (d) => d.hasSorry))",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (kw === \"namespace\")",
+          "replace": "if (false)",
+          "killedBy": "enforces R1 soundness hardening for target grammar, Lean declarations, transitive closure, premises, freshness, duplicate sources, and canonical invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "for (const dep of deps)",
+          "replace": "for (const dep of [] as ReadonlyArray<string>)",
+          "killedBy": "enforces top-level invariant discharge of completeness premises without sorry, axioms, or cycles"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (expectedLoweredVar === abstractVar)",
+          "replace": "if (false)",
+          "killedBy": "detects refinement-target weakening from lowered state t to abstract state u and tautologies"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (\n      observedLhs.stateRole !== \"lowered\" ||\n      observedLhs.stateVar === abstractVar ||\n      observedLhs.stateVar !== expectedLoweredVar\n    )",
+          "replace": "if (false)",
+          "killedBy": "detects refinement-target weakening from lowered state t to abstract state u and tautologies"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (observedLhs.phase !== \"after\")",
+          "replace": "if (false)",
+          "killedBy": "detects refinement-target weakening from lowered state t to abstract state u and tautologies"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "const isTautology = lhsNorm === rhsNorm;",
+          "replace": "const isTautology = false;",
+          "killedBy": "detects refinement-target weakening from lowered state t to abstract state u and tautologies"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (vm.variable === abstractVar || vm.variable !== expectedLoweredVar)",
+          "replace": "if (false)",
+          "killedBy": "detects refinement-target weakening from lowered state t to abstract state u and tautologies"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (matching.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "verifies declared Lean source theorem symbols outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (blockDepth > 0)",
+          "replace": "if (false)",
+          "killedBy": "verifies declared Lean source theorem symbols outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedTheorems.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedFixtures.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "if (sortedCatalog.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, prototype-pollution, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/host-premise-witness-seam.ts",
+          "find": "axioms: sortStrings(Arr.dedupe(e.axioms)),",
+          "replace": "axioms: e.axioms,",
+          "killedBy": "accepts valid witnessed refinement proofs and preserves permutation-invariant digests"
+        }
+      ]
+    }
+  }
+}
