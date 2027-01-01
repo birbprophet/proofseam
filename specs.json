@@ -2349,8 +2349,35 @@
     "packages/core/src/verifier/nanoda-quorum.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/nanoda-quorum.ts",
-        "rust/proofseam-kcheck/vectors/bytes320.ndjson",
-        "rust/proofseam-kcheck/vectors/bitwise320.ndjson"
+        "rust/proofseam-kcheck/vectors/bytes320/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-03.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-04.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-05.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-06.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-07.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-08.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-09.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-10.ndjson",
+        "rust/proofseam-kcheck/vectors/bytes320/part-11.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-03.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-04.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-05.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-06.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-07.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-08.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-09.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-10.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-11.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-12.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-13.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-14.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-15.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-16.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-17.ndjson",
+        "rust/proofseam-kcheck/vectors/bitwise320/part-18.ndjson"
       ],
       "breaks": [
         {

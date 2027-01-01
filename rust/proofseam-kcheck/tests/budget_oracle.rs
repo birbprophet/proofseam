@@ -45,7 +45,7 @@ fn run([steps, nodes, depth]: [u32; 3], stream: &str) -> io::Result<Option<Strin
 
 #[test]
 fn fresh_cli_sessions_accept_at_and_above_each_cliff_only_for_valid_input() -> io::Result<()> {
-    let meta = include_str!("../vectors/families.ndjson")
+    let meta = include_str!("../vectors/families/part-01.ndjson")
         .lines()
         .next()
         .ok_or_else(|| io::Error::other("missing metadata"))?;

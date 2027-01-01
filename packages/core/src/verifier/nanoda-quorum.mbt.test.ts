@@ -5,6 +5,7 @@ import * as C from "@proofseam/core/contract";
 import * as Q from "@proofseam/core/verifier/nanoda-quorum";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Order from "effect/Order";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
@@ -215,14 +216,25 @@ describe("nanoda literal closure MBT", () => {
   );
 });
 
-const vector = (file: string) =>
-  fs.readFileSync(
-    new URL(
-      `../../../../rust/proofseam-kcheck/vectors/${file}.ndjson`,
-      import.meta.url
-    ),
-    "utf8"
+const vector = (file: string) => {
+  const single = new URL(
+    `../../../../rust/proofseam-kcheck/vectors/${file}.ndjson`,
+    import.meta.url
   );
+  if (fs.existsSync(single)) return fs.readFileSync(single, "utf8");
+  const dir = new URL(
+    `../../../../rust/proofseam-kcheck/vectors/${file}/`,
+    import.meta.url
+  );
+  const parts = Arr.sort(
+    Arr.filter(fs.readdirSync(dir), (f) => /^part-\d+\.ndjson$/u.test(f)),
+    Order.String
+  );
+  return Arr.join(
+    Arr.map(parts, (name) => fs.readFileSync(new URL(name, dir), "utf8")),
+    ""
+  );
+};
 const blocks = [
   { family: "Eq", file: "bytes320", count: 60 },
   { family: "Iff", file: "bitwise320", count: 6885 },
