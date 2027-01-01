@@ -1,398 +1,57 @@
-import * as Arb from "effect/Arbitrary";
 import * as A from "effect/Array";
-import * as E from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Num from "effect/Number";
 import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
-import * as R from "effect/Result";
 import * as S from "effect/Schema";
-import * as AST from "effect/SchemaAST";
-import * as Str from "effect/String";
 
 import * as C from "../contract/index.ts";
+import {
+  asJsonRecord,
+  type EventMatcher as EventMatcherType,
+  FORBIDDEN_PROTO_KEYS,
+  isSafePropertyKey,
+  type KeyedIsolation,
+  type KeyedIsolationStep,
+  LatchedPropertyStep,
+  matcherDepth,
+  MAX_EXPR_DEPTH,
+  MAX_JSON_DEPTH,
+  SafeDotPath,
+  statefulDriftOps,
+  StateProjection,
+} from "./stateful-drift-helpers.ts";
+import {
+  canonicalJsonSignedZero,
+  driftTraceOps,
+  envelope,
+} from "./stateful-drift-migration.ts";
 
-interface Migration<A, B> {
-  readonly seamId: string;
-  readonly v1: S.Codec<A, S.Json>;
-  readonly v2: S.Codec<B, S.Json>;
-  readonly migrate?: (state: A) => B;
-  readonly invariant: (state: B) => boolean;
-  readonly preserves?: (before: A, after: B) => boolean;
-}
-
-const envelope = (input: C.WitnessEnvelopeInput) =>
-  R.getOrElse(C.makeWitnessEnvelope(input), (error) => {
-    throw error;
-  });
-
-export const inspectMigration =
-  <A, B>(spec: Migration<A, B>) =>
-  (input: S.Json) => {
-    const { seamId, v1, v2, migrate } = spec;
-    const before = S.decodeResult(v1)(structuredClone(input));
-    const failure = (property: string, observed: S.Json) =>
-      envelope({ kind: "counterexample", seamId, property, input, observed });
-    if (R.isFailure(before))
-      return S.is(S.toEncoded(v2))(input) &&
-        R.isSuccess(S.decodeResult(v2)(input))
-        ? failure("widened-domain", "v2 only")
-        : undefined;
-    const raw = R.try(() =>
-      migrate === undefined ? input : migrate(before.success)
-    );
-    if (R.isFailure(raw))
-      return failure("migration-threw", String(raw.failure));
-    const after = S.decodeUnknownResult(
-      migrate === undefined ? v2 : S.toType(v2)
-    )(raw.success);
-    if (R.isFailure(after)) return failure("invalid-v2", after.failure.message);
-    const encoded = S.encodeResult(v2)(after.success);
-    if (R.isFailure(encoded))
-      return failure("invalid-encoding", encoded.failure.message);
-    const decoded = S.decodeResult(v2)(encoded.success);
-    if (R.isFailure(decoded))
-      return failure("invalid-roundtrip", decoded.failure.message);
-    if (!spec.invariant(decoded.success))
-      return failure("invariant", encoded.success);
-    const preserved =
-      spec.preserves?.(before.success, decoded.success) ??
-      (Equal.equals(before.success, decoded.success) &&
-        C.canonicalJson(input) === C.canonicalJson(encoded.success));
-    return preserved ? undefined : failure("meaning-changed", encoded.success);
-  };
-
-const isComparator = (value: unknown): value is typeof Order.Number =>
-  typeof value === "function" && value.length === 2;
-
-const isAscendingNumberOrder = (value: unknown): value is typeof Order.Number =>
-  isComparator(value) &&
-  value(0, 1) < 0 &&
-  value(1, 0) > 0 &&
-  value(1, 1) === 0;
-
-const normalizeNumericConstraint = (value: unknown) => {
-  if (typeof value !== "object" || value === null) return undefined;
-  const order = "order" in value ? value.order : undefined;
-  const hasBound =
-    ("minimum" in value && typeof value.minimum === "number") ||
-    ("maximum" in value && typeof value.maximum === "number");
-  if (!hasBound || order === Order.Number || !isAscendingNumberOrder(order))
-    return undefined;
-  return { ...value, order: Order.Number };
-};
-
-const normalizeNumericCheck = (
-  check: AST.Check<unknown>
-): AST.Check<unknown> => {
-  if (check._tag === "FilterGroup") {
-    const checks = AST.mapOrSame(check.checks, normalizeNumericCheck);
-    return checks === check.checks || !A.isReadonlyArrayNonEmpty(checks)
-      ? check
-      : new AST.FilterGroup(checks, check.annotations);
-  }
-  const constraint =
-    check.annotations !== undefined &&
-    "arbitraryConstraint" in check.annotations
-      ? normalizeNumericConstraint(check.annotations.arbitraryConstraint)
-      : undefined;
-  if (constraint === undefined) return check;
-  return new AST.Filter(
-    check.run,
-    { ...check.annotations, arbitraryConstraint: constraint },
-    check.aborted
-  );
-};
-
-const normalizeAstForArbitrary = (
-  ast: AST.AST,
-  seen = new WeakMap<AST.AST, AST.AST>()
-): AST.AST => {
-  const cached = seen.get(ast);
-  if (cached !== undefined) return cached;
-  if (AST.isNumber(ast)) {
-    if (ast.checks === undefined) return ast;
-    const checks = AST.mapOrSame(ast.checks, normalizeNumericCheck);
-    return checks === ast.checks || !A.isReadonlyArrayNonEmpty(checks)
-      ? ast
-      : new AST.Number(ast.annotations, checks, ast.encoding, ast.context);
-  }
-  if (AST.isObjects(ast)) {
-    const properties = AST.mapOrSame(ast.propertySignatures, (prop) => {
-      const type = normalizeAstForArbitrary(prop.type, seen);
-      return type === prop.type
-        ? prop
-        : new AST.PropertySignature(prop.name, type);
-    });
-    const indexes = AST.mapOrSame(ast.indexSignatures, (index) => {
-      const type = normalizeAstForArbitrary(index.type, seen);
-      return type === index.type
-        ? index
-        : new AST.IndexSignature(index.parameter, type);
-    });
-    return properties === ast.propertySignatures &&
-      indexes === ast.indexSignatures
-      ? ast
-      : new AST.Objects(
-          properties,
-          indexes,
-          ast.annotations,
-          ast.checks,
-          ast.encoding,
-          ast.context,
-          ast.encodingChecks
-        );
-  }
-  if (AST.isArrays(ast)) {
-    const elements = AST.mapOrSame(ast.elements, (item) =>
-      normalizeAstForArbitrary(item, seen)
-    );
-    const rest = AST.mapOrSame(ast.rest, (item) =>
-      normalizeAstForArbitrary(item, seen)
-    );
-    return elements === ast.elements && rest === ast.rest
-      ? ast
-      : new AST.Arrays(
-          ast.isMutable,
-          elements,
-          rest,
-          ast.annotations,
-          ast.checks,
-          ast.encoding,
-          ast.context,
-          ast.encodingChecks
-        );
-  }
-  if (AST.isUnion(ast)) {
-    const types = AST.mapOrSame(ast.types, (member) =>
-      normalizeAstForArbitrary(member, seen)
-    );
-    return types === ast.types
-      ? ast
-      : new AST.Union(
-          types,
-          ast.options,
-          ast.annotations,
-          ast.checks,
-          ast.encoding,
-          ast.context,
-          ast.encodingChecks
-        );
-  }
-  if (AST.isSuspend(ast)) {
-    let target = ast.thunk();
-    const suspended = new AST.Suspend(
-      () => target,
-      ast.annotations,
-      undefined,
-      ast.encoding,
-      ast.context
-    );
-    seen.set(ast, suspended);
-    const normalized = normalizeAstForArbitrary(target, seen);
-    if (normalized === target) {
-      seen.set(ast, ast);
-      return ast;
-    }
-    target = normalized;
-    return suspended;
-  }
-  return ast;
-};
-
-const arbitraryFor = (schema: S.Codec<unknown, S.Json>) => {
-  const typeAst = AST.toType(schema.ast);
-  const normalized = normalizeAstForArbitrary(typeAst);
-  return Arb.schema(normalized === typeAst ? schema : S.make(normalized));
-};
-
-export class StatefulDriftError extends S.TaggedError<
+export {
+  isSafePropertyKey,
+  KeyedIsolation,
+  KeyedIsolationStep,
+  LatchedPropertyStep,
+  SafeDotPath,
+  StateProjection,
+} from "./stateful-drift-helpers.ts";
+export {
+  Aggregate,
+  canonicalJsonSignedZero,
+  checkMigration,
+  inspectMigration,
+  Interval,
   StatefulDriftError,
-  { readonly brand: unique symbol }
->()("StatefulDriftError", {
-  code: S.Literals(["inspection-failed", "inconclusive"]),
-  message: S.String,
-}) {}
+  traceDrift,
+} from "./stateful-drift-migration.ts";
 
-class WitnessHit extends S.TaggedError<
-  WitnessHit,
-  { readonly brand: unique symbol }
->()("WitnessHit", {
-  witness: C.WitnessEnvelope,
-}) {}
-
-const driftError = (code: StatefulDriftError["code"], message: string) =>
-  StatefulDriftError.make({ code, message });
-
-export const checkMigration = E.fn("checkMigration")(function* <A, B>(
-  spec: Migration<A, B>
-) {
-  const inspect = inspectMigration(spec);
-  const explore = E.fnUntraced(function* (schema: S.Codec<unknown, S.Json>) {
-    const result = yield* Arb.checkEffect<
-      unknown,
-      StatefulDriftError | WitnessHit
-    >(
-      arbitraryFor(schema),
-      (value) => {
-        const input = S.encodeSync(schema)(value);
-        const inspected = R.try(() => inspect(input));
-        if (R.isFailure(inspected))
-          return E.fail(
-            driftError(
-              "inspection-failed",
-              `infra at ${C.canonicalJson(input)}: ${String(inspected.failure)}`
-            )
-          );
-        const hit = inspected.success;
-        return hit === undefined
-          ? true
-          : E.fail(WitnessHit.make({ witness: hit }));
-      },
-      { seed: 243, runs: 256, maxShrinks: 512 }
-    );
-    if (result._tag === "Falsified" && result.failure._tag === "PropertyError")
-      return result.failure.error._tag === "StatefulDriftError"
-        ? yield* result.failure.error
-        : result.failure.error.witness;
-    if (result._tag !== "Passed")
-      return yield* driftError(
-        "inconclusive",
-        Arb.formatCheckFailure(result) ?? "inconclusive exploration"
-      );
-    return undefined;
-  });
-  const hit = yield* explore(spec.v1);
-  if (hit || spec.preserves) return hit;
-  return yield* explore(spec.v2);
-});
-
-const Integer = S.Int.check(
-  S.isBetween({ minimum: -1_000_000_000, maximum: 1_000_000_000 })
-);
-export const Interval = S.Struct({ min: Integer, max: Integer }).check(
-  S.makeFilter((r) => r.min <= r.max || "empty interval")
-);
-const Machine = S.Struct({
-  invariant: Interval,
-  transitions: S.Array(
-    S.Struct({ from: Integer, event: S.Json, to: Integer })
-  ).check(S.isMaxLength(128)),
-});
-export const Aggregate = S.Struct({
-  kind: S.Literal("aggregate"),
-  seamId: C.WellFormedString,
-  initial: Integer,
-  depth: S.Int.check(S.isBetween({ minimum: 0, maximum: 32 })),
-  base: Machine,
-  head: Machine,
-});
-
-export const traceDrift = ({
-  seamId,
-  initial,
-  depth,
-  base,
-  head,
-}: typeof Aggregate.Type) => {
-  const valid = (n: number, r: typeof Interval.Type) =>
-    Num.between(n, { minimum: r.min, maximum: r.max });
-  const reachable = (machine: typeof Machine.Type) => {
-    const seen = new Map<number, ReadonlyArray<S.Json>>([[initial, []]]);
-    for (const [state, path] of seen) {
-      if (path.length >= depth) continue;
-      for (const edge of machine.transitions)
-        if (edge.from === state && !seen.has(edge.to))
-          seen.set(edge.to, [...path, edge.event]);
-    }
-    return seen;
-  };
-  const old = reachable(base);
-  for (const [state, path] of reachable(head)) {
-    if (valid(state, head.invariant) && valid(state, base.invariant)) continue;
-    const violation = old.has(state)
-      ? "invalid-state"
-      : "newly-reachable-invalid-state";
-    const property = valid(state, head.invariant)
-      ? "weakened-invariant"
-      : violation;
-    const [first, ...rest] = path;
-    return first === undefined
-      ? envelope({ kind: "counterexample", seamId, property, input: initial })
-      : envelope({
-          kind: "trace",
-          seamId,
-          property,
-          initialState: initial,
-          events: [first, ...rest],
-        });
-  }
-  const a = base.invariant,
-    b = head.invariant;
-  let input: number | undefined;
-  for (const r of [a, b]) {
-    for (const n of [0, r.min - 1, r.min, r.max, r.max + 1]) {
-      if (
-        valid(n, a) !== valid(n, b) &&
-        (input === undefined || Math.abs(n) < Math.abs(input))
-      )
-        input = n;
-    }
-  }
-  return input === undefined
-    ? undefined
-    : envelope({
-        kind: "counterexample",
-        seamId,
-        property: "invariant-domain",
-        input,
-        expected: valid(input, a),
-        observed: valid(input, b),
-      });
-};
-
-const isJsonArray = (v: S.Json): v is S.JsonArray => A.isArray(v);
-
-export const canonicalJsonSignedZero = (v: S.Json): string => {
-  if (isJsonArray(v))
-    return `[${A.join(
-      A.map(v, (item) => canonicalJsonSignedZero(item)),
-      ","
-    )}]`;
-  if (typeof v === "number") {
-    if (Object.is(v, -0)) return "-0";
-    return Number.isFinite(v) ? String(v) : "!non-json";
-  }
-  if (v === null || typeof v !== "object") return C.canonicalJson(v);
-  const keys = A.sort(Rec.keys<string, S.Json | undefined>(v), Order.String);
-  return `{${A.join(
-    A.map(keys, (k) => {
-      const item = v[k];
-      return `${C.canonicalJson(k)}:${item === undefined ? "!non-json" : canonicalJsonSignedZero(item)}`;
-    }),
-    ","
-  )}}`;
-};
-
-const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-const MAX_EXPR_DEPTH = 8;
-const MAX_JSON_DEPTH = 64;
-
-export const isSafePropertyKey = (key: string): boolean =>
-  key.length > 0 &&
-  key.isWellFormed() &&
-  !FORBIDDEN_PROTO_KEYS.has(key) &&
-  !(key in {});
-
-const isPlainJsonObject = (
-  value: unknown
-): value is Readonly<Record<string, S.Json>> =>
-  typeof value === "object" && value !== null && !A.isArray(value);
-
-const asJsonRecord = (
-  value: unknown
-): Readonly<Record<string, S.Json>> | undefined =>
-  isPlainJsonObject(value) ? value : undefined;
+const { nonEmptyTrace } = driftTraceOps;
+const {
+  extractKeyMap: extractKeyMapWith,
+  matchesEvent,
+  prepareKeyedSteps,
+  prepareLatchedSteps,
+  resolveDotPath,
+} = statefulDriftOps;
 
 const checkProtoKey = (value: unknown, depth: number): boolean => {
   if (depth > MAX_JSON_DEPTH) return true;
@@ -410,101 +69,8 @@ const checkProtoKey = (value: unknown, depth: number): boolean => {
 export const hasForbiddenProtoKey = (value: unknown): boolean =>
   checkProtoKey(value, 0);
 
-export const SafeDotPath = C.WellFormedString.check(
-  S.makeFilter((raw) => {
-    const segments = Str.split(".")(raw);
-    return (
-      (segments.length > 0 &&
-        segments.length <= 16 &&
-        A.every(segments, isSafePropertyKey)) ||
-      "unsafe or malformed dot path"
-    );
-  })
-);
-export type SafeDotPath = typeof SafeDotPath.Type;
-
-const resolveDotPath = (
-  root: S.Json,
-  dotPath: string
-):
-  | { readonly found: true; readonly value: S.Json }
-  | { readonly found: false; readonly reason: string } => {
-  let cur: S.Json = root;
-  for (const seg of Str.split(".")(dotPath)) {
-    const rec = asJsonRecord(cur);
-    if (rec === undefined)
-      return { found: false, reason: `non-object before ${seg}` };
-    if (!Rec.has(rec, seg))
-      return { found: false, reason: `missing key ${seg}` };
-    const next = rec[seg];
-    if (next === undefined)
-      return { found: false, reason: `missing key ${seg}` };
-    cur = next;
-  }
-  return { found: true, value: cur };
-};
-
-export const KeyedIsolationStep = S.Struct({
-  event: S.Json,
-  targetKey: S.optionalKey(S.Json),
-  state: S.Json,
-});
-export type KeyedIsolationStep = typeof KeyedIsolationStep.Type;
-
-export const KeyedIsolation = S.Struct({
-  kind: S.Literal("keyed-isolation"),
-  seamId: C.WellFormedString,
-  keyMapPath: S.optionalKey(SafeDotPath),
-  targetKeyPath: S.optionalKey(SafeDotPath),
-  initialState: S.Json,
-  steps: S.NonEmptyArray(KeyedIsolationStep).check(S.isMaxLength(256)),
-});
-export type KeyedIsolation = typeof KeyedIsolation.Type;
-
-const extractKeyMap = (
-  state: S.Json,
-  keyMapPath: string | undefined
-):
-  | {
-      readonly ok: true;
-      readonly map: Readonly<Record<string, S.Json>>;
-      readonly keys: ReadonlyArray<string>;
-    }
-  | {
-      readonly ok: false;
-      readonly property: "missing-key-map" | "malformed-key-map";
-      readonly reason: string;
-    } => {
-  if (hasForbiddenProtoKey(state))
-    return {
-      ok: false,
-      property: "malformed-key-map",
-      reason: "prototype-polluting key in state",
-    };
-  const resolved =
-    keyMapPath === undefined
-      ? { found: true as const, value: state }
-      : resolveDotPath(state, keyMapPath);
-  if (!resolved.found)
-    return { ok: false, property: "missing-key-map", reason: resolved.reason };
-  const map = asJsonRecord(resolved.value);
-  if (map === undefined)
-    return {
-      ok: false,
-      property: "malformed-key-map",
-      reason: "key map must be a JSON object",
-    };
-  const keys = A.sort(Rec.keys(map), Order.String);
-  for (const key of keys) {
-    if (!isSafePropertyKey(key))
-      return {
-        ok: false,
-        property: "malformed-key-map",
-        reason: `unsafe key ${key}`,
-      };
-  }
-  return { ok: true, map, keys };
-};
+const extractKeyMap = (state: S.Json, keyMapPath: string | undefined) =>
+  extractKeyMapWith(state, keyMapPath, hasForbiddenProtoKey);
 
 const resolveTargetKey = (
   step: KeyedIsolationStep,
@@ -570,23 +136,6 @@ const resolveTargetKey = (
   return { ok: true, key: evVal };
 };
 
-const nonEmptyTrace = (
-  seamId: string,
-  property: string,
-  initialState: S.Json,
-  prefix: ReadonlyArray<S.Json>,
-  tail: S.Json
-): C.WitnessEnvelope => {
-  const [first, ...rest] = [...prefix, tail];
-  return envelope({
-    kind: "trace",
-    seamId,
-    property,
-    initialState,
-    events: [first ?? tail, ...rest],
-  });
-};
-
 export const checkKeyedIsolation = (
   spec: KeyedIsolation
 ): C.WitnessEnvelope | undefined => {
@@ -610,85 +159,14 @@ export const checkKeyedIsolation = (
           ? "empty key map"
           : "key map must contain at least 2 keys",
     });
-  const prepared: Array<{
-    readonly key: string;
-    readonly event: S.Json;
-    readonly map: Readonly<Record<string, S.Json>>;
-    readonly keys: ReadonlyArray<string>;
-  }> = [];
-  let validPrevMap = initRes.map;
-  const validPrefix: Array<S.Json> = [];
-  for (let i = 0; i < spec.steps.length; i += 1) {
-    const step = spec.steps[i];
-    if (step === undefined) break;
-    const tk = resolveTargetKey(step, spec.targetKeyPath);
-    if (!tk.ok)
-      return nonEmptyTrace(
-        spec.seamId,
-        "ambiguous-target-key",
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          event: step.event,
-          ...(step.targetKey === undefined
-            ? {}
-            : { targetKey: step.targetKey }),
-          reason: tk.reason,
-        }
-      );
-    const extracted = extractKeyMap(step.state, spec.keyMapPath);
-    if (!extracted.ok)
-      return nonEmptyTrace(
-        spec.seamId,
-        extracted.property,
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          targetKey: tk.key,
-          event: step.event,
-          reason: extracted.reason,
-        }
-      );
-    if (extracted.keys.length < 2)
-      return nonEmptyTrace(
-        spec.seamId,
-        "malformed-key-map",
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          targetKey: tk.key,
-          event: step.event,
-          reason:
-            extracted.keys.length === 0
-              ? "empty key map"
-              : "key map must contain at least 2 keys",
-        }
-      );
-    if (!Rec.has(validPrevMap, tk.key) && !Rec.has(extracted.map, tk.key))
-      return nonEmptyTrace(
-        spec.seamId,
-        "unknown-target-key",
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          targetKey: tk.key,
-          event: step.event,
-          reason: `targetKey ${tk.key} does not exist in prior or post state map`,
-        }
-      );
-    prepared.push({
-      key: tk.key,
-      event: step.event,
-      map: extracted.map,
-      keys: extracted.keys,
-    });
-    validPrefix.push({ step: i, targetKey: tk.key, event: step.event });
-    validPrevMap = extracted.map;
-  }
+  const prep = prepareKeyedSteps({
+    spec,
+    initMap: initRes.map,
+    resolveTargetKey,
+    extractKeyMap,
+  });
+  if (!prep.ok) return prep.witness;
+  const { prepared } = prep;
   let prevMap = initRes.map;
   let prevKeys = initRes.keys;
   const prefix: Array<S.Json> = [];
@@ -802,22 +280,7 @@ export const StatePredicate: S.Codec<StatePredicate> = S.Union([
   )
 );
 
-export type EventMatcher =
-  | { readonly op: "eq"; readonly value: S.Json }
-  | { readonly op: "field"; readonly path: string; readonly value: S.Json }
-  | {
-      readonly op: "and";
-      readonly clauses: readonly [EventMatcher, ...Array<EventMatcher>];
-    }
-  | {
-      readonly op: "or";
-      readonly clauses: readonly [EventMatcher, ...Array<EventMatcher>];
-    };
-
-const matcherDepth = (matcher: EventMatcher): number =>
-  matcher.op === "and" || matcher.op === "or"
-    ? 1 + A.max(A.map(matcher.clauses, matcherDepth), Num.Order)
-    : 1;
+export type EventMatcher = EventMatcherType;
 
 const EventMatcherRec: S.Codec<EventMatcher> = S.suspend(() => EventMatcher);
 
@@ -839,22 +302,6 @@ export const EventMatcher: S.Codec<EventMatcher> = S.Union([
       "invalid or over-nested event matcher"
   )
 );
-
-export const StateProjection = S.Union([
-  S.Struct({ kind: S.Literal("root") }),
-  S.Struct({ kind: S.Literal("path"), path: SafeDotPath }),
-  S.Struct({
-    kind: S.Literal("paths"),
-    paths: S.NonEmptyArray(SafeDotPath).check(S.isMaxLength(32)),
-  }),
-]);
-export type StateProjection = typeof StateProjection.Type;
-
-export const LatchedPropertyStep = S.Struct({
-  event: S.Json,
-  state: S.Json,
-});
-export type LatchedPropertyStep = typeof LatchedPropertyStep.Type;
 
 export const LatchedProperty = S.Struct({
   kind: S.Literal("latched-property"),
@@ -968,158 +415,22 @@ const evalStateProjection = (
   return { ok: true, value: out, canonical: canonicalJsonSignedZero(out) };
 };
 
-const matchesEvent = (event: S.Json, matcher: EventMatcher): boolean => {
-  switch (matcher.op) {
-    case "eq":
-      return (
-        canonicalJsonSignedZero(event) ===
-        canonicalJsonSignedZero(matcher.value)
-      );
-    case "field": {
-      const res = resolveDotPath(event, matcher.path);
-      return (
-        res.found &&
-        canonicalJsonSignedZero(res.value) ===
-          canonicalJsonSignedZero(matcher.value)
-      );
-    }
-    case "and":
-      return A.every(matcher.clauses, (c) => matchesEvent(event, c));
-    case "or":
-      return A.some(matcher.clauses, (c) => matchesEvent(event, c));
-  }
-};
-
 export const checkLatchedProperty = (
   spec: LatchedProperty
 ): C.WitnessEnvelope | undefined => {
-  if (hasForbiddenProtoKey(spec.initialState))
-    return envelope({
-      kind: "counterexample",
-      seamId: spec.seamId,
-      property: "malformed-state",
-      input: spec.initialState,
-      observed: "prototype-polluting key in initialState",
-    });
-  if (!isPlainJsonObject(spec.initialState))
-    return envelope({
-      kind: "counterexample",
-      seamId: spec.seamId,
-      property: "malformed-state",
-      input: spec.initialState,
-      observed: "initialState must be a JSON object",
-    });
-  const initPred = evalStatePredicate(spec.initialState, spec.predicate);
-  if (!initPred.ok)
-    return envelope({
-      kind: "counterexample",
-      seamId: spec.seamId,
-      property: "malformed-predicate",
-      input: spec.initialState,
-      observed: initPred.reason,
-    });
-  let latched:
-    | {
-        readonly value: S.Json;
-        readonly canonical: string;
-        readonly latchedAtStep: number;
-      }
-    | undefined;
-  if (initPred.holds) {
-    const initProj = evalStateProjection(spec.initialState, spec.projection);
-    if (!initProj.ok)
-      return envelope({
-        kind: "counterexample",
-        seamId: spec.seamId,
-        property: "missing-projection",
-        input: spec.initialState,
-        observed: initProj.reason,
-      });
-    latched = {
-      value: initProj.value,
-      canonical: initProj.canonical,
-      latchedAtStep: -1,
-    };
-  }
-  const prepared: Array<
-    | { readonly event: S.Json; readonly holds: false }
-    | {
-        readonly event: S.Json;
-        readonly holds: true;
-        readonly proj: {
-          readonly value: S.Json;
-          readonly canonical: string;
-        };
-      }
-  > = [];
-  const validPrefix: Array<S.Json> = [];
-  for (let i = 0; i < spec.steps.length; i += 1) {
-    const step = spec.steps[i];
-    if (step === undefined) break;
-    if (hasForbiddenProtoKey(step.event) || hasForbiddenProtoKey(step.state))
-      return nonEmptyTrace(
-        spec.seamId,
-        "malformed-state",
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          event: step.event,
-          reason: "prototype-polluting key in step",
-        }
-      );
-    if (!isPlainJsonObject(step.state))
-      return nonEmptyTrace(
-        spec.seamId,
-        "malformed-state",
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          event: step.event,
-          reason: "step state must be a JSON object",
-        }
-      );
-    const evaluatedPred = evalStatePredicate(step.state, spec.predicate);
-    if (!evaluatedPred.ok)
-      return nonEmptyTrace(
-        spec.seamId,
-        "malformed-predicate",
-        spec.initialState,
-        validPrefix,
-        {
-          step: i,
-          event: step.event,
-          reason: evaluatedPred.reason,
-        }
-      );
-    if (evaluatedPred.holds) {
-      const evaluatedProj = evalStateProjection(step.state, spec.projection);
-      if (!evaluatedProj.ok)
-        return nonEmptyTrace(
-          spec.seamId,
-          "missing-projection",
-          spec.initialState,
-          validPrefix,
-          {
-            step: i,
-            event: step.event,
-            reason: evaluatedProj.reason,
-          }
-        );
-      prepared.push({
-        event: step.event,
-        holds: true,
-        proj: {
-          value: evaluatedProj.value,
-          canonical: evaluatedProj.canonical,
-        },
-      });
-    } else {
-      prepared.push({ event: step.event, holds: false });
-    }
-    validPrefix.push({ step: i, event: step.event });
-  }
+  const prep = prepareLatchedSteps({
+    seamId: spec.seamId,
+    initialState: spec.initialState,
+    predicate: spec.predicate,
+    projection: spec.projection,
+    steps: spec.steps,
+    hasForbiddenProtoKey,
+    evalStatePredicate,
+    evalStateProjection,
+  });
+  if (!prep.ok) return prep.witness;
+  let latched = prep.initialLatched;
+  const { prepared } = prep;
   let verifiedPostLatchSteps = 0;
   const prefix: Array<S.Json> = [];
   for (let i = 0; i < prepared.length; i += 1) {
