@@ -367,10 +367,7 @@ const finalizeJsMutation = (input: {
   };
 };
 
-type AstEntry = Exclude<
-  TargetedMutationEntry,
-  { readonly find: string }
->;
+type AstEntry = Exclude<TargetedMutationEntry, { readonly find: string }>;
 
 const validateApplyInput = (
   source: string,

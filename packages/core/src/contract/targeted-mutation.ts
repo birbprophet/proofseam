@@ -469,15 +469,16 @@ const evaluateDecoded = (
     mutantById,
     violations
   );
-  const { counts, sharedCrashBuckets } =
-    evalHelpersOps.evaluateAllAttributions({
+  const { counts, sharedCrashBuckets } = evalHelpersOps.evaluateAllAttributions(
+    {
       mutantById,
       duplicateObsIds,
       obsById,
       attributions,
       violations,
       evalAttr: evaluateKillAttribution,
-    });
+    }
+  );
 
   for (const key of schemaOps.sortedUnique(sharedCrashBuckets.keys())) {
     const entries = sharedCrashBuckets.get(key) ?? [];
