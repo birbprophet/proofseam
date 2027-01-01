@@ -9,9 +9,9 @@ import { canonicalJson } from "./receipt.ts";
 import { isAttributionToken } from "./targeted-mutation.ts";
 import {
   digestOf,
-  Sha256Digest as H,
   kit,
   Nat,
+  Sha256Digest as H,
   WellFormedString as NE,
   WellFormedText as Txt,
 } from "./text.ts";
