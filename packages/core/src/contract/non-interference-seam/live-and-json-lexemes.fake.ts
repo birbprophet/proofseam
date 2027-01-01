@@ -235,7 +235,10 @@ export const testJsonNumberLexemes = () =>
         );
         assert.isFalse(signedZero.accepted);
         assert.deepStrictEqual(codesOf(signedZero), ["invalid-input"]);
-        assert.include(signedZero.witnesses[0]?.message ?? "", "JSON number -0 ");
+        assert.include(
+          signedZero.witnesses[0]?.message ?? "",
+          "JSON number -0 "
+        );
       }),
   });
 

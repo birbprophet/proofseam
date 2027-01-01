@@ -185,7 +185,10 @@ export const testIndependentPredicates = () => {
           const twins = first.length < spends.length || scenario.maxCrashes > 0;
           if (Arr.every(spends, (r) => r.amount * 2 <= cap)) {
             const doubled = yield* run("ignoreIdentity", scenario);
-            assert.strictEqual(codesOf(doubled).includes("double-spend"), twins);
+            assert.strictEqual(
+              codesOf(doubled).includes("double-spend"),
+              twins
+            );
             if (twins) seen.twins += 1;
           }
           const halts = Arr.some(

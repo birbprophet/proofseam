@@ -196,7 +196,10 @@ export const testTimeoutParsing = () =>
       [String(MAX_AUDIT_TIMEOUT_MS), MAX_AUDIT_TIMEOUT_MS],
     ] as const;
     for (const [raw, expected] of validCases) {
-      assert.deepStrictEqual(parseAuditTimeoutMs(raw), Result.succeed(expected));
+      assert.deepStrictEqual(
+        parseAuditTimeoutMs(raw),
+        Result.succeed(expected)
+      );
       assert.deepStrictEqual(
         validateAuditTimeoutMs(expected),
         Result.succeed(expected)

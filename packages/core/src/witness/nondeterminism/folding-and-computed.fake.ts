@@ -153,10 +153,7 @@ export const testConstantFolding = () =>
             );
           } else if (form === 8) {
             assert.deepStrictEqual(linesOf('Math["m" + "ax"](1, 2);'), []);
-            assert.deepStrictEqual(
-              linesOf('Math[`${"m"}${"ax"}`](1, 2);'),
-              []
-            );
+            assert.deepStrictEqual(linesOf('Math[`${"m"}${"ax"}`](1, 2);'), []);
             assert.deepStrictEqual(
               linesOf('const p = "m";\nconst k = p + "ax";\nMath[k](1, 2);'),
               []
@@ -242,10 +239,7 @@ export const testUnresolvedComputedAccess = () =>
           } else if (form === 3) {
             assert.deepStrictEqual(linesOf(`${head}${recv}[0];`), []);
           } else if (form === 4) {
-            assert.deepStrictEqual(
-              linesOf(`${head}${recv}[dynKey] = stub;`),
-              []
-            );
+            assert.deepStrictEqual(linesOf(`${head}${recv}[dynKey] = stub;`), []);
           } else if (form === 5) {
             assert.deepStrictEqual(
               linesOf(

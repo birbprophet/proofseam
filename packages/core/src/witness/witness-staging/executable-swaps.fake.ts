@@ -191,7 +191,9 @@ export const testLakeIdentityAndFailure = () =>
                       ],
                       lD: stage,
                     }).pipe(
-                      Effect.map((found) => assert.deepStrictEqual(found, [dep]))
+                      Effect.map((found) =>
+                        assert.deepStrictEqual(found, [dep])
+                      )
                     );
               const out = yield* Effect.result(deps);
               if (lake === "failing") {
