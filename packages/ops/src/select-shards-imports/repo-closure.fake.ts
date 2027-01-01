@@ -8,23 +8,57 @@ import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import {
   closeFormalSuites,
   closeTriggers,
+  type FormalSuite,
   helperFiles,
   loadFormalSuites,
   readModules,
   selectPlan,
+  type SourceTree,
 } from "../select-shards.ts";
 import { EMPTY_TRIGGERS } from "./fixtures.fake.ts";
 import { importTestOps } from "./helpers.fake.ts";
 
 const { babelSpecifiers, repoTree, slotsOf } = importTestOps;
 
+interface RepoClosure {
+  readonly suites: ReadonlyArray<FormalSuite>;
+  readonly tree: SourceTree;
+  readonly modules: ReturnType<typeof readModules>;
+  readonly closed: ReadonlyArray<FormalSuite>;
+}
+
+const repoClosures = new Map<string, RepoClosure>();
+
+const loadRepoClosure = (repoRoot: string): RepoClosure => {
+  const cached = repoClosures.get(repoRoot);
+  if (cached !== undefined) return cached;
+  const suites = loadFormalSuites(path.join(repoRoot, "specs.json"));
+  const tree = repoTree(repoRoot);
+  const modules = readModules(helperFiles(tree));
+  const closed = closeFormalSuites({ suites, tree, modules });
+  const entry: RepoClosure = { suites, tree, modules, closed };
+  repoClosures.set(repoRoot, entry);
+  return entry;
+};
+
 export const testRepoClosureAndHarnesses = (repoRoot: string) =>
   Effect.gen(function* () {
-    const suites = loadFormalSuites(path.join(repoRoot, "specs.json"));
-    const tree = repoTree(repoRoot);
-    const modules = readModules(helperFiles(tree));
-    const closed = closeFormalSuites({ suites, tree, modules });
+    const { suites, tree, modules, closed } = loadRepoClosure(repoRoot);
     assert.strictEqual(closed.length, suites.length);
+    const allSorted = Arr.map(closed, (suite) => suite.path).sort();
+    const undeclaredFiles = new Set<string>();
+    const declaredByFile = new Map<string, Array<string>>();
+    for (const suite of closed) {
+      if (suite.closure !== undefined)
+        for (const file of suite.closure)
+          if (!suite.inputs.has(file)) undeclaredFiles.add(file);
+      for (const file of suite.inputs) {
+        const paths = declaredByFile.get(file);
+        if (paths === undefined) declaredByFile.set(file, [suite.path]);
+        else paths.push(suite.path);
+      }
+    }
+    for (const paths of declaredByFile.values()) paths.sort();
     const reached = Arr.filter(
       [...closeTriggers({ triggers: EMPTY_TRIGGERS, suites: closed })],
       (file) => /\.[cm]?[jt]sx?$/u.test(file) && tree.files.has(file)
@@ -33,9 +67,9 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
       axes: { file: reached },
       prop: ({ file }) =>
         Effect.sync(() => {
-          const source = tree.read(file);
           const parsed = modules.get(file);
           if (parsed !== undefined) {
+            const source = tree.read(file);
             assert.strictEqual(parsed.error, "", file);
             assert.deepStrictEqual(
               [...parsed.specifiers].sort(),
@@ -50,16 +84,9 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
           if (!plan.fullFormal)
             assert.deepStrictEqual(
               slotsOf(file, closed),
-              Arr.some(
-                closed,
-                (suite) =>
-                  suite.closure?.has(file) === true && !suite.inputs.has(file)
-              )
-                ? Arr.map(closed, (suite) => suite.path).sort()
-                : Arr.map(
-                    Arr.filter(closed, (suite) => suite.inputs.has(file)),
-                    (suite) => suite.path
-                  ).sort(),
+              undeclaredFiles.has(file)
+                ? allSorted
+                : (declaredByFile.get(file) ?? []),
               file
             );
         }),
@@ -79,10 +106,7 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
       "packages/core/src/verifier/sandbox.ts",
       "packages/core/src/verifier/index.ts",
     ]) {
-      const declared = Arr.map(
-        Arr.filter(suites, ({ inputs }) => inputs.has(file)),
-        (suite) => suite.path
-      ).sort();
+      const declared = declaredByFile.get(file) ?? [];
       assert.isAbove(declared.length, 0, file);
       assert.isBelow(declared.length, suites.length / 4, file);
       assert.deepStrictEqual(slotsOf(file, closed), declared, file);
@@ -103,10 +127,7 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
         tree,
         modules,
       });
-      const declared = Arr.map(
-        Arr.filter(suites, ({ inputs }) => inputs.has(harness)),
-        (suite) => suite.path
-      ).sort();
+      const declared = declaredByFile.get(harness) ?? [];
       assert.isAbove(declared.length, 0, harness);
       assert.includeMembers(
         Arr.map(
@@ -126,7 +147,7 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
       if (!fullFormal)
         assert.deepStrictEqual(
           slotsOf(harness, undeclared),
-          Arr.map(suites, (suite) => suite.path).sort(),
+          allSorted,
           harness
         );
     }
@@ -134,13 +155,7 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
 
 export const testMixedSpecsAndUndeclared = (repoRoot: string) =>
   Effect.gen(function* () {
-    const suites = loadFormalSuites(path.join(repoRoot, "specs.json"));
-    const tree = repoTree(repoRoot);
-    const closed = closeFormalSuites({
-      suites,
-      tree,
-      modules: readModules(helperFiles(tree)),
-    });
+    const { suites, closed } = loadRepoClosure(repoRoot);
     const all = Arr.map(suites, (suite) => suite.path).sort();
     const verdict = yield* exhaustive({
       axes: {
