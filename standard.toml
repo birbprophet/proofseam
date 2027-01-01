@@ -1,5 +1,5 @@
 [layout]
-public_docs = ["apps/web/public/", "examples/quickstart/"]
+public_docs = ["apps/web/public/", "examples/quickstart/", "formal/security/"]
 
 [ci]
 allowHostedUbuntu = true
