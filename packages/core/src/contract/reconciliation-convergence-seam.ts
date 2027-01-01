@@ -38,6 +38,7 @@ import {
 export * from "./reconciliation-convergence-types.ts";
 
 const { St, A, L, between } = schemaHelpers;
+const Pos = sup.Pos;
 const MAX_PROBES = sup.MAX_PROBES;
 const MAX_CACHE_NODES = sup.MAX_CACHE_NODES;
 
@@ -45,7 +46,7 @@ export const ReconciliationScenario = St({
   schemaVersion: L(RECONCILIATION_CONVERGENCE_SCHEMA_VERSION),
   seamId: NE,
   horizonMs: S.Int.check(S.isGreaterThanOrEqualTo(2)),
-  probeStepMs: sup.Pos,
+  probeStepMs: Pos,
   nowMs: sup.Nat,
   states: A(ReconciliationState).check(S.isMinLength(2), S.isMaxLength(4)),
   maxFlips: between(2, 4),

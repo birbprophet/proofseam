@@ -29,6 +29,8 @@ import {
 
 export * from "./zero-magic-provenance-types.ts";
 
+const isScreaming = provOps.isScreaming;
+
 const hasPrefix = (
   segments: ReadonlyArray<string>,
   prefix: ReadonlyArray<string>
@@ -593,7 +595,7 @@ export const collectRustNames = (input: {
       const isCandidate =
         path.length > 1 ||
         !isBare(path) ||
-        (provOps.isScreaming(name) && name.length > 1);
+        (isScreaming(name) && name.length > 1);
       return (
         isCandidate &&
         name !== "Self" &&
