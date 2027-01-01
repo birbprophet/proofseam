@@ -4,9 +4,20 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+type AstField =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<AstField>
+  | { readonly [key: string]: AstField };
+
 export interface AstNode {
   readonly type: string;
-  readonly [field: string]: unknown;
+  readonly [field: string]: AstField;
 }
 
 export interface Imported {
@@ -85,7 +96,7 @@ const LEAF_FIELDS = new Set([
 
 export const childrenOf = (node: AstNode): ReadonlyArray<AstNode> => {
   const children: Array<AstNode> = [];
-  const fields: Readonly<Record<string, unknown>> = node;
+  const fields: Readonly<Record<string, AstField>> = node;
   for (const field of Rec.keys(fields)) {
     if (LEAF_FIELDS.has(field)) continue;
     const value = node[field];

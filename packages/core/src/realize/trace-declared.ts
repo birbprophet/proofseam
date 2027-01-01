@@ -12,7 +12,7 @@ import {
   type TraceDivergence,
 } from "../contract/index.ts";
 import { refusal, type DeclarationError } from "./declared-file.ts";
-import { isRec } from "./proc.ts";
+import { isRec, type RecVal } from "./proc.ts";
 import {
   type Declaration,
   domainWide,
@@ -31,7 +31,7 @@ export interface TraceCapture {
 }
 interface Row {
   readonly tick: number;
-  readonly state: Record<string, unknown>;
+  readonly state: Record<string, RecVal>;
 }
 const decode = (
   d: Declaration,

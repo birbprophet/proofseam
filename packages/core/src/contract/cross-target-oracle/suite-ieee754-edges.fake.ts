@@ -234,10 +234,13 @@ export const registerIeee754EdgeTests = () => {
               return;
             }
             if (edge === 8) {
-              const cycA: Record<string, unknown> = {};
-              cycA["self"] = cycA;
-              const cycB: Record<string, unknown> = {};
-              cycB["self"] = cycB;
+              interface CyclicObj {
+                self?: unknown;
+              }
+              const cycA: CyclicObj = {};
+              cycA.self = cycA;
+              const cycB: CyclicObj = {};
+              cycB.self = cycB;
               const v = pair(cycA, cycB);
               assertValidVerdict(v);
               assert.isFalse(v.accepted);

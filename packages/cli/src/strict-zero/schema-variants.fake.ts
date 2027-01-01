@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import type * as AST from "effect/SchemaAST";
 import * as T from "effect/String";
 
+import type { AnyRec } from "../cli-shared.ts";
 import { DEFAULT_BASELINE_FILE } from "../strict-zero.ts";
 import { boundary, crate, gate } from "./fixtures.fake.ts";
 
@@ -178,7 +179,7 @@ export const variants = {
 } satisfies Record<string, Pair>;
 
 const buildCase = (key: string, value: unknown) => {
-  const defaults = new Map<string, Record<string, unknown>>(
+  const defaults = new Map<string, Readonly<AnyRec>>(
     Rec.toEntries({
       coverage: { boundaries: { core: boundary } },
       "coverage.boundaries.*": boundary,

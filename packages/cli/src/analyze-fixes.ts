@@ -138,7 +138,7 @@ const safeBody = (
 const mkEdit = (
   file: string,
   src: string,
-  n: Record<string, unknown>,
+  n: Sh.AnyRec,
   after: string,
   rule: AnalyzeFix["rule"]
 ): TextEdit | null => {
@@ -159,7 +159,7 @@ const mkEdit = (
     },
   };
 };
-const planFn = (file: string, src: string, n: Record<string, unknown>) => {
+const planFn = (file: string, src: string, n: Sh.AnyRec) => {
   const args = n["arguments"];
   if (!A.isArray(args) || args.length === 0) return null;
   const parts: Array<string> = [];
@@ -192,7 +192,7 @@ const planFn = (file: string, src: string, n: Record<string, unknown>) => {
     "pure-function-ctor"
   );
 };
-const planEval = (file: string, src: string, n: Record<string, unknown>) => {
+const planEval = (file: string, src: string, n: Sh.AnyRec) => {
   const args = n["arguments"];
   const raw = A.isArray(args) && args.length === 1 ? strLit(args[0]) : null;
   if (raw === null) return null;

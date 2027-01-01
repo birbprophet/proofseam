@@ -37,6 +37,7 @@ import {
 } from "./ast-walker-presets.ts";
 
 export {
+  asJsNode,
   classifyAstNodeKind,
   classifyWithPreset,
   JS_AST_METADATA_KEYS,
@@ -60,6 +61,7 @@ export type {
   Grammar,
   JsNode,
   JsPatternPart,
+  JsVal,
   NodeRole,
   RustGenericRole,
   RustTreeNode,

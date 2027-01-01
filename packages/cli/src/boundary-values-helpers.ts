@@ -3,7 +3,7 @@ import * as T from "effect/String";
 
 import * as Sh from "./cli-shared.ts";
 
-export type Node = Record<string, unknown>;
+export type Node = Sh.AnyRec;
 export type Value = () => ReadonlyArray<string>;
 
 export interface Scope {
@@ -34,7 +34,10 @@ export const metadata = Sh.ws(
 const text = (v: unknown, k: string) => Sh.propS({ v, k }) ?? "";
 const kind = (v: unknown) => text(v, "type");
 const name = (v: unknown) => text(v, "name") || text(v, "value");
-const list = (v: unknown): ReadonlyArray<unknown> => (A.isArray(v) ? v : []);
+const isAnyArray = (v: Sh.AnyRecValue): v is ReadonlyArray<Sh.AnyRecValue> =>
+  A.isArray(v);
+const list = (v: Sh.AnyRecValue): ReadonlyArray<Sh.AnyRecValue> =>
+  isAnyArray(v) ? v : [];
 export const empty: Value = () => [];
 
 const lookup = (scope: Scope, id: string): Scope | undefined =>

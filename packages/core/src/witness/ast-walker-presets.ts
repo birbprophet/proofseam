@@ -1,7 +1,17 @@
 import * as A from "effect/Array";
 import * as Rec from "effect/Record";
 
-export type JsNode = Record<string, unknown>;
+export type JsVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | RegExp
+  | ReadonlyArray<JsVal>
+  | { readonly [key: string]: JsVal };
+export type JsNode = Record<string, JsVal>;
 export type NodeRole = "inert" | "structural" | "unhandled" | "value";
 export type RustGenericRole = "constant" | "inert" | "type" | "unhandled";
 
@@ -364,6 +374,9 @@ const JS_FILE_METADATA_KEYS: ReadonlySet<string> = new Set([
 
 export const isJsNode = (value: unknown): value is JsNode =>
   typeof value === "object" && value !== null && !A.isArray(value);
+
+export const asJsNode = (value: unknown): JsNode =>
+  isJsNode(value) ? value : {};
 
 export const jsKind = (node: JsNode): string =>
   typeof node["type"] === "string" ? node["type"] : "<untyped>";
