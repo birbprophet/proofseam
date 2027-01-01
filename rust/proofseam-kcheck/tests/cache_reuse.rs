@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+#[path = "cache_reuse/core_and_overflow.rs"]
 mod core_and_overflow;
 
 use std::fmt::Write as _;

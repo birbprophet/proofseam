@@ -2,6 +2,7 @@ mod speculative_test;
 
 use alloc::vec::Vec;
 
+use super::super::fail::Fail;
 use super::super::library::Library;
 use super::super::state::Switches;
 use super::super::tables::Tables;

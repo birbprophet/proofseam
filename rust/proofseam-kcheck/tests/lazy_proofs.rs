@@ -9,6 +9,7 @@ use proofseam_kcheck_core::level::{LevelArena, LevelId, NameId, NameTable};
 use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::policy::AxiomPolicy;
 
+#[path = "lazy_proofs/rollback_and_marks.rs"]
 mod rollback_and_marks;
 #[path = "support/snapshot.rs"]
 mod snapshot;

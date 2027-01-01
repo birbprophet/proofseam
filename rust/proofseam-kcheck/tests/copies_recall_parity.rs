@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+#[path = "copies_recall_parity/core_recall.rs"]
 mod core_recall;
 
 use std::fmt::Write as _;
