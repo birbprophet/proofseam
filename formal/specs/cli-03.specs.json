@@ -268,7 +268,21 @@
           "find": "A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`)",
           "replace": "[]",
           "killedBy": "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope"
-        },
+        }
+      ]
+    },
+    "packages/cli/src/analyze-scope-budget.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/analyze-fixes.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
         {
           "file": "packages/cli/src/analyze.ts",
           "find": "!C.isBaselinable(f)",

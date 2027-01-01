@@ -80,6 +80,7 @@ export const RUN_SECONDS: ReadonlyMap<string, number> = new Map([
   ["apps/web/src/deploy-preflight.mbt.test.ts", 0.36],
   ["packages/cli/src/adversarial-revert-cost-gate.mbt.test.ts", 1.21],
   ["packages/cli/src/analyze-rust.mbt.test.ts", 1.53],
+  ["packages/cli/src/analyze-scope-budget.mbt.test.ts", 7.5],
   ["packages/cli/src/analyze-scope.mbt.test.ts", 0.85],
   ["packages/cli/src/audit-timeout-cli.mbt.test.ts", 3.28],
   ["packages/cli/src/base-statements-2.mbt.test.ts", 12.63],
