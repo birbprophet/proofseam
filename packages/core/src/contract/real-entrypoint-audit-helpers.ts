@@ -97,7 +97,9 @@ const addTargetQualifiers = (i: {
     if (artStem !== undefined && artStem !== "") {
       add([realEntrypointSchemaOps.normalizeSeg(artStem, "ffi")]);
       if (Str.startsWith("lib")(artStem) && artStem.length > 3)
-        add([realEntrypointSchemaOps.normalizeSeg(Str.slice(3)(artStem), "ffi")]);
+        add([
+          realEntrypointSchemaOps.normalizeSeg(Str.slice(3)(artStem), "ffi"),
+        ]);
     }
   } else {
     if (crateOrPkg !== undefined && subMods.length > 0)

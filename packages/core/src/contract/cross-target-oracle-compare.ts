@@ -273,10 +273,7 @@ const runOracle = (
     );
   const seamId = isNonBlankWellFormed(input.seamId) ? input.seamId : "<input>";
   if (!Arr.isArray(input.runners))
-    return crossTargetSchemaOps.refuseInput(
-      seamId,
-      "runners must be an array"
-    );
+    return crossTargetSchemaOps.refuseInput(seamId, "runners must be an array");
   const traces: Array<CrossTargetTrace> = [];
   for (const runner of input.runners) {
     if (!isPlainRecord(runner))

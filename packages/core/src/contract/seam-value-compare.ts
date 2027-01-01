@@ -32,10 +32,7 @@ const ALLOWED_FIELD_POLICY_KEYS = new Set<string>([
   "reason",
 ]);
 
-const parseFieldPolicyEdge = (
-  raw: unknown,
-  label: string
-): Result.Result<
+const parseFieldPolicyEdge = (raw: unknown, label: string): Result.Result<
   {
     readonly raw: Record<string, unknown>;
     readonly sz: SeamSignedZeroPolicy | undefined;
@@ -436,7 +433,11 @@ const compareArrayPair = (i: {
   rightSeen.add(right);
   const minLen = Math.min(left.length, right.length);
   for (let idx = 0; idx < minLen; idx += 1) {
-    const diff = i.compareChild(left[idx], right[idx], `${path}[${String(idx)}]`);
+    const diff = i.compareChild(
+      left[idx],
+      right[idx],
+      `${path}[${String(idx)}]`
+    );
     if (diff !== undefined) {
       leftSeen.delete(left);
       rightSeen.delete(right);

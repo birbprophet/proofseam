@@ -200,10 +200,7 @@ const resolveTraceDiffSides = E.fnUntraced(function* (i: {
   if (nT !== undefined && nC !== undefined)
     return yield* cliFormatOps.fail("usage", "Use one negative control source");
   const [refRes, portRes] = yield* E.all(
-    [
-      E.result(reqSide("ref", "reference")),
-      E.result(reqSide("port", "port")),
-    ],
+    [E.result(reqSide("ref", "reference")), E.result(reqSide("port", "port"))],
     { concurrency: 2 }
   );
   if (Res.isFailure(refRes) || Res.isFailure(portRes)) {

@@ -446,18 +446,13 @@ export const evaluateCrossTargetOracle = (
     });
   }
 
-  const {
-    referenceTarget,
-    minSteps,
-    requireMonotonicTicks,
-    topology,
-    policy,
-  } = crossTargetCompareOps.parseOracleOptions({
-    raw,
-    declaredTargets,
-    declaredSet,
-    violations,
-  });
+  const { referenceTarget, minSteps, requireMonotonicTicks, topology, policy } =
+    crossTargetCompareOps.parseOracleOptions({
+      raw,
+      declaredTargets,
+      declaredSet,
+      violations,
+    });
 
   const rawTraces = Rec.has(raw, "traces") ? raw["traces"] : undefined;
   if (!Arr.isArray(rawTraces)) {
