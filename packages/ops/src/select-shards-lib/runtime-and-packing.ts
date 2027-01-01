@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 
-import type { SourceTree } from "./imports.ts";
+import { importsOps, type SourceTree } from "./imports.ts";
 import {
   type FormalSuite,
   isRecord,
@@ -208,7 +208,7 @@ export const leanReverseClosure = ({
     if (mod === undefined || !tree.files.has(file)) return undefined;
     roots.push(mod);
   }
-  return [...reverseClosureOf(roots, reverse)].sort();
+  return [...importsOps.reverseClosureOf(roots, reverse)].sort();
 };
 
 export interface DogfoodShard {
