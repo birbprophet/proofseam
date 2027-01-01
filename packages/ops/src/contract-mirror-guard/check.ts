@@ -5,6 +5,7 @@ import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
 import { readUtf8Strict } from "../../../core/src/strict-utf8.ts";
 
@@ -229,7 +230,7 @@ const resolveLocalSubBarrel = (
       `${parentFile}: disallowed wildcard re-export '${specifier}' (only local sibling .ts sub-barrels are allowed)`
     );
   const parentDir = path.posix.dirname(parentFile);
-  const relPath = path.posix.join(parentDir, specifier.slice(2));
+  const relPath = path.posix.join(parentDir, Str.slice(2)(specifier));
   if (path.posix.dirname(relPath) !== parentDir)
     return Result.fail(
       `${parentFile}: disallowed wildcard re-export '${specifier}' (only local sibling .ts sub-barrels are allowed)`
