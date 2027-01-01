@@ -867,11 +867,19 @@ impl OutlineTable {
 
     #[inline]
     pub fn probe(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
-        self.probe_with(id, head, tail, Self::grow)
+        match self.kept {
+            Kept::Every => self.probe_kept::<true>(id, head, tail),
+            Kept::Latest => self.probe_kept::<false>(id, head, tail),
+        }
     }
 
     #[inline]
-    fn probe_with(
+    pub fn probe_kept<const EVERY: bool>(&mut self, id: u32, head: u64, tail: u64) -> Option<u32> {
+        self.probe_with::<EVERY>(id, head, tail, Self::grow)
+    }
+
+    #[inline]
+    fn probe_with<const EVERY: bool>(
         &mut self,
         id: u32,
         head: u64,
@@ -899,7 +907,7 @@ impl OutlineTable {
                 let encoded = u32::try_from(next.wrapping_add(1)).ok()?;
                 *slot = tag | encoded;
                 self.entries.push(OutlineEntry { head, tail, id });
-                if self.kept == Kept::Every && self.entries.len() > map_room(size, START) {
+                if EVERY && self.entries.len() > map_room(size, START) {
                     grow(self);
                 }
                 return None;
@@ -913,7 +921,7 @@ impl OutlineTable {
             {
                 return Some(entry.id).filter(|&known| known != id);
             }
-            if self.kept == Kept::Latest {
+            if !EVERY {
                 *slot = tag | at;
                 *self.entries.get_mut(index(at).wrapping_sub(1))? = OutlineEntry { head, tail, id };
                 return None;
@@ -974,7 +982,10 @@ impl OutlineTable {
         tail: u64,
         grow: impl FnOnce(&mut Self),
     ) -> Option<u32> {
-        self.probe_with(id, head, tail, grow)
+        match self.kept {
+            Kept::Every => self.probe_with::<true>(id, head, tail, grow),
+            Kept::Latest => self.probe_with::<false>(id, head, tail, grow),
+        }
     }
 
     #[cfg(test)]

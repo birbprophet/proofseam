@@ -5,8 +5,124 @@ use crate::level::{
     pop_max_pending, push_max_pending, upsert_param_sup,
 };
 
+const WALK_STACK: usize = 32;
+const WALK_STEPS: u32 = 512;
+
 impl LevelArena {
     pub(in crate::level) fn leq_max_only(
+        &mut self,
+        lhs: LevelId,
+        initial_offset: u32,
+        rhs: LevelId,
+    ) -> bool {
+        match self.walk_max_only(lhs, initial_offset, rhs) {
+            Some((below, cost)) => self.spend(cost) && below,
+            None => self.leq_max_only_shared(lhs, initial_offset, rhs),
+        }
+    }
+
+    fn spend(&mut self, cost: u32) -> bool {
+        let cost = u64::from(cost);
+        if self.exhausted || self.fuel < cost {
+            self.fuel = 0;
+            self.exhausted = true;
+            return false;
+        }
+        self.fuel = self.fuel.saturating_sub(cost);
+        true
+    }
+
+    pub(in crate::level) fn walk_max_only(
+        &self,
+        lhs: LevelId,
+        initial_offset: u32,
+        rhs: LevelId,
+    ) -> Option<(bool, u32)> {
+        let rhs_height = self.get_meta(rhs)?.height;
+        let mut stack = [(LevelId(0), 0_u32); WALK_STACK];
+        let mut depth = 0_usize;
+        let mut steps = WALK_STEPS;
+        let (mut joins, mut deepest) = (0_u32, 0_u32);
+        let (mut cur, mut off) = (lhs, initial_offset);
+        loop {
+            steps = steps.checked_sub(1)?;
+            let target = match self.get(cur)? {
+                Level::Succ(inner) => {
+                    joins = joins.saturating_add(1);
+                    let Some(next) = off.checked_add(1) else {
+                        return Some((false, deepest.min(rhs_height).saturating_add(2)));
+                    };
+                    (cur, off) = (inner, next);
+                    continue;
+                }
+                Level::Max(left, right) => {
+                    joins = joins.saturating_add(1);
+                    *stack.get_mut(depth)? = (right, off);
+                    depth = depth.checked_add(1)?;
+                    cur = left;
+                    continue;
+                }
+                Level::Zero => None,
+                Level::Param(param) => Some(param),
+                Level::IMax(..) => return None,
+            };
+            let (covered, seen) = self.walk_max_cover(rhs, target, off, &mut steps)?;
+            deepest = deepest.max(seen);
+            let cost = deepest.min(rhs_height).saturating_add(2);
+            if !covered {
+                return Some((false, cost));
+            }
+            let Some(top) = depth.checked_sub(1) else {
+                let lhs_height = self.get_meta(lhs)?.height;
+                return Some((true, cost.saturating_add(joins.min(lhs_height))));
+            };
+            (cur, off) = *stack.get(top)?;
+            depth = top;
+        }
+    }
+
+    fn walk_max_cover(
+        &self,
+        rhs: LevelId,
+        target: Option<NameId>,
+        need: u32,
+        steps: &mut u32,
+    ) -> Option<(bool, u32)> {
+        let mut stack = [(LevelId(0), 0_u32); WALK_STACK];
+        let mut depth = 0_usize;
+        let mut joins = 0_u32;
+        let (mut cur, mut off) = (rhs, 0_u32);
+        loop {
+            *steps = steps.checked_sub(1)?;
+            let covered = match self.get(cur)? {
+                Level::Succ(inner) => {
+                    joins = joins.saturating_add(1);
+                    (cur, off) = (inner, off.checked_add(1)?);
+                    continue;
+                }
+                Level::Max(left, right) => {
+                    joins = joins.saturating_add(1);
+                    *stack.get_mut(depth)? = (right, off);
+                    depth = depth.checked_add(1)?;
+                    cur = left;
+                    continue;
+                }
+                Level::Zero => target.is_none(),
+                Level::Param(param) => target.is_none_or(|wanted| wanted == param),
+                Level::IMax(..) => return None,
+            };
+            if covered && off >= need {
+                return Some((true, joins));
+            }
+            let Some(top) = depth.checked_sub(1) else {
+                return Some((false, joins));
+            };
+            (cur, off) = *stack.get(top)?;
+            depth = top;
+        }
+    }
+
+    pub(in crate::level) fn leq_max_only_shared(
         &mut self,
         lhs: LevelId,
         initial_offset: u32,

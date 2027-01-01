@@ -792,3 +792,65 @@ fn guarded_leaf_boost_and_pos_id_cap_match_reference() -> Result<(), &'static st
     assert!(deep_memo.pos_ids.len() <= 512);
     Ok(())
 }
+
+#[test]
+fn max_only_walk_matches_shared_procedure_and_never_charges_more() -> Result<(), &'static str> {
+    const FUEL: u64 = 1 << 18;
+    let mut draw = Draw(0x3a11_02c7);
+    let (mut walked, mut shared) = (0_u32, 0_u32);
+    for round in 0..96_u32 {
+        let mut arena = LevelArena::new();
+        let mut nodes = alloc::vec![arena.zero()];
+        for idx in 0..5_u32 {
+            nodes.push(arena.param(NameId(idx)).ok_or("param")?);
+        }
+        for step in 0..48_u32 {
+            let last = nodes.len().saturating_sub(1);
+            let reach = if round % 2 == 0 { nodes.len() } else { 4 };
+            let mut pick = |span: usize| {
+                let bound = u32::try_from(span.max(1)).unwrap_or(1);
+                let back = usize::try_from(draw.below(bound)).unwrap_or(0);
+                nodes.get(last.saturating_sub(back)).copied()
+            };
+            let (left, right) = (pick(reach).ok_or("left")?, pick(last).ok_or("right")?);
+            let made = match step % 4 {
+                0 => arena.succ(left),
+                1 => arena.max(right, left),
+                _ => arena.max(left, right),
+            };
+            nodes.push(made.ok_or("made")?);
+        }
+        for _ in 0..192_u32 {
+            let mut pick = || {
+                let bound = u32::try_from(nodes.len()).unwrap_or(1);
+                let at = usize::try_from(draw.below(bound)).unwrap_or(0);
+                nodes.get(at).copied()
+            };
+            let (lhs, rhs) = (pick().ok_or("lhs")?, pick().ok_or("rhs")?);
+            for offset in [0, 1, 2, u32::MAX] {
+                arena.refuel(FUEL);
+                let expected = arena.leq_max_only_shared(lhs, offset, rhs);
+                assert!(!arena.exhausted());
+                let ceiling = FUEL.saturating_sub(arena.fuel);
+                arena.refuel(FUEL);
+                assert_eq!(
+                    arena.leq_max_only(lhs, offset, rhs),
+                    expected,
+                    "{lhs:?} +{offset} <= {rhs:?}"
+                );
+                assert!(!arena.exhausted());
+                let cost = FUEL.saturating_sub(arena.fuel);
+                assert!(cost >= 2 && cost <= ceiling, "{cost} > {ceiling}");
+                arena.refuel(cost.saturating_sub(1));
+                assert!(!arena.leq_max_only(lhs, offset, rhs) && arena.exhausted());
+                if arena.walk_max_only(lhs, offset, rhs).is_some() {
+                    walked = walked.saturating_add(1);
+                } else {
+                    shared = shared.saturating_add(1);
+                }
+            }
+        }
+    }
+    assert!(walked > 1_000 && shared > 100, "{walked} {shared}");
+    Ok(())
+}

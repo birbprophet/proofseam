@@ -102,7 +102,7 @@ impl Core<'_> {
             let list = self.list_at(callee.levels, scope.root())?;
             (list, self.const_root(callee.name, list)?)
         };
-        let pmask = self.pmask(callee.name);
+        let pmask = if want { self.pmask(callee.name) } else { 0 };
         let mut frame = self.heap.root_frame(root)?;
         let mut values = [Val::NONE; DIRECT];
         let mut bound = false;
