@@ -16,7 +16,7 @@ use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
 use super::table::{Kept, Memo, Paged, hash1, index, stacked, try_box};
 use super::tables::Tables;
 use super::term::{Node, TermId};
-use super::value::{self, Cell, EPOCH, Heap, Reach, Val};
+use super::value::{self, Cell, EPOCH, Heap, Reach, Val, WIDE_EPOCH};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
@@ -30,6 +30,8 @@ pub(super) const STRIDE_BITS: u32 = 3;
 const MOST_SPARED: usize = 1 << 22;
 const FLAG_PERSIST: u8 = 1;
 const FLAG_ERASE: u8 = 2;
+const FLAG_WIDE: u8 = 4;
+const REMOVABLE: [u32; 2] = [12, 11];
 
 #[derive(Clone, Debug)]
 struct RecentNatEntry {
@@ -857,7 +859,9 @@ impl<'a> Core<'a> {
     }
 
     pub(super) fn afresh(&self) -> Self {
-        let on = Switches(self.caches.switches.0 & !(1 << 11));
+        let on = self.caches.switches;
+        let dropped = REMOVABLE.into_iter().find(|&bit| on.has(bit));
+        let on = Switches(on.0 & !dropped.map_or(0, |bit| 1_u32.wrapping_shl(bit)));
         Self::new(self.tables, self.library, self.limits, on, self.v320, None)
     }
 
@@ -890,6 +894,9 @@ impl<'a> Core<'a> {
             self.levels.clone_from(&self.tables.levels);
             self.heap.terms.forget();
             self.wear = Wear::Fresh;
+        }
+        if self.caches.enabled(12) {
+            self.flags |= FLAG_WIDE;
         }
         if self.caches.enabled(10) {
             self.heap.terms.note_copies(terms, kept);
@@ -1004,7 +1011,12 @@ impl<'a> Core<'a> {
 
     pub(super) fn begin(&mut self) {
         let used = core::mem::replace(&mut self.wear, Wear::Used) == Wear::Used;
-        let kept = (self.flags & FLAG_PERSIST != 0) && self.heap.size() <= EPOCH >> 3;
+        let epoch = if self.flags & FLAG_WIDE != 0 {
+            WIDE_EPOCH
+        } else {
+            EPOCH
+        };
+        let kept = (self.flags & FLAG_PERSIST != 0) && self.heap.size() <= epoch;
         if used && !kept {
             self.reset();
         }
@@ -1285,6 +1297,8 @@ impl<'a> Core<'a> {
     }
 }
 
+#[cfg(test)]
+mod epoch_test;
 #[cfg(test)]
 mod recent_nat_test;
 #[cfg(test)]

@@ -103,8 +103,10 @@ const readGitHead = (repoDir: string): string => {
   return Str.trim(res.stdout);
 };
 
+const TRAIN_JOBS = { init: "1", std: "1", parallel: "4" } as const;
+
 const runTrainer = (options: {
-  readonly label: "init" | "std";
+  readonly label: keyof typeof TRAIN_JOBS;
   readonly trainer: string;
   readonly trainArgs: ReadonlyArray<string>;
   readonly inputPath: string;
@@ -125,7 +127,12 @@ const runTrainer = (options: {
         const stderrChunks: Array<Buffer> = [];
         const child = spawn(
           options.trainer,
-          ["--jobs", "1", ...options.trainArgs, options.inputPath],
+          [
+            "--jobs",
+            TRAIN_JOBS[options.label],
+            ...options.trainArgs,
+            options.inputPath,
+          ],
           {
             env: {
               ...baseEnv,
