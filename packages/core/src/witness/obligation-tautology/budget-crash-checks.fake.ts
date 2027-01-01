@@ -134,11 +134,7 @@ export const assertBudgetCrashRecovery = ({
       workLimit: 100,
     }),
     [
-      {
-        kind: "unresolved",
-        offset: 0,
-        budget: { steps: 101, workLimit: 100 },
-      },
+      { kind: "unresolved", offset: 0, budget: { steps: 101, workLimit: 100 } },
       completed,
     ]
   );
@@ -167,10 +163,7 @@ export const assertBudgetCrashRecovery = ({
       "Unresolved proof obligation",
       label
     );
-    const ratchet = C.ratchetBaseline({
-      baseline: manifest.success,
-      findings,
-    });
+    const ratchet = C.ratchetBaseline({ baseline: manifest.success, findings });
     assert.strictEqual(ratchet.ok, syntax, label);
     assert.deepStrictEqual(ratchet.regressions, syntax ? [] : findings, label);
   }
@@ -181,20 +174,10 @@ export const assertBudgetCrashRecovery = ({
     Number.POSITIVE_INFINITY,
   ]) {
     assert.deepStrictEqual(
-      W.detectTautologicalObligations({
-        filename,
-        source: prefix,
-        workLimit,
-      }),
+      W.detectTautologicalObligations({ filename, source: prefix, workLimit }),
       workLimit > 0
         ? [completed]
-        : [
-            {
-              kind: "unresolved",
-              offset: 0,
-              budget: { steps: 1, workLimit },
-            },
-          ]
+        : [{ kind: "unresolved", offset: 0, budget: { steps: 1, workLimit } }]
     );
   }
   for (const separator of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
@@ -299,11 +282,7 @@ export const assertBudgetCrashRecovery = ({
     ) +
     Str.repeat(500)("void 0;");
   const report = () =>
-    collectDiagnostics({
-      filename,
-      source: calls,
-      obligationWorkLimit: 200,
-    });
+    collectDiagnostics({ filename, source: calls, obligationWorkLimit: 200 });
   const intact = report();
   assert.deepStrictEqual(
     Arr.map(intact, (f) => f.line),
@@ -348,10 +327,7 @@ export const assertBudgetCrashRecovery = ({
   }
   const late = makeCrashingParsed(7, prefix + crashSource);
   assert.deepStrictEqual(
-    W.analyzeObligations({
-      parsed: late.parsed,
-      source: prefix + crashSource,
-    }),
+    W.analyzeObligations({ parsed: late.parsed, source: prefix + crashSource }),
     [{ kind: "unresolved", offset: 0, refusal: true }, completed]
   );
   assert.isTrue(late.didThrow());
