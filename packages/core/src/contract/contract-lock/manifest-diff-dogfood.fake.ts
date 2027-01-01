@@ -329,13 +329,12 @@ export const registerManifestDiffAndDogfoodTests = (): void => {
         const repoRoot = path.resolve(import.meta.dirname, "../../../../..");
         const readyPath = ".github/workflows/ready.yml";
         const stitchPath = ".github/workflows/stitch-guard.yml";
-        const readyYaml = fs.readFileSync(
-          path.join(repoRoot, readyPath),
-          "utf8"
+        const decodeUtf8 = new TextDecoder("utf-8", { fatal: true });
+        const readyYaml = decodeUtf8.decode(
+          fs.readFileSync(path.join(repoRoot, readyPath))
         );
-        const stitchYaml = fs.readFileSync(
-          path.join(repoRoot, stitchPath),
-          "utf8"
+        const stitchYaml = decodeUtf8.decode(
+          fs.readFileSync(path.join(repoRoot, stitchPath))
         );
         const pinned = (yaml: string, rule: C.WorkflowContractRule) =>
           Effect.fromResult(

@@ -69,9 +69,8 @@ export const registerGovernanceTests = (): void => {
     () =>
       Effect.gen(function* () {
         const repoRoot = path.resolve(import.meta.dirname, "../../../../..");
-        const raw = fs.readFileSync(
-          path.join(repoRoot, ".github/contract-lock.json"),
-          "utf8"
+        const raw = new TextDecoder("utf-8", { fatal: true }).decode(
+          fs.readFileSync(path.join(repoRoot, ".github/contract-lock.json"))
         );
         const decoded = C.decodeContractLockManifestJson(raw);
         assert(Result.isSuccess(decoded));
@@ -112,7 +111,9 @@ export const registerGovernanceTests = (): void => {
           workflows: Rec.fromEntries(
             Arr.map(legacy.workflows, (w) => [
               w.path,
-              fs.readFileSync(path.join(repoRoot, w.path), "utf8"),
+              new TextDecoder("utf-8", { fatal: true }).decode(
+                fs.readFileSync(path.join(repoRoot, w.path))
+              ),
             ])
           ),
         });
