@@ -45,7 +45,9 @@ export const DEFAULT_REVERT_COST_LIMITS = {
 } as const;
 
 export const MAX_U128 = (1n << 128n) - 1n;
-const UINT_RE = /^(?:0|[1-9]\d*)$/u;
+export const MAX_U128_DIGITS = 39;
+export const UINT_RE = /^(?:0|[1-9]\d*)$/u;
+export const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
 
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 const { Boolean: B } = S;

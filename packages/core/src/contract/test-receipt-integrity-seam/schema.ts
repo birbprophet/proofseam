@@ -22,6 +22,11 @@ export const MAX_TEST_RECEIPT_PATH_LENGTH = 1024;
 export const MAX_TEST_RECEIPT_TOTAL_DIAGNOSTICS = 128;
 
 const PATH_PART = /^(?!\.{1,2}$)[A-Za-z0-9_@.+-]+$/u;
+export const FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
 
 const { Struct: St, Array: A, Literal: L, Literals: Lit, optionalKey: Opt } = S;
 
@@ -229,6 +234,22 @@ export interface TestSourceHygieneScan {
 
 export const sortStrings = (xs: ReadonlyArray<string>): ReadonlyArray<string> =>
   Arr.sort(xs, Order.String);
+
+export const canonicalFileEntry = (f: TestReceiptFileEntry) => ({
+  filePath: f.filePath,
+  status: f.status,
+  totalTests: f.totalTests,
+  passedTests: f.passedTests,
+  failedTests: f.failedTests,
+  skippedTests: f.skippedTests,
+  todoTests: f.todoTests,
+  pendingTests: f.pendingTests,
+  executedAssertions: f.executedAssertions,
+  ...(f.assertionCount === undefined
+    ? {}
+    : { assertionCount: f.assertionCount }),
+  ...(f.required === undefined ? {} : { required: f.required }),
+});
 
 const canonicalHygieneRecord = (
   h: TestFileHygieneRecord,

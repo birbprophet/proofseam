@@ -38,7 +38,13 @@ const TS_CONTROL_HEADER_KEYWORDS: ReadonlySet<string> = new Set([
 const isIdentChar = (ch: string | undefined): boolean =>
   ch !== undefined && IDENT_CHAR_RE.test(ch);
 
-const isTsLineTerminator = (ch: string | undefined): boolean =>
+export const isAsciiHex = (ch: string | undefined): boolean =>
+  ch !== undefined &&
+  ((ch >= "0" && ch <= "9") ||
+    (ch >= "a" && ch <= "f") ||
+    (ch >= "A" && ch <= "F"));
+
+export const isTsLineTerminator = (ch: string | undefined): boolean =>
   ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
 
 const isLexWhitespace = (ch: string | undefined): boolean =>
