@@ -40,6 +40,10 @@ jobs:
             package.json
             specs.json
             packages/ops/src/select-shards.ts
+            packages/ops/src/select-shards-lib/weights.ts
+            packages/ops/src/select-shards-lib/specs.ts
+            packages/ops/src/select-shards-lib/imports.ts
+            packages/ops/src/select-shards-lib/runtime-and-packing.ts
           sparse-checkout-cone-mode: false
           fetch-tags: false
           persist-credentials: false
