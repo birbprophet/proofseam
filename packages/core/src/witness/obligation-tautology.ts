@@ -57,10 +57,13 @@ const {
   DEFAULT_WORK_LIMIT,
   GUARDS,
   MAX_INLINE,
-  OBLIGATIONS,
+  PROPERTIES,
   PURE_GLOBALS,
   RUNNERS,
 } = sharedConst;
+
+const TAPES = new Set(["checkTape", "checkTapeProof"]);
+const OBLIGATIONS = new Set([...X.EXPLORERS, ...TAPES, ...PROPERTIES]);
 
 const { copyCell, isComputed, makeFrame } = sharedOps;
 
