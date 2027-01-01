@@ -4,37 +4,36 @@ Catch silent spec drift and weakened guarantees in Lean 4, `#![no_std]` Rust, an
 
 ## Invariants
 
-- **Soundness:** never weaken a specification, theorem, guard, kernel check, or baseline to pass. Anything missing, timed out, or unresolved fails closed.
-- **Language split:** Rust for hot compute and trusted code; TypeScript with Effect for orchestration.
-- **Runners:** public repo; CI runs on GitHub-hosted `ubuntu-latest` only (sole exception: `macos-15` in `kcheck-release.yml`).
-- **Proof-first:** back behavior with Lean proofs, formal models, deterministic simulation, or property, model-based, and conformance checks, plus mutation breaks and bug replay (with external sealed-holdout support). Add no traditional unit tests.
-- **No waivers or ratchets:** no debt ratchets, no waivers, strict lint in every language (`standard`, `vp check`, `knip`, `no-comments`, `rust:check`, `lean:check`).
-- **Executable checks over prose:** delete prose that a check already enforces.
-- **CI budget:** target: `ready.yml` within 120s, superseded runs are cancelled (`concurrency.cancel-in-progress`), caches are content-addressed (`hashFiles`).
-- **No exemptions:** zero `standard.exempt` entries.
-- **Comment-free:** authored source files contain no comments.
-- **Layer isolation:** `@proofseam/cli` depends on `@proofseam/core`, never the reverse; nothing imports the private `@proofseam/ops` tooling; `lean/` and `rust/` stand alone. `.semguard/rules/core-domain-boundaries.dl` defines the domain boundaries within core.
+- **Soundness:** preserve or strengthen every specification, theorem, guard, kernel check, and baseline; fail closed on missing inputs, timeouts, or unresolved checks.
+- **Language split:** write hot compute and trusted code in Rust; write orchestration in TypeScript with Effect.
+- **Runners:** public repo; run CI on GitHub-hosted `ubuntu-latest` (with `macos-15` reserved for `kcheck-release.yml`).
+- **Proof-first:** verify behavior exclusively with Lean proofs, formal models, deterministic simulation, property, model-based, and conformance checks, plus mutation breaks and bug replay (with external sealed-holdout support).
+- **Strict checks:** keep every lint and guard passing cleanly across all languages (`standard`, `vp check`, `knip`, `no-comments`, `rust:check`, `lean:check`) with zero waivers, zero debt ratchets, and zero `standard.exempt` entries.
+- **Executable checks over prose:** enforce repository rules through executable checks and reserve prose for guidance that executable checks cannot express.
+- **CI budget:** keep `ready.yml` within 120s, cancel superseded runs (`concurrency.cancel-in-progress`), and key caches by content (`hashFiles`).
+- **Comment-free source:** keep authored source files pure code with zero comments.
+- **Layer isolation:** `@proofseam/cli` depends strictly on `@proofseam/core` (one-way dependency); `@proofseam/ops` is private repository tooling unimported by any other package; `lean/` and `rust/` stand alone. `.semguard/rules/core-domain-boundaries.dl` defines the domain boundaries within core.
 
 ## Sources of truth
 
 - Checks: `toolchain.manifest.json`, run with `vp exec toolchain lint|guard|verify|ready`.
 - Trust boundary: `SECURITY.md`. Formal targets: `specs.json`.
-- Version pins, never repeated in prose: `package.json`, `.node-version`, `rust-toolchain.toml`, `rust/Cargo.toml`, `lean/lean-toolchain`, `lean/lakefile.toml`.
+- Version pins (declared solely in manifests): `package.json`, `.node-version`, `rust-toolchain.toml`, `rust/Cargo.toml`, `lean/lean-toolchain`, `lean/lakefile.toml`.
 
 ## After a task
 
-When you finish a task, file each thing that slowed you down (flaky test, broken script, stale doc) or that you had to work around (an awkward or missing API, poor developer experience) as its own GitHub issue labelled `agent-complaint`; none if nothing did. Say what happened, how to reproduce it, what it cost and any workaround you used. Don't fix it now; a nightly run opens PRs for the safe ones and never merges.
+When you finish a task, file each friction point that slowed you down (flaky check, broken script, stale doc) or required a workaround (awkward or missing API, poor developer experience) as its own GitHub issue labelled `agent-complaint` (skip filing when the run went smoothly). Describe what happened, how to reproduce it, what it cost, and the workaround used. Leave the fix to the nightly run, which opens review PRs for safe complaints for human merge.
 
-- Comment on an open complaint instead of filing a duplicate. Subagents report to their parent; the nightly run files none.
-- No secrets or customer data in an issue. Report security holes to the user, never in an issue.
+- Add a comment to an existing open complaint when one already tracks the same friction. Subagents report friction to their parent; the nightly run skips filing complaints.
+- Keep issues strictly free of secrets and customer data. Report security findings exclusively to the user through a private channel.
 
 ## Design Principles
 
-- Prefer single-engine kernel reductions (`nbe/`) over speculative dual-engine fast paths when both share the trust boundary; a second engine doubles the soundness surface and drifts on edge cases.
-- Prefer fallible `#[cold]` reservations (`len < cap` fast path + `try_reserve` returning `Fail::Nodes`) over infallible `Vec`/`Box` growth in `proofseam-kcheck-core` so OOM fails closed without aborting or adding hot-path instructions.
-- Prefer clean-room Apache/MIT engineering over inspecting restricted-license kernels; never clone, read, or reference `bee-lean`.
-- Prefer monotone budget cliffs and deterministic cost counters over heuristic or wall-clock cutoffs so identical inputs hit identical accept/reject boundaries across machines.
-- Prefer structural AST or grammar validation over regex heuristics when mutating or extracting TS, Rust, or Lean contracts; fail closed on unparseable constructs rather than risking silent mis-edits.
+- Use a single-engine kernel reduction path (`nbe/`) across the trust boundary so one engine owns all soundness semantics and edge cases.
+- Use fallible `#[cold]` reservations (`len < cap` fast path + `try_reserve` returning `Fail::Nodes`) in `proofseam-kcheck-core` so OOM fails closed gracefully while keeping hot-path instruction counts minimal.
+- Use clean-room Apache/MIT engineering for all kernel code, limiting kernel references to official Lean 4 specifications, permissive Apache/MIT prior art, and clean-room derivations.
+- Use monotone budget cliffs and deterministic cost counters so identical inputs hit identical accept/reject boundaries across machines.
+- Use structural AST or grammar validation when mutating or extracting TS, Rust, or Lean contracts, failing closed on unparseable constructs.
 
 ## Subsystem Goals
 

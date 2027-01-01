@@ -2,7 +2,7 @@
 
 ## Reporting vulnerabilities
 
-Report suspected vulnerabilities privately through GitHub Security Advisories for `birbprophet/proofseam`. Do not open a public issue for an unremediated vulnerability.
+Report suspected vulnerabilities privately through GitHub Security Advisories for `birbprophet/proofseam`, keeping unremediated vulnerabilities out of public issues.
 
 Include the affected commit, input artifacts or minimal reproducer, execution environment, expected and actual behavior, impact, and whether untrusted proof inputs or generated code ran. Coordinate public disclosure with the maintainers so users have a fix or mitigation first.
 
@@ -18,7 +18,7 @@ The soundness boundary is kernel replay of canonical Lean specifications under t
 
 Receipts use the status vocabulary of `@proofseam/core/contract`. Each verifier claim in a `VerificationReceipt` carries a `SurfaceStatus` of `proven`, `assumed`, `unverified`, or `inconclusive`. The sealed `AssuranceManifest` and its `AssumptionsLedger` carry an `AssuranceStatus` of `verified`, `assumed`, or `inconclusive`. The manifest schema admits `verified` only with at least one theorem, artifact, and differential vector plus a sealed `verified` assumptions ledger (with closed `trustClosure` when a `trustGraph` is attached); when a receipt is supplied, every theorem must also be backed by a `proven` claim, and `assumed`, `unverified`, and `inconclusive` claims never count toward it. The anti-theater gate (`acceptAntiTheaterReceipt`) accepts only when all eight checks pass. A tool crash, missing dependency, timeout, sandbox escape attempt, malformed artifact, or unresolved specification diff must fail closed rather than upgrade a claim.
 
-Run untrusted specifications, proof scripts, extracted code, and generated scaffolding only inside the repository's sandboxed verification paths. Never grant them persistent credentials, network access, or write access outside their run-owned workspace.
+Run untrusted specifications, proof scripts, extracted code, and generated scaffolding exclusively inside the repository's sandboxed verification paths, isolated from persistent credentials, network access, and writes outside their run-owned workspace.
 
 Proofseam separates untrusted evidence producers (specifications, provers, extractors, solvers, and AI scaffolds) from trusted verification roots. Every claim uses the fail-closed status vocabulary of `@proofseam/core/contract`: verifier claims report `proven`, `assumed`, `unverified`, or `inconclusive`; sealed manifests and assumptions ledgers report `verified`, `assumed`, or `inconclusive`. A missing dependency, timeout, crash, sandbox failure, or unresolved diff fails closed and never upgrades a claim.
 

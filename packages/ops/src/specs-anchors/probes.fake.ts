@@ -24,7 +24,7 @@ const names = {
 } as const;
 const states = ["run", "skip", "todo", "fails"] as const;
 
-export const registerRetirementAndProbeTests = () => {
+export const registerProbeTests = () => {
   it.effect(
     "resolves a formal probe to exactly one enabled test in its own file",
     () =>

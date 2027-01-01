@@ -330,10 +330,6 @@ const program = Effect.gen(function* () {
         statements.comparedModules === 0
           ? "no changed Lean modules since merge-base"
           : `${String(statements.checkedTheorems)} theorems checked across ${String(statements.comparedModules)} changed Lean modules against merge-base \`${Str.slice(0, 12)(statements.base)}\``
-      }${
-        statements.retiredModules.length > 0
-          ? ` (${String(statements.retiredModules.length)} retired)`
-          : ""
       }. Workflow lock: ${String(lock.checkedInvariants.length)} invariants hold.`,
       `Receipts: ${String(receipts.length)} signed with a per-run HMAC key, stored, and read back through \`proofseam cache\`; a foreign key was refused for each. Lake fixture: ${opts.skipExtras ? "skipped (scoped shard)." : `${Arr.join(Lake.LAKE_CASES, ", ")} cases behaved as required.`}`,
       `Kernel gaps (unverified): ${

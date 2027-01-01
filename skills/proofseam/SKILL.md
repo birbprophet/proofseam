@@ -11,10 +11,10 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 
 ## Invariants
 
-- Never weaken a specification, invariant, schema, boundary, baseline, or gate, narrow an input domain, or discard a witness to get a pass.
+- Preserve or strengthen every specification, invariant, schema, boundary, baseline, gate, input domain, and witness.
 - A human owns every intentional boundary change. On `BOUNDARY_CHANGE`, stop and ask.
 - A counterexample is resolved only when a permanent regression check replays it, failing on the original implementation and passing on the fix.
-- Evidence never upgrades itself to a stronger class.
+- Report each claim strictly at the evidence class established by its check.
 
 ## What evidence establishes
 
@@ -92,7 +92,7 @@ proofseam analyze --include 'src/**' --exclude 'src/ui/**'
 - `witness.include` and `witness.exclude` in `proofseam.json` set the defaults, which `check` also applies. A flag replaces the list of the same name.
 - Globs are relative to `--cwd` and support `*`, `?`, and `**` as a whole segment. A folder needs `folder/**`.
 - An include glob that matches no source file, or globs that leave none, exit `1`. Fix the glob.
-- Do not narrow the scope to clear a finding. Report the finding, and let a person decide what is out of scope.
+- Keep the configured scope intact when findings appear; report every finding so a person decides what is out of scope.
 
 ## `lock` and `gate contract-lock`
 
@@ -132,7 +132,7 @@ A contract lock stops a pull request from disabling CI gates. `proofseam lock` w
 }
 ```
 
-- Take `baseSpecs` from the merge base, never from the head: `git show "$BASE:specs.json"`.
+- Take `baseSpecs` strictly from the merge base: `git show "$BASE:specs.json"`.
 - `waivers` admits one exact change each and needs a reason, a named signer, and a matching `faultPinDigest`. Treat a needed waiver as a boundary change: stop and ask.
 
 ## `check` configuration
@@ -227,7 +227,7 @@ proofseam gate planted-fault .proofseam/planted-fault.json --json
 proofseam gate coverage-drop .proofseam/coverage.json --json
 ```
 
-Every command exits `0` only on success, so CI needs no wrapper. Test for nonzero, not for `1`: a refusal is `2` everywhere except `trace-diff` and `trace-audit`.
+Every command exits `0` only on success, so CI needs no wrapper. Treat any nonzero exit code as a failure: refusals exit `2` across commands (and `1` for `trace-diff` and `trace-audit`).
 
 Tests import the seam laws and the closed WASM ABI check from `@proofseam/cli/contract`. The import runs nothing and needs no other Proofseam package:
 
@@ -266,10 +266,10 @@ proofseam verify MODULE --base-receipt receipt.json --base-statements statements
 ```
 
 - Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
-- `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was never recorded. If the base statements have no `expectedAxioms`, regenerate them from the base revision, never from the head.
-- `budget-raised`, `policy-weakened`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them. Never regenerate the base files to clear them.
+- `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was never recorded. If the base statements omit `expectedAxioms`, regenerate them strictly from the base revision.
+- `budget-raised`, `policy-weakened`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them directly while keeping the base files intact.
 - `--show` accepts `--lean-dep` and `--lean-meta-dep` roots only with a digest.
-- `--lean-dep` refuses a prebuilt library that defines tactics or notation, ships `.ir` or other companion files, or imports `Lean` or a `--lean-meta-dep` root, even through another library. `--lean-meta-dep ROOT=sha256:HEX` admits one, but it raises trust: the library's code runs while the project is elaborated, although never in the audit, and the kernel still checks every proof. Never switch to it just to clear a refusal; ask the owner first. Report the `meta-deps=` entry in the claim evidence, or `reusedOleans.metaRoots` when the receipt claims no theorem, and read statements from `--show`, because library notation can change what the source means.
+- `--lean-dep` refuses a prebuilt library that defines tactics or notation, ships `.ir` or other companion files, or imports `Lean` or a `--lean-meta-dep` root, even through another library. `--lean-meta-dep ROOT=sha256:HEX` admits one, but it raises trust: the library's code runs while the project is elaborated, although never in the audit, and the kernel still checks every proof. Obtain owner approval before opting in with `--lean-meta-dep`. Report the `meta-deps=` entry in the claim evidence, or `reusedOleans.metaRoots` when the receipt claims no theorem, and read statements from `--show`, because library notation can change what the source means.
 - `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.
 - Each claim's `premises` lists what the theorem still assumes. A `proven` theorem holds only under those premises, so report them with it.
 
