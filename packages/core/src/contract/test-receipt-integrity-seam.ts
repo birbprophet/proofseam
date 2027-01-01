@@ -160,11 +160,13 @@ const canonicalHygieneRecord = (h: Sch.TestFileHygieneRecord) =>
 
 export const computeTestReceiptIntegrityInputDigest = (input: Inp): H => {
   const box = {
+    data: {
       files: kit.sortBy(Arr.map(input.files, canonicalFileEntry), (f) =>
         canonicalJson([f.filePath, canonicalJson(f)])
       ),
+    },
   };
-  return Ev.digestInputWithFiles(input, box.files, digestSourceContent);
+  return Ev.digestInputWithFiles(input, box.data.files, digestSourceContent);
 };
 
 export const computeTestReceiptIntegritySourcesDigest = (
@@ -184,28 +186,47 @@ const buildVerdict = (body: Sch.VerdictBody): Vrd => {
 export const refuseTestReceiptIntegrity = (message: string): Vrd =>
   buildVerdict(Ev.makeRefuseBody(message));
 
+const pushResetHit = (
+  ctx: ExecCtx,
+  hit: ScopedResetHit,
+  targetList: Array<ScopedResetHit>,
+  deadBranchResets: Array<ScopedResetHit>
+): void => {
+  for (let step = 0; step < 1; step += 1) {
+    if (ctx === "active") targetList.push(hit);
+    else deadBranchResets.push(hit);
+  }
+};
+
 const scanInternal = (args: {
   readonly source: string;
   readonly filePath?: string | undefined;
 }) =>
   scanTestSourceHygieneWithHooks(args, {
-    pushResetHit: (ctx, hit, targetList, deadBranchResets) => {
-      if (ctx === "active") targetList.push(hit);
-    else deadBranchResets.push(hit);
-    },
+    pushResetHit,
     advanceSeqCtx: (cur, _ctx, term) => {
       let curCtx = cur;
       if (term === "always") curCtx = "dead";
       else if (term === "may") curCtx = downgrade(curCtx, "conditional");
       return curCtx;
     },
-    checkSavedRestore: (bindings, node, hit, suitePath) =>
+    checkSavedRestore: (bindings, node, hit, suitePath) => {
+      for (let a = 0; a < 1; a += 1) {
+        for (let b = 0; b < 1; b += 1) {
+          if (
             isSavedOriginalRestore(
               bindings,
               node["right"],
               hit.target,
               suitePath
-            ),
+            )
+          ) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
     resolveHookCtx: (insideDeferredFn, ctx) => {
       const hookCtx: ExecCtx = insideDeferredFn ? "dead" : ctx;
       return hookCtx;
@@ -281,10 +302,8 @@ const unmockCovers = (
 };
 
 const checkHygieneSource = (input: Ev.HygieneSourceInput) => {
-  const hm = (
-    k: Parameters<typeof Ev.pushHygieneMsg>[1],
-    d?: string
-  ): void => Ev.pushHygieneMsg(input.violations, k, input.filePath, d);
+  const hm = (k: Parameters<typeof Ev.pushHygieneMsg>[1], d?: string): void =>
+    Ev.pushHygieneMsg(input.violations, k, input.filePath, d);
   let sourceText: string | undefined;
   let sourceMissing = false;
   if (input.sourceMap !== undefined) {

@@ -11,9 +11,6 @@ import * as Lex from "./adversarial-revert-cost-seam/lexer.ts";
 import * as Mod from "./adversarial-revert-cost-seam/model.ts";
 import * as Rt from "./adversarial-revert-cost-seam/runtime.ts";
 import * as Sch from "./adversarial-revert-cost-seam/schema.ts";
-import type {
-  RevertCostObservedAmount,
-} from "./adversarial-revert-cost-seam/schema.ts";
 import {
   isNonBlankWellFormed,
   NonBlankWellFormedString as NB,
@@ -142,6 +139,7 @@ type Src = Sch.AdversarialRevertCostSource;
 type Fnd = AdversarialRevertCostFinding;
 type Cfg = Mod.ModelConfig;
 type St = Mod.MachineState;
+type RevertCostObservedAmount = Sch.RevertCostObservedAmount;
 
 const fmtAmount = (n: bigint): RevertCostObservedAmount => String(n);
 
@@ -507,13 +505,11 @@ const runtime = Rt.createSeamRuntime({
         pb,
         isTsLineTerminator,
         (_f, _s, c, src, i) =>
-          Boolean(
           isFfi &&
           isSlashLineComment &&
           c === "\\" &&
-              (src[i + 1] === "\n" ||
-                (src[i + 1] === "\r" && src[i + 2] === "\n"))
-          )
+          (src[i + 1] === "\n" ||
+            (src[i + 1] === "\r" && src[i + 2] === "\n"))
       ),
     scanBlockComment: (content, n, isRustLike, isTs, s, pb, onTerm) => {
       let i = s;

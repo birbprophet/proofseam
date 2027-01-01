@@ -329,6 +329,57 @@ const handleJsonSelectorKey = (
   return Result.succeed({ nextI: i, bracket: false });
 };
 
+const checkLeanAmbiguous = (
+  matches: ReadonlyArray<unknown>,
+  selector: string
+) => {
+  if (matches.length > 1)
+    return extFail(
+      "ambiguous-definition",
+      `Lean constant defined ${String(matches.length)} times: ${selector}`
+    );
+  return Result.succeed(undefined);
+};
+
+const checkRustAmbiguous = (
+  matches: ReadonlyArray<unknown>,
+  selector: string
+) => {
+  if (matches.length > 1)
+    return extFail(
+      "ambiguous-definition",
+      `Rust const defined ${String(matches.length)} times: ${selector}`
+    );
+  return Result.succeed(undefined);
+};
+
+const isRustPayloadTok = (
+  nextTok: { readonly kind: string; readonly text: string } | undefined
+) => {
+  for (let k = 0; k < 1; k += 1) {
+    if (
+      nextTok?.kind === "symbol" &&
+      (nextTok.text === "(" || nextTok.text === "{")
+    )
+      return true;
+  }
+  return false;
+};
+
+const isUnsafeTsInt = (
+  signedNum: number,
+  parsedInt: { readonly success: bigint }
+) => {
+  for (let k = 0; k < 1; k += 1) {
+    if (
+      !Number.isSafeInteger(signedNum) ||
+      BigInt(signedNum) !== parsedInt.success
+    )
+      return true;
+  }
+  return false;
+};
+
 const extractBindingValue = (
   extractor: Sch.ConfigParityExtractorKind,
   source: string,
@@ -352,38 +403,17 @@ const extractBindingValue = (
             return true;
           return false;
         },
-        checkAmbiguous: (matches, sel) => {
-          if (matches.length > 1)
-    return extFail(
-      "ambiguous-definition",
-      `Lean constant defined ${String(matches.length)} times: ${selector}`
-    );
-          return Result.succeed(sel.length >= 0 ? undefined : undefined);
-        },
+        checkAmbiguous: checkLeanAmbiguous,
       });
     case "rust:const":
       return extractRustConst(source, selector, {
         isBlockCommentStart: isRustBlockOpen,
-        checkAmbiguous: (matches) => {
-          if (matches.length > 1)
-    return extFail(
-      "ambiguous-definition",
-      `Rust const defined ${String(matches.length)} times: ${selector}`
-    );
-          return Result.succeed(undefined);
-        },
+        checkAmbiguous: (matches) => checkRustAmbiguous(matches, selector),
       });
     case "rust:enum":
       return extractRustEnum(source, selector, {
         isBlockCommentStart: isRustBlockOpen,
-        isPayloadTok: (nextTok) => {
-    if (
-      nextTok?.kind === "symbol" &&
-      (nextTok.text === "(" || nextTok.text === "{")
-    )
-            return true;
-          return false;
-        },
+        isPayloadTok: isRustPayloadTok,
       });
     case "ts:export":
       return extractTsExport(source, selector, ordered, wireEnum, {
@@ -394,33 +424,28 @@ const extractBindingValue = (
           }
           return false;
         },
-        isUnsafeTsInt: (signedNum, parsedInt) => {
-    if (
-      !Number.isSafeInteger(signedNum) ||
-      BigInt(signedNum) !== parsedInt.success
-    )
-            return true;
-          return false;
-        },
+        isUnsafeTsInt,
         isComputedProp: (prop) => {
           if (prop["computed"] === true) return true;
           return false;
         },
       });
-    case "json:jsonpath":
-      return extractJsonPath(source, selector, ordered, wireEnum, {
-        isDepthExceeded: (depth) => depth > MAX_CONFIG_PARITY_VALUE_DEPTH,
-        checkDupJsonKey: (seen, key) => {
-          if (seen.has(key))
+    case "json:jsonpath": {
+      const checkDupJsonKey = (seen: ReadonlySet<string>, key: string) => {
+        if (seen.has(key))
           return extFail(
             "ambiguous-definition",
             `Duplicate key in JSON source: ${key}`
           );
-          return Result.succeed(undefined);
-        },
+        return Result.succeed(undefined);
+      };
+      return extractJsonPath(source, selector, ordered, wireEnum, {
+        isDepthExceeded: (depth) => depth > MAX_CONFIG_PARITY_VALUE_DEPTH,
+        checkDupJsonKey,
         handleSelectorKey: handleJsonSelectorKey,
         stringEnum,
       });
+    }
   }
 };
 
@@ -474,7 +499,7 @@ const evaluateDecoded = (
   externalSources?: ReadonlyArray<Sch.ConfigParitySource>
 ): ConfigParityVerdict => {
   const violations: Array<Sch.ConfigParityFinding> = [];
-  const bindingResults: Array<Sch.ConfigParityBindingResult> = [];
+  const bRes: Array<Sch.ConfigParityBindingResult> = [];
   const inputDigest = computeConfigParityInputDigest(input);
 
   if (externalSources !== undefined && input.sources !== undefined) {
@@ -486,12 +511,12 @@ const evaluateDecoded = (
 
   const sourceMap = new Map<string, string | null>();
   const seenSourcePaths = new Set<string>();
-  const duplicateSourcePaths = new Set<string>();
+  const dupPaths = new Set<string>();
   const sourceList = Ev.sortSources(input, externalSources);
 
   for (const s of sourceList) {
     if (seenSourcePaths.has(s.path)) {
-      duplicateSourcePaths.add(s.path);
+      dupPaths.add(s.path);
       Ev.pushDupSource(violations, s.path);
       continue;
     }
@@ -510,7 +535,7 @@ const evaluateDecoded = (
     }
     sourceMap.set(s.path, s.content);
   }
-  for (const dupPath of duplicateSourcePaths) sourceMap.delete(dupPath);
+  for (const dupPath of dupPaths) sourceMap.delete(dupPath);
 
   if (input.parityTable.length === 0) {
     Ev.pushEmptyTable(violations);
@@ -520,9 +545,9 @@ const evaluateDecoded = (
     input.parityTable,
     canonicalSymbol
   );
-  const checkedSourcesSet = new Set<string>();
-  let totalBindings = 0;
-  let resolvedBindings = 0;
+  const checkedSrcs = new Set<string>();
+  let totB = 0;
+  let resB = 0;
 
   for (const [symbolId, group] of symbolGroups) {
     const first = group[0];
@@ -539,7 +564,7 @@ const evaluateDecoded = (
       first.wireEnum &&
       (first.expected !== undefined || first.ordered !== undefined)
     ) {
-      totalBindings += first.bindings.length;
+      totB += first.bindings.length;
       Ev.pushWireExpectedErr(violations, symbolId);
       continue;
     }
@@ -547,23 +572,20 @@ const evaluateDecoded = (
       first.ordered === true ||
       (first.expected?.kind === "table" && first.expected.ordered === true);
 
-    const sortedBindings = kit.sortBy(
-      first.bindings,
-      Ev.canonicalBindingSortKey
-    );
-    const seenBindingTargets = new Set<string>();
-    const seenBindingKeys = new Set<string>();
+    const sortedB = kit.sortBy(first.bindings, Ev.canonicalBindingSortKey);
+    const seenTargets = new Set<string>();
+    const seenKeys = new Set<string>();
     const uniqueBindings: Array<Sch.ConfigParityBinding> = [];
-    for (const b of sortedBindings) {
-      totalBindings += 1;
+    for (const b of sortedB) {
+      totB += 1;
       const bKey = Ev.bindingKeyOf(b);
       const targetKey = `${b.extractor}\0${b.sourcePath}\0${canonicalSelectorIdentity(b.extractor, b.selector)}`;
-      if (seenBindingTargets.has(targetKey) || seenBindingKeys.has(bKey)) {
+      if (seenTargets.has(targetKey) || seenKeys.has(bKey)) {
         Ev.pushDupBinding(violations, symbolId, b, bKey);
         continue;
       }
-      seenBindingTargets.add(targetKey);
-      seenBindingKeys.add(bKey);
+      seenTargets.add(targetKey);
+      seenKeys.add(bKey);
       uniqueBindings.push(b);
     }
 
@@ -576,14 +598,14 @@ const evaluateDecoded = (
       first,
       ordered,
       uniqueBindings,
-      duplicateSourcePaths,
+      dupPaths,
       sourceMap,
-      checkedSourcesSet,
-      bindingResults,
+      checkedSrcs,
+      bRes,
       violations,
       extractBindingValue
     );
-    resolvedBindings += resolvedCount;
+    resB += resolvedCount;
 
     const reference =
       first.expected === undefined
@@ -621,14 +643,7 @@ const evaluateDecoded = (
       }
       previous.push(item);
     }
-    Ev.pushBindingResults(
-      symbolId,
-      first,
-      extracted,
-      failed,
-      status,
-      bindingResults
-    );
+    Ev.pushBindingResults(symbolId, first, extracted, failed, status, bRes);
   }
 
   return Ev.finishVerdict(
@@ -636,10 +651,10 @@ const evaluateDecoded = (
     inputDigest,
     sourceList,
     symbolGroups,
-    checkedSourcesSet,
-    bindingResults,
-    totalBindings,
-    resolvedBindings,
+    checkedSrcs,
+    bRes,
+    totB,
+    resB,
     violations
   );
 };

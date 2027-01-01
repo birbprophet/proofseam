@@ -1,5 +1,6 @@
 import * as Num from "effect/Number";
 import * as Result from "effect/Result";
+import * as Str from "effect/String";
 
 import {
   MAX_CONFIG_PARITY_STRING_LENGTH,

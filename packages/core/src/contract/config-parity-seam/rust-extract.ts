@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
+import * as S from "effect/Schema";
 
 import { extFail, type ExtractionError } from "./lex-common.ts";
 import {

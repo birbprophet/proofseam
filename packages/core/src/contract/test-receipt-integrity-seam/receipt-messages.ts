@@ -338,11 +338,7 @@ export const trackOversized = (
 };
 
 export const sumFileCounts = (f: TestReceiptFileEntry): number =>
-  f.passedTests +
-  f.failedTests +
-  f.skippedTests +
-  f.todoTests +
-  f.pendingTests;
+  f.passedTests + f.failedTests + f.skippedTests + f.todoTests + f.pendingTests;
 
 export const isSafeFileSum = (f: TestReceiptFileEntry, sumCounts: number) =>
   Number.isSafeInteger(f.passedTests + f.failedTests) &&

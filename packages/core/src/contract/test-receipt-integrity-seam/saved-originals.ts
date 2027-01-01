@@ -1,4 +1,6 @@
 import * as Arr from "effect/Array";
+import * as Rec from "effect/Record";
+import * as Str from "effect/String";
 
 import {
   formatStaticPath,

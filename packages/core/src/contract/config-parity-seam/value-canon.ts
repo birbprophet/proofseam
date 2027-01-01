@@ -24,8 +24,8 @@ import {
   type ConfigParitySymbol,
   type ConfigParityTotals,
   type ConfigParityVerdictShape,
-  MAX_CONFIG_PARITY_SYMBOL_LENGTH,
   type ConfigParityViolationCode,
+  MAX_CONFIG_PARITY_SYMBOL_LENGTH,
   MAX_DECIMAL_EXPONENT,
   type ParityDecimalValue,
   type ParityEnumVariantValue,
@@ -50,7 +50,8 @@ export const collectSchemaIssues = (
 ): void => {
   switch (issue._tag) {
     case "Composite":
-      for (const sub of issue.issues) collectSchemaIssues(sub, path, out);
+      for (const sub of issue.issues)
+        collectSchemaIssues(sub, path, out, formatSchemaPath);
       return;
     case "Pointer":
       collectSchemaIssues(
@@ -85,11 +86,19 @@ export const collectSchemaIssues = (
   }
 };
 
+type ForbiddenKeysScan = {
+  readonly keys: ReadonlyArray<string>;
+  readonly truncated: boolean;
+};
+
+type DecodeErr = { readonly message: string };
+
 export const canonicalSchemaFailureMessage = (
-  issue: SchemaIssue.Issue
+  issue: SchemaIssue.Issue,
+  formatSchemaPath: (p: ReadonlyArray<PropertyKey>) => string
 ): string => {
   const issues: Array<string> = [];
-  collectSchemaIssues(issue, [], issues);
+  collectSchemaIssues(issue, [], issues, formatSchemaPath);
   if (issues.length === 0) return "Schema validation failed";
   return Arr.join(sortStrings(Arr.dedupe(issues)), "; ");
 };
@@ -102,12 +111,9 @@ export const rawDecodeStrict = (raw: unknown) =>
 
 export const decodeConfigParityInputWith = (
   raw: unknown,
-  findForbiddenKeys: (root: unknown) => {
-    readonly keys: ReadonlyArray<string>;
-    readonly truncated: boolean;
-  },
+  findForbiddenKeys: (root: unknown) => ForbiddenKeysScan,
   formatSchemaPath: (p: ReadonlyArray<PropertyKey>) => string
-): Result.Result<ConfigParityInput, { readonly message: string }> => {
+): Result.Result<ConfigParityInput, DecodeErr> => {
   const forbidden = findForbiddenKeys(raw);
   if (forbidden.truncated)
     return Result.fail({
@@ -121,7 +127,7 @@ export const decodeConfigParityInputWith = (
           : `Forbidden prototype-pollution keys: ${Arr.join(forbidden.keys, ", ")}`,
     });
   return Result.mapError(rawDecodeStrict(raw), (err) => ({
-    message: canonicalSchemaFailureMessage(err.issue),
+    message: canonicalSchemaFailureMessage(err.issue, formatSchemaPath),
   }));
 };
 
@@ -537,8 +543,7 @@ export const refuseWithSeamId = (
 
 export const refuseConfigParitySeam = (
   message: string
-): ConfigParityVerdictShape =>
-  refuseWithSeamId(message, "<input>");
+): ConfigParityVerdictShape => refuseWithSeamId(message, "<input>");
 
 export const extractSeamId = (raw: unknown): string =>
   isPlainRecord(raw) &&
