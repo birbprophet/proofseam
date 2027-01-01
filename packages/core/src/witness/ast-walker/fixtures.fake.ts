@@ -107,16 +107,14 @@ export const SITES: ReadonlyArray<Site> = [
   ),
 ];
 
-export const TS_IMPORTS: ReadonlyArray<
-  (name: string, module: string) => string
-> = [
+type StrPair = (a: string, b: string) => string;
+
+export const TS_IMPORTS: ReadonlyArray<StrPair> = [
   (k, m) => `import { ${k} } from "${m}";`,
   (k, m) => `import ${k} = require("${m}");`,
 ];
 
-export const TS_NESTS: ReadonlyArray<
-  (imported: string, use: string) => string
-> = [
+export const TS_NESTS: ReadonlyArray<StrPair> = [
   (i, u) => `${i} ${u}`,
   (i, u) => `declare module "m" { ${i} ${u} }`,
   (i, u) => `declare module "m" { ${i} namespace N { ${u} } }`,
@@ -131,9 +129,7 @@ export const TS_TYPE_KEYS: ReadonlyArray<(name: string) => string> = [
   (k) => `class A { a: { [${k}]: B }; }`,
 ];
 
-export const TS_HEADERS: ReadonlyArray<
-  (type: string, body: string) => string
-> = [
+export const TS_HEADERS: ReadonlyArray<StrPair> = [
   (t, b) => `function f(x: any) { switch (x as ${t}) { default: ${b} } }`,
   (t, b) => `function f(x: any) { switch (g(x) as ${t}[]) { case x: ${b} } }`,
   (t, b) => `function f(a: ${t}, x: any) { ${b} }`,
@@ -157,9 +153,7 @@ export const TS_SHADOWS = [
   "class RATE {}",
 ] as const;
 
-export const TS_LOCALS: ReadonlyArray<
-  (name: string, module: string) => string
-> = [
+export const TS_LOCALS: ReadonlyArray<StrPair> = [
   (k, m) =>
     `interface A { [() => { const ${k} = require("${m}"); type C = { [${k}]: B }; }]: B }`,
   (k, m) =>

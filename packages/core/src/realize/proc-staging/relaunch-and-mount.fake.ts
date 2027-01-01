@@ -207,8 +207,8 @@ it.live(
                 assert.strictEqual(settled(out).code, code);
                 assert.strictEqual(
                   new TextDecoder("utf-8", { fatal: true }).decode(
-          fs.readFileSync(path.join(cwd, "ran"))
-        ),
+                    fs.readFileSync(path.join(cwd, "ran"))
+                  ),
                   "ran\n"
                 );
               })
