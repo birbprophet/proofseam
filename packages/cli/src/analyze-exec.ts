@@ -64,7 +64,10 @@ const buildStrictPreRefusal = (input: {
 };
 
 const runWriteFixPass = (input: {
-  readonly files: ReadonlyArray<{ readonly rel: string; readonly sym: boolean }>;
+  readonly files: ReadonlyArray<{
+    readonly rel: string;
+    readonly sym: boolean;
+  }>;
   readonly src: Map<string, string>;
   readonly collectFile: (
     file: { readonly rel: string },

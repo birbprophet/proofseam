@@ -173,12 +173,7 @@ const bindNonObject = (input: {
   readonly scope: Scope;
   readonly value: Value;
   readonly assign: boolean;
-  readonly bind: (
-    p: unknown,
-    s: Scope,
-    val: Value,
-    assign?: boolean
-  ) => void;
+  readonly bind: (p: unknown, s: Scope, val: Value, assign?: boolean) => void;
 }): void => {
   const { pattern, scope, value, assign, bind } = input;
   switch (kind(pattern)) {
@@ -212,12 +207,7 @@ const bindDeclNode = (input: {
     { readonly start: number; readonly owner?: Scope }
   >;
   readonly definitions: Map<Value, { init: unknown; scope: Scope }>;
-  readonly bind: (
-    p: unknown,
-    s: Scope,
-    val: Value,
-    assign?: boolean
-  ) => void;
+  readonly bind: (p: unknown, s: Scope, val: Value, assign?: boolean) => void;
 }): boolean => {
   const { v, t, fn, outer, scope, initialized, definitions, bind } = input;
   if (fn) {
