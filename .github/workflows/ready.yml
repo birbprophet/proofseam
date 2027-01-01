@@ -1,5 +1,5 @@
 name: ready
-run-name: "ready (${{ github.event_name }}) at ${{ github.event.pull_request.head.sha || github.sha }}"
+run-name: "${{ github.event_name == 'pull_request' && format('ready #{0} at {1} into {2}@{3}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.ref, github.event.pull_request.base.sha) || format('ready ({0}) at {1}', github.event_name, github.sha) }}"
 on:
   pull_request: {}
   push:
