@@ -62,7 +62,52 @@
       "markers": {}
     },
     {
+      "path": "lean/proofseam/kcheck/arena/codec.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena/dualarena.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena/exportdag.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena/limbarith.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena/limbs.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena/soundness.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/arena/trace.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
       "path": "lean/proofseam/kcheck/conformance.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/conformance/rules.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/conformance/vectors.lean",
       "language": "lean",
       "markers": {}
     },
@@ -82,6 +127,21 @@
       "markers": {}
     },
     {
+      "path": "lean/proofseam/kcheck/jsoncodec/row.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/jsoncodec/string.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/jsoncodec/tokens.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
       "path": "lean/proofseam/kcheck/level.lean",
       "language": "lean",
       "markers": {}
@@ -97,6 +157,46 @@
       "markers": {}
     },
     {
+      "path": "lean/proofseam/kcheck/session/codec.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/defeq.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/events.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/invariant.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/sharedcache.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/soundness.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/typing.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/session/whnf.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
       "path": "lean/proofseam/kcheck/subst.lean",
       "language": "lean",
       "markers": {}
@@ -108,6 +208,26 @@
     },
     {
       "path": "lean/proofseam/kcheck/whnfconformance.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/whnfconformance/cases.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/whnfconformance/codec.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/whnfconformance/model.lean",
+      "language": "lean",
+      "markers": {}
+    },
+    {
+      "path": "lean/proofseam/kcheck/whnfconformance/soundness.lean",
       "language": "lean",
       "markers": {}
     },
