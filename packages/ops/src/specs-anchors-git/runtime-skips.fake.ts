@@ -137,7 +137,7 @@ export const registerRuntimeSkipTests = (): void => {
             },
           });
           assert.deepStrictEqual(
-            problemsOf(checkSpecs({ root, configured: [] })),
+            problemsOf(checkSpecs({ root })),
             []
           );
           const valid = Arr.join(R.keys(accepted), "|");
@@ -235,13 +235,13 @@ export const registerRuntimeSkipTests = (): void => {
               specs: { "one.spock": entry(valid), "two.spock": entry(moved) },
             }),
           });
-          const problems = problemsOf(checkSpecs({ root, configured: [] }));
+          const problems = problemsOf(checkSpecs({ root }));
           write({
             root,
             file: ".github/workflows/ready.yml",
             text: "jobs: {}",
           });
-          const unreadable = problemsOf(checkSpecs({ root, configured: [] }));
+          const unreadable = problemsOf(checkSpecs({ root }));
           return { problems, unreadable };
         });
         const verdict = yield* exhaustive({

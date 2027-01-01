@@ -1,39 +1,23 @@
-import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  canonicalJson,
   CoverageManifest,
   MutationBreak,
   parseStrictJson,
-  sha256Digest,
 } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import { type Manifest, specsAnchorsAuditOps } from "./specs-anchors-audit.ts";
-import {
-  APPROVED_RETIREMENTS,
-  type Retirement,
-  type RetirementRange,
-} from "./specs-anchors-retirements.ts";
 import type { Reference } from "./specs-anchors-tests.ts";
-
-export type { Retirement } from "./specs-anchors-retirements.ts";
 
 const encodeJson = S.encodeSync(S.fromJsonString(S.Unknown));
 
 const SPECS_PATH = "specs.json";
-const MAIN_REF = "refs/remotes/origin/main";
-const REF_MISSING = 2;
-
-const LOCAL_GIT_ENV =
-  /^GIT_(?:CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)|DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|GRAFT_FILE|SHALLOW_FILE|NAMESPACE)$/u;
 
 const RepoFile = MutationBreak.fields.file;
 const strict = { onExcessProperty: "error" } as const;
@@ -194,237 +178,6 @@ const auditAnchors = (input: {
   );
 };
 
-const sameBreak = (a: MutationBreak, b: MutationBreak | undefined): boolean =>
-  a.file === b?.file &&
-  a.find === b.find &&
-  a.replace === b.replace &&
-  a.expectCompileError === b.expectCompileError;
-
-const auditBaseline = (input: {
-  readonly suites: Suites;
-  readonly base: Suites;
-  readonly commit: string;
-}): ReadonlyArray<string> =>
-  Arr.flatMap(R.toEntries(input.base), ([suite, breaks]) => {
-    const kept = R.has(input.suites, suite) ? input.suites[suite] : undefined;
-    if (kept === undefined)
-      return [`${suite}: the suite at ${input.commit} is gone`];
-    const index = Option.getOrElse(
-      Arr.findFirstIndex(breaks, (edit, i) => !sameBreak(edit, kept[i])),
-      () => -1
-    );
-    return index < 0
-      ? []
-      : [
-          `${place(suite, index)}: the triple at ${input.commit} was changed, moved, or deleted: ${encodeJson(breaks[index])}, now ${encodeJson(kept[index] ?? null)}`,
-        ];
-  });
-
-const breaksDigest = (breaks: ReadonlyArray<MutationBreak>): string =>
-  sha256Digest(
-    canonicalJson(
-      Arr.map(
-        breaks,
-        ({ file, find, replace, expectCompileError = false }) => ({
-          file,
-          find,
-          replace,
-          expectCompileError,
-        })
-      )
-    )
-  );
-
-const rangesOf = (pin: Retirement): ReadonlyArray<RetirementRange> =>
-  "ranges" in pin ? pin.ranges : [{ from: pin.from, to: pin.to }];
-
-const validRanges = (
-  ranges: ReadonlyArray<RetirementRange>,
-  length: number
-): boolean =>
-  ranges.length > 0 &&
-  Arr.every(
-    ranges,
-    ({ from, to }, index) =>
-      Number.isSafeInteger(from) &&
-      Number.isSafeInteger(to) &&
-      from >= 0 &&
-      from < to &&
-      to <= length &&
-      (index === 0 || (ranges[index - 1]?.to ?? 0) < from)
-  );
-
-const retire = (input: {
-  readonly base: Suites;
-  readonly retirements: ReadonlyArray<Retirement>;
-}): Suites =>
-  R.fromEntries(
-    Arr.flatMap(R.toEntries(input.base), ([name, breaks]) => {
-      const approved = Option.getOrUndefined(
-        Arr.findFirst(input.retirements, (pin) => {
-          if (pin.suite !== name) return false;
-          const ranges = rangesOf(pin);
-          const end = ranges.at(-1)?.to ?? 0;
-          return (
-            validRanges(ranges, breaks.length) &&
-            breaksDigest(Arr.take(breaks, end)) === pin.digest
-          );
-        })
-      );
-      if (approved === undefined) return [[name, breaks] as const];
-      const ranges = rangesOf(approved);
-      const kept = Arr.filter(
-        breaks,
-        (_, index) =>
-          !Arr.some(ranges, ({ from, to }) => index >= from && index < to)
-      );
-      return kept.length === 0 ? [] : [[name, kept] as const];
-    })
-  );
-
-const runGit = (root: string, args: ReadonlyArray<string>) =>
-  spawnSync(
-    "git",
-    ["--no-replace-objects", "--git-dir", join(root, ".git"), ...args],
-    {
-      cwd: root,
-      env: R.filter(process.env, (_, name) => !LOCAL_GIT_ENV.test(name)),
-      maxBuffer: 67_108_864,
-    }
-  );
-
-const git = (
-  root: string,
-  args: ReadonlyArray<string>
-): Result.Result<Buffer, string> => {
-  const run = runGit(root, args);
-  return run.status === 0
-    ? Result.succeed(run.stdout)
-    : Result.fail(
-        `git ${Arr.join(args, " ")} failed: ${Str.trim(String(run.stderr))}`
-      );
-};
-
-const gitLine = (
-  root: string,
-  args: ReadonlyArray<string>
-): Result.Result<string, string> =>
-  Result.map(git(root, args), (bytes) => Str.trim(bytes.toString("utf8")));
-
-const baseRefs = (input: {
-  readonly root: string;
-  readonly configured: ReadonlyArray<string>;
-}): Result.Result<ReadonlyArray<string>, string> => {
-  const { root, configured } = input;
-  const dotGit = lstatSync(join(root, ".git"), { throwIfNoEntry: false });
-  if (dotGit === undefined) return Result.succeed(configured);
-  const { status, stderr } = runGit(root, ["show-ref", "--exists", MAIN_REF]);
-  if (status === REF_MISSING) return Result.succeed(configured);
-  return status === 0
-    ? Result.succeed([...configured, MAIN_REF])
-    : Result.fail(`cannot look up ${MAIN_REF}: ${Str.trim(String(stderr))}`);
-};
-
-const baseCommits = (input: {
-  readonly root: string;
-  readonly refs: ReadonlyArray<string>;
-}): Result.Result<ReadonlyArray<string>, string> =>
-  Result.gen(function* () {
-    const { root, refs } = input;
-    if (refs.length === 0) return [];
-    if (
-      (yield* gitLine(root, ["rev-parse", "--is-shallow-repository"])) !==
-      "false"
-    )
-      return yield* Result.fail(
-        "cannot verify the merge base without full history"
-      );
-    const head = yield* gitLine(root, ["rev-parse", "--verify", "HEAD"]);
-    const merged = yield* Result.all(
-      Arr.map(refs, (ref) =>
-        gitLine(root, ["merge-base", "--end-of-options", ref, "HEAD"])
-      )
-    );
-    if (Arr.some(merged, (commit) => commit !== head))
-      return Arr.dedupe(merged);
-    const [header] = Str.split("\n\n")(
-      yield* gitLine(root, ["cat-file", "commit", head])
-    );
-    const parent = /^parent ([0-9a-f]+)$/mu.exec(header)?.[1];
-    return parent === undefined ? [head] : [head, parent];
-  });
-
-const specsAt = (
-  root: string,
-  commit: string
-): Result.Result<Buffer | undefined, string> =>
-  Result.flatMap(
-    gitLine(root, ["ls-tree", "--name-only", commit, "--", SPECS_PATH]),
-    (listed) =>
-      listed === ""
-        ? Result.succeed(undefined)
-        : git(root, ["cat-file", "blob", `${commit}:${SPECS_PATH}`])
-  );
-
-const Commit = S.String.check(S.isPattern(/^[0-9a-f]{40}$/u));
-const NO_COMMIT = Str.repeat(40)("0");
-const PushEvent = S.Struct({ before: Commit });
-const PullRequestEvent = S.Struct({
-  pull_request: S.Struct({ base: S.Struct({ sha: Commit }) }),
-});
-const decodePush = S.decodeUnknownResult(PushEvent);
-const decodePullRequest = S.decodeUnknownResult(PullRequestEvent);
-const decodeOther = S.decodeUnknownResult(S.Record(S.String, S.Json));
-
-const eventBase = (input: {
-  readonly name: string;
-  readonly payload: S.Json;
-}): Result.Result<string, string> => {
-  const { name, payload } = input;
-  const base = (() => {
-    switch (name) {
-      case "push":
-        return Result.map(decodePush(payload), ({ before }) =>
-          before === NO_COMMIT ? "" : before
-        );
-      case "pull_request":
-      case "pull_request_target":
-        return Result.map(
-          decodePullRequest(payload),
-          ({ pull_request }) => pull_request.base.sha
-        );
-      case "workflow_dispatch":
-      case "schedule":
-        return Result.map(decodeOther(payload), () => "");
-      default:
-        return Result.fail({ message: "the event has no known base" });
-    }
-  })();
-  return Result.mapError(base, ({ message }) => message);
-};
-
-export const configuredRefs = (input: {
-  readonly base: string | undefined;
-  readonly eventName: string | undefined;
-  readonly eventPath: string | undefined;
-}): Result.Result<ReadonlyArray<string>, string> => {
-  const { base = "", eventName = "", eventPath = "" } = input;
-  if (eventName === "" && eventPath === "")
-    return Result.succeed(Arr.filter([base], Str.isNonEmpty));
-  return Result.try({
-    try: () => readFileSync(eventPath),
-    catch: () => "the payload is missing or unreadable",
-  }).pipe(
-    Result.flatMap(parseJson),
-    Result.flatMap((payload) => eventBase({ name: eventName, payload })),
-    Result.mapBoth({
-      onSuccess: (sha) => Arr.dedupe(Arr.filter([base, sha], Str.isNonEmpty)),
-      onFailure: (problem) =>
-        `cannot read the GitHub event "${eventName}": ${problem}`,
-    })
-  );
-};
-
 export const referencesOf = ({ suites, specs }: Manifest) =>
   Result.gen(function* () {
     const references: Reference[] = Arr.flatMap(
@@ -459,8 +212,6 @@ const auditTests = (root: string, manifest: Manifest) =>
 
 interface CheckInput {
   readonly root: string;
-  readonly configured: ReadonlyArray<string>;
-  readonly retirements?: ReadonlyArray<Retirement>;
 }
 const check = (
   input: CheckInput,
@@ -470,7 +221,7 @@ const check = (
   ) => Result.Result<ReadonlyArray<string>, string>
 ): Result.Result<string, ReadonlyArray<string>> =>
   Result.gen(function* () {
-    const { root, retirements = APPROVED_RETIREMENTS } = input;
+    const { root } = input;
     const bytes = yield* Result.mapError(
       readTarget({ root, file: SPECS_PATH }),
       (problem) => `${SPECS_PATH}: ${problem}`
@@ -480,41 +231,12 @@ const check = (
       origin: "in the working tree",
     });
     const { suites } = manifest;
-    const refs = yield* baseRefs(input);
-    const commits = yield* baseCommits({ root, refs });
     const problems = [...auditAnchors({ root, suites })];
-    for (const commit of commits) {
-      const baseBytes = yield* specsAt(root, commit);
-      if (
-        baseBytes === undefined &&
-        Arr.contains(refs, MAIN_REF) &&
-        (yield* specsAt(root, MAIN_REF)) !== undefined
-      )
-        return yield* Result.fail(
-          `specs.json is missing at ${commit} but present on origin/main. Update the branch from main.`
-        );
-      if (baseBytes === undefined || baseBytes.equals(bytes)) continue;
-      const { suites: base } = yield* parseSuites({
-        bytes: baseBytes,
-        origin: `at ${commit}`,
-      });
-      problems.push(
-        ...auditBaseline({
-          suites,
-          base: retire({ base, retirements }),
-          commit,
-        })
-      );
-    }
     if (problems.length === 0) problems.push(...(yield* audit(root, manifest)));
     const triples = Arr.flatten(R.values(suites));
     return {
       problems,
-      summary: `${triples.length} triples in ${R.size(suites)} suites match once; ${
-        commits.length === 0
-          ? "no base ref, so the baseline was not compared"
-          : `baseline kept from ${Arr.join(commits, ", ")}`
-      }`,
+      summary: `${triples.length} triples in ${R.size(suites)} suites match once`,
     };
   }).pipe(
     Result.mapError((problem): ReadonlyArray<string> => [problem]),

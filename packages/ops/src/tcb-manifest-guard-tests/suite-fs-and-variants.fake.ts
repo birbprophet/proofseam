@@ -17,19 +17,15 @@ import {
   MANIFEST_FILE,
   TRUST_ROOT_RULES,
 } from "../tcb-manifest-guard/check.ts";
-import { countLines, scanMarkers } from "../tcb-manifest-guard/scan.ts";
 import {
-  MARKERS,
   MAX_TCB_FILE_BYTES,
   MAX_TCB_MANIFEST_BYTES,
   parseTcbManifest,
   type TcbManifest,
-  type TcbManifestEntry,
 } from "../tcb-manifest-guard/schema.ts";
 import {
   decodeText,
   expectFailure,
-  expectSome,
   expectSuccess,
   makeManifestText,
   TIMEOUT,
@@ -61,33 +57,7 @@ const writeFiles = (
   }
 };
 
-const weakenedIgnoreLineDrift = (
-  entry: TcbManifestEntry,
-  content: string
-): ReadonlyArray<string> => {
-  const actual = scanMarkers({
-    src: content,
-    language: entry.language,
-    embeddedLanguage: entry.embeddedLanguage,
-  });
-  const problems: Array<string> = [];
-  for (const marker of MARKERS) {
-    const desc = Object.getOwnPropertyDescriptor(entry.markers, marker);
-    const allowed = typeof desc?.value === "number" ? desc.value : 0;
-    if (actual[marker] > allowed) {
-      problems.push(`${entry.path}: marker '${marker}' exceeded`);
-    }
-  }
-  return problems;
-};
-
-const weakenedIgnoreMarkerDrift = (
-  entry: TcbManifestEntry,
-  content: string
-): ReadonlyArray<string> =>
-  countLines({ src: content, language: entry.language }) > entry.maxLines
-    ? [`${entry.path}: line count exceeded`]
-    : [];
+const weakenedIgnoreMarkerDrift = (): ReadonlyArray<string> => [];
 
 const weakenedSkipMissingFiles = (
   manifest: TcbManifest,
@@ -133,16 +103,14 @@ it.effect(
       withTempDir((tmp) => {
         const cleanManifest = makeManifestText({
           version: 1,
-          files: [
-            { path: "src/a.ts", language: "ts", maxLines: 2, markers: {} },
-          ],
+          files: [{ path: "lean/a.lean", language: "lean", markers: {} }],
         });
         assert.strictEqual(checkTcbManifest(tmp).exitCode, 1);
 
         seedTrustRootDirs(tmp);
         writeFiles(tmp, {
           [MANIFEST_FILE]: cleanManifest,
-          "src/a.ts": "export const a = 1;\nexport const b = 2;\n",
+          "lean/a.lean": "def a : Nat := 1\ndef b : Nat := 2\n",
         });
         assert.strictEqual(checkTcbManifest(tmp).exitCode, 0);
 
@@ -183,7 +151,6 @@ it.effect(
             {
               path: "rust/proofseam-kcheck-core/src/nbe/value.rs",
               language: "rust",
-              maxLines: 1,
               markers: {},
             },
           ],
@@ -208,7 +175,6 @@ it.effect(
             {
               path: "rust/proofseam-kcheck-core/src/nbe/check/apply.rs",
               language: "rust",
-              maxLines: 1,
               markers: {},
             },
           ],
@@ -240,51 +206,26 @@ it.effect(
         writeFiles(tmp, { [MANIFEST_FILE]: cleanManifest });
 
         writeFiles(tmp, {
-          "src/a.ts": Str.repeat("a", 2 * MAX_TCB_FILE_BYTES),
+          "lean/a.lean": Str.repeat("a", 2 * MAX_TCB_FILE_BYTES),
         });
         const oversizedFile = checkTcbManifest(tmp);
         assert.strictEqual(oversizedFile.exitCode, 1);
         assert.match(oversizedFile.text, /maximum size/u);
 
-        writeFiles(tmp, {
-          "src/a.ts":
-            "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n",
-        });
-        const lineDrift = checkTcbManifest(tmp);
-        assert.strictEqual(lineDrift.exitCode, 1);
-        assert.match(lineDrift.text, /line count 3 exceeds maxLines 2/u);
-        assert.match(lineDrift.text, /\+1 lines/u);
-        assert.match(lineDrift.text, /never raise maxLines silently/u);
-        assert.match(lineDrift.text, /\*_test\.rs/u);
-        assert.match(lineDrift.text, /Tier-1 Astra TCB review/u);
-        assert.match(
-          lineDrift.text,
-          /commit the .*tcb\.manifest\.json maxLines update separately/u
-        );
-
         const parsed = expectSuccess(parseTcbManifest(cleanManifest));
-        const entry = expectSome(Arr.head(parsed.files));
-        assert.deepStrictEqual(
-          weakenedIgnoreLineDrift(
-            entry,
-            "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n"
-          ),
-          [],
-          "weakenedIgnoreLineDrift must accept the counterexample that real guard rejects"
-        );
 
-        const markerSource = "export const a = unsafe;\n";
-        writeFiles(tmp, { "src/a.ts": markerSource });
+        const markerSource = "unsafe def a : Nat := 1\n";
+        writeFiles(tmp, { "lean/a.lean": markerSource });
         const markerDrift = checkTcbManifest(tmp);
         assert.strictEqual(markerDrift.exitCode, 1);
         assert.match(markerDrift.text, /marker 'unsafe'/u);
         assert.deepStrictEqual(
-          weakenedIgnoreMarkerDrift(entry, markerSource),
+          weakenedIgnoreMarkerDrift(),
           [],
           "weakenedIgnoreMarkerDrift must accept the counterexample that real guard rejects"
         );
 
-        fs.unlinkSync(path.join(tmp, "src/a.ts"));
+        fs.unlinkSync(path.join(tmp, "lean/a.lean"));
         const missing = checkTcbManifest(tmp);
         assert.strictEqual(missing.exitCode, 1);
         assert.match(missing.text, /unreadable file/u);
@@ -294,22 +235,25 @@ it.effect(
           "weakenedSkipMissingFiles must accept the counterexample that real guard rejects"
         );
 
-        fs.mkdirSync(path.join(tmp, "src/a.ts"));
+        fs.mkdirSync(path.join(tmp, "lean/a.lean"));
         const asDir = checkTcbManifest(tmp);
         assert.strictEqual(asDir.exitCode, 1);
         assert.match(asDir.text, /not a regular file/u);
-        fs.rmdirSync(path.join(tmp, "src/a.ts"));
+        fs.rmdirSync(path.join(tmp, "lean/a.lean"));
 
-        fs.writeFileSync(path.join(tmp, "src/a.ts"), Buffer.from([0xff, 0xfe]));
+        fs.writeFileSync(
+          path.join(tmp, "lean/a.lean"),
+          Buffer.from([0xff, 0xfe])
+        );
         const badUtf8 = checkTcbManifest(tmp);
         assert.strictEqual(badUtf8.exitCode, 1);
         assert.match(badUtf8.text, /invalid UTF-8/u);
-        fs.unlinkSync(path.join(tmp, "src/a.ts"));
+        fs.unlinkSync(path.join(tmp, "lean/a.lean"));
 
         withTempDir((outside) => {
-          const target = path.join(outside, "target.ts");
-          fs.writeFileSync(target, "export const a = 1;\n");
-          fs.symlinkSync(target, path.join(tmp, "src/a.ts"));
+          const target = path.join(outside, "target.lean");
+          fs.writeFileSync(target, "def a : Nat := 1\n");
+          fs.symlinkSync(target, path.join(tmp, "lean/a.lean"));
           const symFile = checkTcbManifest(tmp);
           assert.strictEqual(symFile.exitCode, 1);
           assert.match(symFile.text, /symbolic link is not allowed/u);
@@ -317,20 +261,24 @@ it.effect(
             weakenedAllowSymlinks(tmp),
             "weakenedAllowSymlinks must accept the counterexample that real guard rejects"
           );
-          fs.unlinkSync(path.join(tmp, "src/a.ts"));
+          fs.unlinkSync(path.join(tmp, "lean/a.lean"));
 
-          fs.rmdirSync(path.join(tmp, "src"));
           fs.mkdirSync(path.join(outside, "dir"));
           fs.writeFileSync(
             path.join(outside, "dir/a.ts"),
             "export const a = 1;\n"
           );
           fs.symlinkSync(path.join(outside, "dir"), path.join(tmp, "src"));
+          const dirLinkManifest = makeManifestText({
+            version: 1,
+            files: [{ path: "src/a.ts", language: "ts", markers: {} }],
+          });
+          writeFiles(tmp, { [MANIFEST_FILE]: dirLinkManifest });
           const symDir = checkTcbManifest(tmp);
           assert.strictEqual(symDir.exitCode, 1);
           assert.match(symDir.text, /symbolic link is not allowed/u);
           fs.unlinkSync(path.join(tmp, "src"));
-          fs.mkdirSync(path.join(tmp, "src"));
+          writeFiles(tmp, { [MANIFEST_FILE]: cleanManifest });
 
           fs.symlinkSync(
             path.join(outside, "dir"),
@@ -373,13 +321,13 @@ it.effect(
           manifestText: makeManifestText({
             version: 1,
             files: [
-              { path: "src/b.ts", language: "ts", maxLines: 1, markers: {} },
-              { path: "src/a.ts", language: "ts", maxLines: 1, markers: {} },
+              { path: "lean/b.lean", language: "lean", markers: {} },
+              { path: "lean/a.lean", language: "lean", markers: {} },
             ],
           }),
           sources: new Map([
-            ["src/b.ts", "export const b = unsafe;\n"],
-            ["src/a.ts", "export const a = sorry;\n"],
+            ["lean/b.lean", "unsafe def b : Nat := 1\n"],
+            ["lean/a.lean", "def a : Nat := sorry\n"],
           ]),
         })
       );

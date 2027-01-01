@@ -32,7 +32,6 @@ export const makeManifestText = (manifest: {
   readonly files: ReadonlyArray<{
     readonly path: string;
     readonly language: string;
-    readonly maxLines: number;
     readonly markers: Readonly<Record<string, number>>;
     readonly embeddedLanguage?: string;
   }>;

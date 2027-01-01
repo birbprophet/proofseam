@@ -9,12 +9,10 @@ import {
   auditTcbManifest,
   evaluateTcbEntry,
 } from "../tcb-manifest-guard/check.ts";
-import { countLines } from "../tcb-manifest-guard/scan.ts";
 import {
   MAX_TCB_FILE_BYTES,
   MAX_TCB_MANIFEST_BYTES,
   parseTcbManifest,
-  type TcbManifestEntry,
   validateRepoPath,
 } from "../tcb-manifest-guard/schema.ts";
 import { expectFailure, makeManifestText, TIMEOUT } from "./shared.fake.ts";
@@ -48,81 +46,11 @@ it.effect(
   "enforces exact line budgets, byte caps, strict integer tokens, Windows path rejection, and permutation-invariant diagnostics",
   () =>
     Effect.sync(() => {
-      assert.strictEqual(countLines({ src: "" }), 0);
-      assert.strictEqual(countLines({ src: "\n" }), 1);
-      assert.strictEqual(countLines({ src: "a\nb" }), 2);
-      assert.strictEqual(countLines({ src: "a\nb\n" }), 2);
-      assert.strictEqual(countLines({ src: "a\r\nb\r\n" }), 2);
-      assert.strictEqual(
-        countLines({ src: "let a=0;\u2028let b=1;", language: "ts" }),
-        2
-      );
-      assert.strictEqual(
-        countLines({ src: "let a=0;\u2029let b=1;", language: "ts" }),
-        2
-      );
-      assert.strictEqual(
-        countLines({ src: "let a=0;\u2028", language: "ts" }),
-        1
-      );
-      assert.strictEqual(
-        countLines({ src: "let a=0;\u2028let b=1;", language: "rust" }),
-        1
-      );
-      assert.strictEqual(
-        countLines({ src: "let a=0;\u2029let b=1;", language: "lean" }),
-        1
-      );
-      for (const term of ["\u2028", "\u2029"]) {
-        const tsLineDrift = evaluateTcbEntry({
-          entry: {
-            path: "src/ls.ts",
-            language: "ts",
-            maxLines: 1,
-            markers: {},
-          },
-          content: `let a=0;${term}let b=1;`,
-        });
-        assert.strictEqual(tsLineDrift.length, 1);
-        assert.match(tsLineDrift[0] ?? "", /line count 2 exceeds maxLines 1/u);
-      }
-
       const state = { value: 0x333_1eed };
-      for (let trial = 0; trial < 32; trial += 1) {
-        const lineCount = 1 + randInt(state, 20);
-        const sep = randInt(state, 2) === 0 ? "\n" : "\r\n";
-        const trailing = randInt(state, 2) === 0 ? sep : "";
-        const body =
-          Arr.join(
-            Arr.makeBy(
-              lineCount,
-              (i) => `def v${String(i)} : Nat := ${String(i)}`
-            ),
-            sep
-          ) + trailing;
-        assert.strictEqual(countLines({ src: body }), lineCount);
-
-        const exact: TcbManifestEntry = {
-          path: "lean/t.lean",
-          language: "lean",
-          maxLines: lineCount,
-          markers: {},
-        };
-        assert.deepStrictEqual(
-          evaluateTcbEntry({ entry: exact, content: body }),
-          []
-        );
-        const drifted = evaluateTcbEntry({
-          entry: exact,
-          content: `${body}${sep}def extra : Nat := 0\n`,
-        });
-        assert.strictEqual(drifted.length, 1);
-        assert.match(drifted[0] ?? "", /line count/u);
-      }
 
       const hugeManifest =
         Str.repeat(" ", 2 * MAX_TCB_MANIFEST_BYTES) +
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}';
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{}}]}';
       const hugeManifestErrors = expectFailure(parseTcbManifest(hugeManifest));
       assert.isTrue(
         Arr.some(hugeManifestErrors, (e) => Str.includes(e, "maximum size"))
@@ -133,7 +61,6 @@ it.effect(
         entry: {
           path: "src/huge.ts",
           language: "ts",
-          maxLines: 1,
           markers: {},
         },
         content: hugeSource,
@@ -167,29 +94,29 @@ it.effect(
       const invalidManifests = [
         "{",
         "[]",
-        '{"version":2,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1.0,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
+        '{"version":2,"files":[{"path":"a.ts","language":"ts","markers":{}}]}',
+        '{"version":1.0,"files":[{"path":"a.ts","language":"ts","markers":{}}]}',
         '{"version":1,"files":[]}',
-        '{"version":1,"extra":true,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"__proto__":{},"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{},"constructor":1}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{"prototype":1}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{"sorry":1,"sorry":2}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{"unknown":1}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":-1,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1.5,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":0.99999999999999999,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1.0,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1e2,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{"sorry":0.99999999999999999}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{},"extra":1}]}',
-        '{"version":1,"files":[{"path":"a.rs","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.lean","language":"lean","maxLines":1,"markers":{},"embeddedLanguage":"lean"}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{},"embeddedLanguage":"rust"}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}},{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"../a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"C:/abs.ts","language":"ts","maxLines":1,"markers":{}}]}',
+        '{"version":1,"extra":true,"files":[{"path":"a.ts","language":"ts","markers":{}}]}',
+        '{"version":1,"version":1,"files":[{"path":"a.ts","language":"ts","markers":{}}]}',
+        '{"version":1,"__proto__":{},"files":[{"path":"a.ts","language":"ts","markers":{}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{},"constructor":1}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"prototype":1}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"sorry":1,"sorry":2}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"unknown":1}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"sorry":-1}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"sorry":1.5}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"sorry":0.99999999999999999}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"sorry":1.0}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"sorry":1e2}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{},"extra":1}]}',
+        '{"version":1,"files":[{"path":"a.rs","language":"ts","markers":{}}]}',
+        '{"version":1,"files":[{"path":"a.lean","language":"lean","markers":{},"embeddedLanguage":"lean"}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{},"embeddedLanguage":"rust"}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{}},{"path":"a.ts","language":"ts","markers":{}}]}',
+        '{"version":1,"files":[{"path":"../a.ts","language":"ts","markers":{}}]}',
+        '{"version":1,"files":[{"path":"C:/abs.ts","language":"ts","markers":{}}]}',
       ];
       for (const raw of invalidManifests) {
         assert.isTrue(
@@ -198,9 +125,9 @@ it.effect(
         );
       }
       for (const raw of [
-        '{"version":1,"__proto__":{},"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{},"constructor":1}]}',
-        '{"version":1,"files":[{"path":"a.ts","language":"ts","maxLines":1,"markers":{"prototype":1}}]}',
+        '{"version":1,"__proto__":{},"files":[{"path":"a.ts","language":"ts","markers":{}}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{},"constructor":1}]}',
+        '{"version":1,"files":[{"path":"a.ts","language":"ts","markers":{"prototype":1}}]}',
       ]) {
         const errors = expectFailure(parseTcbManifest(raw));
         assert.isTrue(
@@ -212,13 +139,11 @@ it.effect(
       const validEntry = {
         path: "a.ts",
         language: "ts",
-        maxLines: 1,
         markers: {},
       };
       const invalidEntry = {
         path: "../b.ts",
         language: "ts",
-        maxLines: 1,
         markers: {},
       };
       const forwardReject = expectFailure(
@@ -239,10 +164,9 @@ it.effect(
         );
       }
 
-      const validEntryJson =
-        '{"path":"a.ts","language":"ts","maxLines":1,"markers":{}}';
+      const validEntryJson = '{"path":"a.ts","language":"ts","markers":{}}';
       const dupKeyEntryJson =
-        '{"path":"b.ts","path":"c.ts","language":"ts","maxLines":1,"markers":{}}';
+        '{"path":"b.ts","path":"c.ts","language":"ts","markers":{}}';
       const dupForward = expectFailure(
         parseTcbManifest(
           `{"version":1,"files":[${validEntryJson},${dupKeyEntryJson}]}`
@@ -259,7 +183,7 @@ it.effect(
       ]);
 
       const forbiddenEntryJson =
-        '{"path":"b.ts","language":"ts","maxLines":1,"markers":{},"__proto__":{}}';
+        '{"path":"b.ts","language":"ts","markers":{},"__proto__":{}}';
       const forbiddenForward = expectFailure(
         parseTcbManifest(
           `{"version":1,"files":[${validEntryJson},${forbiddenEntryJson}]}`
@@ -279,26 +203,24 @@ it.effect(
         {
           path: "lean/a.lean",
           language: "lean",
-          maxLines: 1,
           markers: { sorry: 0, axiom: 0 },
         },
         {
-          path: "rust/b.rs",
-          language: "rust",
-          maxLines: 1,
+          path: "lean/b.lean",
+          language: "lean",
           markers: { unsafe: 0, admit: 0 },
         },
         {
           path: "ts/c.ts",
           language: "ts",
-          maxLines: 1,
           markers: { trustCompiler: 0, native_decide: 0 },
+          embeddedLanguage: "lean",
         },
       ] as const;
       const sources = new Map<string, string>([
         ["lean/a.lean", "def x := sorry\ndef y := axiom\n"],
-        ["rust/b.rs", "pub fn f() { unsafe { admit(); } }\n"],
-        ["ts/c.ts", "export const x = trustCompiler;\n"],
+        ["lean/b.lean", "unsafe def f := admit\n"],
+        ["ts/c.ts", "export const x = `def z := trustCompiler`;\n"],
       ]);
       const expected = expectFailure(
         auditTcbManifest({

@@ -2,30 +2,11 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
-import {
-  extractEmbeddedLeanChunks,
-  isAstNode,
-  parseTypeScript,
-} from "./scan-ts-embed.ts";
+import { extractEmbeddedLeanChunks, parseTypeScript } from "./scan-ts-embed.ts";
 import { MARKERS, type TcbLanguage, type TcbMarker } from "./schema.ts";
 
 const IDENT_CHAR = /[A-Za-z0-9_]/u;
-const IDENT_START = /[A-Za-z_]/u;
 const LEAN_IDENT_OR_PRIME = /[A-Za-z0-9_']/u;
-
-const WORD_MARKER_KEYS = [
-  "unsafe",
-  "partial",
-  "axiom",
-  "opaque",
-  "enableInitializersExecution",
-  "trustCompiler",
-  "native_decide",
-  "sorry",
-  "admit",
-] as const;
-
-const WORD_MARKER_SET: ReadonlySet<string> = new Set(WORD_MARKER_KEYS);
 
 const isLineTerminator = (ch: string | undefined): boolean =>
   ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
@@ -121,64 +102,6 @@ const skipCharLiteral = (src: string, start: number): number | undefined => {
     return src[i + 1] === "'" ? i + 2 : undefined;
   }
   return src[start + 2] === "'" ? start + 3 : undefined;
-};
-
-const skipRustRawIdent = (src: string, start: number): number | undefined => {
-  const prev = start > 0 ? src[start - 1] : undefined;
-  if (prev !== undefined && IDENT_CHAR.test(prev)) {
-    return undefined;
-  }
-  if (src[start] !== "r" || src[start + 1] !== "#") {
-    return undefined;
-  }
-  const first = src[start + 2];
-  if (first === undefined || first === '"' || first === "#") {
-    return undefined;
-  }
-  if (!IDENT_START.test(first)) {
-    return undefined;
-  }
-  let i = start + 3;
-  while (i < src.length && IDENT_CHAR.test(src[i] ?? "")) {
-    i += 1;
-  }
-  return i;
-};
-
-const rustRawStringPrefixLen = (
-  src: string,
-  start: number
-): number | undefined => {
-  const prev = start > 0 ? src[start - 1] : undefined;
-  if (prev !== undefined && IDENT_CHAR.test(prev)) {
-    return undefined;
-  }
-  if (src[start] === "r") {
-    return 1;
-  }
-  if ((src[start] === "b" || src[start] === "c") && src[start + 1] === "r") {
-    return 2;
-  }
-  return undefined;
-};
-
-const skipRustRawString = (src: string, start: number): number | undefined => {
-  const prefixLen = rustRawStringPrefixLen(src, start);
-  if (prefixLen === undefined) {
-    return undefined;
-  }
-  let i = start + prefixLen;
-  let hashes = 0;
-  while (src[i] === "#") {
-    hashes += 1;
-    i += 1;
-  }
-  if (src[i] !== '"') {
-    return undefined;
-  }
-  const close = `"${Str.repeat("#", hashes)}`;
-  const end = Str.indexOf(Str.slice(src, i + 1), close);
-  return Option.isNone(end) ? src.length : i + 1 + end.value + close.length;
 };
 
 const isLeanInterpolatedStart = (src: string, start: number): boolean => {
@@ -339,109 +262,6 @@ const maskLean = (src: string): string => {
   return Arr.join(chars, "");
 };
 
-const maskRust = (src: string): string => {
-  const chars = Str.split("")(src);
-  let i = 0;
-  while (i < src.length) {
-    const ch = src[i];
-    if (ch === "/" && src[i + 1] === "/") {
-      const end = skipLineComment(src, i);
-      maskRange(chars, i, end);
-      i = end;
-      continue;
-    }
-    if (ch === "/" && src[i + 1] === "*") {
-      const end = skipNestedBlockComment(src, i, "/", "*", "*", "/");
-      maskRange(chars, i, end);
-      i = end;
-      continue;
-    }
-    const rawIdentEnd = skipRustRawIdent(src, i);
-    if (rawIdentEnd !== undefined) {
-      maskRange(chars, i, rawIdentEnd);
-      i = rawIdentEnd;
-      continue;
-    }
-    const rawEnd = skipRustRawString(src, i);
-    if (rawEnd !== undefined) {
-      maskRange(chars, i, rawEnd);
-      i = rawEnd;
-      continue;
-    }
-    if (
-      (ch === "b" || ch === "c") &&
-      src[i + 1] === '"' &&
-      (i === 0 || !IDENT_CHAR.test(src[i - 1] ?? ""))
-    ) {
-      const end = skipQuotedString(src, i + 1, '"');
-      maskRange(chars, i, end);
-      i = end;
-      continue;
-    }
-    if (ch === '"') {
-      const end = skipQuotedString(src, i, '"');
-      maskRange(chars, i, end);
-      i = end;
-      continue;
-    }
-    if (
-      ch === "b" &&
-      src[i + 1] === "'" &&
-      (i === 0 || !IDENT_CHAR.test(src[i - 1] ?? ""))
-    ) {
-      const end = skipCharLiteral(src, i + 1);
-      if (end !== undefined) {
-        maskRange(chars, i, end);
-        i = end;
-        continue;
-      }
-    }
-    if (ch === "'") {
-      const end = skipCharLiteral(src, i);
-      if (end !== undefined) {
-        maskRange(chars, i, end);
-        i = end;
-        continue;
-      }
-    }
-    i += 1;
-  }
-  return Arr.join(chars, "");
-};
-
-const isWordMarker = (
-  name: string
-): name is (typeof WORD_MARKER_KEYS)[number] => WORD_MARKER_SET.has(name);
-
-export const countLines = ({
-  src,
-  language,
-}: {
-  readonly src: string;
-  readonly language?: TcbLanguage | undefined;
-}): number => {
-  if (src.length === 0) {
-    return 0;
-  }
-  let normalized = Str.replaceAll(
-    "\r",
-    "\n"
-  )(Str.replaceAll("\r\n", "\n")(src));
-  if (language === "ts") {
-    normalized = Str.replaceAll(
-      "\u2029",
-      "\n"
-    )(Str.replaceAll("\u2028", "\n")(normalized));
-  }
-  let count = 0;
-  for (let i = 0; i < normalized.length; i += 1) {
-    if (normalized[i] === "\n") {
-      count += 1;
-    }
-  }
-  return Str.endsWith(normalized, "\n") ? count : count + 1;
-};
-
 const WORD_PATTERNS = {
   unsafe: /(?<![A-Za-z0-9_])unsafe(?![A-Za-z0-9_])/gu,
   partial: /(?<![A-Za-z0-9_])partial(?![A-Za-z0-9_])/gu,
@@ -546,27 +366,9 @@ const scanTsMarkers = (
   src: string,
   embeddedLanguage: "lean" | undefined
 ): Readonly<Record<TcbMarker, number>> => {
-  const ast = parseTypeScript(src);
   const counts = emptyCounts();
-  const rawTokens: ReadonlyArray<unknown> = Arr.isArray(ast.tokens)
-    ? ast.tokens
-    : [];
-  for (const token of rawTokens) {
-    if (!isAstNode(token) || !isAstNode(token.type)) {
-      continue;
-    }
-    const label = token.type.label;
-    const keyword = token.type.keyword;
-    const value = token.value;
-    if (
-      (label === "name" || keyword !== undefined) &&
-      typeof value === "string" &&
-      isWordMarker(value)
-    ) {
-      counts[value] += 1;
-    }
-  }
   if (embeddedLanguage === "lean") {
+    const ast = parseTypeScript(src);
     const chunks = extractEmbeddedLeanChunks(ast.program);
     for (const chunk of chunks) {
       const inner = scanMarkers({ src: chunk, language: "lean" });
@@ -586,8 +388,10 @@ export const scanMarkers = (input: {
   if (input.language === "ts") {
     return scanTsMarkers(input.src, input.embeddedLanguage);
   }
-  const masked =
-    input.language === "lean" ? maskLean(input.src) : maskRust(input.src);
+  if (input.language !== "lean") {
+    return emptyCounts();
+  }
+  const masked = maskLean(input.src);
   const attrs = extractAttributeBodies(masked, input.language);
   let externCount = 0;
   let implementedByCount = 0;

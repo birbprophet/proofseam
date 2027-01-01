@@ -542,6 +542,5 @@ export const dogfoodStageOps = {
   leanBinaryDigest,
   leanModules,
   measureMints,
-  orFail,
   runCommand,
 };

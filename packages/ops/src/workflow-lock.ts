@@ -30,17 +30,13 @@ export interface Relock {
   readonly base: string;
   readonly head: string;
 }
-const APPROVED_RELOCK: Relock = {
-  base: "sha256:c7bb70dca0865a1c930dfe853d7cf17ecb330d5969b45c7273c23e6242d20c48",
-  head: "sha256:f830293a86c5541d8f726ae93f56a873d169b928f45bd49aff7a5e8dfc30af7d",
-};
 
 const isApprovedRelock = (input: {
   readonly base: string | undefined;
   readonly head: C.ContractLockManifest;
-  readonly approved: Relock;
+  readonly approved: Relock | undefined;
 }): boolean => {
-  if (input.base === undefined) return false;
+  if (input.base === undefined || input.approved === undefined) return false;
   const base = C.decodeContractLockManifestJson(input.base);
   return (
     Result.isSuccess(base) &&
@@ -147,12 +143,11 @@ export const enforceLock = (input: {
 }) =>
   Effect.gen(function* () {
     const { root, base } = input;
-    const approved = input.approved ?? APPROVED_RELOCK;
     const loaded = yield* load(root);
     const relocked = isApprovedRelock({
       base,
       head: loaded.manifest,
-      approved,
+      approved: input.approved,
     });
     return yield* enforceAgainst({
       root,

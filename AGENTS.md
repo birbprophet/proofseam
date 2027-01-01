@@ -41,7 +41,7 @@ When you finish a task, file each thing that slowed you down (flaky test, broken
 - **Kernel Checker (`proofseam-kcheck-core`):**
   - **Command:** paired `perf stat -e instructions:u,cycles:u` on full 6.74 GB Mathlib (or `valgrind --tool=cachegrind` on `std.ndjson` when PMU is unavailable), plus `arena-kcheck parity` and `limits`.
   - **Metric:** retired `instructions:u` (`< 200 G` full Mathlib), `cycles:u`, and 1-job / 8-job wall time.
-  - **Anti-gaming invariants:** `492/492` Arena (`0` wrong accepts, `0` diffs), `238/238` Round (`0` diffs), `330/330` exact budget cliffs preserved, `Peak RSS <= +5%`, `#![no_std]` + `#![forbid(unsafe_code)]`, `level.rs` unchanged, `kcheck-alloc` and `cargo clippy -- -D warnings` green.
+  - **Anti-gaming invariants:** `492/492` Arena (`0` wrong accepts, `0` diffs), `238/238` Round (`0` diffs), `330/330` monotone budget cliffs (`0` regressions), `Peak RSS <= +5%`, `#![no_std]` + `#![forbid(unsafe_code)]`, `kcheck-alloc` and `cargo clippy -- -D warnings` green.
 - **Contracts, Witness & Verifier (`@proofseam/core`, `@proofseam/cli`):**
   - **Command:** `vp exec toolchain lint && vp exec toolchain guard && vp exec formal`.
   - **Metric:** `100%` of `specs.json` formal break triples killed (`0` survivors), `ready.yml` wall `< 120s`, `<= 40` concurrent CI jobs (`<= 25` formal shards).

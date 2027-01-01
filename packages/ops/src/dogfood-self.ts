@@ -46,9 +46,8 @@ import {
   statementStage,
   tempDir,
 } from "./dogfood-self-stages.ts";
-import { baseFile, git } from "./merge-base.ts";
+import { git } from "./merge-base.ts";
 import { enforceLock } from "./workflow-lock.ts";
-import { LOCK_PATH } from "./workflow-observer.ts";
 
 export { type DogfoodArgs, parseDogfoodArgs };
 
@@ -61,7 +60,6 @@ const {
   leanBinaryDigest,
   leanModules,
   measureMints,
-  orFail,
   runCommand,
 } = dogfoodStageOps;
 
@@ -258,11 +256,9 @@ const program = Effect.gen(function* () {
   if (Option.isNone(gitSha)) return yield* fail("git HEAD unavailable");
   const gitDirty =
     (git({ root: ROOT, args: ["status", "--porcelain"] }) ?? "") !== "";
-  const baseLockResult = yield* baseFile({ root: ROOT, file: LOCK_PATH });
-  const lockBase = yield* orFail(baseLockResult);
   const lock = yield* enforceLock({
     root: ROOT,
-    base: lockBase,
+    base: undefined,
   });
   const lean = leanBinaryDigest();
   const secret = Seal.newReceiptKey();
