@@ -13,6 +13,7 @@ import {
   isNonBlankWellFormed,
   isPlainRecord,
   NonBlankWellFormedString as NB,
+  type SeamRec,
 } from "./seam-value.ts";
 import { isConfinedPath } from "./source-glob.ts";
 import { parseStrictJson } from "./strict-json.ts";
@@ -416,7 +417,7 @@ const canonicalizeObjectKeys = (value: unknown, depth = 0): unknown => {
   if (Arr.isArray(value))
     return Arr.map(value, (item) => canonicalizeObjectKeys(item, depth + 1));
   if (!isPlainRecord(value)) return value;
-  const out: Record<string, unknown> = {};
+  const out: SeamRec = {};
   const keys = Arr.sort(Rec.keys(value), Order.String);
   for (const key of keys) {
     Object.defineProperty(out, key, {
