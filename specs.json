@@ -21457,20 +21457,20 @@
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "bump(\"id-collision\", 1);",
-          "replace": "bump(\"id-collision\", 0);",
+          "find": "exercised[\"id-collision\"] += 1;",
+          "replace": "exercised[\"id-collision\"] += 0;",
           "killedBy": "adversarial seam harness accepts a journaled ledger under every standard scenario with each fault exercised"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "bump(\"stale-epoch\", 1);",
-          "replace": "bump(\"stale-epoch\", 0);",
+          "find": "exercised[\"stale-epoch\"] += 1;",
+          "replace": "exercised[\"stale-epoch\"] += 0;",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
           "file": "packages/core/src/contract/adversarial-seam-harness.ts",
-          "find": "bump(\"clock-skew\", 1);",
-          "replace": "bump(\"clock-skew\", 0);",
+          "find": "exercised[\"clock-skew\"] += 1;",
+          "replace": "exercised[\"clock-skew\"] += 0;",
           "killedBy": "adversarial seam harness accepts a journaled ledger under every standard scenario with each fault exercised"
         },
         {
@@ -29622,8 +29622,8 @@
         },
         {
           "file": "packages/core/src/contract/targeted-mutation.ts",
-          "find": "  const out: SeamRec = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
-          "replace": "  const out: SeamRec = {};\n  const keys = Rec.keys(value);",
+          "find": "  const out: Record<string, unknown> = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
+          "replace": "  const out: Record<string, unknown> = {};\n  const keys = Rec.keys(value);",
           "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
         },
         {

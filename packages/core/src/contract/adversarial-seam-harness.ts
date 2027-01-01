@@ -977,15 +977,11 @@ const explore = Effect.fnUntraced(function* <E, R>(
     })
   );
 
-  const bump = (fault: SeamFault, delta: number) => {
-    exercised[fault] += delta;
-  };
-
   const countStart = (node: Node, index: number, skew: number) => {
     const request = scenario.requests[index]?.request;
     if (request === undefined) return;
     const { checked } = node;
-    if (skew !== 0) bump("clock-skew", 1);
+    if (skew !== 0) exercised["clock-skew"] += 1;
     if (request._tag === "spend") {
       const rivals = Arr.some(
         scenario.requests,
@@ -1004,7 +1000,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
             g.externalId === request.externalId && g.client !== request.client
         )
       )
-        bump("id-collision", 1);
+        exercised["id-collision"] += 1;
     }
     if (request._tag === "deliver") {
       if (Arr.some(checked.events, (e) => slot(e) === slot(request)))
@@ -1021,7 +1017,7 @@ const explore = Effect.fnUntraced(function* <E, R>(
       request._tag === "govern" &&
       request.epoch <= governanceNow(scenario, node).epoch
     )
-      bump("stale-epoch", 1);
+      exercised["stale-epoch"] += 1;
   };
 
   const queue: Array<Node> = [];
