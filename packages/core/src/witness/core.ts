@@ -216,7 +216,7 @@ export const leanReqs = (x: string) => {
   return out;
 };
 
-export type TomlVal =
+type TomlVal =
   | undefined
   | null
   | boolean

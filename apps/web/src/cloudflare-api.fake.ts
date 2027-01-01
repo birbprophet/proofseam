@@ -9,7 +9,7 @@ export const ACCOUNT = "0123456789abcdef0123456789abcdef";
 export const TOKEN = "test-token-never-printed";
 export const EMAIL = "author@example.invalid";
 
-export type WireValue =
+type WireValue =
   | undefined
   | null
   | boolean

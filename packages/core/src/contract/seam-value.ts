@@ -61,7 +61,7 @@ export const SeamSeed = U([
 ]);
 export type SeamSeed = typeof SeamSeed.Type;
 
-export type SeamRecValue =
+type SeamRecValue =
   | undefined
   | null
   | boolean
