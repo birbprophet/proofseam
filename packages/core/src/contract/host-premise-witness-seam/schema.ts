@@ -262,10 +262,7 @@ export const buildVerdict = (body: {
   };
 };
 
-const refuseWithSeamId = (
-  message: string,
-  seamId: string
-): VerdictShape =>
+const refuseWithSeamId = (message: string, seamId: string): VerdictShape =>
   buildVerdict({
     seamId,
     inputDigest: null,

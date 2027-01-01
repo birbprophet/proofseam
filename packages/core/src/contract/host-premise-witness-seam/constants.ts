@@ -357,10 +357,7 @@ export const extractViewMatches = (
 
 const isHexDigit = (ch: string): boolean => /^[0-9A-Fa-f]$/u.test(ch);
 
-const tryConsumeLeanCharLiteral = (
-  content: string,
-  start: number
-): number => {
+const tryConsumeLeanCharLiteral = (content: string, start: number): number => {
   const n = content.length;
   if (start + 2 >= n || content[start] !== "'") return -1;
   const first = content[start + 1];

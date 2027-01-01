@@ -111,9 +111,7 @@ const governanceNow = (
   return top;
 };
 
-const makeChangedKeys = (
-  idOf: (value: S.Json | undefined) => number
-) => {
+const makeChangedKeys = (idOf: (value: S.Json | undefined) => number) => {
   const changes = new Map<string, number>();
   return (before: SeamDurable, after: SeamDurable): number => {
     const pair = `${String(idOf(before))} ${String(idOf(after))}`;
@@ -369,10 +367,7 @@ const expectedPoolsKey = (
   return canonicalJson(kit.sortBy(names, (p) => p));
 };
 
-const grantedForPool = (
-  grants: ReadonlyArray<Grant>,
-  pool: string
-): bigint =>
+const grantedForPool = (grants: ReadonlyArray<Grant>, pool: string): bigint =>
   Arr.reduce(grants, 0n, (n, g) =>
     g.pool === pool ? n + BigInt(g.amount) : n
   );

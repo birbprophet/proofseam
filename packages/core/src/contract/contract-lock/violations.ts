@@ -216,10 +216,8 @@ const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
   );
 };
 
-const orderDetail = (
-  job: string,
-  sequence: ReadonlyArray<StepSelector>
-) => `${job}: ${Arr.join(Arr.map(sequence, Sc.describeSelector), " -> ")}`;
+const orderDetail = (job: string, sequence: ReadonlyArray<StepSelector>) =>
+  `${job}: ${Arr.join(Arr.map(sequence, Sc.describeSelector), " -> ")}`;
 
 const checkNonAnchoredInvDiff = (
   bi: Sc.LockedInvariantEntry,
