@@ -270,15 +270,42 @@
       "path": "packages/core/src/verifier/lean-driver.ts",
       "language": "ts",
       "markers": {
-        "unsafe": 8,
-        "partial": 27,
+        "unsafe": 2,
+        "partial": 2,
         "opaque": 1,
-        "@[implemented_by]": 4,
-        "enableInitializersExecution": 3,
+        "enableInitializersExecution": 1,
         "trustCompiler": 1,
         "native_decide": 1,
         "sorry": 2,
         "admit": 1
+      },
+      "embeddedLanguage": "lean"
+    },
+    {
+      "path": "packages/core/src/verifier/lean-driver/driver-main.ts",
+      "language": "ts",
+      "markers": {
+        "unsafe": 2,
+        "partial": 13,
+        "enableInitializersExecution": 2
+      },
+      "embeddedLanguage": "lean"
+    },
+    {
+      "path": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+      "language": "ts",
+      "markers": {
+        "unsafe": 4,
+        "partial": 5,
+        "@[implemented_by]": 4
+      },
+      "embeddedLanguage": "lean"
+    },
+    {
+      "path": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+      "language": "ts",
+      "markers": {
+        "partial": 7
       },
       "embeddedLanguage": "lean"
     },
@@ -289,6 +316,11 @@
     },
     {
       "path": "packages/core/src/verifier/nanoda-quorum.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/pins.ts",
       "language": "ts",
       "markers": {}
     },
@@ -313,7 +345,22 @@
       "markers": {}
     },
     {
+      "path": "packages/core/src/verifier/statement-immutability/helpers.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/statement-immutability/schema.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
       "path": "packages/core/src/verifier/statement-inspect.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/statement-inspect/schema.ts",
       "language": "ts",
       "markers": {}
     },
