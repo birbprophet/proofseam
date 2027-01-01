@@ -224,9 +224,9 @@ const checkPermMapEntries = (
   }
 };
 
-const makeManifestDecoder = <M, GL>(
-  manifestSchema: S.Schema<M>,
-  govLockSchema: S.Schema<GL>,
+const makeManifestDecoder = <M, MI, GL, GLI>(
+  manifestSchema: S.Codec<M, MI>,
+  govLockSchema: S.Codec<GL, GLI>,
   hasForbiddenManifest: (v: unknown) => boolean
 ) => {
   const precheck = (value: unknown): string | undefined =>
@@ -493,9 +493,9 @@ export type DigestInput<W, G> = {
   readonly governanceFiles?: ReadonlyArray<G> | undefined;
 };
 
-const makeHub = <GL>(
+const makeHub = <GL, GLI>(
   hasForbiddenKey: (v: unknown, skipJob?: boolean) => boolean,
-  govLockSchema: S.Schema<GL>,
+  govLockSchema: S.Codec<GL, GLI>,
   dupGov: (raw: unknown) => ReadonlyArray<Sc.ContractLockFinding>
 ) => {
   const hasForbiddenManifest = (m: unknown): boolean =>
@@ -519,7 +519,7 @@ const makeHub = <GL>(
 const gateDetail = (gate: Sc.WorkflowGateStepRule): string =>
   gate.stepName ?? gate.runIncludes ?? gate.usesPrefix ?? gate.job;
 
-const finishEvaluateJson = <GI>(
+const finishEvaluateJson = <GI, GII>(
   parsed: Result.Result<unknown, { readonly message: string }>,
   hub: {
     readonly hasForbiddenGateInput: (v: unknown) => boolean;
@@ -528,7 +528,7 @@ const finishEvaluateJson = <GI>(
       t: string
     ) => ReadonlyArray<Sc.ContractLockFinding>;
   },
-  gateInputSchema: S.Schema<GI>,
+  gateInputSchema: S.Codec<GI, GII>,
   evaluate: (input: GI) => Sc.ContractLockVerdict
 ): Sc.ContractLockVerdict => {
   if (Result.isFailure(parsed))

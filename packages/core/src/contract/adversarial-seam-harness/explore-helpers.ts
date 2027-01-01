@@ -122,7 +122,7 @@ const exitToCloned = <E>(
     return Result.fail(
       breach("adapter-failure", name, "plain data", "not cloneable")
     );
-  return cloned;
+  return Result.succeed(cloned.success);
 };
 
 const decodeFailureBreach = (name: string, message: string): Breach =>

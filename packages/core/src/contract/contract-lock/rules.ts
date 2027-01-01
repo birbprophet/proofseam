@@ -223,7 +223,7 @@ type DiffPairResult<M> =
   | { readonly ok: true; readonly base: M; readonly head: M }
   | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict };
 
-export const precheckDiffPair = <M extends HasManifestDigest>(args: {
+export const precheckDiffPair = <M extends HasManifestDigest, I>(args: {
   readonly base: unknown;
   readonly head: unknown;
   readonly hasForbidden: (v: unknown) => boolean;
@@ -231,7 +231,7 @@ export const precheckDiffPair = <M extends HasManifestDigest>(args: {
     v: unknown,
     t: string
   ) => ReadonlyArray<Sc.ContractLockFinding>;
-  readonly schema: S.Schema<M>;
+  readonly schema: S.Codec<M, I>;
 }): DiffPairResult<M> => {
   const baseRes = Eh.precheckManifestForDiff({
     raw: args.base,

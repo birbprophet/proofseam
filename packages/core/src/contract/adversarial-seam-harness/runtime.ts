@@ -69,7 +69,7 @@ const runRecoveryCheck = Effect.fnUntraced(function* <R>(args: {
   const bulkCheck = args.checkBulk(
     args.bulkWrite(args.durable, snapshots.success, "first")
   );
-  if (Result.isFailure(bulkCheck)) return bulkCheck;
+  if (Result.isFailure(bulkCheck)) return Result.fail(bulkCheck.failure);
   const problems = yield* Effect.forEach(
     snapshots.success,
     (partial, i) => args.checkPartial(partial, i, seen),
@@ -433,7 +433,9 @@ const makeOnce = <E, R, T>(
 ): Effect.Effect<Result.Result<T, Breach>, never, R> =>
   Effect.map(Effect.exit(Effect.suspend(run)), (exit) => {
     const cloned = eo.exitToCloned(name, exit);
-    return Result.isFailure(cloned) ? cloned : onCloned(cloned.success);
+    return Result.isFailure(cloned)
+      ? Result.fail(cloned.failure)
+      : onCloned(cloned.success);
   });
 
 export const runtimeOps = {

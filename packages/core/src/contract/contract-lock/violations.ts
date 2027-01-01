@@ -5,6 +5,7 @@ import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 
 import { canonicalJson } from "../receipt.ts";
 import { digestOf, type Sha256Digest as H, kit, strict } from "../text.ts";
@@ -116,19 +117,25 @@ const pushFinding = (
 
 type T = S.Top;
 type GovEntry = { readonly path: string; readonly sha256: string };
-type WfShape = {
+type WfInputBase = {
   readonly id: string;
+  readonly requiredJobs?: ReadonlyArray<string>;
+  readonly requiredConcurrencyGroupPatterns?: ReadonlyArray<string>;
+  readonly requiredGateSteps?: ReadonlyArray<Sc.WorkflowGateStepRule>;
+};
+type NormalizedWf<W extends WfInputBase> = Omit<
+  W,
+  "requiredJobs" | "requiredConcurrencyGroupPatterns"
+> & {
   readonly requiredJobs: ReadonlyArray<string>;
   readonly requiredConcurrencyGroupPatterns: ReadonlyArray<string>;
-  readonly requiredGateSteps?:
-    | ReadonlyArray<Sc.WorkflowGateStepRule>
-    | undefined;
+  readonly requiredGateSteps?: ReadonlyArray<Sc.WorkflowGateStepRule>;
 };
 
-const makeGateInputSchema = <M extends T, GP extends T, GS extends T>(
+const makeGateInputSchema = <M extends T, GC extends T, GS extends T>(
   manifest: M,
-  govPath: GP,
-  govStatus: GS
+  governanceFileContents: GC,
+  governanceFileStatuses: GS
 ) =>
   St({
     schemaVersion: Opt(L(Gl.CONTRACT_LOCK_SCHEMA_VERSION)),
@@ -138,8 +145,8 @@ const makeGateInputSchema = <M extends T, GP extends T, GS extends T>(
     localFiles: Opt(R(Sc.ContractRepoPath, S.String)),
     sourcePaths: Opt(A(Sc.ContractRepoPath)),
     observedInvariants: Opt(A(Sc.ObservedInvariant)),
-    governanceFileContents: Opt(R(govPath, S.String)),
-    governanceFileStatuses: Opt(R(govPath, govStatus)),
+    governanceFileContents: Opt(governanceFileContents),
+    governanceFileStatuses: Opt(governanceFileStatuses),
   });
 
 const computeDigestFromParts = <W, G extends GovEntry>(
@@ -167,26 +174,21 @@ const computeDigestFromParts = <W, G extends GovEntry>(
       : [Arr.map(input.governanceFiles, (g) => [g.path, g.sha256])]),
   ]);
 
-const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
+const buildManifestResult = <W extends WfInputBase, G extends GovEntry, M, MI>(
   input: {
-    readonly workflows?: ReadonlyArray<
-      Omit<W, "requiredJobs" | "requiredConcurrencyGroupPatterns"> & {
-        readonly requiredJobs?: ReadonlyArray<string>;
-        readonly requiredConcurrencyGroupPatterns?: ReadonlyArray<string>;
-      }
-    >;
+    readonly workflows?: ReadonlyArray<W>;
     readonly invariants?: ReadonlyArray<Sc.LockedInvariantEntry>;
     readonly governanceFiles?: ReadonlyArray<G>;
   },
-  schema: S.Schema<M>,
+  schema: S.Codec<M, MI>,
   computeDigest: (body: {
     readonly schemaVersion: typeof Gl.CONTRACT_LOCK_SCHEMA_VERSION;
-    readonly workflows: ReadonlyArray<W>;
+    readonly workflows: ReadonlyArray<NormalizedWf<W>>;
     readonly invariants: ReadonlyArray<Sc.LockedInvariantEntry>;
     readonly governanceFiles?: ReadonlyArray<G> | undefined;
   }) => H
 ): Result.Result<M, S.SchemaError> => {
-  const workflows = sortBy(
+  const workflows: ReadonlyArray<NormalizedWf<W>> = sortBy(
     Arr.map(input.workflows ?? [], (w) => ({
       ...w,
       requiredJobs: Arr.dedupe(Arr.sort(w.requiredJobs ?? [], Order.String)),
@@ -196,7 +198,7 @@ const buildManifestResult = <W extends WfShape, G extends GovEntry, M>(
       ...(w.requiredGateSteps === undefined
         ? {}
         : { requiredGateSteps: sortBy(w.requiredGateSteps, Sc.gateStepKey) }),
-    })) as ReadonlyArray<W>,
+    })),
     (w) => w.id
   );
   const invariants = sortBy(input.invariants ?? [], (i) => i.id);
@@ -265,14 +267,14 @@ type GateManifestPrecheckResult<M> =
   | { readonly ok: true; readonly manifest: M }
   | { readonly ok: false; readonly verdict: Sc.ContractLockVerdict };
 
-const checkGateManifestPrecheck = <M>(args: {
+const checkGateManifestPrecheck = <M extends S.Json, I>(args: {
   readonly input: { readonly manifest: unknown };
   readonly hasForbiddenGateInput: (v: unknown) => boolean;
   readonly govFindings: (
     v: unknown,
     t: string
   ) => ReadonlyArray<Sc.ContractLockFinding>;
-  readonly schema: S.Schema<M>;
+  readonly schema: S.Codec<M, I>;
   readonly invalidVerdict: (t: string, m: string) => Sc.ContractLockVerdict;
   readonly invalidWithFindings: (
     f: ReadonlyArray<Sc.ContractLockFinding>
@@ -310,7 +312,7 @@ const checkGateManifestPrecheck = <M>(args: {
       ),
     };
   if (
-    Buffer.byteLength(canonicalJson(dec.success as S.Json), "utf8") >
+    Buffer.byteLength(canonicalJson(dec.success), "utf8") >
     Gl.MAX_CONTRACT_LOCK_MANIFEST_BYTES
   )
     return {
@@ -358,7 +360,7 @@ const extractConcurrencyGroup = (
   let groupVal: S.Json | undefined;
   if (typeof concurrency === "string") groupVal = concurrency;
   else if (Gl.isJsonObj(concurrency)) groupVal = concurrency["group"];
-  if (typeof groupVal !== "string" || groupVal.trim() === "") {
+  if (typeof groupVal !== "string" || Str.trim(groupVal) === "") {
     pushFinding(
       violations,
       "missing-concurrency",

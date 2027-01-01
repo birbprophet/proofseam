@@ -208,8 +208,8 @@ export const makeContractLockManifest = (
 
 export const ContractLockGateInput = V.makeGateInputSchema(
   ContractLockManifest,
-  GovernanceFilePath,
-  GovernanceFileStatus
+  S.Record(GovernanceFilePath, S.String),
+  S.Record(GovernanceFilePath, GovernanceFileStatus)
 );
 export type ContractLockGateInput = typeof ContractLockGateInput.Type;
 

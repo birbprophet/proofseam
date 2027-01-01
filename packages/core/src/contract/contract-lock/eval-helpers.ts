@@ -2,6 +2,7 @@ import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 
 import { WellFormedString as NE, strict } from "../text.ts";
 import { parseWorkflowYaml } from "../workflow-yaml.ts";
@@ -127,9 +128,9 @@ const parseWorkflowDoc = (
   return doc;
 };
 
-const governanceEntryValidationFindings = <T>(
+const governanceEntryValidationFindings = <T, I>(
   rawManifest: unknown,
-  lockSchema: S.Schema<T>,
+  lockSchema: S.Codec<T, I>,
   targetLabel = "<manifest>"
 ): ReadonlyArray<ContractLockFinding> => {
   if (!isUnknownObj(rawManifest) || !Rec.has(rawManifest, "governanceFiles"))
@@ -179,7 +180,7 @@ type DiffPrecheckResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly verdict: ContractLockVerdict };
 
-const precheckManifestForDiff = <T>(args: {
+const precheckManifestForDiff = <T, I>(args: {
   readonly raw: unknown;
   readonly label: string;
   readonly target: string;
@@ -189,7 +190,7 @@ const precheckManifestForDiff = <T>(args: {
     v: unknown,
     t: string
   ) => ReadonlyArray<ContractLockFinding>;
-  readonly schema: S.Schema<T>;
+  readonly schema: S.Codec<T, I>;
 }): DiffPrecheckResult<T> => {
   const err = graphLimitError(args.raw, args.label);
   if (err !== undefined)
@@ -230,7 +231,7 @@ const precheckManifestForDiff = <T>(args: {
       ok: false,
       verdict: invalidVerdict(
         args.target,
-        `Invalid ${args.label.toLowerCase().startsWith("base") ? "base" : "head"} ContractLockManifest: ${dec.failure.message}`,
+        `Invalid ${Str.startsWith("base")(Str.toLowerCase(args.label)) ? "base" : "head"} ContractLockManifest: ${dec.failure.message}`,
         args.baseDigest
       ),
     };

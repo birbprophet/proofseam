@@ -345,9 +345,10 @@ const explore = Effect.fnUntraced(function* <E, R>(
     idx: number,
     seen: Result.Success<Obs, Br>
   ) => {
+    const miss = () => [bMsg.recoveryNotIdem(idx, s.success, after.success)];
     return observationKey(after.success) === observationKey(seen.success)
       ? []
-      : [bMsg.recoveryNotIdem(idx, s.success, after.success)];
+      : miss();
   };
   const recovered = h.memoEffect(byDurable, (durable: Sc.SeamDurable) =>
     rt.runRecoveryCheck({
@@ -415,11 +416,12 @@ const explore = Effect.fnUntraced(function* <E, R>(
       observe,
       judge: (a, b, n) => judgeState(scenario, a, b, n),
       clearAttempt: (a) => {
-        return {
+        const cleared: Att = {
           ...a,
           lost: null,
           lifts: null,
         };
+        return cleared;
       },
       push,
       fail,
@@ -440,13 +442,14 @@ const explore = Effect.fnUntraced(function* <E, R>(
       via,
       cfg.crashes,
       h.crashAttempts(scenario, node, (a, request, i) => {
-        return {
+        const nextAttempt: Att = {
           ...Sc.PENDING,
           lifts: a.lifts,
           lost: a.wrote
             ? ineligible(scenario, a, request, `requests[${String(i)}]`)
             : null,
         };
+        return nextAttempt;
       })
     );
     yield* rt.finishCrash({ next, durable, recovered, settle, fail });
