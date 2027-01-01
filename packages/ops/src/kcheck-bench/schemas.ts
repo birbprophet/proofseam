@@ -1,4 +1,4 @@
-import type * as Effect from "effect/Effect";
+import type * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
 export const DEFAULT_PAIRS = 3;

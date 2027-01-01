@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 

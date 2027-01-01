@@ -30,6 +30,7 @@ import {
   rejectPathTraversal,
   resolvePathWithinRoot,
   restoreExactSingleMatch,
+  reviewedEquivalentId,
   runMutationReplay,
   validateSafeRelativePath,
 } from "../kcheck-bench.ts";
@@ -522,6 +523,8 @@ const verifyEntriesTargets = (input: {
       rows,
     };
   });
+
+const recordedEquivalentIds = new Set([reviewedEquivalentId]);
 
 const computeLadderTotals = (input: {
   readonly results: ReadonlyArray<MutationResult>;

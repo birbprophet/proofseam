@@ -2,6 +2,7 @@ import * as A from "effect/Array";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
+import * as Str from "effect/String";
 
 import * as C from "../../contract/index.ts";
 import {

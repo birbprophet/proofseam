@@ -3,10 +3,12 @@ import {
   accessSync,
   constants,
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { delimiter, join, resolve, sep } from "node:path";
 

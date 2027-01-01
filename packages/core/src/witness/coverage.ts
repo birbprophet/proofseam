@@ -336,7 +336,10 @@ export const evaluateCoverage = (
 ): CoverageReport => {
   const { config } = input;
   const allFiles = A.sort([...input.files.keys()], Ord.String);
-  const allSeams = [...seamsFromConfig(config), ...input.seams];
+  const allSeams = [
+    ...coverageSeamsReportOps.seamsFromConfig(config),
+    ...input.seams,
+  ];
   const parsedCache = new Map<
     string,
     R.Result<ReadonlyArray<CoverageDiscoveredExport>, string>
