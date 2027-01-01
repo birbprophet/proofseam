@@ -40,6 +40,12 @@ pub fn stacked<'t, T>(below: &'t [T], own: &'t [T], at: usize) -> Option<&'t T> 
 
 #[must_use]
 #[inline]
+pub fn same_words<T: PartialEq>(left: &[T], right: &[T]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(a, b)| a == b)
+}
+
+#[must_use]
+#[inline]
 pub fn pair(high: u32, low: u32) -> u64 {
     u64::from(high).wrapping_shl(32) | u64::from(low)
 }
@@ -67,8 +73,14 @@ pub fn ranks(all: u32, left: u32, right: u32) -> u64 {
     if run & run.wrapping_add(1) == 0 {
         return pair(left.wrapping_shr(start), right.wrapping_shr(start));
     }
-    let mut both = pair(left.wrapping_shr(start), right.wrapping_shr(start));
-    let mut run = run;
+    squeeze(
+        run,
+        pair(left.wrapping_shr(start), right.wrapping_shr(start)),
+    )
+}
+
+#[inline(never)]
+fn squeeze(mut run: u32, mut both: u64) -> u64 {
     loop {
         let gap = run.trailing_ones();
         let above = run.wrapping_shr(gap);
@@ -708,6 +720,7 @@ const OUTLINE_INDEX_MASK: u32 = (1 << 24) - 1;
 const OUTLINE_MAX_ENTRIES: usize = (1 << 24) - 1;
 const OUTLINE_MAX_PROBE: usize = 32;
 const NEARBY: u32 = 3;
+const FAR_STRIDE: usize = (1 << NEARBY) + 1;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
 const PAGE_BITS: u32 = 8;
 const PAGE: usize = 1 << PAGE_BITS;
@@ -810,6 +823,7 @@ pub struct OutlineTable {
     slots: Vec<u32>,
     entries: Vec<OutlineEntry>,
     mask: usize,
+    room: u32,
     kept: Kept,
     grow_failed: bool,
 }
@@ -819,7 +833,7 @@ const _: () = assert!(core::mem::size_of::<OutlineTable>() == 64);
 
 impl OutlineTable {
     pub fn clear(&mut self) {
-        self.grow_failed = false;
+        (self.grow_failed, self.room) = (false, 0);
         self.entries.clear();
         if self.entries.capacity() > ENTRIES_CLEAR_KEPT {
             self.entries = Vec::new();
@@ -833,7 +847,7 @@ impl OutlineTable {
     }
 
     pub fn reset(&mut self, len: usize, kept: Kept) {
-        self.grow_failed = false;
+        (self.grow_failed, self.room) = (false, 0);
         let size = len.saturating_mul(2).next_power_of_two();
         self.entries.clear();
         if self.entries.capacity() > ENTRIES_MOST_KEPT {
@@ -886,33 +900,25 @@ impl OutlineTable {
         tail: u64,
         grow: impl FnOnce(&mut Self),
     ) -> Option<u32> {
-        let size = self.mask.wrapping_add(1);
-        let window = OUTLINE_MAX_PROBE.min(size);
         let hash = hash2(head, tail);
         let tag = hash & !OUTLINE_INDEX_MASK;
         let mut place = index(hash) & self.mask;
-        for _ in 0..window {
+        for _ in 0..OUTLINE_MAX_PROBE {
             let slot = self.slots.get_mut(place)?;
-            if *slot == 0 {
-                if self.grow_failed {
-                    return None;
-                }
-                let next = self.entries.len();
-                if next >= OUTLINE_MAX_ENTRIES {
-                    return None;
-                }
-                if next == self.entries.capacity() && !reserve_entries(&mut self.entries) {
-                    return None;
-                }
-                let encoded = u32::try_from(next.wrapping_add(1)).ok()?;
-                *slot = tag | encoded;
-                self.entries.push(OutlineEntry { head, tail, id });
-                if EVERY && self.entries.len() > map_room(size, START) {
-                    grow(self);
+            let at = *slot & OUTLINE_INDEX_MASK;
+            if at == 0 {
+                let (next, entry) = (self.entries.len(), OutlineEntry { head, tail, id });
+                if next < index(self.room)
+                    && next < self.entries.capacity()
+                    && let Ok(encoded) = u32::try_from(next.wrapping_add(1))
+                {
+                    *slot = tag | encoded;
+                    self.entries.push(entry);
+                } else {
+                    self.insert::<EVERY>(place, tag, entry, grow);
                 }
                 return None;
             }
-            let at = *slot & OUTLINE_INDEX_MASK;
             if *slot ^ tag == at
                 && let Some(entry) = self.entries.get(index(at).wrapping_sub(1))
                 && entry.head == head
@@ -929,6 +935,48 @@ impl OutlineTable {
             place = place.wrapping_add(1) & self.mask;
         }
         None
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn insert<const EVERY: bool>(
+        &mut self,
+        place: usize,
+        tag: u32,
+        entry: OutlineEntry,
+        grow: impl FnOnce(&mut Self),
+    ) {
+        let next = self.entries.len();
+        if self.grow_failed
+            || next >= OUTLINE_MAX_ENTRIES
+            || next == self.entries.capacity() && !reserve_entries(&mut self.entries)
+        {
+            return;
+        }
+        let Ok(encoded) = u32::try_from(next.wrapping_add(1)) else {
+            return;
+        };
+        if let Some(slot) = self.slots.get_mut(place) {
+            *slot = tag | encoded;
+        }
+        self.entries.push(entry);
+        if EVERY && self.entries.len() > map_room(self.mask.wrapping_add(1), START) {
+            grow(self);
+        }
+        self.room = self.vacancy::<EVERY>();
+    }
+
+    fn vacancy<const EVERY: bool>(&self) -> u32 {
+        if self.grow_failed {
+            return 0;
+        }
+        let most = self.entries.capacity().min(OUTLINE_MAX_ENTRIES);
+        let most = if EVERY {
+            most.min(map_room(self.mask.wrapping_add(1), START))
+        } else {
+            most
+        };
+        u32::try_from(most).unwrap_or(0)
     }
 
     #[cold]
@@ -1062,7 +1110,7 @@ impl FarMap {
             if stored == term {
                 return Ok(first_plus_one.wrapping_sub(1));
             }
-            at = at.wrapping_add(1) & mask;
+            at = at.wrapping_add(FAR_STRIDE) & mask;
         }
     }
 
@@ -1107,7 +1155,7 @@ impl FarMap {
                 *slot = pair(term, first.wrapping_add(1));
                 return;
             }
-            at = at.wrapping_add(1) & mask;
+            at = at.wrapping_add(FAR_STRIDE) & mask;
         }
     }
 
@@ -1137,7 +1185,7 @@ impl FarMap {
                 *slot = raw;
                 break;
             }
-            at = at.wrapping_add(1) & mask;
+            at = at.wrapping_add(FAR_STRIDE) & mask;
         }
         at
     }

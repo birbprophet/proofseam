@@ -223,10 +223,10 @@ fn tight_limits_and_cache_hygiene_never_leak() -> Made<()> {
             assert_eq!(cache.size(), 0);
             let f_id = core.names.lookup("f").unwrap_or(crate::level::NameId(0));
             let dummy_ty = core.constant(f_id).map_or(TermId(0), |c| c.ty);
-            for i in 0..1500_u32 {
+            for i in 0..12_000_u32 {
                 let _ = cache.ensure(&core.heap.terms, crate::level::NameId(i), dummy_ty, 2);
             }
-            assert!(cache.held() <= 1024);
+            assert!(cache.held() <= 1 << 13);
             assert!(cache.size() > 0);
             cache.clear();
             assert_eq!(cache.held(), 0);

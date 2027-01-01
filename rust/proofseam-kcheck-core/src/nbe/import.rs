@@ -181,15 +181,25 @@ impl Worker<'_> {
 
 impl Inspector<'_> {
     pub fn inspect(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
-        let [copies, slots, wide] = [10, 11, 12].map(|bit| self.core.caches.enabled(bit));
-        let retries = [wide, copies, copies && slots];
+        let whole = self.core.switches();
+        let found = self.staged(batch);
+        if self.core.switches() != whole {
+            self.core = self.core.switched(whole);
+        }
+        found
+    }
+
+    fn staged(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
+        let [copies, slots, wide, vast] = [10, 11, 12, 13].map(|bit| self.core.caches.enabled(bit));
+        let retries = [vast, wide, copies, copies && slots];
         for _ in retries.into_iter().filter(|&on| on) {
             match self.attempt(batch.clone(), Kept::Every) {
                 Err((
                     _,
                     KernelError::StepLimitExceeded
                     | KernelError::DepthLimitExceeded
-                    | KernelError::ArenaExhausted,
+                    | KernelError::ArenaExhausted
+                    | KernelError::NatLimitExceeded,
                 )) => {}
                 found => return found,
             }

@@ -32,8 +32,11 @@ pub(super) struct Made {
     domains: Domains,
 }
 
+const MASK_WORDS: usize = 1 << 7;
+
 #[derive(Clone, Debug)]
 pub struct Library {
+    masked: [u64; MASK_WORDS],
     domains: Domains,
     pub(super) constants: Vec<Constant>,
     targets: Vec<Option<Target>>,
@@ -52,6 +55,7 @@ pub struct Library {
 impl Library {
     pub(super) fn new(known: Vec<NameId>) -> Self {
         Self {
+            masked: [0; MASK_WORDS],
             constants: Vec::new(),
             targets: Vec::new(),
             domains: Domains::new(),
@@ -87,6 +91,23 @@ impl Library {
     pub(super) fn place(&self, name: NameId) -> Option<usize> {
         let &at = self.by_name.get(index(name.0))?;
         Some(index(at.checked_sub(1)?))
+    }
+
+    #[inline]
+    pub(super) fn may_mask(&self, name: NameId) -> bool {
+        let at = index(name.0.wrapping_shr(6)) & MASK_WORDS.wrapping_sub(1);
+        self.masked
+            .get(at)
+            .is_some_and(|word| word.wrapping_shr(name.0) & 1 != 0)
+    }
+
+    fn note_mask(&mut self, name: NameId, constant: &Constant) {
+        let at = index(name.0.wrapping_shr(6)) & MASK_WORDS.wrapping_sub(1);
+        if constant.pmask != 0
+            && let Some(word) = self.masked.get_mut(at)
+        {
+            *word |= 1_u64.wrapping_shl(name.0);
+        }
     }
 
     pub(super) fn params_id(&self, names: &[NameId]) -> Res<u32> {
@@ -173,6 +194,7 @@ impl Library {
         if self.name(name, self.constants.len())? {
             self.domains.extend(made.domains);
         }
+        self.note_mask(name, &made.constant);
         self.targets.push(made.target);
         self.constants.push(made.constant);
         Ok(())
@@ -182,6 +204,9 @@ impl Library {
         let start = self.constants.len();
         for (name, at) in own.by_name {
             self.name(name, start.saturating_add(at))?;
+            if let Some(constant) = own.constants.get(at) {
+                self.note_mask(name, constant);
+            }
         }
         self.constants.extend(own.constants);
         self.targets.extend(own.targets);

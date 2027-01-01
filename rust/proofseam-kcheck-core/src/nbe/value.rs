@@ -26,6 +26,7 @@ const UNKNOWN: u32 = u32::MAX;
 const FAR: u32 = 1 << NEAR;
 pub(super) const EPOCH: usize = 1 << 16;
 pub(super) const WIDE_EPOCH: usize = 3 << 16;
+pub(super) const VAST_EPOCH: usize = 6 << 16;
 const RETAIN: usize = 1 << 21;
 pub(super) const DEEP: u32 = 128;
 const UNOPENED: u64 = 0;
@@ -373,11 +374,11 @@ pub struct Heap<'a> {
 #[cfg(all(not(test), target_pointer_width = "64"))]
 const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1424);
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5432);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5456);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 744);
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 752);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2888);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2920);
 
 #[inline]
 const fn is_deep(range: u32) -> bool {

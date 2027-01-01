@@ -12,11 +12,12 @@ use super::constant::{Constant, Inductive, Kind, ProjCache, Recursor, TelCache};
 use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
+use super::machine::ProjFrame;
 use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
 use super::table::{Kept, Memo, Paged, hash1, index, stacked, try_box};
 use super::tables::Tables;
 use super::term::{Node, TermId};
-use super::value::{self, Cell, EPOCH, Heap, Reach, Val, WIDE_EPOCH};
+use super::value::{self, Cell, EPOCH, Heap, Reach, VAST_EPOCH, Val, WIDE_EPOCH};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
@@ -31,7 +32,8 @@ const MOST_SPARED: usize = 1 << 22;
 const FLAG_PERSIST: u8 = 1;
 const FLAG_ERASE: u8 = 2;
 const FLAG_WIDE: u8 = 4;
-const REMOVABLE: [u32; 2] = [12, 11];
+const FLAG_VAST: u8 = 8;
+const REMOVABLE: [u32; 3] = [13, 12, 11];
 
 #[derive(Clone, Debug)]
 struct RecentNatEntry {
@@ -612,6 +614,7 @@ impl Caches {
         self.far.iter_mut().flatten().for_each(Far::clear);
         self.recall.clear();
         self.infer_pi.clear();
+        self.telescopes.clear();
         self.reset_ephemeral();
         if let Some(pending) = &mut self.pending {
             pending.clear();
@@ -693,7 +696,6 @@ impl Caches {
     fn reset_ephemeral(&mut self) {
         self.literal_ok = 0;
         self.proj.clear();
-        self.telescopes.clear();
     }
 
     pub(super) fn begin_pending(&mut self) {
@@ -789,6 +791,7 @@ pub struct Core<'a> {
     pub(super) list_buffer: Vec<LevelId>,
     pub(super) quote_map: QuoteMap,
     pub(super) import_cache: QuoteMap,
+    pub(super) proj_pool: Vec<Vec<ProjFrame>>,
 }
 
 impl<'a> Core<'a> {
@@ -851,9 +854,11 @@ impl<'a> Core<'a> {
             list_buffer: spare.list_buffer,
             quote_map: spare.quote_map,
             import_cache: spare.import_cache,
+            proj_pool: Vec::new(),
         };
         core.own.clear();
         core.forget_values();
+        core.caches.recall.widen(false);
         core.fixed.fit(terms.base_len());
         core
     }
@@ -861,7 +866,16 @@ impl<'a> Core<'a> {
     pub(super) fn afresh(&self) -> Self {
         let on = self.caches.switches;
         let dropped = REMOVABLE.into_iter().find(|&bit| on.has(bit));
-        let on = Switches(on.0 & !dropped.map_or(0, |bit| 1_u32.wrapping_shl(bit)));
+        self.switched(Switches(
+            on.0 & !dropped.map_or(0, |bit| 1_u32.wrapping_shl(bit)),
+        ))
+    }
+
+    pub(super) const fn switches(&self) -> Switches {
+        self.caches.switches
+    }
+
+    pub(super) fn switched(&self, on: Switches) -> Self {
         Self::new(self.tables, self.library, self.limits, on, self.v320, None)
     }
 
@@ -897,6 +911,10 @@ impl<'a> Core<'a> {
         }
         if self.caches.enabled(12) {
             self.flags |= FLAG_WIDE;
+        }
+        if self.caches.enabled(13) {
+            self.flags |= FLAG_VAST;
+            self.caches.recall.widen(true);
         }
         if self.caches.enabled(10) {
             self.heap.terms.note_copies(terms, kept);
@@ -973,7 +991,10 @@ impl<'a> Core<'a> {
 
     #[inline]
     pub(super) fn pmask(&self, name: NameId) -> u64 {
-        if !self.erase() || self.caches.pending.is_some() {
+        if !self.erase()
+            || self.own.constants.is_empty() && !self.library.may_mask(name)
+            || self.caches.pending.is_some()
+        {
             return 0;
         }
         self.constant(name).map_or(0, |c| c.pmask)
@@ -1011,7 +1032,10 @@ impl<'a> Core<'a> {
 
     pub(super) fn begin(&mut self) {
         let used = core::mem::replace(&mut self.wear, Wear::Used) == Wear::Used;
-        let epoch = if self.flags & FLAG_WIDE != 0 {
+        self.caches.telescopes.settle();
+        let epoch = if self.flags & FLAG_VAST != 0 {
+            VAST_EPOCH
+        } else if self.flags & FLAG_WIDE != 0 {
             WIDE_EPOCH
         } else {
             EPOCH

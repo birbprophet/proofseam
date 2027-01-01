@@ -3,51 +3,11 @@ mod record;
 use proofseam_kcheck_core::nbe::{Binding, Records};
 
 use super::super::{CheckError, Store, StreamState, skip_binder_info};
-use crate::json::{Cursor, Decimal};
+use crate::json::{Cursor, Decimal, spelled};
 
 const ID_BLOCK: usize = 100_000_000;
 const BINDER_FLAG: u32 = 1 << 31;
-const RECENT_LEN: usize = 16;
-const RECENT_MASK: usize = 15;
 const _: () = assert!(1_000_000_000 < BINDER_FLAG);
-
-#[derive(Clone, Copy)]
-struct RecentEntry {
-    raw: u64,
-    high: u8,
-    value: u32,
-}
-
-struct RecentRefs {
-    entries: [Option<RecentEntry>; RECENT_LEN],
-}
-
-impl RecentRefs {
-    const fn new() -> Self {
-        Self {
-            entries: [None; RECENT_LEN],
-        }
-    }
-
-    #[inline]
-    fn slot(raw: u64) -> usize {
-        let [low, next, ..] = raw.to_le_bytes();
-        usize::from(low ^ next) & RECENT_MASK
-    }
-
-    #[inline]
-    fn get(&self, raw: u64, high: u8) -> Option<u32> {
-        let entry = self.entries.get(Self::slot(raw))?.as_ref()?;
-        (entry.raw == raw && entry.high == high).then_some(entry.value)
-    }
-
-    #[inline]
-    fn put(&mut self, raw: u64, high: u8, value: u32) {
-        if let Some(entry) = self.entries.get_mut(Self::slot(raw)) {
-            *entry = Some(RecentEntry { raw, high, value });
-        }
-    }
-}
 
 struct Direct<'a, const WIDTH: usize> {
     rest: &'a [u8],
@@ -55,21 +15,20 @@ struct Direct<'a, const WIDTH: usize> {
     max_name: usize,
     previous: u64,
     high: u8,
-    recent: RecentRefs,
 }
 
-fn packed<const WIDTH: usize>(mut value: usize) -> u64 {
-    let mut digits = match WIDTH {
-        2..=5 => [0_u8; 8],
-        6 => *b"\":000000",
-        7 => *b":0000000",
-        _ => *b"00000000",
+#[inline]
+fn packed<const WIDTH: usize>(value: usize) -> u64 {
+    let last = u64::try_from(value.checked_rem(ID_BLOCK).unwrap_or(0)).unwrap_or(0);
+    let digits = spelled(last);
+    let lead = match WIDTH {
+        2..=5 => 0,
+        6 => u64::from_be_bytes(*b"\":\0\0\0\0\0\0"),
+        7 => u64::from_be_bytes(*b":\0\0\0\0\0\0\0"),
+        _ => return digits,
     };
-    for digit in digits.iter_mut().rev().take(WIDTH) {
-        *digit = b'0'.wrapping_add(u8::try_from(value.checked_rem(10).unwrap_or(0)).unwrap_or(0));
-        value = value.checked_div(10).unwrap_or(0);
-    }
-    u64::from_be_bytes(digits)
+    let bits = u32::try_from(WIDTH).unwrap_or(0).wrapping_shl(3);
+    lead | digits & 1_u64.wrapping_shl(bits).wrapping_sub(1)
 }
 
 #[inline]
@@ -108,13 +67,12 @@ impl<'a, const WIDTH: usize> Direct<'a, WIDTH> {
             previous: packed::<WIDTH>(first.wrapping_sub(1)),
             high: b'0'
                 .wrapping_add(u8::try_from(first.checked_div(ID_BLOCK).unwrap_or(0)).unwrap_or(0)),
-            recent: RecentRefs::new(),
         }
     }
 
     #[inline]
     fn operand<const N: usize>(
-        &mut self,
+        &self,
         bytes: &[u8; N],
         start: usize,
         at: usize,
@@ -125,14 +83,7 @@ impl<'a, const WIDTH: usize> Direct<'a, WIDTH> {
         if raw == self.previous && (WIDTH <= 8 || high == self.high) {
             return Some((u32::try_from(at.wrapping_sub(1)).ok()?, end));
         }
-        if let Some(cached) = self.recent.get(raw, high) {
-            return Some((cached, end));
-        }
-        let (value, num_end) = Self::number(bytes, start)?;
-        if num_end == end {
-            self.recent.put(raw, high, value);
-        }
-        Some((value, num_end))
+        Self::number(bytes, start)
     }
 
     #[inline]

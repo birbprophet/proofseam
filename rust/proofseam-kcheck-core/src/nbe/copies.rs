@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::table::{FarMap, Kept, OutlineTable, index, pair, ranks, split, try_shrink_to};
+use super::table::{FarMap, Kept, OutlineTable, index, pair, ranks, try_shrink_to};
 use super::term::{Node, Term, TermId};
 
 const FAR: u32 = 1 << 31;
@@ -12,11 +12,17 @@ const PROJECTIONS: u32 = 1 << 30;
 const COPIED: u32 = 1 << 31;
 const DEPTH: u32 = 1 << 6;
 
+#[derive(Clone, Copy, Debug)]
+struct Near {
+    mask: u32,
+    first: u32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Copies {
     enabled: bool,
     start: usize,
-    near: Vec<u64>,
+    near: Vec<Near>,
     far: FarMap,
     slots: OutlineTable,
 }
@@ -39,21 +45,21 @@ impl Copies {
     }
 
     #[inline]
-    fn close(&self, term: TermId) -> Option<u64> {
+    fn close(&self, term: TermId) -> Option<u32> {
         let at = index(term.0).wrapping_sub(self.start);
-        self.near.get(at).copied()
+        self.near.get(at).map(|own| own.first)
     }
 
     #[must_use]
     #[inline]
     pub fn copied(&self, term: TermId) -> bool {
-        self.close(term).is_some_and(|e| e & u64::from(COPIED) != 0)
+        self.close(term).is_some_and(|first| first & COPIED != 0)
     }
 
     #[inline]
     pub fn first_known(&mut self, terms: &[Term], term: TermId, info: &Term) -> TermId {
         if let Some(entry) = self.close(term) {
-            let first = split(entry).1 & !COPIED;
+            let first = entry & !COPIED;
             return TermId(if first == VARIABLE { term.0 } else { first });
         }
         if let Some(first) = self.far.get(term.0) {
@@ -119,28 +125,42 @@ impl Copies {
         depth: u32,
     ) -> u32 {
         if NEAR && let Some(entry) = self.close(at) {
-            return split(entry).1 & !COPIED;
+            return entry & !COPIED;
         }
         if matches!(term.node, Node::BVar(_)) {
             VARIABLE
         } else if skippable(term) {
             at.0
+        } else if let Some(first) = self.far.get(at.0) {
+            first
         } else {
             self.distant::<NEAR>(terms, at.0, term, depth)
         }
     }
 
-    #[inline]
-    fn child(&mut self, terms: &[Term], near: &[u64], start: u32, at: TermId) -> (u32, u32) {
-        if let Some(&entry) = near.get(index(at.0.wrapping_sub(start))) {
-            let (mask, first) = split(entry);
-            return (first & !COPIED, mask);
-        }
+    #[inline(never)]
+    fn far_child(&mut self, terms: &[Term], at: TermId) -> Near {
         let Some(term) = terms.get(index(at.0)) else {
-            return (at.0, FAR);
+            return Near {
+                mask: FAR,
+                first: at.0,
+            };
         };
-        let first = self.distant_child::<false>(terms, at, term, DEPTH);
-        (first, term.mask)
+        Near {
+            mask: term.mask,
+            first: self.distant_child::<false>(terms, at, term, DEPTH),
+        }
+    }
+
+    #[inline]
+    fn child(&mut self, terms: &[Term], near: &[Near], start: u32, at: TermId) -> Near {
+        if let Some(own) = near.get(index(at.0.wrapping_sub(start))) {
+            return Near {
+                mask: own.mask,
+                first: own.first & !COPIED,
+            };
+        }
+        self.far_child(terms, at)
     }
 
     pub fn note(&mut self, terms: &[Term], range: Range<usize>, kept: Kept) {
@@ -162,31 +182,67 @@ impl Copies {
             return;
         };
         let mut near = core::mem::take(&mut self.near);
-        for (id, term) in (start..).zip(own) {
-            let entry = match Parts::of(term) {
-                _ if matches!(term.node, Node::BVar(_)) => VARIABLE,
-                Some(parts) if !skippable(term) => {
-                    let left = self.child(terms, &near, start, parts.lhs);
-                    let right = if parts.single {
-                        (0, 0)
-                    } else {
-                        self.child(terms, &near, start, parts.rhs)
-                    };
-                    let (head, tail) = parts.outline(term.mask, left, right);
-                    let known = self.slots.probe_kept::<EVERY>(id, head, tail);
-                    known.map_or(id, |first| {
-                        if let Some(e) = near.get_mut(index(first.wrapping_sub(start))) {
-                            *e |= u64::from(COPIED);
-                        }
-                        first | COPIED
-                    })
+        let mut next = start;
+        for term in own {
+            let (id, mask) = (next, term.mask);
+            next = next.wrapping_add(1);
+            let (lhs, rhs, binds, tag) = match term.node {
+                Node::BVar(_) => {
+                    near.push(Near {
+                        mask,
+                        first: VARIABLE,
+                    });
+                    continue;
                 }
-                _ => id,
+                _ if term.closed() || mask & FAR != 0 => {
+                    near.push(Near { mask, first: id });
+                    continue;
+                }
+                Node::App(f, x) => (f, x, 0, 0),
+                Node::Lam(ty, body) => (ty, body, 1, LAMBDA),
+                Node::Pi(ty, body) => (ty, body, 1, PI),
+                _ => {
+                    let first = self.note_single::<EVERY>(terms, &mut near, start, id, term);
+                    near.push(Near { mask, first });
+                    continue;
+                }
             };
-            near.push(pair(term.mask, entry));
+            let left = self.child(terms, &near, start, lhs);
+            let right = self.child(terms, &near, start, rhs);
+            let marks = ranks(mask, left.mask, right.mask.wrapping_shr(binds));
+            let head = pair(left.first, right.first);
+            let known = self.slots.probe_kept::<EVERY>(id, head, marks | tag);
+            let first = known.map_or(id, |first| mark(&mut near, start, first));
+            near.push(Near { mask, first });
         }
         self.near = near;
     }
+
+    #[inline(never)]
+    fn note_single<const EVERY: bool>(
+        &mut self,
+        terms: &[Term],
+        near: &mut [Near],
+        start: u32,
+        id: u32,
+        term: &Term,
+    ) -> u32 {
+        let Some(parts) = Parts::of(term).filter(|_| !skippable(term)) else {
+            return id;
+        };
+        let value = self.child(terms, near, start, parts.lhs);
+        let (head, tail) = parts.outline(term.mask, (value.first, value.mask), (0, 0));
+        let known = self.slots.probe_kept::<EVERY>(id, head, tail);
+        known.map_or(id, |first| mark(near, start, first))
+    }
+}
+
+#[inline]
+fn mark(near: &mut [Near], start: u32, first: u32) -> u32 {
+    if let Some(own) = near.get_mut(index(first.wrapping_sub(start))) {
+        own.first |= COPIED;
+    }
+    first | COPIED
 }
 
 #[derive(Clone, Copy)]

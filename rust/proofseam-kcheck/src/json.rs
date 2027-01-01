@@ -4,7 +4,7 @@ use std::fmt;
 mod scan;
 
 pub use scan::{
-    Cursor, Decimal, application, binder, decode_apps_with, number_in, plain_bytes_end,
+    Cursor, Decimal, application, binder, decode_apps_with, number_in, plain_bytes_end, spelled,
 };
 use scan::{short_uint_at, skip_plain};
 
