@@ -293,10 +293,7 @@ export const LENGTH_CHECKS = {
   "Object.is(xs.length, -0)": (xs) => Object.is(xs.length, -0),
   "xs[1] === undefined": (xs) => xs[1] === undefined,
 } satisfies Record<string, LengthCheck>;
-const resized = (
-  make: () => Holder,
-  size: Length
-): Option.Option<Holder> =>
+const resized = (make: () => Holder, size: Length): Option.Option<Holder> =>
   Option.liftThrowable(() => {
     const holder = make();
     holder.length = size;
