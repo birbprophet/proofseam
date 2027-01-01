@@ -212,7 +212,7 @@ const runFromZero = (
   }
 > => {
   const init = sOps.initRefEngine(createEngine);
-  if (Result.isFailure(init)) return init;
+  if (Result.isFailure(init)) return Result.fail(init.failure);
   const cloneObs = (obs: SeekObservation): SeekObservation => ({
     tick: obs.tick,
     state: cloneSeamValue(obs.state),

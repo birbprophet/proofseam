@@ -498,7 +498,7 @@ const collectEntryLimitIssues = (
 
 const canonicalEntryWith = (
   e: CacheScopeEntry,
-  canonicalSourceSpec: (src: CacheScopeSourceSpec) => unknown
+  canonicalSourceSpec: (src: CacheScopeSourceSpec) => S.Json
 ) => ({
   id: e.id,
   kind: e.kind,

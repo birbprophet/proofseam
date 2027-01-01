@@ -418,7 +418,7 @@ export const extractHeaderMeta = (raw: unknown): HeaderMeta => {
   if (!isPlainRecord(raw))
     return {
       seamId: "<input>",
-      seed: 0 as SeamSeed,
+      seed: 0,
       caseId: "<input>",
       tick: 0,
       referenceTarget: "<reference>",
@@ -433,7 +433,7 @@ export const extractHeaderMeta = (raw: unknown): HeaderMeta => {
   const seamId = isNonBlankWellFormed(seamIdRaw) ? seamIdRaw : "<input>";
   return {
     seamId,
-    seed: isSafeSeed(seedRaw) ? seedRaw : (0 as SeamSeed),
+    seed: isSafeSeed(seedRaw) ? seedRaw : 0,
     caseId: isNonBlankWellFormed(caseIdRaw) ? caseIdRaw : seamId,
     tick: isSafeNat(tickRaw) ? tickRaw : 0,
     referenceTarget: isNonBlankWellFormed(refRaw) ? refRaw : "<reference>",
