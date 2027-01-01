@@ -7,9 +7,7 @@ import {
   testPortableGrep,
   testRetiredMacos,
 } from "./workflow-hygiene/grep-and-macos.fake.ts";
-import {
-  testGuardIntegration,
-} from "./workflow-hygiene/guard-integration.fake.ts";
+import { testGuardIntegration } from "./workflow-hygiene/guard-integration.fake.ts";
 import {
   testKcheckException,
   testShaWildcards,
