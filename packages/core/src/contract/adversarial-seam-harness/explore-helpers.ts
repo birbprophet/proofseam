@@ -225,15 +225,12 @@ const expandNode = Effect.fnUntraced(function* <R>(args: {
       if (attempt.phase === "running")
         return [{ from: node, index, action: "step", skew: 0 }];
       return attempt.phase === "pending"
-        ? Arr.map(
-            args.clockSkewsMs,
-            (skew): Move => ({
-              from: args.started(node, index, skew),
-              index,
-              action: "start",
-              skew,
-            })
-          )
+        ? Arr.map(args.clockSkewsMs, (skew): Move => ({
+            from: args.started(node, index, skew),
+            index,
+            action: "start",
+            skew,
+          }))
         : [];
     }
   );
