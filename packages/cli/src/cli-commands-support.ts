@@ -553,8 +553,6 @@ export const cliCommandsOps = {
       const ev = evalGate(gate, json.success);
       return R.isFailure(ev)
         ? yield* gf({ code: "schema", message: ev.failure })
-        : yield* finishGate(
-            makeGateRep(gate, ev.success.accepted, ev.success)
-          );
+        : yield* finishGate(makeGateRep(gate, ev.success.accepted, ev.success));
     }),
 };

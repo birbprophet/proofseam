@@ -97,9 +97,7 @@ const recordsJson = (records: Records): string => {
   return `${out}]`;
 };
 
-const sortRecords = (
-  records: ReadonlyArray<ReconciliationRecord>
-): Records => {
+const sortRecords = (records: ReadonlyArray<ReconciliationRecord>): Records => {
   if (records.length <= 1) return records;
   const keyed = Arr.map(records, (r) => ({ r, k: recordKey(r) }));
   keyed.sort((a, b) => {

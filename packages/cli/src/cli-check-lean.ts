@@ -196,9 +196,7 @@ export const cliCheckLeanOps = {
     readonly cwd: string;
     readonly file: string;
     readonly crates: RealizeConfig["crates"];
-    readonly runCli: (
-      args: ReadonlyArray<string>
-    ) => E.Effect<
+    readonly runCli: (args: ReadonlyArray<string>) => E.Effect<
       {
         readonly output: string;
         readonly exitCode: number;

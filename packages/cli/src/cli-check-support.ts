@@ -181,10 +181,7 @@ export const cliCheckSupportOps = {
       return `Output path parent is not a directory: ${rel}`;
     return undefined;
   },
-  discoverWorkspaceSpecs: (
-    cwd: string,
-    cfg: C.ProofseamConfig | undefined
-  ) =>
+  discoverWorkspaceSpecs: (cwd: string, cfg: C.ProofseamConfig | undefined) =>
     E.gen(function* () {
       const rootSpecs = yield* Sh.regularFile({ cwd, rel: "specs.json" });
       const formalSpecs = yield* Sh.regularFile({

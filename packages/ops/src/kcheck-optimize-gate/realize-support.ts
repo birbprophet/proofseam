@@ -226,10 +226,7 @@ export const realizeSupportOps = {
   scanModule: (input: {
     readonly module: string;
     readonly source: string;
-    readonly scanItems: (
-      module: string,
-      source: string
-    ) => {
+    readonly scanItems: (module: string, source: string) => {
       readonly functions: ReadonlyArray<SourceFunction>;
       readonly constructors: ReadonlyArray<SourceCallable>;
       readonly generated: ReadonlyArray<GeneratedOrigin>;
@@ -408,20 +405,21 @@ export const realizeSupportOps = {
     Arr.map(
       Arr.fromIterable(Str.matchAll(LEAN_DECL_RE)(masked.code)),
       (hit) => {
-      const start = hit.index ?? 0;
-      const near = Arr.findLast(masked.docs, (doc) => doc.end <= start);
-      const doc =
-        near._tag === "Some" &&
-        LEAN_HEAD_RE.test(Str.slice(near.value.end, start)(masked.code))
-          ? near.value.text
-          : "";
-      const [head, source = ""] = Str.split("\n")(doc);
-      return {
-        kind: hit[1] ?? "",
-        name: hit[2] ?? "",
-        doc: Str.trim(head),
-        source: Str.trim(source),
-        scope: scopeAt(start),
-      };
-    }),
+        const start = hit.index ?? 0;
+        const near = Arr.findLast(masked.docs, (doc) => doc.end <= start);
+        const doc =
+          near._tag === "Some" &&
+          LEAN_HEAD_RE.test(Str.slice(near.value.end, start)(masked.code))
+            ? near.value.text
+            : "";
+        const [head, source = ""] = Str.split("\n")(doc);
+        return {
+          kind: hit[1] ?? "",
+          name: hit[2] ?? "",
+          doc: Str.trim(head),
+          source: Str.trim(source),
+          scope: scopeAt(start),
+        };
+      }
+    ),
 };

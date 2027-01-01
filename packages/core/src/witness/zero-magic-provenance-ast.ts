@@ -124,12 +124,7 @@ const RUST_PRELUDE = new Set([
   "_",
 ]);
 
-const RUST_TYPE_ONLY_GENERICS = new Set([
-  "Box",
-  "Option",
-  "Result",
-  "Vec",
-]);
+const RUST_TYPE_ONLY_GENERICS = new Set(["Box", "Option", "Result", "Vec"]);
 
 export const INERT_ITEM_MACROS = new Set([
   "declare_id",
@@ -148,8 +143,7 @@ const RUST_DECLARED = new Set([
   "union_item",
 ]);
 
-const isScreaming = (name: string): boolean =>
-  /^[A-Z][A-Z0-9_]*$/u.test(name);
+const isScreaming = (name: string): boolean => /^[A-Z][A-Z0-9_]*$/u.test(name);
 export const isUpper = (name: string): boolean => /^[A-Z]/u.test(name);
 
 export const isNamedUnknown = (origin: Origin): boolean =>
@@ -526,11 +520,7 @@ export const provOps = {
       e: Env | undefined,
       v: ReadonlySet<string>
     ) => Origin;
-    readonly extend: (
-      o: Origin,
-      r: Path,
-      v: ReadonlySet<string>
-    ) => Origin;
+    readonly extend: (o: Origin, r: Path, v: ReadonlySet<string>) => Origin;
   }): Origin | undefined => {
     const { env, extend, head, moduleOf, path, rest, scope, seen, walk } =
       input;

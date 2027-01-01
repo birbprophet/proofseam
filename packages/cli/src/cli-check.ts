@@ -121,13 +121,13 @@ const runWitness = (
           math.report
         );
       if (strictZero) {
-        const refusedOutcome = cliCheckLeanOps.strictZeroWitnessRefusal(
+        const ref = cliCheckLeanOps.strictZeroWitnessRefusal(
           v.analysis,
           math?.report,
           note,
           out
         );
-        if (refusedOutcome !== undefined) return refusedOutcome;
+        if (ref !== undefined) return ref;
       }
       return {
         ...out("witness", v.exitCode === 0, v.exitCode, v.output, v.analysis),

@@ -274,9 +274,7 @@ export const cliCheckChecksOps = {
       ...(timeoutMs === undefined
         ? []
         : [`--audit-timeout-ms=${String(timeoutMs)}`]),
-      ...(diff.requireStateRevisit === true
-        ? ["--require-state-revisit"]
-        : []),
+      ...(diff.requireStateRevisit === true ? ["--require-state-revisit"] : []),
       ...(diff.outReceipt === undefined
         ? []
         : [`--out-receipt=${diff.outReceipt}`]),
