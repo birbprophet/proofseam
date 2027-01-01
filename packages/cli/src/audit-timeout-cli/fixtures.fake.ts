@@ -170,26 +170,27 @@ const makeSpyRunCheck = (opts: {
   readonly releaseA: Deferred.Deferred<void>;
   readonly bDone: Deferred.Deferred<void>;
   readonly observedTimeouts: Map<string, number | undefined>;
-}): typeof runCheck => (checkInput) =>
-  Effect.gen(function* () {
-    if (opts.label === "a") {
-      yield* Deferred.succeed(opts.aEntered, undefined);
-      yield* Deferred.await(opts.releaseA);
-    } else {
-      yield* Deferred.await(opts.aEntered);
-      yield* Deferred.succeed(opts.bDone, undefined);
-    }
-    opts.observedTimeouts.set(opts.label, checkInput.auditTimeoutMs);
-    return {
-      tool: "proofseam" as const,
-      command: "check" as const,
-      mode: "gate" as const,
-      config: null,
-      ok: true,
-      ran: [],
-      skipped: [],
-      tiers: [],
-    };
-  });
+}): typeof runCheck =>
+  (checkInput) =>
+    Effect.gen(function* () {
+      if (opts.label === "a") {
+        yield* Deferred.succeed(opts.aEntered, undefined);
+        yield* Deferred.await(opts.releaseA);
+      } else {
+        yield* Deferred.await(opts.aEntered);
+        yield* Deferred.succeed(opts.bDone, undefined);
+      }
+      opts.observedTimeouts.set(opts.label, checkInput.auditTimeoutMs);
+      return {
+        tool: "proofseam" as const,
+        command: "check" as const,
+        mode: "gate" as const,
+        config: null,
+        ok: true,
+        ran: [],
+        skipped: [],
+        tiers: [],
+      };
+    });
 
 export const auditTimeoutOps = { withFakeElanHome, makeSpyRunCheck };
