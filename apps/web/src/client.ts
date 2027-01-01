@@ -424,7 +424,7 @@ Effect.runFork(
   Effect.scoped(
     Effect.gen(function* () {
       const state = yield* Schema.decodeEffect(
-        Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+        Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
       )(required($("#state").textContent));
       const root = yield* HtmlHydrate.hydrateEffect(
         LabView.component,

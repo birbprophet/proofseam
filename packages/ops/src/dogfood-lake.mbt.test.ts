@@ -88,7 +88,10 @@ const verdictOf = (
 const driftOf = (
   violations: V.StatementImmutabilityVerdict["violations"],
   added: ReadonlyArray<string>,
-  refusal: Readonly<Record<string, unknown>> = {
+  refusal: {
+    readonly ok: boolean;
+    readonly error?: { readonly code: string; readonly message: string };
+  } = {
     ok: false,
     error: {
       code: "refused",

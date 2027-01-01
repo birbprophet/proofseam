@@ -170,8 +170,8 @@ const verifyTxt = (s: VerifySummaryView) => {
   return `${ln}\nmode: ${s.mode} | ok: ${String(s.ok)} | blocking: ${String(s.blocking)}`;
 };
 
-const decJson = S.decodeUnknownResult(S.fromJsonString(S.Unknown));
-const asObj = S.decodeUnknownOption(S.Record(S.String, S.Unknown));
+const decJson = S.decodeUnknownResult(S.fromJsonString(S.Json));
+const asObj = S.decodeUnknownOption(S.Record(S.String, S.Json));
 const fmt = <X>(
   v: X,
   json: boolean,

@@ -157,7 +157,7 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
   if (/"""|'''/u.test(toml)) return "Toml";
   const parsed = Res.try(() => Toml.parse(toml));
   if (bad(parsed)) return "Toml";
-  const s: Record<string, TomlRec> = {};
+  const s = new Map<string, TomlRec>();
   const d: Record<string, RecS> = {};
   const dev: Record<string, RecS> = {};
   const [ws, mix] = [o.ws === true, o.mixed === true];
@@ -166,12 +166,12 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
     if (k === "package" || k === "lib" || k === "features") {
       if (ws && !mix) return k;
       if (!isTomlObj(v)) return "Toml";
-      s[k] = v;
+      s.set(k, v);
     } else if (k === "dependencies") {
       if (ws && !mix) return k;
       if (ws) {
         if (!isTomlObj(v)) return "Toml";
-        s[k] = v;
+        s.set(k, v);
       } else {
         const e = collectDeps(v, false, false, d);
         if (e !== undefined) return e;
@@ -184,33 +184,33 @@ const pToml = (toml: string, o: TO = {}): TT | string => {
       if (!devOk || !A.isArray(v)) return k;
     } else if (k === "lints") {
       if (!okLints(v)) return "Toml";
-      s[k] = v;
+      s.set(k, v);
     } else if (k === "profile") {
       if (!okProf(v)) return "Toml";
-      s[k] = v;
+      s.set(k, v);
     } else if (k === "workspace") {
       if (!ws && !mix) return k;
       if (!isTomlObj(v)) return "Toml";
-      const wSc: TomlRec = {};
+      const wSc = new Map<string, TomlVal>();
       for (const [wk, wv] of R.toEntries(v)) {
         if (wk === "package" || (wk === "dependencies" && !ws)) {
           if (!isTomlObj(wv)) return "Toml";
-          s[`workspace.${wk}`] = wv;
+          s.set(`workspace.${wk}`, wv);
         } else if (wk === "dependencies") {
           const e = collectDeps(wv, true, o.lazy === true, d);
           if (e !== undefined) return e;
         } else if (wk === "lints") {
           if (!okLints(wv)) return "Toml";
-          s[`workspace.${wk}`] = wv;
+          s.set(`workspace.${wk}`, wv);
         } else if (isTomlObj(wv)) return `workspace.${wk}`;
-        else wSc[wk] = wv;
+        else wSc.set(wk, wv);
       }
-      s[k] = wSc;
+      s.set(k, R.fromEntries(wSc));
     } else if (k === "patch" || k === "target")
       return badKey(k, v, k === "target");
     else return k;
   }
-  return { s, d, dev };
+  return { s: R.fromEntries(s), d, dev };
 };
 
 const pkgEd = (p: TomlRec, wp: TomlRec | undefined): OptS => {
