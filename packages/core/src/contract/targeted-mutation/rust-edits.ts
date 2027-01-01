@@ -1,7 +1,8 @@
+import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
-import { FLIP_OP } from "./js-ast.ts";
+import { FLIP_OP, jsAstOps } from "./js-ast.ts";
 import {
   type RustFnTarget,
   rustLexerOps,
@@ -12,6 +13,7 @@ import {
   type FlipGuardMode,
   type NormalizedNumeric,
   type ReplacementEdit,
+  type ReplacementSpan,
   schemaOps,
 } from "./schema.ts";
 
@@ -353,7 +355,7 @@ const collectRustGuardEdits = (
             ((prev.kind === "punct" && prev.text === "::") ||
               (prev.kind === "ident" && /^[A-Z]/u.test(prev.text)));
           if (isGeneric) {
-            j = skipRustGenericArgs(code, j, end);
+            j = rustLexerOps.skipRustGenericArgs(code, j, end);
             condEnd = code[j - 1]?.end;
             continue;
           }
@@ -394,7 +396,7 @@ const collectRustGuardEdits = (
           ((prev.kind === "punct" && prev.text === "::") ||
             (prev.kind === "ident" && /^[A-Z]/u.test(prev.text)));
         if (isGeneric) {
-          i = skipRustGenericArgs(code, i, end) - 1;
+          i = rustLexerOps.skipRustGenericArgs(code, i, end) - 1;
           continue;
         }
       }
@@ -429,7 +431,7 @@ const collectRustGuardEdits = (
     }
   }
 
-  return Result.succeed(Arr.sort(edits, bySpanStart));
+  return Result.succeed(Arr.sort(edits, jsAstOps.bySpanStart));
 };
 
 const RUST_UNARY_MINUS_PREV_PUNCT = new Set([
@@ -536,7 +538,7 @@ const collectRustNumericEdits = (
     }
   }
 
-  return Arr.sort(edits, bySpanStart);
+  return Arr.sort(edits, jsAstOps.bySpanStart);
 };
 
 export const rustEditsOps = {

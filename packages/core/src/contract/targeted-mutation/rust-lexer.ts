@@ -1,7 +1,9 @@
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { jsAstOps } from "./js-ast.ts";
 import type { ReplacementSpan } from "./schema.ts";
 
 export interface RustToken {
@@ -51,7 +53,7 @@ const scanRustTokens = (
 
   while (i < len) {
     const ch = source[i] ?? "";
-    if (isJsWs(ch)) {
+    if (jsAstOps.isJsWs(ch)) {
       i += 1;
       continue;
     }
@@ -364,7 +366,7 @@ const findRustTargets = (
   readonly matches: ReadonlyArray<RustFnTarget>;
   readonly nonFunctionHits: number;
 } => {
-  const selector = parseSymbolSelector(symbol);
+  const selector = jsAstOps.parseSymbolSelector(symbol);
   const matches: Array<RustFnTarget> = [];
   let nonFunctionHits = 0;
   const implOwnerByDepth = new Map<number, string>();

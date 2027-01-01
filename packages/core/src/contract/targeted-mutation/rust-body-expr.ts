@@ -53,8 +53,6 @@ const RUST_BODY_INVALID_PRIMARY_KW = new Set([
   "use",
 ]);
 
-const RUST_BODY_BLOCK_KW = new Set(["if", "while", "for", "loop", "match"]);
-
 const RUST_BODY_LITERAL_KW = new Set([
   "true",
   "false",

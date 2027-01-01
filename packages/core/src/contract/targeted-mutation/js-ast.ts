@@ -5,7 +5,7 @@ import * as Order from "effect/Order";
 import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
-import type { ReplacementSpan } from "./schema.ts";
+import type { ReplacementEdit, ReplacementSpan } from "./schema.ts";
 
 export const FLIP_OP = new Map<string, string>([
   ["<", ">="],
@@ -159,7 +159,7 @@ const keyNameOf = (key: unknown): string | undefined => {
   return undefined;
 };
 
-const SKIP_JS_KEYS = new Set([
+export const SKIP_JS_KEYS = new Set([
   "loc",
   "start",
   "end",
@@ -175,7 +175,7 @@ const SKIP_JS_KEYS = new Set([
   "implements",
 ]);
 
-const SKIP_JS_TYPE_NODES = new Set([
+export const SKIP_JS_TYPE_NODES = new Set([
   "TSTypeAliasDeclaration",
   "TSInterfaceDeclaration",
   "TSTypeAnnotation",
@@ -224,7 +224,7 @@ const resolvedKeyNameOf = (node: JsAstNode): string | undefined => {
   return keyNameOf(key);
 };
 
-const NESTED_JS_SCOPE_NODES = new Set([
+export const NESTED_JS_SCOPE_NODES = new Set([
   "FunctionDeclaration",
   "FunctionExpression",
   "ArrowFunctionExpression",
@@ -545,8 +545,10 @@ export const jsAstOps = {
   findNodePath,
   findOperatorSpan,
   isJsNode,
+  isJsWs,
   jsParserOptions,
   needsFlipParens,
   nodeSpan,
+  parseSymbolSelector,
   unwrapExpr,
 };

@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Num from "effect/Number";
+import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";

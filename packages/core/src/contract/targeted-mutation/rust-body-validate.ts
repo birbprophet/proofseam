@@ -8,6 +8,8 @@ import {
 } from "./rust-body-expr.ts";
 import { rustLexerOps, type RustToken } from "./rust-lexer.ts";
 
+const RUST_BODY_BLOCK_KW = new Set(["if", "while", "for", "loop", "match"]);
+
 const validateRustBodyTokens = (
   bodyCode: ReadonlyArray<RustToken>
 ): string | undefined => {

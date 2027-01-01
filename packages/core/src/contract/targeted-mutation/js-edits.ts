@@ -1,6 +1,7 @@
 import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
@@ -9,6 +10,9 @@ import {
   type JsAstNode,
   jsAstOps,
   type JsFnTarget,
+  NESTED_JS_SCOPE_NODES,
+  SKIP_JS_KEYS,
+  SKIP_JS_TYPE_NODES,
 } from "./js-ast.ts";
 import { parseStructuredKillOutput } from "./kill-output.ts";
 import { rustEditsOps } from "./rust-edits.ts";
@@ -132,7 +136,8 @@ const collectJsNumericEdits = (
   body: JsAstNode,
   fromNorm: NormalizedNumeric,
   toRaw: string,
-  language: "typescript" | "javascript"
+  language: "typescript" | "javascript",
+  matchesFrom: (lit: NormalizedNumeric, from: NormalizedNumeric) => boolean
 ): ReadonlyArray<ReplacementEdit> => {
   const edits: Array<ReplacementEdit> = [];
   const toNegative = Str.startsWith("-")(toRaw);
