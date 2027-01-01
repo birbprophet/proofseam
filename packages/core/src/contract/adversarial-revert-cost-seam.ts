@@ -4,9 +4,7 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import {
-  pushDuplicateIdentityViolations,
-} from "./adversarial-revert-cost-seam/evaluate-helpers.ts";
+import * as Ev from "./adversarial-revert-cost-seam/evaluate-helpers.ts";
 import * as Lex from "./adversarial-revert-cost-seam/lexer.ts";
 import * as Mod from "./adversarial-revert-cost-seam/model.ts";
 import * as Rt from "./adversarial-revert-cost-seam/runtime.ts";
@@ -455,7 +453,7 @@ const checkDupIds = (
   violations: Array<Fnd>
 ) => {
   if (uniqueIds.length !== sortedRawIds.length) {
-    pushDuplicateIdentityViolations(sortedRawIds, violations);
+    Ev.pushDuplicateIdentityViolations(sortedRawIds, violations);
   }
 };
 
