@@ -301,9 +301,7 @@ export const testShadowedLoaderName = () =>
                 uses(after),
                 layered,
                 uses(after),
-                rebound
-                  ? "{ const require = module.createRequire(url); }"
-                  : "",
+                rebound ? "{ const require = module.createRequire(url); }" : "",
               ],
               "\n"
             )
@@ -344,13 +342,12 @@ export const testModuleLoaderAliasChains = () =>
             String(start),
             (inner, w) => WRAPS[w]?.(inner) ?? inner
           );
-          const steps = Arr.map(hops, (h, i) =>
-            CARRY[h]?.(`l${i + 1}`, i === 0 ? wrapped : `l${i}`) ?? ""
+          const steps = Arr.map(
+            hops,
+            (h, i) => CARRY[h]?.(`l${i + 1}`, i === 0 ? wrapped : `l${i}`) ?? ""
           );
           const held = hops.length === 0 ? wrapped : `l${hops.length}`;
-          const specifier = related
-            ? `${prefix}perf_hooks`
-            : "./perf_hooks.ts";
+          const specifier = related ? `${prefix}perf_hooks` : "./perf_hooks.ts";
           const code = breakLines(
             Arr.join(
               [

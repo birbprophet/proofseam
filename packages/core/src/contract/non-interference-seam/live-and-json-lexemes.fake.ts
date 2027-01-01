@@ -230,9 +230,7 @@ export const testJsonNumberLexemes = () =>
             "Unterminated string literal"
           );
         }
-        const signedZero = C.evaluateNonInterferenceSeamJson(
-          render("0", "-0")
-        );
+        const signedZero = C.evaluateNonInterferenceSeamJson(render("0", "-0"));
         assert.isFalse(signedZero.accepted);
         assert.deepStrictEqual(codesOf(signedZero), ["invalid-input"]);
         assert.include(
