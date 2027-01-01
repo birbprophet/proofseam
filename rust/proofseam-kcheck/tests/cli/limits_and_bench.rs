@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::process::Command;
 
 use super::builder::{CoreIds, NdjsonBuilder, accept, emit_nat};
