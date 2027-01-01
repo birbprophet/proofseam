@@ -18,6 +18,7 @@ import {
   memoLast,
   MODULES,
   PURE_MODULES,
+  PURE_SUBMODULES,
   type RealizeCheck,
   type RealizeContract,
   type RealizeEvidence,
@@ -25,6 +26,7 @@ import {
   realizeUtilOps,
   repeated,
   sorted,
+  SOURCE_ENTRIES,
 } from "./realize-contract.ts";
 import { realizeExtractOps } from "./realize-extract.ts";
 import {
@@ -79,22 +81,24 @@ const reportOf = (checks: ReadonlyArray<RealizeCheck>): RealizeReport => ({
   checks,
 });
 
-const scanItems = (module: string, source: string) =>
+const scanItems = (module: string, source: string, file = module) =>
   withRustTree({
     src: source,
     fn: (tree) => {
       const functions: Array<SourceFunction> = [];
       const constructors = realizeSupportOps.collectConstructors(
-        module,
+        file,
         tree.rootNode
       );
+      const itemModule = Str.replaceAll("/", "::")(file);
+      const itemLean = Str.replaceAll("/", ".")(file);
       const addFunction = (node: RustNode, owner: RustNode | undefined) => {
         const name = node.childForFieldName("name")?.text ?? COMPILER_ITEM;
         const self = typeText(owner?.childForFieldName("type") ?? null);
         const trait = owner?.childForFieldName("trait") ?? null;
         const nested = owner !== undefined && owner.type !== "impl_item";
         const base = {
-          ...realizeSupportOps.nodeSpan(module, node),
+          ...realizeSupportOps.nodeSpan(file, node),
           text: node.text,
           arity: Arr.filter(
             node.childForFieldName("parameters")?.namedChildren ?? [],
@@ -107,7 +111,7 @@ const scanItems = (module: string, source: string) =>
         if (nested)
           functions.push({
             ...base,
-            key: `${module}::<${owner.type} ${typeText(owner.childForFieldName("name"))}>::${name}`,
+            key: `${itemModule}::<${owner.type} ${typeText(owner.childForFieldName("name"))}>::${name}`,
             llbcPath: COMPILER_ITEM,
           });
         else if (trait !== null)
@@ -119,10 +123,10 @@ const scanItems = (module: string, source: string) =>
         else if (owner === undefined)
           functions.push({
             ...base,
-            key: `${module}::${name}`,
-            llbcPath: `${module}::${name}`,
-            leanName: `${module}.${name}`,
-            leanDoc: `[${CRATE}::${module}::${name}]:`,
+            key: `${itemModule}::${name}`,
+            llbcPath: `${itemModule}::${name}`,
+            leanName: `${itemLean}.${name}`,
+            leanDoc: `[${CRATE}::${itemModule}::${name}]:`,
           });
         else
           functions.push({
@@ -134,7 +138,7 @@ const scanItems = (module: string, source: string) =>
           });
       };
       const generated = realizeSupportOps.walkScanTree({
-        module,
+        module: file,
         rootNode: tree.rootNode,
         addFunction,
       });
@@ -142,13 +146,21 @@ const scanItems = (module: string, source: string) =>
     },
   });
 
-const scanModule = (module: string, source: string) =>
-  realizeSupportOps.scanModule({ module, source, scanItems });
+const scanModule = (module: string, source: string, file = module) =>
+  realizeSupportOps.scanModule({ module, file, source, scanItems });
 
 const pureScans = (sources: ReadonlyMap<string, string>) =>
-  Arr.map(PURE_MODULES, (module) =>
-    scanModule(module, sources.get(module) ?? "")
-  );
+  Arr.flatMap(PURE_MODULES, (module) => {
+    const root = scanModule(module, sources.get(module) ?? "", module);
+    if (!root.present) return [root];
+    return [
+      root,
+      ...Arr.map(PURE_SUBMODULES.get(module) ?? [], (sub) => {
+        const file = `${module}/${sub}`;
+        return scanModule(module, sources.get(file) ?? "", file);
+      }),
+    ];
+  });
 
 export const sourceFunctions = (
   sources: ReadonlyMap<string, string>
@@ -161,9 +173,15 @@ export const checkPureModules = (input: {
 }): RealizeReport => {
   const contract = input.contract ?? KCHECK_REALIZE_CONTRACT;
   const lib = input.sources.get("lib") ?? "";
-  const scanned = Arr.map(MODULES, (module) => ({
-    module,
-    scan: scanModule(module, input.sources.get(module) ?? ""),
+  const scanned = Arr.map(SOURCE_ENTRIES, (entry) => ({
+    module: entry.file,
+    parent: entry.parent,
+    declName: entry.declName,
+    scan: scanModule(
+      entry.module,
+      input.sources.get(entry.file) ?? "",
+      entry.file
+    ),
   }));
   const inventory = Arr.flatMap(pureScans(input.sources), (scan) =>
     Arr.map(scan.functions, (fn) => fn.key)
@@ -172,6 +190,10 @@ export const checkPureModules = (input: {
   const claimed = [...contract.translated, ...contract.extractedOnly];
   const scopeError = validateRustCrateScope({ code: lib });
   const libCode = maskRustSource({ src: lib }) ?? "";
+  const parentCode = new Map<string, string>([
+    ["lib", libCode],
+    ...Arr.map(scanned, ({ module, scan }) => [module, scan.code] as const),
+  ]);
   return reportOf([
     {
       name: "crate-scope",
@@ -180,15 +202,25 @@ export const checkPureModules = (input: {
     },
     emptyCheck(
       "modules-present",
-      Arr.map(
-        Arr.filter(
-          scanned,
-          ({ module, scan }) =>
-            !scan.present ||
-            !new RegExp(`\\bmod\\s+${module}\\s*;`, "u").test(libCode)
+      sorted([
+        ...Arr.map(
+          Arr.filter(
+            scanned,
+            ({ declName, parent, scan }) =>
+              !scan.present ||
+              !new RegExp(`\\bmod\\s+${declName}\\s*;`, "u").test(
+                parentCode.get(parent) ?? ""
+              )
+          ),
+          ({ module }) => module
         ),
-        ({ module }) => module
-      )
+        ...Arr.flatMap(scanned, ({ module, scan }) =>
+          Arr.map(
+            without(scan.submods, PURE_SUBMODULES.get(module) ?? []),
+            (sub) => `${module}/${sub}`
+          )
+        ),
+      ])
     ),
     emptyCheck(
       "pure-tokens",

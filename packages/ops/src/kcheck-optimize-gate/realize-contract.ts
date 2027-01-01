@@ -6,10 +6,41 @@ export const CRATE_DIR = "rust/proofseam-kcheck-core";
 export const STEP_TIMEOUT_MS = 90_000;
 
 export const PURE_MODULES = ["level", "policy", "nat"] as const;
+export const PURE_SUBMODULES = new Map<string, ReadonlyArray<string>>([
+  ["level", ["leq", "max_only"]],
+]);
 export const SUPPORT_MODULES = ["limits", "table"] as const;
 export const MODULES: ReadonlyArray<string> = [
   ...PURE_MODULES,
   ...SUPPORT_MODULES,
+];
+export const PURE_FILES: ReadonlyArray<string> = Arr.flatMap(
+  PURE_MODULES,
+  (module) => [
+    module,
+    ...Arr.map(PURE_SUBMODULES.get(module) ?? [], (sub) => `${module}/${sub}`),
+  ]
+);
+export const SOURCE_ENTRIES: ReadonlyArray<{
+  readonly module: string;
+  readonly file: string;
+  readonly parent: string;
+  readonly declName: string;
+}> = [
+  ...Arr.map(MODULES, (module) => ({
+    module,
+    file: module,
+    parent: "lib",
+    declName: module,
+  })),
+  ...Arr.flatMap(MODULES, (module) =>
+    Arr.map(PURE_SUBMODULES.get(module) ?? [], (sub) => ({
+      module,
+      file: `${module}/${sub}`,
+      parent: module,
+      declName: sub,
+    }))
+  ),
 ];
 
 export interface RealizeContract {
