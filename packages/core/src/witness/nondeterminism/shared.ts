@@ -527,7 +527,7 @@ export interface HubDeps {
   readonly writtenMembers: (nodes: Nodes) => NodeSet;
 }
 
-export const collectAliasesFor = (program: unknown, hub: HubDeps): AliasMap => {
+const collectAliasesFor = (program: unknown, hub: HubDeps): AliasMap => {
   const nodes = hub.collectNodes(program);
   const consts = constStringsOf(nodes, hub);
   return hub.aliasesOf(nodes, hub.shadowedLoaders(nodes), consts);
@@ -580,6 +580,7 @@ export const ndSharedOps = {
   addRight,
   addWrittenMembers,
   anyParam,
+  collectAliasesFor,
   forObjectProps,
   hasAny,
   hasHoisted,

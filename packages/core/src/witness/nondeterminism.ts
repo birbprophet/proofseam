@@ -579,7 +579,7 @@ const hub: S.HubDeps = {
 };
 
 export const collectAliases = (program: unknown): S.AliasMap =>
-  S.collectAliasesFor(program, hub);
+  S.ndSharedOps.collectAliasesFor(program, hub);
 
 export const analyzeNondeterminism = (
   program: unknown
