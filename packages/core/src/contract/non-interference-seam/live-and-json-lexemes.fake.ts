@@ -66,7 +66,13 @@ export const testVerifyEquityNonInterference = () =>
                   cut: String(Math.floor(s / 100)),
                   fee: String(Math.floor(s / 200)),
                 },
-                events: [{ seq: 0, name: "Filled", payload: { stake: s } }],
+                events: [
+                  {
+                    seq: 0,
+                    name: "Filled",
+                    payload: { stake: s },
+                  },
+                ],
               };
             },
           });
