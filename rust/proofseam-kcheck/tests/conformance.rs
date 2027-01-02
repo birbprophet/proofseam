@@ -1,12 +1,11 @@
 use std::error::Error;
-use std::io::{ErrorKind, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
 
 #[path = "conformance/generator.rs"]
 mod generator;
 #[path = "conformance/kernel.rs"]
 mod kernel;
+#[path = "support/lake_oracle.rs"]
+mod lake_oracle;
 #[path = "conformance/rules.rs"]
 mod rules;
 #[path = "support/snapshot.rs"]
@@ -67,30 +66,11 @@ const fn derive_seed(base: u32, idx: u32) -> u32 {
 }
 
 fn live_oracle() -> Result<Option<String>> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let build = match Command::new("lake")
-        .current_dir(&dir)
-        .args(["build", "proofseam.kcheck.conformance"])
-        .status()
-    {
-        Ok(status) => status,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    assert!(build.success(), "Lean oracle build failed: {build}");
-    let mut child = Command::new("lake")
-        .current_dir(dir)
-        .args(["env", "lean", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    child.stdin.take().ok_or("missing Lean stdin")?.write_all(
-        b"import proofseam.kcheck.conformance\n#eval (Proofseam.KCheck.Conformance.vectors 61).forM IO.println\n",
-    )?;
-    let output = child.wait_with_output()?;
-    let rows = String::from_utf8(output.stdout)?;
-    assert!(output.status.success(), "Lean oracle failed: {rows}");
-    Ok(Some(rows))
+    lake_oracle::run_live_oracle(
+        "proofseam.kcheck.conformance",
+        "import proofseam.kcheck.conformance\n#eval (Proofseam.KCheck.Conformance.vectors 61).forM IO.println\n",
+        "conformance oracle",
+    )
 }
 
 #[test]

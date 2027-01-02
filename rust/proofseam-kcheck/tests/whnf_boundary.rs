@@ -1,12 +1,11 @@
 mod mirror;
 
 use std::error::Error;
-use std::io::{ErrorKind, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
 
 #[path = "whnf_boundary/differential.rs"]
 mod differential;
+#[path = "support/lake_oracle.rs"]
+mod lake_oracle;
 #[path = "whnf_boundary/raw.rs"]
 mod raw;
 #[path = "whnf_boundary/session.rs"]
@@ -48,33 +47,11 @@ fn seed_count(default: u32) -> Result<u32> {
 }
 
 fn live_oracle() -> Result<Option<String>> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let build = match Command::new("lake")
-        .current_dir(&dir)
-        .args(["build", "proofseam.kcheck.whnfconformance"])
-        .status()
-    {
-        Ok(status) => status,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    assert!(
-        build.success(),
-        "Lean whnfconformance build failed: {build}"
-    );
-    let mut child = Command::new("lake")
-        .current_dir(dir)
-        .args(["env", "lean", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    child.stdin.take().ok_or("missing Lean stdin")?.write_all(
-        b"import proofseam.kcheck.whnfconformance\n#eval (Proofseam.KCheck.WhnfConformance.boundaryVectors 174).forM IO.println\n",
-    )?;
-    let output = child.wait_with_output()?;
-    let rows = String::from_utf8(output.stdout)?;
-    assert!(output.status.success(), "Lean whnf oracle failed: {rows}");
-    Ok(Some(rows))
+    lake_oracle::run_live_oracle(
+        "proofseam.kcheck.whnfconformance",
+        "import proofseam.kcheck.whnfconformance\n#eval (Proofseam.KCheck.WhnfConformance.boundaryVectors 174).forM IO.println\n",
+        "whnf oracle",
+    )
 }
 
 #[test]

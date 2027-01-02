@@ -106,6 +106,18 @@
           "find": "actualHash !== trace.outputs",
           "replace": "readFileSync(`${pbt}.hash`, \"utf8\") !== trace.outputs",
           "killedBy": "lean:check rejects a restored passing binary after a failing rebuild in both modes"
+        },
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "  ...LAKE_GIT_ENV,\n",
+          "replace": "",
+          "killedBy": "lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure"
+        },
+        {
+          "file": "packages/ops/src/lean-check.ts",
+          "find": "  const runLocked = (run: () => Promise<void>) =>\n    withLakeWorkspaceLockPromise({\n      workspaceDir: leanDir,\n      ...(lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs }),\n      run,\n    });",
+          "replace": "  const runLocked = (run: () => Promise<void>) => run();",
+          "killedBy": "lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure"
         }
       ]
     },

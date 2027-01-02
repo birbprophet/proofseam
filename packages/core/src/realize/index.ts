@@ -237,6 +237,28 @@ export {
   TheoremAxiomsEntry,
 } from "./lean-root-audit.ts";
 export {
+  classifyLakeLockState,
+  DEFAULT_LAKE_LOCK_POLL_MS,
+  DEFAULT_LAKE_LOCK_STALE_MS,
+  DEFAULT_LAKE_LOCK_TIMEOUT_MS,
+  DEFAULT_LAKE_RECLAIM_STALE_MS,
+  defaultIsPidAlive,
+  formatLakeLockRecord,
+  LAKE_GIT_ENV,
+  LAKE_WORKSPACE_LOCK_FILE,
+  LAKE_WORKSPACE_RECLAIM_FILE,
+  LakeLockError,
+  LakeLockErrorCode,
+  type LakeLockOptions,
+  type LakeLockPaths,
+  type LakeLockRecord,
+  type LakeLockState,
+  parseLakeLockRecord,
+  resolveLakeLockPaths,
+  withLakeWorkspaceLock,
+  withLakeWorkspaceLockPromise,
+} from "./lake-lock.ts";
+export {
   bisectTrace,
   compareTraceNumbers,
   decodeTraceCoveragePolicy,

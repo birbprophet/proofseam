@@ -14,6 +14,10 @@ import { homedir } from "node:os";
 import { delimiter, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  LAKE_GIT_ENV,
+  withLakeWorkspaceLockPromise,
+} from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -45,14 +49,30 @@ const readEnv = (key: string): string | undefined =>
 
 const env = {
   ...process.env,
+  ...LAKE_GIT_ENV,
   ELAN_TOOLCHAIN: leanToolchain,
   LEAN_NUM_THREADS: "1",
   PATH: `${join(readEnv("ELAN_HOME") ?? join(homedir(), ".elan"), "bin")}${delimiter}${readEnv("PATH") ?? ""}`,
 };
 
-const fail = (message: string): never => {
-  process.stderr.write(`${message}\n`);
-  process.exit(1);
+class LeanCheckExit extends Schema.TaggedError<
+  LeanCheckExit,
+  { readonly brand: unique symbol }
+>()("LeanCheckExit", {
+  code: Schema.Number,
+  detail: Schema.optionalKey(Schema.String),
+}) {}
+
+const fail = (detail: string): never => {
+  throw LeanCheckExit.make({ code: 1, detail });
+};
+
+const readLockTimeoutMs = (): number | undefined => {
+  const raw = readEnv("PROOFSEAM_LAKE_LOCK_TIMEOUT_MS");
+  if (raw === undefined || Str.trim(raw) === "") return undefined;
+  if (!/^\d+$/u.test(Str.trim(raw)))
+    fail(`lean:check: invalid PROOFSEAM_LAKE_LOCK_TIMEOUT_MS=${raw}`);
+  return Number(Str.trim(raw));
 };
 
 const isExecutable = (path: string): boolean => {
@@ -248,113 +268,123 @@ const runMain = async (): Promise<void> => {
   requireTool("rustc");
 
   const expected = new Set(Arr.map(allModules, ({ rel }) => `${rel}.olean`));
-  if (existsSync(oleanRoot)) {
-    for (const file of walk(oleanRoot, ".olean")) {
-      const rel = Str.replaceAll("\\", "/")(relative(oleanRoot, file));
-      if (expected.has(rel)) continue;
-      const stem = Str.replace(/\.olean$/u, "")(rel);
-      for (const suffix of [
-        ".olean",
-        ".olean.hash",
-        ".ilean",
-        ".ilean.hash",
-        ".trace",
-      ]) {
-        rmSync(join(oleanRoot, `${stem}${suffix}`), { force: true });
+  const lockTimeoutMs = readLockTimeoutMs();
+  const runLocked = (run: () => Promise<void>) =>
+    withLakeWorkspaceLockPromise({
+      workspaceDir: leanDir,
+      ...(lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs }),
+      run,
+    });
+  await runLocked(async () => {
+    if (existsSync(oleanRoot)) {
+      for (const file of walk(oleanRoot, ".olean")) {
+        const rel = Str.replaceAll("\\", "/")(relative(oleanRoot, file));
+        if (expected.has(rel)) continue;
+        const stem = Str.replace(/\.olean$/u, "")(rel);
+        for (const suffix of [
+          ".olean",
+          ".olean.hash",
+          ".ilean",
+          ".ilean.hash",
+          ".trace",
+        ]) {
+          rmSync(join(oleanRoot, `${stem}${suffix}`), { force: true });
+        }
       }
     }
-  }
 
-  const buildArgs = [
-    "build",
-    "--wfail",
-    "proofseam",
-    "Assay",
-    ...lakefile.exeNames,
-    ...(readEnv("PROOFSEAM_LEAN_PREBUILT") === "1" ? ["--no-build"] : []),
-  ];
-  const build = spawnSync("lake", buildArgs, {
-    cwd: leanDir,
-    env,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
+    const buildArgs = [
+      "build",
+      "--wfail",
+      "proofseam",
+      "Assay",
+      ...lakefile.exeNames,
+      ...(readEnv("PROOFSEAM_LEAN_PREBUILT") === "1" ? ["--no-build"] : []),
+    ];
+    const build = spawnSync("lake", buildArgs, {
+      cwd: leanDir,
+      env,
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (build.error) throw build.error;
+    process.stdout.write(build.stdout);
+    process.stderr.write(build.stderr);
+    if (build.status !== 0)
+      throw LeanCheckExit.make({ code: build.status ?? 1 });
+    if (/\bwarning:/iu.test(build.stdout + build.stderr))
+      fail("lean:check: lake build logged a warning");
+
+    const missing = Arr.map(
+      Arr.filter(allModules, ({ olean }) => !existsSync(olean)),
+      ({ rel }) => rel
+    );
+    if (missing.length > 0)
+      fail(`lean:check: missing built modules ${Arr.join(missing, ", ")}`);
+
+    const stale = Arr.filter(
+      Arr.map(walk(oleanRoot, ".olean"), (file) =>
+        Str.replaceAll("\\", "/")(relative(oleanRoot, file))
+      ),
+      (rel) => !expected.has(rel)
+    );
+    if (stale.length > 0)
+      fail(`lean:check: stale olean modules ${Arr.join(stale, ", ")}`);
+
+    const pbt = join(leanDir, ".lake", "build", "bin", "pbt");
+    const trace = Schema.decodeSync(
+      Schema.fromJsonString(Schema.Struct({ outputs: Schema.NonEmptyString }))
+    )(readFileSync(`${pbt}.trace`, "utf8"));
+    const actualHash = Str.trim(
+      await capture(
+        "lean",
+        ["--stdin"],
+        'import Lake.Build.Trace\n#eval show IO Unit from do IO.println (← Lake.computeFileHash ".lake/build/bin/pbt")\n',
+        60_000
+      )
+    );
+    if (actualHash !== trace.outputs)
+      fail("lean:check: pbt differs from Lake link output");
+    process.stdout.write(await capture(pbt, [], undefined, 60_000));
+
+    const targetNames = Arr.join(
+      Arr.map(allModules, ({ moduleName }) => `\`${moduleName}`),
+      ", "
+    );
+    const audit = Arr.join(
+      [
+        ...Arr.map(allModules, ({ moduleName }) => `import ${moduleName}`),
+        "import Lean.CoreM",
+        "import Lean.Util.CollectAxioms",
+        "open Lean",
+        "#eval show CoreM Unit from do",
+        "  let env ← getEnv",
+        `  let targets := [${targetNames}]`,
+        "  let allowed := [`propext, `Classical.choice, `Quot.sound]",
+        "  let names := env.constants.fold (init := #[]) fun names name _ =>",
+        "    match env.getModuleIdxFor? name with",
+        "    | some idx =>",
+        "      if h : idx.toNat < env.header.modules.size then",
+        "        if targets.contains env.header.modules[idx].module then names.push name else names",
+        "      else names",
+        "    | none => names",
+        "  for name in names do",
+        "    let axioms ← collectAxioms name",
+        "    let unexpected := axioms.filter fun ax => !allowed.contains ax",
+        "    unless unexpected.isEmpty do",
+        '      throwError s!"forbidden axioms in {name}: {unexpected}"',
+      ],
+      "\n"
+    );
+
+    await Promise.all([
+      capture("lake", ["env", "lean", "--stdin"], audit),
+      checkRustEmission(),
+      ...Arr.map(kcheckOracles, checkKCheckOracle),
+      runCheckers(allModules),
+    ]);
   });
-  if (build.error) throw build.error;
-  process.stdout.write(build.stdout);
-  process.stderr.write(build.stderr);
-  if (build.status !== 0) process.exit(build.status ?? 1);
-  if (/\bwarning:/iu.test(build.stdout + build.stderr))
-    fail("lean:check: lake build logged a warning");
-
-  const missing = Arr.map(
-    Arr.filter(allModules, ({ olean }) => !existsSync(olean)),
-    ({ rel }) => rel
-  );
-  if (missing.length > 0)
-    fail(`lean:check: missing built modules ${Arr.join(missing, ", ")}`);
-
-  const stale = Arr.filter(
-    Arr.map(walk(oleanRoot, ".olean"), (file) =>
-      Str.replaceAll("\\", "/")(relative(oleanRoot, file))
-    ),
-    (rel) => !expected.has(rel)
-  );
-  if (stale.length > 0)
-    fail(`lean:check: stale olean modules ${Arr.join(stale, ", ")}`);
-
-  const pbt = join(leanDir, ".lake", "build", "bin", "pbt");
-  const trace = Schema.decodeSync(
-    Schema.fromJsonString(Schema.Struct({ outputs: Schema.NonEmptyString }))
-  )(readFileSync(`${pbt}.trace`, "utf8"));
-  const actualHash = Str.trim(
-    await capture(
-      "lean",
-      ["--stdin"],
-      'import Lake.Build.Trace\n#eval show IO Unit from do IO.println (← Lake.computeFileHash ".lake/build/bin/pbt")\n',
-      60_000
-    )
-  );
-  if (actualHash !== trace.outputs)
-    fail("lean:check: pbt differs from Lake link output");
-  process.stdout.write(await capture(pbt, [], undefined, 60_000));
-
-  const targetNames = Arr.join(
-    Arr.map(allModules, ({ moduleName }) => `\`${moduleName}`),
-    ", "
-  );
-  const audit = Arr.join(
-    [
-      ...Arr.map(allModules, ({ moduleName }) => `import ${moduleName}`),
-      "import Lean.CoreM",
-      "import Lean.Util.CollectAxioms",
-      "open Lean",
-      "#eval show CoreM Unit from do",
-      "  let env ← getEnv",
-      `  let targets := [${targetNames}]`,
-      "  let allowed := [`propext, `Classical.choice, `Quot.sound]",
-      "  let names := env.constants.fold (init := #[]) fun names name _ =>",
-      "    match env.getModuleIdxFor? name with",
-      "    | some idx =>",
-      "      if h : idx.toNat < env.header.modules.size then",
-      "        if targets.contains env.header.modules[idx].module then names.push name else names",
-      "      else names",
-      "    | none => names",
-      "  for name in names do",
-      "    let axioms ← collectAxioms name",
-      "    let unexpected := axioms.filter fun ax => !allowed.contains ax",
-      "    unless unexpected.isEmpty do",
-      '      throwError s!"forbidden axioms in {name}: {unexpected}"',
-    ],
-    "\n"
-  );
-
-  await Promise.all([
-    capture("lake", ["env", "lean", "--stdin"], audit),
-    checkRustEmission(),
-    ...Arr.map(kcheckOracles, checkKCheckOracle),
-    runCheckers(allModules),
-  ]);
   process.stdout.write(
     `lean:check: ${String(sources.length + exeSources.length)} files scanned, ${String(allModules.length)} modules replayed\n`
   );
@@ -502,5 +532,13 @@ const checkKCheckOracle = async ({
 };
 
 if (isMain()) {
-  await runMain();
+  try {
+    await runMain();
+  } catch (error) {
+    if (Schema.is(LeanCheckExit)(error)) {
+      if (error.detail !== undefined) process.stderr.write(`${error.detail}\n`);
+      process.exit(error.code);
+    }
+    throw error;
+  }
 }
