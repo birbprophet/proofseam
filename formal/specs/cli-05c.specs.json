@@ -1,0 +1,230 @@
+{
+  "mbt": {
+    "packages/cli/src/analyze-source-read.mbt.test.ts": {
+      "covers": ["packages/cli/src/analyze.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |\n  fs.constants.O_NOFOLLOW |",
+          "replace": "const ANALYZE_OPEN_FLAGS =\n  fs.constants.O_RDONLY |",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    if (!fs.fstatSync(fd).isFile())\n      throw new Error(`Not a regular file: ${file}`);",
+          "replace": "    if (false)\n      throw new Error(`Not a regular file: ${file}`);",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "  requireUnlinkedPath({\n    targetPath: path.dirname(absolute),\n    kind: \"directory\",\n  });",
+          "replace": "",
+          "killedBy": "refuses symlinked and non-regular source files in CLI analyze source reads"
+        }
+      ]
+    },
+    "packages/cli/src/analyze-fixes.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze-fixes.ts",
+        "packages/cli/src/analyze.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"\\\\\")(source) ||\n  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"Function\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  T.includes(\"eval\")(source) ||\n  T.includes(\"Function\")(source);",
+          "replace": "  T.includes(\"eval\")(source);",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze-fixes.ts",
+          "find": "  if (!JS_RE.test(input.filename) || !mayHaveFixCandidate(input.source))\n    return [];",
+          "replace": "  if (!JS_RE.test(input.filename)) return [];",
+          "killedBy": "planSourceFixes matches an unfiltered reference planner and skips AST walks when no candidate token can appear"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "    fileRaw = [];\n    for (const f of files) {\n      const source = src.get(f.rel) ?? \"\";\n      src.delete(f.rel);\n      const parsed =\n        !f.sym",
+          "replace": "    fileRaw = [];\n    for (const f of A.reverse(files)) {\n      const source = src.get(f.rel) ?? \"\";\n      src.delete(f.rel);\n      const parsed =\n        !f.sym",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "          avail.push(e);\n          fxLines.add(fxKey(e.fix.file, e.fix.line, e.fix.code));",
+          "replace": "          avail.push(e);",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      if (!f.sym) {\n        for (const e of planSourceFixes({",
+          "replace": "      if (true) {\n        for (const e of planSourceFixes({",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "                src.set(w.rel, w.next);\n                parsedCache.delete(w.rel);\n                applied += w.n;",
+          "replace": "                applied += w.n;",
+          "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
+        }
+      ]
+    },
+    "packages/cli/src/mutation-uniqueness-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-commands-support.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"mutation-uniqueness\") {\n      let verdict: C.MutationUniquenessVerdict;\n      if (mode.cwd !== undefined) {\n        verdict = evaluateMutationUniquenessOnDisk({\n          cwd: mode.cwd,\n          raw: raw.success,\n          inputPath: mode.input,\n        });\n      } else if (C.isTomlPath(mode.input)) {\n        verdict = C.evaluateMutationUniquenessTomlWithSources({\n          toml: raw.success,\n          sources: [],\n        });\n      } else {\n        verdict = C.evaluateMutationUniquenessJson(raw.success);\n      }\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"mutation-uniqueness\") {\n      let verdict: C.MutationUniquenessVerdict;\n      if (mode.cwd !== undefined) {\n        verdict = evaluateMutationUniquenessOnDisk({\n          cwd: mode.cwd,\n          raw: raw.success,\n          inputPath: mode.input,\n        });\n      } else if (C.isTomlPath(mode.input)) {\n        verdict = C.evaluateMutationUniquenessTomlWithSources({\n          toml: raw.success,\n          sources: [],\n        });\n      } else {\n        verdict = C.evaluateMutationUniquenessJson(raw.success);\n      }\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"mutation-uniqueness\": new Set([\"cwd\"]),",
+          "replace": "\"mutation-uniqueness\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"mutation-uniqueness\",\n",
+          "replace": "",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate mutation-uniqueness [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|mutation-uniqueness",
+          "replace": "",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "  const decoded = C.isTomlPath(inputPath)\n    ? C.decodeMutationUniquenessToml(raw)\n    : C.decodeMutationUniquenessInputJson(raw);",
+          "replace": "  const decoded = C.decodeMutationUniquenessInputJson(raw);",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseMutationUniquenessWithCode({\n        code: \"oversized-input\",\n        target: file,\n        message: outcome.message,\n      });",
+          "replace": "    if (false)\n      return C.refuseMutationUniquenessWithCode({\n        code: \"oversized-input\",\n        target: file,\n        message: \"\",\n      });",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateMutationUniquenessWithSources({",
+          "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateMutationUniquenessWithSources({",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        }
+      ]
+    },
+    "packages/cli/src/seam-runner.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/seam-artifact-cache.ts",
+        "packages/cli/src/seam-artifact-cache-fs.ts",
+        "packages/cli/src/seam-preconditions.ts",
+        "packages/cli/src/seam-runner.ts",
+        "packages/cli/src/seam-runner/support.ts",
+        "packages/cli/src/seam-runner/worker.ts",
+        "packages/cli/src/seam-runner/runner.ts",
+        "packages/cli/src/seam-runner/cli.ts",
+        "packages/cli/src/seam-runner-exec.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index-helpers.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/index-exports.ts",
+        "packages/cli/src/cli-commands-support.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/seam-artifact-cache.ts",
+          "find": "    if (bytes.byteLength !== art.sizeBytes) {",
+          "replace": "    if (false) {",
+          "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
+        },
+        {
+          "file": "packages/cli/src/seam-artifact-cache.ts",
+          "find": "    if (actualHash !== art.sha256) {",
+          "replace": "    if (false) {",
+          "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
+        },
+        {
+          "file": "packages/cli/src/seam-runner/worker.ts",
+          "find": "        if (lookup.success._tag === \"Corrupted\") {",
+          "replace": "        if (false && lookup.success._tag === \"Corrupted\") {",
+          "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
+        },
+        {
+          "file": "packages/cli/src/seam-preconditions.ts",
+          "find": "  if (requireExec && (mode & 0o111) === 0) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
+        },
+        {
+          "file": "packages/cli/src/seam-preconditions.ts",
+          "find": "  if (p.sha256 !== undefined && actualSha256 !== p.sha256) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
+        },
+        {
+          "file": "packages/cli/src/seam-runner/runner.ts",
+          "find": "  if (!preCheck.ok) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
+        },
+        {
+          "file": "packages/cli/src/seam-runner/worker.ts",
+          "find": "          if (execRes.timedOut) {",
+          "replace": "          if (false) {",
+          "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
+        },
+        {
+          "file": "packages/cli/src/seam-runner/runner.ts",
+          "find": "  const totalBudgetExceeded =\n    totalElapsedMs > totalWallClockCapMs ||\n    A.some(outcomes, (o) => o.status === \"budget-exceeded\");",
+          "replace": "  const totalBudgetExceeded = false;",
+          "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
+        },
+        {
+          "file": "packages/cli/src/index-helpers.ts",
+          "find": "  [\"seam-run\", SEAM_RUN_USAGE],\n",
+          "replace": "",
+          "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
+        },
+        {
+          "file": "packages/cli/src/seam-runner/worker.ts",
+          "find": "        flags: seam.cache?.flags ?? [],\n        argv: seam.command ?? [],",
+          "replace": "        flags: [...(seam.cache?.flags ?? []), ...(seam.command ?? [])],\n        argv: [],",
+          "killedBy": "hashes global invalidators fail-closed, selects cache.extraInputs with dependents, tracks Lean multi-module imports, and separates flags from argv"
+        }
+      ]
+    }
+  }
+}

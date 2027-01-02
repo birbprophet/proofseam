@@ -167,6 +167,8 @@
     "formal/specs/cli-03.specs.json",
     "formal/specs/cli-04.specs.json",
     "formal/specs/cli-05.specs.json",
+    "formal/specs/cli-05b.specs.json",
+    "formal/specs/cli-05c.specs.json",
     "formal/specs/cli-06.specs.json",
     "formal/specs/core-contract-01.specs.json",
     "formal/specs/core-contract-02.specs.json",
@@ -190,6 +192,8 @@
     "formal/specs/core-realize-03.specs.json",
     "formal/specs/core-realize-04.specs.json",
     "formal/specs/core-verifier-01.specs.json",
+    "formal/specs/core-verifier-01b.specs.json",
+    "formal/specs/core-verifier-01c.specs.json",
     "formal/specs/core-verifier-02.specs.json",
     "formal/specs/core-verifier-02b.specs.json",
     "formal/specs/core-verifier-03.specs.json",
@@ -228,6 +232,11 @@
     "formal/specs/ops-03.specs.json",
     "formal/specs/ops-04.specs.json",
     "formal/specs/ops-05.specs.json",
-    "formal/specs/ops-06.specs.json"
+    "formal/specs/ops-05b.specs.json",
+    "formal/specs/ops-05c.specs.json",
+    "formal/specs/ops-06.specs.json",
+    "formal/specs/ops-06b.specs.json",
+    "formal/specs/ops-06c.specs.json",
+    "formal/specs/ops-06d.specs.json"
   ]
 }

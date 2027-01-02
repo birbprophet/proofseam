@@ -1,0 +1,260 @@
+{
+  "mbt": {
+    "packages/cli/src/strict-zero.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/config.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/index.ts",
+        "packages/cli/src/coverage.ts",
+        "packages/core/src/realize/cli.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (baseline.existed)",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "refusals.push(\"Analysis result missing findings array under --strict-zero\");",
+          "replace": "refusals.push();",
+          "killedBy": "strict-zero CLI mode refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "scanned < 1",
+          "replace": "scanned < 0",
+          "killedBy": "strict-zero CLI mode refuses findings, empty scans, and malformed analysis payloads with matching text and JSON verdicts"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === undefined)",
+          "killedBy": "strict-zero CLI mode refuses every configured exception field in proofseam.json across analyze, check, and witness analyze"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "if (strictZero && !Sz.STRICT_ZERO_ACCEPTED_COMMANDS.has(first))",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode refuses --strict-zero on every unsupported command and accepts only analyze, check, and witness analyze"
+        },
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "      if (preview)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
+          "replace": "      if (false)\n        return yield* fail(\n          \"usage\",\n          \"--strict-zero cannot be combined with --preview\"\n        );",
+          "killedBy": "strict-zero CLI mode rejects the full matrix of CLI exception flags across analyze, check, and witness analyze under --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "return checkKeys.has(name);",
+          "replace": "return name === \"future\" || checkKeys.has(name);",
+          "killedBy": "strict-zero CLI mode classifies every schema path for both values across all strict commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (raw[\"mode\"] !== \"gate\")",
+          "replace": "if (raw[\"mode\"] === \"advisory\")",
+          "killedBy": "strict-zero CLI mode requires explicit gate mode even when the decoder supplies a default"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "Sz.inspectStrictZeroEnvironment(cwd)",
+          "replace": "Sz.inspectStrictZeroEnvironment(cwd).pipe(E.catch(() => E.succeed({refusals: [], identity: {configDigest: null, configMode: null}, baseline: {path: Sz.DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false}})))",
+          "killedBy": "strict-zero CLI mode requires strict decoding before policy across all analysis entry points"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const after = observeBaseline(root);",
+          "replace": "const after = {path: DEFAULT_BASELINE_FILE, action: \"none\", existed: false, read: false, wrote: false} as const;",
+          "killedBy": "strict-zero CLI mode tracks baseline creation and removal at every observation across all commands"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (tool === \"proofseam\" || tool === \"proofseam-witness\")",
+          "replace": "if (tool === \"proofseam\")",
+          "killedBy": "strict-zero CLI mode checks every field of the witness result against the clean report model"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (snap !== undefined && R.isFailure(snap.dec))",
+          "replace": "if (snap !== undefined && R.isFailure(snap.dec) && snap.raw?.[\"witness\"] === undefined)",
+          "killedBy": "strict-zero CLI mode prioritizes directory and schema errors over policy refusals"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (!isDir(path.resolve(root)))",
+          "replace": "if (false)",
+          "killedBy": "strict-zero CLI mode prioritizes directory and schema errors over policy refusals"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "configDigest: snap?.digest ?? null",
+          "replace": "configDigest: null",
+          "killedBy": "strict-zero CLI mode reports the exact snapshot and uses it after the file changes"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "return command !== \"witness\";",
+          "replace": "return false;",
+          "killedBy": "strict-zero CLI mode retains generated findings and executes each admitted check"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"gates\", \"gates[].kind\", \"gates[].input\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"contractLocks\", \"contractLocks[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const checkKeys = new Set([",
+          "replace": "const checkKeys = new Set([\"traceChecks.audits\", \"traceChecks.audits[].manifest\",",
+          "killedBy": "strict-zero CLI mode refuses external policy files before running any tier in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "crates.has(dir)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "ref === port || (id !== undefined && id === traceIdentity(port))",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "id !== undefined && id === traceIdentity(port)",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode refuses repeated crate paths and identical trace files in both formats"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.assaySamples ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && (c.assay?.length ?? 0) > 0",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "strictZero && O.isSome(c.auditTimeoutMs ?? O.none())",
+          "replace": "false",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "r.configDigest === undefined || r.formula?.configDigest !== undefined",
+          "replace": "r.configDigest === undefined",
+          "killedBy": "strict-zero CLI mode rejects CLI policy overrides and reports the configuration once"
+        }
+      ]
+    },
+    "packages/cli/src/strict-zero-monotonicity.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/analyze.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/analyze.ts",
+          "find": "const matchesAnyMath = (rel: string) =>\n    mathPaths !== undefined &&\n    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });",
+          "replace": "const matchesAnyMath = (rel: string) =>\n    mathPaths !== undefined &&\n    (JS_RE.test(rel) || T.endsWith(\".rs\")(rel)) &&\n    C.isMathPathMatch({ mathPaths, file: toPosix(rel) });",
+          "killedBy": "strict-zero monotonicity refuses unsupported and failing formula targets under check and analyze --strict-zero even when witness passes"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "formula.exitCode === 0 &&\n          verifyAnalyzeResult(formula.report).length === 0",
+          "replace": "true",
+          "killedBy": "strict-zero monotonicity refuses unsupported and failing formula targets under check and analyze --strict-zero even when witness passes"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "T.endsWith(\".spock\")(lower) || T.endsWith(\".spec.json\")(lower)",
+          "replace": "T.endsWith(\".spock\")(lower)",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (spock.length === 0) return [];",
+          "replace": "if (spock.length >= 0) return [];",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (isRec(entry) && entry[\"mode\"] === \"manual\")",
+          "replace": "if (false && isRec(entry) && entry[\"mode\"] === \"manual\")",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const includes = obj[\"includes\"];\n    if (includes === undefined) return;",
+          "replace": "const includes = obj[\"includes\"];\n    if (true || includes === undefined) return;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (obj[\"mode\"] === \"manual\")\n      refusals.push(",
+          "replace": "if (false && obj[\"mode\"] === \"manual\")\n      refusals.push(",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "T.startsWith(\"\\uFEFF\")(raw) ? T.slice(1)(raw) : raw;",
+          "replace": "raw;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (R.isFailure(parsed) || !isRec(parsed.success))\n    return R.fail(",
+          "replace": "if (R.isFailure(parsed) || !isRec(parsed.success)) return R.succeed({});\n  if (false)\n    return R.fail(",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (R.isFailure(checked)) {\n      refusals.push(`${checked.failure} (specs.json)`);\n      return undefined;\n    }",
+          "replace": "if (R.isFailure(checked)) return undefined;",
+          "killedBy": "strict-zero monotonicity refuses Spock files without root specs.json and manual-only specs manifests under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "const tracked = listTrackedFiles(root);\n  if (tracked !== undefined) return R.succeed(A.filter(tracked, isSpockFile));",
+          "replace": "const tracked = listTrackedFiles(root);\n  if (false && tracked !== undefined) return R.succeed(A.filter(tracked, isSpockFile));",
+          "killedBy": "strict-zero monotonicity uses git-tracked files for Spock discovery under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (hasGitMarker(root))\n    return R.fail(",
+          "replace": "if (false && hasGitMarker(root))\n    return R.fail(",
+          "killedBy": "strict-zero monotonicity uses git-tracked files for Spock discovery under check --strict-zero"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "refusals.push(...strictSpecsRefusals(root));",
+          "replace": "refusals.push(...(root === \"\" ? strictSpecsRefusals(root) : []));",
+          "killedBy": "strict-zero monotonicity never exits 0 under --strict-zero when normal mode refuses or when a skipped tier has input files"
+        }
+      ]
+    }
+  }
+}

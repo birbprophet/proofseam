@@ -1,0 +1,250 @@
+{
+  "mbt": {
+    "packages/ops/src/select-shards-runtime.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "packages/ops/src/select-shards-lib/routing.ts",
+        "packages/ops/src/select-shards-lib/matrix.ts",
+        "packages/ops/src/select-shards-lib/cli.ts",
+        "packages/ops/src/select-shards-lib/packing.ts",
+        "packages/ops/src/select-shards-lib/runtime-and-packing.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "    for (const match of source.matchAll(includePattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "    for (const match of source.matchAll(modPattern)) {",
+          "replace": "    for (const match of []) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "return names.split(/\\s+/u);",
+          "replace": "return names.split(/\\s+/u).slice(0,1);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "        (file.startsWith(\"packages/core/src/verifier/\") &&\n          file.endsWith(\".ts\") &&",
+          "replace": "        (false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      file.startsWith(\"packages/core/src/\") &&\n      CODE_FILE.test(file) &&",
+          "replace": "      false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      CONTRACT_LOCK_PATH,\n      \"governanceFiles\"",
+          "replace": "      CONTRACT_LOCK_PATH,\n      \"missingGovernanceFiles\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      BUG_REPLAY_MANIFEST_PATH,\n      \"mutations\",\n      \"file\"",
+          "replace": "      BUG_REPLAY_MANIFEST_PATH,\n      \"missingMutations\",\n      \"file\"",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "  addDirect(\n    SPECS_PATH,",
+          "replace": "  addDirect(\n    \"disabled-specs.json\",",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "(PKG_CODE.test(file) &&",
+          "replace": "(false &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "!file.includes(\"/\") || /^(?:\\.github|apps|packages)\\//u.test(file)",
+          "replace": "!file.includes(\"/\") || /^(?:\\.github|packages)\\//u.test(file)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/routing.ts",
+          "find": "  const includeFormalTargets =\n    (flags.usedSpecsDiff || flags.usedDerivedTargets || replay) &&\n    !flags.fullFormal;",
+          "replace": "  const includeFormalTargets = flags.usedSpecsDiff && !flags.fullFormal;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (/\\binclude(?:_str|_bytes)?\\b/u.test(rest))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      file.startsWith(\"rust/proofseam-kcheck/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-kcheck/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"rust/proofseam-kcheck-core/src/\") &&",
+          "replace": "\"rust-kcheck-core-src\",\n    (file) =>\n      file.startsWith(\"unrelated/proofseam-kcheck-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "      file.startsWith(\"rust/proofseam-core/src/\") &&",
+          "replace": "      file.startsWith(\"unrelated/proofseam-core/src/\") &&",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/routing.ts",
+          "find": "if (selected.has(\"formal\") && !flags.fullFormal) {",
+          "replace": "if (false) {",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/routing.ts",
+          "find": "if (!triggers.has(f)) reverseOnly = true;",
+          "replace": "reverseOnly = false;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/routing.ts",
+          "find": "!suite.inputs.has(input)",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (!/\\bimport\\b/u.test(line)) return [];",
+          "replace": "if (!/^import\\b/u.test(line)) return [];",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "mod|nested_mod|path)",
+          "replace": "mod|nested_mod)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (match[1] === undefined) enqueue(path);",
+          "replace": "if (false) enqueue(path);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "tree.files.has(dir + \"/build.rs\") ||",
+          "replace": "false ||",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "dirs.add(posix.join(dir, dep, \"src\"));",
+          "replace": "dirs.add(root);",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (!/\\bpath\\b/u.test(line)) continue;",
+          "replace": "continue;",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (/\\bbuild\\b|\\\\/u.test(line))",
+          "replace": "if (false)",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "    \"select-shards-imports-walk\",\n    (file) =>\n      CODE_FILE.test(file) &&",
+          "replace": "    \"select-shards-imports-walk\",\n    (file) =>",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "[\"packages/cli/src/runtime-loading.mbt.test.ts\"]",
+          "replace": "[]",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "file.startsWith(\"rust/.cargo/\")",
+          "replace": "false",
+          "killedBy": "derives Rust mod/include_str!, Lean imports, manifests, and directory rules from source"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`missing Lean import ${dep} in ${file}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`missing Lean root ${rootFile}`);",
+          "replace": "return found;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`unresolved Lean import in ${file}`);",
+          "replace": "return [];",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "throw new Error(`unresolved Rust module ${stem}`);",
+          "replace": "continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "if (tree.symlinks.has(file))\n      throw new Error(`symlinked Cargo manifest ${file}`);",
+          "replace": "if (tree.symlinks.has(file)) continue;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "(?:mod|nested_mod|path)",
+          "replace": "(?:nested_mod|path)",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "const base = bases.get(file);",
+          "replace": "const base = bases.get(file) ?? dir;",
+          "killedBy": "falls back to all shards for incomplete or ambiguous native graphs"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "\\bmod\\s+(?:r#)?(\\w+)\\s*;",
+          "replace": "\\bmod\\s+(\\w+)\\s*;",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "const source = rustTokens(tree.read(file), file);",
+          "replace": "const source = tree.read(file);",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "present([arithmetic])",
+          "replace": "present([])",
+          "killedBy": "selects every dependency-only edit across Rust token boundaries"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "find": "enqueue(hits[0], stem);",
+          "replace": "enqueue(hits[0], posix.dirname(hits[0]));",
+          "killedBy": "follows Rust module directories past decoy siblings at every depth"
+        }
+      ]
+    }
+  }
+}

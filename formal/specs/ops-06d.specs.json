@@ -1,0 +1,155 @@
+{
+  "mbt": {
+    "packages/ops/src/arena-kcheck.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/arena-kcheck/args-build.ts",
+        "packages/ops/src/arena-kcheck/args-limits.ts",
+        "packages/ops/src/arena-kcheck/build-helpers.ts",
+        "packages/ops/src/arena-kcheck/cmd-build.ts",
+        "packages/ops/src/arena-kcheck/cmd-limits.ts",
+        "packages/ops/src/arena-kcheck/types.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (trimmed === \"\") {\n    return { ok: false, error: \"--rustflags must be non-empty\" };\n  }",
+          "replace": "  if (false && trimmed === \"\") {\n    return { ok: false, error: \"--rustflags must be non-empty\" };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (CONTROL_CHAR_PATTERN.test(raw)) {\n    return {\n      ok: false,\n      error: \"--rustflags must not contain NUL or newline characters\",\n    };\n  }",
+          "replace": "  if (false && CONTROL_CHAR_PATTERN.test(raw)) {\n    return {\n      ok: false,\n      error: \"--rustflags must not contain NUL or newline characters\",\n    };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "if (reuseInstrumentedPath !== \"\" && reuseInstrumentedPath !== rawPath) {",
+          "replace": "if (false && reuseInstrumentedPath !== \"\" && reuseInstrumentedPath !== rawPath) {",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (isBuildCliOption(val.value)) {\n    return {\n      ok: false,\n      error: `${flag} requires a value before option ${val.value}`,\n    };\n  }",
+          "replace": "  if (false && isBuildCliOption(val.value)) {\n    return {\n      ok: false,\n      error: `${flag} requires a value before option ${val.value}`,\n    };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "    corpora.length > 0 &&\n    (initPath !== \"\" || stdPath !== \"\" || positional.length > 0)",
+          "replace": "    false &&\n    corpora.length > 0 &&\n    (initPath !== \"\" || stdPath !== \"\" || positional.length > 0)",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "  joinFlags(\n    joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG),\n    extraRustflags\n  );",
+          "replace": "  joinFlags(\n    joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG),\n    \"\"\n  );",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG)",
+          "replace": "joinFlags(targetCpuFlags[targetCpu], \"\")",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "const LLVM_TOOLS_INSTALL_CMD = \"rustup component add llvm-tools\";",
+          "replace": "const LLVM_TOOLS_INSTALL_CMD = \"install llvm\";",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "  if (!matchesExpectedLlvmVersion(version, expectedLlvm)) {",
+          "replace": "  if (!Str.includes(`LLVM version ${expectedLlvm}`)(version)) {",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "    if (missingSysrootProfdata !== \"\") {\n      return runtimeOps.fail(\n        formatMissingLlvmToolsError(\n          missingSysrootProfdata,\n          `fallback llvm-profdata (${candidate}) version does not match rustc LLVM version ${expectedLlvm}: ${version}`\n        )\n      );\n    }",
+          "replace": "    if (false && missingSysrootProfdata !== \"\") {\n      return runtimeOps.fail(\n        formatMissingLlvmToolsError(\n          missingSysrootProfdata,\n          `fallback llvm-profdata (${candidate}) version does not match rustc LLVM version ${expectedLlvm}: ${version}`\n        )\n      );\n    }",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "    if (seen.has(real)) {\n      return runtimeOps.fail(`duplicate corpus input: ${real}`);\n    }",
+          "replace": "    if (false && seen.has(real)) {\n      return runtimeOps.fail(`duplicate corpus input: ${real}`);\n    }",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "      if (relFiles.length === 0) {\n        return runtimeOps.fail(\n          `corpus directory contains no readable non-empty .ndjson files: ${entry}`\n        );\n      }",
+          "replace": "      if (false && relFiles.length === 0) {\n        return runtimeOps.fail(\n          `corpus directory contains no readable non-empty .ndjson files: ${entry}`\n        );\n      }",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-build.ts",
+          "find": "  if (options.reuseInstrumented) {",
+          "replace": "  if (false && options.reuseInstrumented) {",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-build.ts",
+          "find": "    const codegenFlags = buildHelperOps.pgoCodegenFlags(\n      opts.targetCpu,\n      opts.extraRustflags\n    );",
+          "replace": "    const codegenFlags = buildHelperOps.pgoCodegenFlags(\n      opts.targetCpu,\n      \"\"\n    );",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-build.ts",
+          "find": "      if (files.length === 0) {\n        return runtimeOps.fail(\n          `no non-empty ${task.label} profile data generated`\n        );\n      }",
+          "replace": "      if (false && files.length === 0) {\n        return runtimeOps.fail(\n          `no non-empty ${task.label} profile data generated`\n        );\n      }",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/types.ts",
+          "find": "export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 300_000;",
+          "replace": "export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 60_000;",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  if (options.fileTimeoutMs !== undefined) {\n    return options.fileTimeoutMs;\n  }",
+          "replace": "  if (false && options.fileTimeoutMs !== undefined) {\n    return options.fileTimeoutMs;\n  }",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  if (options.sample === undefined) {\n    return undefined;\n  }",
+          "replace": "  if (false && options.sample === undefined) {\n    return undefined;\n  }",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  return Math.max(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, options.timeoutMs);",
+          "replace": "  return DEFAULT_SAMPLE_FILE_TIMEOUT_MS;",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  return Math.max(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, options.timeoutMs);",
+          "replace": "  return options.timeoutMs;",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-limits.ts",
+          "find": "    const effectiveFileTimeoutMs = resolveLimitsFileTimeoutMs({\n      fileTimeoutMs: opts.fileTimeoutMs,\n      sample: opts.sample,\n      timeoutMs: opts.timeoutMs,\n    });",
+          "replace": "    const effectiveFileTimeoutMs = opts.fileTimeoutMs;",
+          "killedBy": "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-limits.ts",
+          "find": "      timeoutMs: opts.timeoutMs,",
+          "replace": "      timeoutMs: 1,",
+          "killedBy": "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-limits.ts",
+          "find": "      fileTimeoutMs: opts.fileTimeoutMs,",
+          "replace": "      fileTimeoutMs: undefined,",
+          "killedBy": "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT"
+        }
+      ]
+    }
+  }
+}
