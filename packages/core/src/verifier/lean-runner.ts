@@ -166,13 +166,6 @@ export const makeLeanAudit = ({
       };
       yield* Effect.forEach(local.files, put, { concurrency: 1 });
       const e1 = prepareLeanEnv({ lean, env, eh });
-      const [rD, dBin] = yield* getDrv({
-        s: spawner,
-        fs,
-        lean,
-        env: e1,
-        sandbox: s0,
-      });
       const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
       const oleanStage = yield* makeOleanStage({ fs, prefix: "ps-dep-" });
       const { depDir } = oleanStage;
@@ -208,25 +201,39 @@ export const makeLeanAudit = ({
         );
       };
       const rnd = () => randomBytes(8).toString("hex");
-      const oleans: ReadonlyArray<OleanArtifact> = external
-        ? yield* stageExternalOleans({
-            spawner,
-            fs,
-            lean,
-            env: e1,
-            sandboxBin: s0[1] ?? "",
-            guard: mg,
-            timeoutMs: ms,
-            nonce: rnd,
-            run,
-            stage: oleanStage,
-            projectDir: realpathSync(projDir),
-            dirs: searchDirs,
-            roots: policy.roots,
-            metaRoots: policy.metaRoots,
-            seeds: local.externals,
-          })
-        : [];
+      const drv = getDrv({
+        s: spawner,
+        fs,
+        lean,
+        env: e1,
+        sandbox: s0,
+      });
+      const noOleans: ReadonlyArray<OleanArtifact> = [];
+      const [[rD, dBin], oleans] = external
+        ? yield* Effect.all(
+            [
+              drv,
+              stageExternalOleans({
+                spawner,
+                fs,
+                lean,
+                env: e1,
+                sandboxBin: s0[1] ?? "",
+                guard: mg,
+                timeoutMs: ms,
+                nonce: rnd,
+                run,
+                stage: oleanStage,
+                projectDir: realpathSync(projDir),
+                dirs: searchDirs,
+                roots: policy.roots,
+                metaRoots: policy.metaRoots,
+                seeds: local.externals,
+              }),
+            ],
+            { concurrency: 2 }
+          )
+        : [yield* drv, noOleans] as const;
       const sc = external
         ? {
             ...local,
