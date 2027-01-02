@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
 
@@ -7,7 +8,7 @@ import * as Effect from "effect/Effect";
 
 import { withTempProject, writeLeanFile } from "./assay-harness.fake.ts";
 import { LEAN, driverSection } from "./driver-batch.fake.ts";
-import { buildFixture } from "./lean-services.fake.ts";
+import { buildFixture, reusingCompile } from "./lean-services.fake.ts";
 
 const exec = promisify(execFile);
 
@@ -80,6 +81,52 @@ const probeSource = (check: Check) =>
     "\n"
   );
 
+const compileProbeBin = ({
+  probeDir,
+  probeSrc,
+  probeC,
+  probeBin,
+}: {
+  readonly probeDir: string;
+  readonly probeSrc: string;
+  readonly probeC: string;
+  readonly probeBin: string;
+}) => {
+  const sysroot = path.dirname(path.dirname(LEAN));
+  const leanc = path.join(path.dirname(LEAN), "leanc");
+  const compileEnv = {
+    PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+    LEAN_PATH: probeDir,
+    LEAN_SYSROOT: sysroot,
+  };
+  const step = (command: string, stepArgs: ReadonlyArray<string>) =>
+    reusingCompile({
+      command,
+      args: stepArgs,
+      cwd: probeDir,
+      env: compileEnv,
+      extendEnv: false,
+      run: Effect.tryPromise(() =>
+        exec(command, [...stepArgs], {
+          cwd: probeDir,
+          env: compileEnv,
+          maxBuffer: 1 << 26,
+        })
+      ),
+    });
+  return Effect.andThen(
+    step(LEAN, ["-j1", "-Dlinter.all=false", "-c", probeC, probeSrc]),
+    step(leanc, [
+      "-O0",
+      probeC,
+      "-o",
+      probeBin,
+      "-lleanshared",
+      `-Wl,-rpath,${path.join(sysroot, "lib/lean")}`,
+    ])
+  );
+};
+
 export const runDriverProbe = ({
   source,
   sample,
@@ -91,30 +138,62 @@ export const runDriverProbe = ({
   readonly main?: string;
   readonly args?: ReadonlyArray<string>;
 }) =>
-  withTempProject("driver-probe-")((cwd) =>
+  withTempProject("driver-probe-")((root) =>
     Effect.gen(function* () {
-      if (sample !== undefined) {
-        writeLeanFile(cwd)("Sample.lean", sample);
-        if (main !== undefined) writeLeanFile(cwd)("Main.lean", main);
-        yield* buildFixture({
-          lean: LEAN,
-          cwd,
-          steps: [
-            ["-o", "Sample.olean", "Sample.lean"],
-            ...(main === undefined ? [] : [["-o", "Main.olean", "Main.lean"]]),
-          ],
-        });
-      }
-      writeLeanFile(cwd)("Probe.lean", source);
+      const sampleDir = path.join(root, "sample");
+      const probeDir = path.join(root, "probe");
+      fs.mkdirSync(sampleDir);
+      fs.mkdirSync(probeDir);
+      const steps: ReadonlyArray<ReadonlyArray<string>> =
+        main === undefined
+          ? [["-o", "Sample.olean", "Sample.lean"]]
+          : [
+              ["-o", "Sample.olean", "Sample.lean"],
+              ["-o", "Main.olean", "Main.lean"],
+            ];
+      const buildSample =
+        sample === undefined
+          ? Effect.void
+          : Effect.suspend(() => {
+              writeLeanFile(sampleDir)("Sample.lean", sample);
+              if (main !== undefined)
+                writeLeanFile(sampleDir)("Main.lean", main);
+              return buildFixture({ lean: LEAN, cwd: sampleDir, steps });
+            });
+      const probeSrc = path.join(probeDir, "Probe.lean");
+      const probeC = path.join(probeDir, "probe.c");
+      const probeBin = path.join(probeDir, "probe");
+      const sysroot = path.dirname(path.dirname(LEAN));
+      const leanc = path.join(path.dirname(LEAN), "leanc");
+      const canCompile =
+        process.platform !== "win32" &&
+        fs.existsSync(path.join(sysroot, "lib/lean")) &&
+        fs.existsSync(leanc);
+      writeLeanFile(probeDir)("Probe.lean", source);
+      const buildProbe = canCompile
+        ? compileProbeBin({ probeDir, probeSrc, probeC, probeBin })
+        : Effect.void;
+      yield* Effect.all([buildSample, buildProbe], { concurrency: 2 });
       const { stdout } = yield* Effect.tryPromise(() =>
-        exec(
-          LEAN,
-          ["-j1", "-Dlinter.all=false", "--run", "Probe.lean", ...args],
-          {
-            cwd,
-            env: { PATH: path.dirname(LEAN), LEAN_PATH: "." },
-          }
-        )
+        canCompile
+          ? exec(probeBin, [...args], {
+              cwd: sampleDir,
+              env: {
+                PATH: `${path.dirname(LEAN)}:/usr/bin:/bin`,
+                LEAN_PATH: sampleDir,
+                LEAN_SYSROOT: sysroot,
+              },
+              maxBuffer: 1 << 26,
+            })
+          : exec(
+              LEAN,
+              ["-j1", "-Dlinter.all=false", "--run", probeSrc, ...args],
+              {
+                cwd: sampleDir,
+                env: { PATH: path.dirname(LEAN), LEAN_PATH: "." },
+                maxBuffer: 1 << 26,
+              }
+            )
       );
       return stdout;
     })

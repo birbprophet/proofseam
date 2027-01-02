@@ -3,12 +3,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert } from "@effect/vitest";
-import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
@@ -19,7 +18,9 @@ import {
   type Tape,
 } from "../tape-replay.fake.ts";
 import { probeTheorems } from "./driver-probe.fake.ts";
+import { makeLeanAudit, makeLeanAuditContext } from "./lean-runner.ts";
 import * as LeanServices from "./lean-services.fake.ts";
+import { makeLeanDriverCache } from "./sandbox/driver-cache.ts";
 import type { Shape } from "./vacuity-premise/shapes-core.fake.ts";
 import {
   EXHAUSTED,
@@ -31,6 +32,17 @@ interface Case {
   readonly key: (typeof KEYS)[number];
   readonly value: number;
 }
+
+const DRIVER_CACHE = makeLeanDriverCache();
+const HOST_SERVICES = Effect.runSync(
+  Effect.cached(
+    Effect.uninterruptible(
+      Effect.suspend(() =>
+        Layer.buildWithScope(LeanServices.layer, Scope.makeUnsafe())
+      )
+    )
+  )
+);
 
 it.live(
   "separates refuted claims from contradictory premises",
@@ -54,7 +66,7 @@ it.live(
             Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
         );
         const name = (i: number) => `t${String(i)}`;
-        const bucketCount = 1;
+        const bucketCount = 2;
         const buckets = Arr.makeBy(bucketCount, (b) =>
           Arr.filter(
             Arr.map(cases, (c, i) => [c, i] as const),
@@ -74,26 +86,26 @@ it.live(
           );
           return mod;
         });
-        const driverCache = yield* Effect.acquireRelease(
-          Effect.sync(() => V.makeLeanDriverCache()),
-          (c) => Effect.sync(() => c.dispose())
+        const cfg = {
+          projectDir: dir,
+          workspaceDir: dir,
+          sandboxMode: "auto" as const,
+          driverCache: DRIVER_CACHE,
+        };
+        const host = yield* HOST_SERVICES;
+        const scope = yield* Effect.scope;
+        const ctx = yield* makeLeanAuditContext(cfg).pipe(
+          Scope.provide(scope),
+          Effect.provideContext(host)
         );
-        const services = yield* Layer.build(
-          V.makeLean4VerifierLayer({
-            projectDir: dir,
-            workspaceDir: dir,
-            sandboxMode: "auto",
-            driverCache,
-          }).pipe(Layer.provide(LeanServices.layer))
-        );
-        const backend = Context.get(services, V.VerifierBackend);
+        const auditModule = makeLeanAudit({ cfg, ctx, strictInternal: false });
         fs.writeFileSync(path.join(dir, "Exhausted.lean"), EXHAUSTED);
         const [sampleReports, exhausted] = yield* Effect.all(
           [
             Effect.forEach(
               sampleModules,
               (mod) =>
-                backend.auditModule({
+                auditModule({
                   moduleName: mod,
                   specHash: "unpinned",
                   sourcePath: `${mod}.lean`,
@@ -101,7 +113,7 @@ it.live(
               { concurrency: bucketCount }
             ),
             Effect.result(
-              backend.auditModule({
+              auditModule({
                 moduleName: "Exhausted",
                 specHash: "unpinned",
                 sourcePath: "Exhausted.lean",

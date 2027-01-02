@@ -1,8 +1,9 @@
-import type * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 
+import type { VacuityStatus } from "../../contract/receipt/verification.ts";
+
 export interface Shape {
-  readonly expected: C.VacuityStatus;
+  readonly expected: VacuityStatus;
   readonly hypotheses: number;
   readonly render: (id: string, c: number) => string;
   readonly derived?: (id: string) => ReadonlyArray<string>;
