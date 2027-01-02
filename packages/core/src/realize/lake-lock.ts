@@ -1,16 +1,17 @@
+import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
   constants,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
   realpathSync,
   statSync,
-  unlinkSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -25,26 +26,72 @@ import { decodeStrictUtf8 } from "../strict-utf8.ts";
 import { LIVE_CLOCK } from "./proc-watchdog.ts";
 
 export const LAKE_WORKSPACE_LOCK_FILE = ".proofseam-lake.lock";
-export const LAKE_WORKSPACE_RECLAIM_FILE = ".proofseam-lake.reclaim.lock";
 export const DEFAULT_LAKE_LOCK_TIMEOUT_MS = 180_000;
 export const DEFAULT_LAKE_LOCK_POLL_MS = 50;
-export const DEFAULT_LAKE_LOCK_STALE_MS = 300_000;
-export const DEFAULT_LAKE_RECLAIM_STALE_MS = 30_000;
 export const LAKE_GIT_ENV = {
   GIT_OPTIONAL_LOCKS: "0",
 } as const;
 
 const MAX_LOCK_FILE_BYTES = 1024;
 const MAX_PID = 0xffffffff;
+const FLOCK_CONTENDED_EXIT = 75;
+const FLOCK_USAGE_EXIT = 64;
+const FLOCK_HELPER_TIMEOUT_MS = 5_000;
 const RECORD_RE =
   /^pid=([1-9]\d*)\ntoken=([0-9a-f]{16})\nstarted_ms=(\d+)\n?$/u;
-const CREATE_FLAGS =
-  constants.O_WRONLY |
+const OPEN_LOCK_FLAGS =
+  constants.O_RDWR |
   constants.O_CREAT |
-  constants.O_EXCL |
-  constants.O_NOFOLLOW;
-const READ_FLAGS =
+  constants.O_NOFOLLOW |
+  constants.O_NONBLOCK;
+const READ_LOCK_FLAGS =
   constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+const PERL_FLOCK_SCRIPT =
+  'use Fcntl qw(:flock); use Errno; open my $f, "+<&=", 3 or exit 2; exit 0 if flock($f, LOCK_EX | LOCK_NB); exit($!{EWOULDBLOCK} || $!{EAGAIN} ? 75 : 2);';
+const PYTHON_FLOCK_SCRIPT =
+  "import errno, fcntl, sys\ntry:\n fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError as e:\n sys.exit(75 if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN) else 2)";
+
+interface FlockBackend {
+  readonly cmd: string;
+  readonly args: ReadonlyArray<string>;
+  readonly allowUsageFallback: boolean;
+}
+
+const FLOCK_BACKENDS: ReadonlyArray<FlockBackend> = [
+  {
+    cmd: "/usr/bin/flock",
+    args: ["-E", String(FLOCK_CONTENDED_EXIT), "-n", "3"],
+    allowUsageFallback: true,
+  },
+  {
+    cmd: "flock",
+    args: ["-E", String(FLOCK_CONTENDED_EXIT), "-n", "3"],
+    allowUsageFallback: true,
+  },
+  {
+    cmd: "/usr/bin/perl",
+    args: ["-e", PERL_FLOCK_SCRIPT],
+    allowUsageFallback: false,
+  },
+  {
+    cmd: "perl",
+    args: ["-e", PERL_FLOCK_SCRIPT],
+    allowUsageFallback: false,
+  },
+  {
+    cmd: "/usr/bin/python3",
+    args: ["-c", PYTHON_FLOCK_SCRIPT],
+    allowUsageFallback: false,
+  },
+  {
+    cmd: "python3",
+    args: ["-c", PYTHON_FLOCK_SCRIPT],
+    allowUsageFallback: false,
+  },
+];
+
+let cachedFlockBackend: FlockBackend | undefined;
 
 export const LakeLockErrorCode = S.Literals([
   "invalid-options",
@@ -71,15 +118,10 @@ export interface LakeLockRecord {
   readonly startedMs: number;
 }
 
-export type LakeLockState = "busy" | "stale-dead-pid" | "stale-expired";
-
 export interface LakeLockOptions {
   readonly workspaceDir: string;
   readonly timeoutMs?: number | undefined;
   readonly pollMs?: number | undefined;
-  readonly staleMs?: number | undefined;
-  readonly reclaimStaleMs?: number | undefined;
-  readonly isPidAlive?: ((pid: number) => boolean) | undefined;
   readonly nowMs?: (() => number) | undefined;
 }
 
@@ -87,31 +129,32 @@ export interface LakeLockPaths {
   readonly workspaceDir: string;
   readonly lakeDir: string;
   readonly lockPath: string;
-  readonly reclaimPath: string;
 }
 
 interface ResolvedLakeLockOptions {
   readonly workspaceDir: string;
   readonly timeoutMs: number;
   readonly pollMs: number;
-  readonly staleMs: number;
-  readonly reclaimStaleMs: number;
-  readonly isPidAlive: (pid: number) => boolean;
   readonly nowMs: () => number;
 }
 
-interface LockFileSnapshot {
-  readonly kind: "file";
-  readonly raw: string;
-  readonly mtimeMs: number;
-  readonly ino: number;
-  readonly dev: number;
+interface LockHandle {
+  readonly fd: number;
+  readonly lockPath: string;
+  closed: boolean;
 }
 
-type ReadLockResult =
-  | { readonly kind: "missing" }
-  | LockFileSnapshot
+type AcquireAttempt =
+  | { readonly kind: "acquired"; readonly handle: LockHandle }
+  | { readonly kind: "busy" }
+  | { readonly kind: "retry" }
   | { readonly kind: "error"; readonly error: LakeLockError };
+
+type FlockOutcome =
+  | { readonly kind: "acquired" }
+  | { readonly kind: "busy" }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "error"; readonly message: string };
 
 const errCodeOf = (error: unknown): string | undefined =>
   typeof error === "object" &&
@@ -135,6 +178,15 @@ const makeError = (
     ...(lockPath === undefined ? {} : { lockPath }),
   });
 
+const monotonicNowMs = (): number =>
+  Number(process.hrtime.bigint() / 1_000_000n);
+
+const closeFdQuietly = (fd: number): void => {
+  R.try(() => {
+    closeSync(fd);
+  });
+};
+
 export const formatLakeLockRecord = (record: LakeLockRecord): string =>
   `pid=${String(record.pid)}\ntoken=${record.token}\nstarted_ms=${String(record.startedMs)}\n`;
 
@@ -156,30 +208,6 @@ export const parseLakeLockRecord = (
   if (!Number.isSafeInteger(startedMs) || startedMs < 0)
     return R.fail("Lake lock record started_ms out of range");
   return R.succeed({ pid, token, startedMs });
-};
-
-export const defaultIsPidAlive = (pid: number): boolean => {
-  if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return errCodeOf(error) !== "ESRCH";
-  }
-};
-
-export const classifyLakeLockState = (input: {
-  readonly record: LakeLockRecord | undefined;
-  readonly nowMs: number;
-  readonly mtimeMs: number;
-  readonly staleMs: number;
-  readonly isPidAlive: (pid: number) => boolean;
-}): LakeLockState => {
-  if (input.record !== undefined)
-    return input.isPidAlive(input.record.pid) ? "busy" : "stale-dead-pid";
-  return input.nowMs - input.mtimeMs >= input.staleMs
-    ? "stale-expired"
-    : "busy";
 };
 
 const validatePositiveInt = (
@@ -218,26 +246,11 @@ const resolveOptions = (
     1
   );
   if (R.isFailure(pollMs)) return R.fail(pollMs.failure);
-  const staleMs = validatePositiveInt(
-    "staleMs",
-    options.staleMs ?? DEFAULT_LAKE_LOCK_STALE_MS,
-    1
-  );
-  if (R.isFailure(staleMs)) return R.fail(staleMs.failure);
-  const reclaimStaleMs = validatePositiveInt(
-    "reclaimStaleMs",
-    options.reclaimStaleMs ?? DEFAULT_LAKE_RECLAIM_STALE_MS,
-    1
-  );
-  if (R.isFailure(reclaimStaleMs)) return R.fail(reclaimStaleMs.failure);
   return R.succeed({
     workspaceDir: options.workspaceDir,
     timeoutMs: timeoutMs.success,
     pollMs: pollMs.success,
-    staleMs: staleMs.success,
-    reclaimStaleMs: reclaimStaleMs.success,
-    isPidAlive: options.isPidAlive ?? defaultIsPidAlive,
-    nowMs: options.nowMs ?? (() => Date.now()),
+    nowMs: options.nowMs ?? monotonicNowMs,
   });
 };
 
@@ -350,44 +363,166 @@ export const resolveLakeLockPaths = (
     workspaceDir: canonical.success,
     lakeDir,
     lockPath: join(lakeDir, LAKE_WORKSPACE_LOCK_FILE),
-    reclaimPath: join(lakeDir, LAKE_WORKSPACE_RECLAIM_FILE),
   });
 };
 
-const readRegularLockFile = (lockPath: string): ReadLockResult => {
-  const st = lstatSync(lockPath, { throwIfNoEntry: false });
-  if (st === undefined) return { kind: "missing" };
-  if (st.isSymbolicLink())
+const runFlockBackend = (backend: FlockBackend, fd: number): FlockOutcome => {
+  const result = spawnSync(backend.cmd, [...backend.args], {
+    stdio: ["ignore", "ignore", "ignore", fd],
+    timeout: FLOCK_HELPER_TIMEOUT_MS,
+  });
+  if (result.error !== undefined) {
+    const code = errCodeOf(result.error);
+    if (code === "ENOENT" || code === "EACCES") return { kind: "unavailable" };
     return {
       kind: "error",
-      error: makeError(
-        "symlink-rejected",
-        `Symlink rejected for Lake workspace lock: ${lockPath}`,
-        lockPath
-      ),
+      message: `${backend.cmd} failed: ${errMsgOf(result.error)}`,
     };
-  if (!st.isFile())
+  }
+  if (result.signal !== null)
     return {
       kind: "error",
-      error: makeError(
-        "invalid-lock-file",
-        `Lake workspace lock path is not a regular file: ${lockPath}`,
-        lockPath
-      ),
+      message: `${backend.cmd} terminated by signal ${result.signal}`,
     };
+  if (result.status === 0) return { kind: "acquired" };
+  if (result.status === FLOCK_CONTENDED_EXIT) return { kind: "busy" };
+  if (backend.allowUsageFallback && result.status === FLOCK_USAGE_EXIT)
+    return { kind: "unavailable" };
+  return {
+    kind: "error",
+    message: `${backend.cmd} exited with status ${String(result.status)}`,
+  };
+};
+
+const tryFlockDescriptor = (
+  fd: number,
+  lockPath: string
+): R.Result<"acquired" | "busy", LakeLockError> => {
+  if (cachedFlockBackend !== undefined) {
+    const outcome = runFlockBackend(cachedFlockBackend, fd);
+    if (outcome.kind === "acquired" || outcome.kind === "busy")
+      return R.succeed(outcome.kind);
+    if (outcome.kind === "error")
+      return R.fail(
+        makeError(
+          "io-error",
+          `Unable to acquire OS flock for ${lockPath}: ${outcome.message}`,
+          lockPath
+        )
+      );
+    cachedFlockBackend = undefined;
+  }
+  for (const backend of FLOCK_BACKENDS) {
+    const outcome = runFlockBackend(backend, fd);
+    if (outcome.kind === "acquired" || outcome.kind === "busy") {
+      cachedFlockBackend = backend;
+      return R.succeed(outcome.kind);
+    }
+    if (outcome.kind === "error")
+      return R.fail(
+        makeError(
+          "io-error",
+          `Unable to acquire OS flock for ${lockPath}: ${outcome.message}`,
+          lockPath
+        )
+      );
+  }
+  return R.fail(
+    makeError(
+      "io-error",
+      `No OS flock backend available to lock ${lockPath}`,
+      lockPath
+    )
+  );
+};
+
+const describeLockHolder = (lockPath: string): string => {
   const opened = R.try({
-    try: () => openSync(lockPath, READ_FLAGS),
+    try: () => openSync(lockPath, READ_LOCK_FLAGS),
+    catch: (error) => error,
+  });
+  if (R.isFailure(opened)) return "active holder";
+  const fd = opened.success;
+  try {
+    const fst = fstatSync(fd);
+    if (!fst.isFile() || fst.size === 0 || fst.size > MAX_LOCK_FILE_BYTES)
+      return "active holder";
+    const bytes = readFileSync(fd);
+    const decoded = R.try({
+      try: () => decodeStrictUtf8(bytes),
+      catch: () => "",
+    });
+    if (R.isFailure(decoded)) return "active holder";
+    const parsed = parseLakeLockRecord(decoded.success);
+    return R.isSuccess(parsed)
+      ? `pid ${String(parsed.success.pid)}`
+      : "active holder";
+  } catch {
+    return "active holder";
+  } finally {
+    closeFdQuietly(fd);
+  }
+};
+
+const tryAcquireOnce = (
+  lockPath: string,
+  token: string,
+  startedMs: number
+): AcquireAttempt => {
+  const preStat = R.try({
+    try: () => lstatSync(lockPath, { throwIfNoEntry: false }),
+    catch: (error) => error,
+  });
+  if (R.isFailure(preStat))
+    return {
+      kind: "error",
+      error: makeError(
+        "io-error",
+        `Unable to inspect Lake workspace lock ${lockPath}: ${errMsgOf(preStat.failure)}`,
+        lockPath
+      ),
+    };
+  if (preStat.success !== undefined) {
+    if (preStat.success.isSymbolicLink())
+      return {
+        kind: "error",
+        error: makeError(
+          "symlink-rejected",
+          `Symlink rejected for Lake workspace lock: ${lockPath}`,
+          lockPath
+        ),
+      };
+    if (!preStat.success.isFile())
+      return {
+        kind: "error",
+        error: makeError(
+          "invalid-lock-file",
+          `Lake workspace lock path is not a regular file: ${lockPath}`,
+          lockPath
+        ),
+      };
+  }
+  const opened = R.try({
+    try: () => openSync(lockPath, OPEN_LOCK_FLAGS, 0o600),
     catch: (error) => error,
   });
   if (R.isFailure(opened)) {
     const code = errCodeOf(opened.failure);
-    if (code === "ENOENT") return { kind: "missing" };
     if (code === "ELOOP")
       return {
         kind: "error",
         error: makeError(
           "symlink-rejected",
           `Symlink rejected for Lake workspace lock: ${lockPath}`,
+          lockPath
+        ),
+      };
+    if (code === "EISDIR")
+      return {
+        kind: "error",
+        error: makeError(
+          "invalid-lock-file",
+          `Lake workspace lock path is not a regular file: ${lockPath}`,
           lockPath
         ),
       };
@@ -401,6 +536,7 @@ const readRegularLockFile = (lockPath: string): ReadLockResult => {
     };
   }
   const fd = opened.success;
+  let keepFd = false;
   try {
     const fst = fstatSync(fd);
     if (!fst.isFile())
@@ -412,169 +548,84 @@ const readRegularLockFile = (lockPath: string): ReadLockResult => {
           lockPath
         ),
       };
-    if (fst.size > MAX_LOCK_FILE_BYTES)
+    const locked = tryFlockDescriptor(fd, lockPath);
+    if (R.isFailure(locked)) return { kind: "error", error: locked.failure };
+    if (locked.success === "busy") return { kind: "busy" };
+    const pathStat = lstatSync(lockPath, { throwIfNoEntry: false });
+    if (pathStat === undefined) return { kind: "retry" };
+    if (pathStat.isSymbolicLink())
       return {
-        kind: "file",
-        raw: "",
-        mtimeMs: fst.mtimeMs,
-        ino: fst.ino,
-        dev: fst.dev,
+        kind: "error",
+        error: makeError(
+          "symlink-rejected",
+          `Symlink rejected for Lake workspace lock: ${lockPath}`,
+          lockPath
+        ),
       };
-    const bytes = readFileSync(fd);
-    const decoded = R.try({
-      try: () => decodeStrictUtf8(bytes),
-      catch: () => "",
-    });
-    return {
-      kind: "file",
-      raw: R.isSuccess(decoded) ? decoded.success : "",
-      mtimeMs: fst.mtimeMs,
-      ino: fst.ino,
-      dev: fst.dev,
-    };
+    if (!pathStat.isFile())
+      return {
+        kind: "error",
+        error: makeError(
+          "invalid-lock-file",
+          `Lake workspace lock path is not a regular file: ${lockPath}`,
+          lockPath
+        ),
+      };
+    if (pathStat.dev !== fst.dev || pathStat.ino !== fst.ino)
+      return { kind: "retry" };
+    const payload = Buffer.from(
+      formatLakeLockRecord({
+        pid: process.pid,
+        token,
+        startedMs,
+      }),
+      "utf8"
+    );
+    ftruncateSync(fd, 0);
+    let written = 0;
+    while (written < payload.length) {
+      const count = writeSync(
+        fd,
+        payload,
+        written,
+        payload.length - written,
+        written
+      );
+      if (count <= 0)
+        return {
+          kind: "error",
+          error: makeError(
+            "io-error",
+            `Short write while initializing Lake workspace lock ${lockPath}`,
+            lockPath
+          ),
+        };
+      written += count;
+    }
+    keepFd = true;
+    return { kind: "acquired", handle: { fd, lockPath, closed: false } };
   } catch (error) {
     return {
       kind: "error",
       error: makeError(
         "io-error",
-        `Unable to read Lake workspace lock ${lockPath}: ${errMsgOf(error)}`,
+        `Unable to initialize Lake workspace lock ${lockPath}: ${errMsgOf(error)}`,
         lockPath
       ),
     };
   } finally {
-    closeSync(fd);
+    if (!keepFd) closeFdQuietly(fd);
   }
 };
 
-const tryCreateLockFile = (
-  lockPath: string,
-  payload: string
-): R.Result<"created" | "exists", LakeLockError> => {
-  const opened = R.try({
-    try: () => openSync(lockPath, CREATE_FLAGS, 0o600),
-    catch: (error) => error,
+const releaseLockHandle = (handle: LockHandle): void => {
+  if (handle.closed) return;
+  handle.closed = true;
+  R.try(() => {
+    ftruncateSync(handle.fd, 0);
   });
-  if (R.isFailure(opened)) {
-    const code = errCodeOf(opened.failure);
-    if (code === "EEXIST") return R.succeed("exists");
-    if (code === "ELOOP")
-      return R.fail(
-        makeError(
-          "symlink-rejected",
-          `Symlink rejected for Lake workspace lock: ${lockPath}`,
-          lockPath
-        )
-      );
-    return R.fail(
-      makeError(
-        "io-error",
-        `Unable to create Lake workspace lock ${lockPath}: ${errMsgOf(opened.failure)}`,
-        lockPath
-      )
-    );
-  }
-  const fd = opened.success;
-  try {
-    writeFileSync(fd, payload, "utf8");
-  } catch (error) {
-    R.try(() => unlinkSync(lockPath));
-    return R.fail(
-      makeError(
-        "io-error",
-        `Unable to write Lake workspace lock ${lockPath}: ${errMsgOf(error)}`,
-        lockPath
-      )
-    );
-  } finally {
-    closeSync(fd);
-  }
-  return R.succeed("created");
+  closeFdQuietly(handle.fd);
 };
-
-const unlinkIfRegular = (filePath: string): void => {
-  const st = lstatSync(filePath, { throwIfNoEntry: false });
-  if (st === undefined || st.isSymbolicLink() || !st.isFile()) return;
-  try {
-    unlinkSync(filePath);
-  } catch (error) {
-    if (errCodeOf(error) !== "ENOENT") throw error;
-  }
-};
-
-const tryReclaimStaleLock = (input: {
-  readonly lockPath: string;
-  readonly reclaimPath: string;
-  readonly snapshot: LockFileSnapshot;
-  readonly nowMs: number;
-  readonly reclaimStaleMs: number;
-  readonly token: string;
-}): R.Result<boolean, LakeLockError> => {
-  const reclaimExisting = lstatSync(input.reclaimPath, {
-    throwIfNoEntry: false,
-  });
-  if (reclaimExisting !== undefined) {
-    if (reclaimExisting.isSymbolicLink())
-      return R.fail(
-        makeError(
-          "symlink-rejected",
-          `Symlink rejected for Lake reclaim lock: ${input.reclaimPath}`,
-          input.reclaimPath
-        )
-      );
-    if (!reclaimExisting.isFile())
-      return R.fail(
-        makeError(
-          "invalid-lock-file",
-          `Lake reclaim lock path is not a regular file: ${input.reclaimPath}`,
-          input.reclaimPath
-        )
-      );
-    if (input.nowMs - reclaimExisting.mtimeMs >= input.reclaimStaleMs)
-      unlinkIfRegular(input.reclaimPath);
-  }
-  const reclaimPayload = formatLakeLockRecord({
-    pid: process.pid,
-    token: input.token,
-    startedMs: input.nowMs,
-  });
-  const claim = tryCreateLockFile(input.reclaimPath, reclaimPayload);
-  if (R.isFailure(claim)) return R.fail(claim.failure);
-  if (claim.success === "exists") return R.succeed(false);
-  try {
-    const current = readRegularLockFile(input.lockPath);
-    if (current.kind === "missing") return R.succeed(true);
-    if (current.kind === "error") return R.fail(current.error);
-    if (
-      current.raw === input.snapshot.raw &&
-      current.ino === input.snapshot.ino &&
-      current.dev === input.snapshot.dev
-    ) {
-      unlinkIfRegular(input.lockPath);
-      return R.succeed(true);
-    }
-    return R.succeed(false);
-  } finally {
-    const owned = readRegularLockFile(input.reclaimPath);
-    if (owned.kind === "file") {
-      const parsed = parseLakeLockRecord(owned.raw);
-      if (R.isSuccess(parsed) && parsed.success.token === input.token)
-        unlinkIfRegular(input.reclaimPath);
-    }
-  }
-};
-
-const releaseOwnedLock = (lockPath: string, token: string): void => {
-  const current = readRegularLockFile(lockPath);
-  if (current.kind !== "file") return;
-  const parsed = parseLakeLockRecord(current.raw);
-  if (R.isSuccess(parsed) && parsed.success.token === token)
-    unlinkIfRegular(lockPath);
-};
-
-interface LockHandle {
-  readonly lockPath: string;
-  readonly token: string;
-}
 
 const acquireLakeLock = (
   options: LakeLockOptions
@@ -585,53 +636,21 @@ const acquireLakeLock = (
     const token = randomBytes(8).toString("hex");
     const startedAt = cfg.nowMs();
     for (;;) {
-      const now = cfg.nowMs();
-      const payload = formatLakeLockRecord({
-        pid: process.pid,
-        token,
-        startedMs: now,
-      });
-      const created = yield* E.fromResult(
-        tryCreateLockFile(paths.lockPath, payload)
-      );
-      if (created === "created") return { lockPath: paths.lockPath, token };
-      const existing = readRegularLockFile(paths.lockPath);
-      if (existing.kind === "missing") continue;
-      if (existing.kind === "error") return yield* existing.error;
-      const parsed = parseLakeLockRecord(existing.raw);
-      const record = R.isSuccess(parsed) ? parsed.success : undefined;
-      const state = classifyLakeLockState({
-        record,
-        nowMs: now,
-        mtimeMs: existing.mtimeMs,
-        staleMs: cfg.staleMs,
-        isPidAlive: cfg.isPidAlive,
-      });
-      if (state !== "busy") {
-        const reclaimed = yield* E.fromResult(
-          tryReclaimStaleLock({
-            lockPath: paths.lockPath,
-            reclaimPath: paths.reclaimPath,
-            snapshot: existing,
-            nowMs: now,
-            reclaimStaleMs: cfg.reclaimStaleMs,
-            token: randomBytes(8).toString("hex"),
-          })
-        );
-        if (reclaimed) continue;
-      }
-      if (now - startedAt >= cfg.timeoutMs) {
-        const holder =
-          record === undefined
-            ? "uninitialized holder"
-            : `pid ${String(record.pid)}`;
+      const wallNow = yield* Clock.currentTimeMillis;
+      const attempt = tryAcquireOnce(paths.lockPath, token, wallNow);
+      if (attempt.kind === "acquired") return attempt.handle;
+      if (attempt.kind === "error") return yield* attempt.error;
+      const elapsed = Math.max(0, cfg.nowMs() - startedAt);
+      if (elapsed >= cfg.timeoutMs) {
+        const holder = describeLockHolder(paths.lockPath);
         return yield* makeError(
           "lock-timeout",
           `Timed out after ${String(cfg.timeoutMs)}ms waiting for Lake workspace lock ${paths.lockPath} held by ${holder}`,
           paths.lockPath
         );
       }
-      yield* E.sleep(Duration.millis(cfg.pollMs));
+      const remaining = cfg.timeoutMs - elapsed;
+      yield* E.sleep(Duration.millis(Math.min(cfg.pollMs, remaining)));
     }
   }).pipe(E.provideService(Clock.Clock, LIVE_CLOCK));
 
@@ -641,7 +660,7 @@ export const withLakeWorkspaceLock = <A, Err, R>(
   E.scoped(
     E.acquireRelease(acquireLakeLock(input), (handle) =>
       E.sync(() => {
-        releaseOwnedLock(handle.lockPath, handle.token);
+        releaseLockHandle(handle);
       })
     ).pipe(E.andThen(input.effect))
   );
@@ -653,6 +672,6 @@ export const withLakeWorkspaceLockPromise = async <A>(
   try {
     return await input.run();
   } finally {
-    releaseOwnedLock(handle.lockPath, handle.token);
+    releaseLockHandle(handle);
   }
 };

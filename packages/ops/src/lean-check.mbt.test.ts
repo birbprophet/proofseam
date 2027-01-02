@@ -4,10 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import {
-  formatLakeLockRecord,
-  LAKE_WORKSPACE_LOCK_FILE,
-} from "@proofseam/core/realize";
+import { withLakeWorkspaceLockPromise } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -370,7 +367,7 @@ printf '{"outputs":"%s"}' "$hash" > "$out.trace"`
   60_000
 );
 
-it("lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure", () => {
+it("lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-lock-check-"));
   try {
     const script = "packages/ops/src/lean-check.ts";
@@ -424,29 +421,26 @@ it("lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and rele
         mode: 0o755,
       });
     }
-    const lockPath = path.join(lean, ".lake", LAKE_WORKSPACE_LOCK_FILE);
-    fs.writeFileSync(
-      lockPath,
-      formatLakeLockRecord({
-        pid: process.pid,
-        token: "0123456789abcdef",
-        startedMs: Date.now(),
-      })
-    );
-    const contended = spawnSync("bun", [script], {
-      cwd: root,
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        ELAN_HOME: build,
-        PROOFSEAM_LAKE_LOCK_TIMEOUT_MS: "80",
-      },
+    const contended = await withLakeWorkspaceLockPromise({
+      workspaceDir: lean,
+      timeoutMs: 1_000,
+      pollMs: 10,
+      run: () =>
+        Promise.resolve(
+          spawnSync("bun", [script], {
+            cwd: root,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              ELAN_HOME: build,
+              PROOFSEAM_LAKE_LOCK_TIMEOUT_MS: "80",
+            },
+          })
+        ),
     });
     assert.notStrictEqual(contended.status, 0);
     assert.isFalse(fs.existsSync(envLog));
-    assert.isTrue(fs.existsSync(lockPath));
 
-    fs.rmSync(lockPath);
     const released = spawnSync("bun", [script], {
       cwd: root,
       encoding: "utf8",
@@ -458,7 +452,13 @@ it("lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and rele
     });
     assert.strictEqual(released.status, 19);
     assert.strictEqual(fs.readFileSync(envLog, "utf8"), "0");
-    assert.isFalse(fs.existsSync(lockPath));
+    const unlocked = await withLakeWorkspaceLockPromise({
+      workspaceDir: lean,
+      timeoutMs: 0,
+      pollMs: 10,
+      run: () => Promise.resolve("reacquired"),
+    });
+    assert.strictEqual(unlocked, "reacquired");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

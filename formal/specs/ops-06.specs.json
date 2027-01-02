@@ -121,6 +121,24 @@
         }
       ]
     },
+    "packages/ops/src/kcheck-self-check.mbt.test.ts": {
+      "covers": ["packages/ops/src/kcheck-self-check.ts"],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-self-check.ts",
+          "find": "  ...LAKE_GIT_ENV,\n",
+          "replace": "",
+          "killedBy": "kcheck:self-check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure"
+        },
+        {
+          "file": "packages/ops/src/kcheck-self-check.ts",
+          "find": "const runLocked = <A>(run: () => Promise<A>) =>\n  withLakeWorkspaceLockPromise({\n    workspaceDir: leanDir,\n    ...(lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs }),\n    run,\n  });",
+          "replace": "const runLocked = <A>(run: () => Promise<A>) => run();",
+          "killedBy": "kcheck:self-check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure"
+        }
+      ]
+    },
     "packages/ops/src/bug-replay.mbt.test.ts": {
       "covers": [
         "packages/ops/src/bug-replay.ts",

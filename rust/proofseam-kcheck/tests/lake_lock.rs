@@ -1,6 +1,7 @@
 use std::error::Error;
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -9,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[path = "support/lake_oracle.rs"]
 mod lake_oracle;
 
-use lake_oracle::{LAKE_LOCK_FILE, LAKE_RECLAIM_FILE, LakeLockOptions, acquire_lake_lock};
+use lake_oracle::{LAKE_LOCK_FILE, LakeLockOptions, acquire_lake_lock, run_child_with_stdin};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -57,8 +58,6 @@ fn concurrent_waiters_strictly_serialize_on_one_workspace() -> Result<()> {
                 LakeLockOptions {
                     timeout: Duration::from_millis(10_000),
                     poll: Duration::from_millis(10),
-                    stale: Duration::from_millis(60_000),
-                    reclaim_stale: Duration::from_millis(10_000),
                 },
             )
             .map_err(|err| err.to_string())?;
@@ -78,12 +77,21 @@ fn concurrent_waiters_strictly_serialize_on_one_workspace() -> Result<()> {
     }
     assert_eq!(max_active.load(Ordering::SeqCst), 1);
     assert_eq!(completed.load(Ordering::SeqCst), 6);
-    assert!(!workspace.join(".lake").join(LAKE_LOCK_FILE).exists());
+    let lock_path = workspace.join(".lake").join(LAKE_LOCK_FILE);
+    assert!(lock_path.exists());
+    let reacquired = acquire_lake_lock(
+        &workspace,
+        LakeLockOptions {
+            timeout: Duration::ZERO,
+            poll: Duration::from_millis(10),
+        },
+    )?;
+    drop(reacquired);
     Ok(())
 }
 
 #[test]
-fn timeout_fails_closed_for_live_holder_and_reclaims_dead_pid() -> Result<()> {
+fn timeout_fails_closed_for_live_holder_and_preserves_lock_inode() -> Result<()> {
     let dir = TempDir::new("lake-lock-lifecycle")?;
     let ws = dir.path();
     let held = acquire_lake_lock(
@@ -91,44 +99,154 @@ fn timeout_fails_closed_for_live_holder_and_reclaims_dead_pid() -> Result<()> {
         LakeLockOptions {
             timeout: Duration::from_millis(1_000),
             poll: Duration::from_millis(10),
-            stale: Duration::from_millis(60_000),
-            reclaim_stale: Duration::from_millis(10_000),
         },
     )?;
+    let lock_path = ws.join(".lake").join(LAKE_LOCK_FILE);
+    let first_meta = fs::symlink_metadata(&lock_path)?;
+    let held_content = fs::read_to_string(&lock_path)?;
+    assert!(held_content.contains(&format!("pid={}\n", std::process::id())));
 
     let busy = acquire_lake_lock(
         ws,
         LakeLockOptions {
             timeout: Duration::from_millis(80),
             poll: Duration::from_millis(10),
-            stale: Duration::from_millis(60_000),
-            reclaim_stale: Duration::from_millis(10_000),
         },
     );
     assert!(busy.is_err());
-    let lock_path = ws.join(".lake").join(LAKE_LOCK_FILE);
-    assert!(lock_path.exists());
-    drop(held);
-    assert!(!lock_path.exists());
+    if let Err(err) = busy {
+        assert!(
+            err.to_string()
+                .contains(&format!("pid {}", std::process::id()))
+        );
+    }
 
-    fs::write(
-        &lock_path,
-        "pid=4194303\ntoken=deadbeef01234567\nstarted_ms=1\n",
-    )?;
-    let reclaimed = acquire_lake_lock(
+    let immediate = acquire_lake_lock(
         ws,
         LakeLockOptions {
-            timeout: Duration::from_millis(2_000),
+            timeout: Duration::ZERO,
             poll: Duration::from_millis(10),
-            stale: Duration::from_millis(60_000),
-            reclaim_stale: Duration::from_millis(10_000),
+        },
+    );
+    assert!(immediate.is_err());
+    drop(held);
+
+    let reacquired = acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(1_000),
+            poll: Duration::from_millis(10),
+        },
+    )?;
+    let second_meta = fs::symlink_metadata(&lock_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        assert_eq!(first_meta.dev(), second_meta.dev());
+        assert_eq!(first_meta.ino(), second_meta.ino());
+    }
+    #[cfg(not(unix))]
+    let _ = (first_meta, second_meta);
+    drop(reacquired);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn recovers_immediately_when_external_holder_is_sigkilled() -> Result<()> {
+    let dir = TempDir::new("lake-lock-sigkill")?;
+    let ws = dir.path();
+    let lake_dir = ws.join(".lake");
+    fs::create_dir_all(&lake_dir)?;
+    let lock_path = lake_dir.join(LAKE_LOCK_FILE);
+    let ready_path = dir.path().join("ready");
+    File::create(&lock_path)?;
+
+    let script = r#"
+import fcntl, pathlib, sys, time
+f = open(sys.argv[1], "r+")
+fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+f.seek(0)
+f.truncate()
+f.write(f"pid={__import__('os').getpid()}\ntoken=deadbeef01234567\nstarted_ms=1\n")
+f.flush()
+pathlib.Path(sys.argv[2]).write_text("ready")
+time.sleep(30)
+"#;
+    let mut holder = Command::new("python3")
+        .args(["-c", script])
+        .arg(&lock_path)
+        .arg(&ready_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+
+    for _ in 0..100_u32 {
+        if ready_path.exists() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ready_path.exists());
+
+    let contended = acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(60),
+            poll: Duration::from_millis(10),
+        },
+    );
+    assert!(contended.is_err());
+
+    let _ = holder.kill();
+    let _ = holder.wait();
+
+    let recovered = acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(1_000),
+            poll: Duration::from_millis(10),
         },
     )?;
     let content = fs::read_to_string(&lock_path)?;
     assert!(content.contains(&format!("pid={}\n", std::process::id())));
     assert!(!content.contains("deadbeef01234567"));
-    drop(reclaimed);
-    assert!(!lock_path.exists());
+    drop(recovered);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn child_guard_kills_and_reaps_child_before_releasing_lock_on_stdin_error() -> Result<()> {
+    let dir = TempDir::new("lake-lock-child-guard")?;
+    let ws = dir.path();
+    let pid_file = dir.path().join("child.pid");
+    let lock = acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(1_000),
+            poll: Duration::from_millis(10),
+        },
+    )?;
+
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "echo $$ > \"$1\"; exec <&-; exec sleep 30", "_"])
+        .arg(&pid_file);
+    let large_payload = vec![b'x'; 2_097_152];
+    let outcome = run_child_with_stdin(&mut cmd, &large_payload);
+    assert!(outcome.is_err());
+
+    let raw_pid = fs::read_to_string(&pid_file)?;
+    let trimmed = raw_pid.trim();
+    assert_ne!(trimmed, "");
+    let status = Command::new("kill")
+        .args(["-0", trimmed])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    assert!(!status.success());
+    drop(lock);
     Ok(())
 }
 
@@ -141,8 +259,6 @@ fn rejects_invalid_options_and_non_regular_lock_entries() -> Result<()> {
         LakeLockOptions {
             timeout: Duration::from_millis(100),
             poll: Duration::from_millis(0),
-            stale: Duration::from_millis(1_000),
-            reclaim_stale: Duration::from_millis(1_000),
         },
     );
     assert!(bad_poll.is_err());
@@ -154,28 +270,9 @@ fn rejects_invalid_options_and_non_regular_lock_entries() -> Result<()> {
         LakeLockOptions {
             timeout: Duration::from_millis(100),
             poll: Duration::from_millis(10),
-            stale: Duration::from_millis(1_000),
-            reclaim_stale: Duration::from_millis(1_000),
         },
     );
     assert!(dir_lock.is_err());
-    fs::remove_dir(lake_dir.join(LAKE_LOCK_FILE))?;
-
-    fs::write(
-        lake_dir.join(LAKE_LOCK_FILE),
-        "pid=4194303\ntoken=0011223344556677\nstarted_ms=1\n",
-    )?;
-    fs::create_dir_all(lake_dir.join(LAKE_RECLAIM_FILE))?;
-    let bad_reclaim = acquire_lake_lock(
-        ws,
-        LakeLockOptions {
-            timeout: Duration::from_millis(100),
-            poll: Duration::from_millis(10),
-            stale: Duration::from_millis(1_000),
-            reclaim_stale: Duration::from_millis(1_000),
-        },
-    );
-    assert!(bad_reclaim.is_err());
     Ok(())
 }
 
@@ -199,6 +296,10 @@ fn refuses_symlinked_lake_dir_and_lock_file() -> Result<()> {
     fs::write(&decoy, "pid=1\ntoken=0123456789abcdef\nstarted_ms=1\n")?;
     symlink(&decoy, ws_lock_sym.join(".lake").join(LAKE_LOCK_FILE))?;
     assert!(acquire_lake_lock(&ws_lock_sym, LakeLockOptions::default()).is_err());
+    assert_eq!(
+        fs::read_to_string(&decoy)?,
+        "pid=1\ntoken=0123456789abcdef\nstarted_ms=1\n"
+    );
     Ok(())
 }
 

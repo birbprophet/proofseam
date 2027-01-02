@@ -333,22 +333,37 @@ const requirePureModules = (): string => {
   );
 };
 
+const readLockTimeoutMs = (): number | undefined => {
+  const raw = readEnv("PROOFSEAM_LAKE_LOCK_TIMEOUT_MS", "");
+  if (Str.trim(raw) === "") return undefined;
+  if (!/^\d+$/u.test(Str.trim(raw)))
+    throw new Error(
+      `kcheck-self-check: invalid PROOFSEAM_LAKE_LOCK_TIMEOUT_MS=${raw}`
+    );
+  return Number(Str.trim(raw));
+};
+
 process.stdout.write(
   `kcheck-self-check: realize contract ok: ${requirePureModules()}\n`
 );
 
+const lockTimeoutMs = readLockTimeoutMs();
+const runLocked = <A>(run: () => Promise<A>) =>
+  withLakeWorkspaceLockPromise({
+    workspaceDir: leanDir,
+    ...(lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs }),
+    run,
+  });
 const checkerReady = buildChecker();
-const { targets, modules, summary } = await withLakeWorkspaceLockPromise({
-  workspaceDir: leanDir,
-  run: async () => {
-    const listed = await listTargets();
-    await checkerReady;
-    const [checked] = await Promise.all([
-      checkLibrary(listed.targets),
-      checkRejections(listed.targets),
-    ]);
-    return { ...listed, summary: checked };
-  },
+void checkerReady.catch(() => undefined);
+const { targets, modules, summary } = await runLocked(async () => {
+  const listed = await listTargets();
+  await checkerReady;
+  const [checked] = await Promise.all([
+    checkLibrary(listed.targets),
+    checkRejections(listed.targets),
+  ]);
+  return { ...listed, summary: checked };
 });
 process.stdout.write(
   `${summary}\nkcheck-self-check: ok modules=${String(modules)} targets=${String(targets.length)}\n`

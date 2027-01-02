@@ -1,22 +1,19 @@
 use std::error::Error;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
 pub const LAKE_LOCK_FILE: &str = ".proofseam-lake.lock";
-pub const LAKE_RECLAIM_FILE: &str = ".proofseam-lake.reclaim.lock";
 const MAX_LOCK_BYTES: u64 = 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 180_000;
 const DEFAULT_POLL_MS: u64 = 50;
-const DEFAULT_STALE_MS: u64 = 300_000;
-const DEFAULT_RECLAIM_STALE_MS: u64 = 30_000;
 
 static TOKEN_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -26,8 +23,6 @@ type OracleResult<T> = std::result::Result<T, Box<dyn Error>>;
 pub struct LakeLockOptions {
     pub timeout: Duration,
     pub poll: Duration,
-    pub stale: Duration,
-    pub reclaim_stale: Duration,
 }
 
 impl Default for LakeLockOptions {
@@ -35,8 +30,6 @@ impl Default for LakeLockOptions {
         Self {
             timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
             poll: Duration::from_millis(DEFAULT_POLL_MS),
-            stale: Duration::from_millis(DEFAULT_STALE_MS),
-            reclaim_stale: Duration::from_millis(DEFAULT_RECLAIM_STALE_MS),
         }
     }
 }
@@ -44,44 +37,105 @@ impl Default for LakeLockOptions {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct LockRecord {
     pid: u32,
-    token: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct LockSnapshot {
-    raw: String,
-    mtime_ms: u64,
-    identity: (u64, u64),
-}
-
-enum ReadOutcome {
-    Missing,
-    File(LockSnapshot),
 }
 
 pub struct LakeLockGuard {
-    lock_path: PathBuf,
-    token: String,
+    file: File,
 }
 
 impl Drop for LakeLockGuard {
     fn drop(&mut self) {
-        release_owned_lock(&self.lock_path, &self.token);
+        let _ = self.file.set_len(0);
+        let _ = self.file.unlock();
     }
 }
+
+struct ChildGuard {
+    child: Option<Child>,
+}
+
+impl ChildGuard {
+    const fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn take_stdin(&mut self) -> Option<ChildStdin> {
+        self.child.as_mut().and_then(|child| child.stdin.take())
+    }
+
+    fn take_stdout(&mut self) -> Option<ChildStdout> {
+        self.child.as_mut().and_then(|child| child.stdout.take())
+    }
+
+    fn wait(&mut self) -> io::Result<ExitStatus> {
+        let Some(child) = self.child.as_mut() else {
+            return Err(io::Error::other("child process already awaited"));
+        };
+        let status = child.wait()?;
+        self.child = None;
+        Ok(status)
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+enum AcquireAttempt {
+    Acquired(LakeLockGuard),
+    Busy,
+    Retry,
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "x86", target_arch = "riscv64")
+))]
+const UNIX_OPEN_FLAGS: i32 = 0x2_0000 | 0x0800;
+
+#[cfg(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "arm")))]
+const UNIX_OPEN_FLAGS: i32 = 0x1_0000 | 0x0800;
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+const UNIX_OPEN_FLAGS: i32 = 0x0100 | 0x0004;
+
+#[cfg(all(
+    unix,
+    not(any(
+        all(
+            target_os = "linux",
+            any(
+                target_arch = "x86_64",
+                target_arch = "x86",
+                target_arch = "riscv64",
+                target_arch = "aarch64",
+                target_arch = "arm"
+            )
+        ),
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))
+))]
+const UNIX_OPEN_FLAGS: i32 = 0;
 
 fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()
-        .and_then(|dur| u64::try_from(dur.as_millis()).ok())
-        .unwrap_or(0)
-}
-
-fn mtime_epoch_ms(meta: &fs::Metadata) -> u64 {
-    meta.modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .and_then(|dur| u64::try_from(dur.as_millis()).ok())
         .unwrap_or(0)
 }
@@ -93,7 +147,7 @@ fn file_identity(meta: &fs::Metadata) -> (u64, u64) {
 
 #[cfg(not(unix))]
 fn file_identity(meta: &fs::Metadata) -> (u64, u64) {
-    (meta.len(), mtime_epoch_ms(meta))
+    (meta.len(), 0)
 }
 
 fn next_token() -> String {
@@ -152,55 +206,10 @@ fn parse_record(raw: &str) -> Option<LockRecord> {
         return None;
     }
     let _started_ms: u64 = started_str.parse().ok()?;
-    Some(LockRecord {
-        pid,
-        token: String::from(token),
-    })
+    Some(LockRecord { pid })
 }
 
-#[cfg(target_os = "linux")]
-fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
-    match fs::symlink_metadata(&proc_dir) {
-        Ok(_) => match fs::read_to_string(proc_dir.join("status")) {
-            Ok(status) => !status.lines().any(|line| line.starts_with("State:\tZ")),
-            Err(err) if err.kind() == ErrorKind::NotFound => false,
-            Err(_) => true,
-        },
-        Err(err) if err.kind() == ErrorKind::NotFound => false,
-        Err(_) => true,
-    }
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn is_pid_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    match Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-    {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            !err.contains("No such process")
-        }
-        Err(_) => true,
-    }
-}
-
-#[cfg(not(unix))]
-fn is_pid_alive(pid: u32) -> bool {
-    pid != 0
-}
-
-fn resolve_lock_paths(workspace_dir: &Path) -> OracleResult<(PathBuf, PathBuf)> {
+fn resolve_lock_path(workspace_dir: &Path) -> OracleResult<PathBuf> {
     let raw_meta = fs::symlink_metadata(workspace_dir).map_err(|err| {
         format!(
             "missing Lake workspace directory {}: {err}",
@@ -260,194 +269,167 @@ fn resolve_lock_paths(workspace_dir: &Path) -> OracleResult<(PathBuf, PathBuf)> 
         }
         Err(err) => return Err(err.into()),
     }
-    Ok((
-        lake_dir.join(LAKE_LOCK_FILE),
-        lake_dir.join(LAKE_RECLAIM_FILE),
-    ))
+    Ok(lake_dir.join(LAKE_LOCK_FILE))
 }
 
-fn read_regular_lock_file(path: &Path) -> OracleResult<ReadOutcome> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(meta) => meta,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(ReadOutcome::Missing),
-        Err(err) => return Err(err.into()),
+fn describe_lock_holder(lock_path: &Path) -> String {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    opts.custom_flags(UNIX_OPEN_FLAGS);
+    let Ok(mut file) = opts.open(lock_path) else {
+        return String::from("active holder");
     };
-    if meta.file_type().is_symlink() {
-        return Err(format!("symlink rejected for Lake lock: {}", path.display()).into());
-    }
-    if !meta.is_file() {
-        return Err(format!("Lake lock path is not a regular file: {}", path.display()).into());
-    }
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(ReadOutcome::Missing),
-        Err(err) => return Err(err.into()),
+    let Ok(meta) = file.metadata() else {
+        return String::from("active holder");
     };
-    let opened_meta = file.metadata()?;
-    if !opened_meta.is_file() {
-        return Err(format!(
-            "Lake lock descriptor is not a regular file: {}",
-            path.display()
-        )
-        .into());
-    }
-    let mtime_ms = mtime_epoch_ms(&opened_meta);
-    let identity = file_identity(&opened_meta);
-    if opened_meta.len() > MAX_LOCK_BYTES {
-        return Ok(ReadOutcome::File(LockSnapshot {
-            raw: String::new(),
-            mtime_ms,
-            identity,
-        }));
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_LOCK_BYTES {
+        return String::from("active holder");
     }
     let mut bytes = Vec::new();
-    Read::by_ref(&mut file)
+    if Read::by_ref(&mut file)
         .take(MAX_LOCK_BYTES.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    let raw = String::from_utf8(bytes).unwrap_or_default();
-    Ok(ReadOutcome::File(LockSnapshot {
-        raw,
-        mtime_ms,
-        identity,
-    }))
-}
-
-fn try_create_lock_file(path: &Path, payload: &str) -> io::Result<bool> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    opts.mode(0o600);
-    let mut file = match opts.open(path) {
-        Ok(file) => file,
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => return Ok(false),
-        Err(err) => return Err(err),
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return String::from("active holder");
+    }
+    let Ok(raw) = String::from_utf8(bytes) else {
+        return String::from("active holder");
     };
-    if let Err(err) = file
-        .write_all(payload.as_bytes())
-        .and_then(|()| file.flush())
-    {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(err);
-    }
-    Ok(true)
+    parse_record(&raw).map_or_else(
+        || String::from("active holder"),
+        |record| format!("pid {}", record.pid),
+    )
 }
 
-fn unlink_if_regular(path: &Path) {
-    if let Ok(meta) = fs::symlink_metadata(path)
-        && !meta.file_type().is_symlink()
-        && meta.is_file()
-    {
-        let _ = fs::remove_file(path);
-    }
-}
-
-fn release_owned_lock(lock_path: &Path, token: &str) {
-    if let Ok(ReadOutcome::File(snapshot)) = read_regular_lock_file(lock_path)
-        && let Some(record) = parse_record(&snapshot.raw)
-        && record.token == token
-    {
-        unlink_if_regular(lock_path);
-    }
-}
-
-fn try_reclaim_stale_lock(
-    lock_path: &Path,
-    reclaim_path: &Path,
-    snapshot: &LockSnapshot,
-    now_ms: u64,
-    reclaim_stale_ms: u64,
-) -> OracleResult<bool> {
-    match fs::symlink_metadata(reclaim_path) {
+fn open_regular_lock_file(lock_path: &Path) -> OracleResult<File> {
+    match fs::symlink_metadata(lock_path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
-                return Err(format!(
-                    "symlink rejected for Lake reclaim lock: {}",
-                    reclaim_path.display()
-                )
-                .into());
+                return Err(
+                    format!("symlink rejected for Lake lock: {}", lock_path.display()).into(),
+                );
             }
             if !meta.is_file() {
                 return Err(format!(
-                    "Lake reclaim lock path is not a regular file: {}",
-                    reclaim_path.display()
+                    "Lake lock path is not a regular file: {}",
+                    lock_path.display()
                 )
                 .into());
-            }
-            if now_ms.saturating_sub(mtime_epoch_ms(&meta)) >= reclaim_stale_ms {
-                unlink_if_regular(reclaim_path);
             }
         }
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(err.into()),
     }
-    let reclaim_token = next_token();
-    let payload = format_record(std::process::id(), &reclaim_token, now_ms);
-    if !try_create_lock_file(reclaim_path, &payload)? {
-        return Ok(false);
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        opts.mode(0o600);
+        opts.custom_flags(UNIX_OPEN_FLAGS);
     }
-    let result = match read_regular_lock_file(lock_path)? {
-        ReadOutcome::Missing => Ok(true),
-        ReadOutcome::File(current) => {
-            if current.raw == snapshot.raw && current.identity == snapshot.identity {
-                unlink_if_regular(lock_path);
-                Ok(true)
-            } else {
-                Ok(false)
+    let file = match opts.open(lock_path) {
+        Ok(file) => file,
+        Err(err) => {
+            if fs::symlink_metadata(lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                return Err(
+                    format!("symlink rejected for Lake lock: {}", lock_path.display()).into(),
+                );
             }
+            return Err(err.into());
         }
     };
-    release_owned_lock(reclaim_path, &reclaim_token);
-    result
+    let opened_meta = file.metadata()?;
+    if !opened_meta.is_file() {
+        return Err(format!(
+            "Lake lock descriptor is not a regular file: {}",
+            lock_path.display()
+        )
+        .into());
+    }
+    Ok(file)
+}
+
+fn try_acquire_once(lock_path: &Path, token: &str) -> OracleResult<AcquireAttempt> {
+    let mut file = open_regular_lock_file(lock_path)?;
+    let opened_meta = file.metadata()?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(AcquireAttempt::Busy),
+        Err(TryLockError::Error(err)) => return Err(err.into()),
+    }
+    let path_meta = match fs::symlink_metadata(lock_path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(AcquireAttempt::Retry),
+        Err(err) => return Err(err.into()),
+    };
+    if path_meta.file_type().is_symlink() {
+        return Err(format!("symlink rejected for Lake lock: {}", lock_path.display()).into());
+    }
+    if !path_meta.is_file() {
+        return Err(format!(
+            "Lake lock path is not a regular file: {}",
+            lock_path.display()
+        )
+        .into());
+    }
+    if file_identity(&path_meta) != file_identity(&opened_meta) {
+        return Ok(AcquireAttempt::Retry);
+    }
+    let payload = format_record(std::process::id(), token, now_epoch_ms());
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.write_all(payload.as_bytes())?;
+    file.flush()?;
+    Ok(AcquireAttempt::Acquired(LakeLockGuard { file }))
 }
 
 pub fn acquire_lake_lock(
     workspace_dir: &Path,
     options: LakeLockOptions,
 ) -> OracleResult<LakeLockGuard> {
-    let poll_ms = u64::try_from(options.poll.as_millis()).unwrap_or(0);
-    let stale_ms = u64::try_from(options.stale.as_millis()).unwrap_or(0);
-    let reclaim_stale_ms = u64::try_from(options.reclaim_stale.as_millis()).unwrap_or(0);
-    let timeout_ms = u64::try_from(options.timeout.as_millis()).unwrap_or(u64::MAX);
-    if poll_ms == 0 || stale_ms == 0 || reclaim_stale_ms == 0 {
-        return Err("Lake lock poll/stale intervals must be >= 1ms".into());
+    if options.poll < Duration::from_millis(1) {
+        return Err("Lake lock poll interval must be >= 1ms".into());
     }
-    let (lock_path, reclaim_path) = resolve_lock_paths(workspace_dir)?;
+    let timeout_ms = u64::try_from(options.timeout.as_millis()).unwrap_or(u64::MAX);
+    let lock_path = resolve_lock_path(workspace_dir)?;
     let token = next_token();
-    let started_at = now_epoch_ms();
+    let started_at = Instant::now();
     loop {
-        let now = now_epoch_ms();
-        let payload = format_record(std::process::id(), &token, now);
-        if try_create_lock_file(&lock_path, &payload)? {
-            return Ok(LakeLockGuard { lock_path, token });
+        match try_acquire_once(&lock_path, &token)? {
+            AcquireAttempt::Acquired(guard) => return Ok(guard),
+            AcquireAttempt::Busy | AcquireAttempt::Retry => {}
         }
-        let snapshot = match read_regular_lock_file(&lock_path)? {
-            ReadOutcome::Missing => continue,
-            ReadOutcome::File(snapshot) => snapshot,
-        };
-        let parsed = parse_record(&snapshot.raw);
-        let stale = parsed.as_ref().map_or_else(
-            || now.saturating_sub(snapshot.mtime_ms) >= stale_ms,
-            |record| !is_pid_alive(record.pid),
-        );
-        if stale
-            && try_reclaim_stale_lock(&lock_path, &reclaim_path, &snapshot, now, reclaim_stale_ms)?
-        {
-            continue;
-        }
-        if now.saturating_sub(started_at) >= timeout_ms {
-            let holder = parsed.map_or_else(
-                || String::from("uninitialized holder"),
-                |record| format!("pid {}", record.pid),
-            );
+        let elapsed = started_at.elapsed();
+        if elapsed >= options.timeout {
+            let holder = describe_lock_holder(&lock_path);
             return Err(format!(
                 "timed out after {timeout_ms}ms waiting for Lake workspace lock {} held by {holder}",
                 lock_path.display()
             )
             .into());
         }
-        thread::sleep(options.poll);
+        let remaining = options.timeout.saturating_sub(elapsed);
+        thread::sleep(options.poll.min(remaining));
     }
+}
+
+pub fn run_child_with_stdin(
+    cmd: &mut Command,
+    input: &[u8],
+) -> OracleResult<(ExitStatus, Vec<u8>)> {
+    let spawned = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    let mut child = ChildGuard::new(spawned);
+    {
+        let mut stdin = child.take_stdin().ok_or("missing child stdin")?;
+        stdin.write_all(input)?;
+    }
+    let mut stdout = child.take_stdout().ok_or("missing child stdout")?;
+    let mut bytes = Vec::new();
+    stdout.read_to_end(&mut bytes)?;
+    let status = child.wait()?;
+    Ok((status, bytes))
 }
 
 pub fn run_live_oracle(target: &str, script: &str, label: &str) -> OracleResult<Option<String>> {
@@ -466,21 +448,13 @@ pub fn run_live_oracle(target: &str, script: &str, label: &str) -> OracleResult<
     if !build.success() {
         return Err(format!("Lean {label} build failed: {build}").into());
     }
-    let mut child = Command::new("lake")
-        .current_dir(&dir)
+    let mut cmd = Command::new("lake");
+    cmd.current_dir(&dir)
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["env", "lean", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    child
-        .stdin
-        .take()
-        .ok_or("missing Lean stdin")?
-        .write_all(script.as_bytes())?;
-    let output = child.wait_with_output()?;
-    let rows = String::from_utf8(output.stdout)?;
-    if !output.status.success() {
+        .args(["env", "lean", "--stdin"]);
+    let (status, stdout) = run_child_with_stdin(&mut cmd, script.as_bytes())?;
+    let rows = String::from_utf8(stdout)?;
+    if !status.success() {
         return Err(format!("Lean {label} failed: {rows}").into());
     }
     Ok(Some(rows))

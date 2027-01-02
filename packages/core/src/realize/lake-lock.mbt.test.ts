@@ -2,12 +2,12 @@ import { spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,12 +21,9 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
 import {
-  classifyLakeLockState,
-  defaultIsPidAlive,
   formatLakeLockRecord,
   LAKE_GIT_ENV,
   LAKE_WORKSPACE_LOCK_FILE,
-  LAKE_WORKSPACE_RECLAIM_FILE,
   parseLakeLockRecord,
   resolveLakeLockPaths,
   withLakeWorkspaceLock,
@@ -77,52 +74,7 @@ it.effect(
       for (const bad of invalidCases) {
         expect(R.isFailure(parseLakeLockRecord(bad)), bad).toBe(true);
       }
-      expect(defaultIsPidAlive(process.pid)).toBe(true);
-      expect(defaultIsPidAlive(0)).toBe(false);
-      expect(defaultIsPidAlive(-1)).toBe(false);
-      expect(defaultIsPidAlive(0x1_0000_0000)).toBe(false);
       expect(LAKE_GIT_ENV).toEqual({ GIT_OPTIONAL_LOCKS: "0" });
-    })
-);
-
-it.effect(
-  "classifies live, dead-PID, young-uninitialized, and expired Lake locks across every state combination",
-  () =>
-    E.gen(function* () {
-      const verdict = yield* exhaustive({
-        axes: {
-          hasRecord: [true, false] as const,
-          pidAlive: [true, false] as const,
-          ageRelation: ["young", "boundary", "old"] as const,
-        },
-        prop: ({ ageRelation, hasRecord, pidAlive }) =>
-          E.sync(() => {
-            const staleMs = 1_000;
-            const mtimeMs = 10_000;
-            let nowMs = mtimeMs + staleMs + 500;
-            if (ageRelation === "young") nowMs = mtimeMs + staleMs - 1;
-            else if (ageRelation === "boundary") nowMs = mtimeMs + staleMs;
-            const record = hasRecord
-              ? {
-                  pid: 99_999,
-                  token: "0123456789abcdef",
-                  startedMs: mtimeMs,
-                }
-              : undefined;
-            const state = classifyLakeLockState({
-              record,
-              nowMs,
-              mtimeMs,
-              staleMs,
-              isPidAlive: () => pidAlive,
-            });
-            let expected: "busy" | "stale-dead-pid" | "stale-expired";
-            if (hasRecord) expected = pidAlive ? "busy" : "stale-dead-pid";
-            else expected = ageRelation === "young" ? "busy" : "stale-expired";
-            expect(state).toBe(expected);
-          }),
-      });
-      expect(verdict._tag).toBe("Passed");
     })
 );
 
@@ -141,8 +93,6 @@ it.effect(
           { workspaceDir: join(tmp, "absent"), expected: "missing-workspace" },
           { workspaceDir: ws, timeoutMs: -1, expected: "invalid-options" },
           { workspaceDir: ws, pollMs: 0, expected: "invalid-options" },
-          { workspaceDir: ws, staleMs: 0, expected: "invalid-options" },
-          { workspaceDir: ws, reclaimStaleMs: 0, expected: "invalid-options" },
         ] as const;
         for (const tc of badOpts) {
           const res = yield* withLakeWorkspaceLock({
@@ -188,14 +138,12 @@ it.effect(
         const wsLockSym = join(tmp, "ws-lock-sym");
         mkdirSync(join(wsLockSym, ".lake"), { recursive: true });
         const decoy = join(targetDir, "decoy.lock");
-        writeFileSync(
-          decoy,
-          formatLakeLockRecord({
-            pid: 999_999,
-            token: "0123456789abcdef",
-            startedMs: 1,
-          })
-        );
+        const decoyContent = formatLakeLockRecord({
+          pid: 999_999,
+          token: "0123456789abcdef",
+          startedMs: 1,
+        });
+        writeFileSync(decoy, decoyContent);
         symlinkSync(decoy, join(wsLockSym, ".lake", LAKE_WORKSPACE_LOCK_FILE));
         const lockSymRes = yield* withLakeWorkspaceLock({
           workspaceDir: wsLockSym,
@@ -206,6 +154,7 @@ it.effect(
         expect(R.isFailure(lockSymRes)).toBe(true);
         if (R.isFailure(lockSymRes))
           expect(lockSymRes.failure.code).toBe("symlink-rejected");
+        expect(readFileSync(decoy, "utf8")).toBe(decoyContent);
 
         const wsLockDir = join(tmp, "ws-lock-dir");
         mkdirSync(join(wsLockDir, ".lake", LAKE_WORKSPACE_LOCK_FILE), {
@@ -220,31 +169,6 @@ it.effect(
         expect(R.isFailure(lockDirRes)).toBe(true);
         if (R.isFailure(lockDirRes))
           expect(lockDirRes.failure.code).toBe("invalid-lock-file");
-
-        const wsReclaimSym = join(tmp, "ws-reclaim-sym");
-        mkdirSync(join(wsReclaimSym, ".lake"), { recursive: true });
-        writeFileSync(
-          join(wsReclaimSym, ".lake", LAKE_WORKSPACE_LOCK_FILE),
-          formatLakeLockRecord({
-            pid: 999_999,
-            token: "deadbeef01234567",
-            startedMs: 1,
-          })
-        );
-        symlinkSync(
-          decoy,
-          join(wsReclaimSym, ".lake", LAKE_WORKSPACE_RECLAIM_FILE)
-        );
-        const reclaimSymRes = yield* withLakeWorkspaceLock({
-          workspaceDir: wsReclaimSym,
-          timeoutMs: 200,
-          pollMs: 10,
-          isPidAlive: () => false,
-          effect: E.succeed("ok"),
-        }).pipe(E.result);
-        expect(R.isFailure(reclaimSymRes)).toBe(true);
-        if (R.isFailure(reclaimSymRes))
-          expect(reclaimSymRes.failure.code).toBe("symlink-rejected");
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
@@ -252,7 +176,7 @@ it.effect(
 );
 
 it.effect(
-  "serializes concurrent contenders, times out fail-closed on live holders, reclaims stale locks, and releases on failure or interruption",
+  "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption",
   () =>
     E.gen(function* () {
       const tmp = makeTmp("ps-lake-lock-conc-");
@@ -263,12 +187,12 @@ it.effect(
         let active = 0;
         let maxActive = 0;
         const ran: Array<number> = [];
-        yield* E.forEach(
+        const concRes = yield* E.forEach(
           [1, 2, 3, 4],
           (id) =>
             withLakeWorkspaceLock({
               workspaceDir: ws,
-              timeoutMs: 5_000,
+              timeoutMs: 2_000,
               pollMs: 10,
               effect: E.promise(async () => {
                 active += 1;
@@ -279,27 +203,55 @@ it.effect(
               }),
             }),
           { concurrency: 4, discard: true }
-        );
+        ).pipe(E.result);
+        expect(R.isSuccess(concRes)).toBe(true);
         expect(maxActive).toBe(1);
         expect(ran.length).toBe(4);
         const lockPath = join(ws, ".lake", LAKE_WORKSPACE_LOCK_FILE);
-        expect(existsSync(lockPath)).toBe(false);
+        expect(existsSync(lockPath)).toBe(true);
+        const initialStat = lstatSync(lockPath);
 
         const heldResult = yield* withLakeWorkspaceLock({
           workspaceDir: ws,
           timeoutMs: 1_000,
           pollMs: 10,
-          effect: withLakeWorkspaceLock({
-            workspaceDir: ws,
-            timeoutMs: 60,
-            pollMs: 10,
-            effect: E.succeed("should-not-run"),
-          }).pipe(E.result),
-        });
-        expect(R.isFailure(heldResult)).toBe(true);
-        if (R.isFailure(heldResult))
-          expect(heldResult.failure.code).toBe("lock-timeout");
-        expect(existsSync(lockPath)).toBe(false);
+          effect: E.gen(function* () {
+            const heldMeta = readFileSync(lockPath, "utf8");
+            expect(Str.includes(`pid=${String(process.pid)}\n`)(heldMeta)).toBe(
+              true
+            );
+            const immediate = yield* withLakeWorkspaceLock({
+              workspaceDir: ws,
+              timeoutMs: 0,
+              pollMs: 10,
+              effect: E.succeed("should-not-run"),
+            }).pipe(E.result);
+            expect(R.isFailure(immediate)).toBe(true);
+            if (R.isFailure(immediate)) {
+              expect(immediate.failure.code).toBe("lock-timeout");
+              expect(
+                Str.includes(`pid ${String(process.pid)}`)(
+                  immediate.failure.message
+                )
+              ).toBe(true);
+            }
+            return yield* withLakeWorkspaceLock({
+              workspaceDir: ws,
+              timeoutMs: 60,
+              pollMs: 10,
+              effect: E.succeed("should-not-run"),
+            }).pipe(E.result);
+          }),
+        }).pipe(E.result);
+        expect(R.isSuccess(heldResult)).toBe(true);
+        if (R.isSuccess(heldResult)) {
+          expect(R.isFailure(heldResult.success)).toBe(true);
+          if (R.isFailure(heldResult.success))
+            expect(heldResult.success.failure.code).toBe("lock-timeout");
+        }
+        const afterStat = lstatSync(lockPath);
+        expect(afterStat.dev).toBe(initialStat.dev);
+        expect(afterStat.ino).toBe(initialStat.ino);
 
         const failedEffect = yield* withLakeWorkspaceLock({
           workspaceDir: ws,
@@ -308,80 +260,96 @@ it.effect(
           effect: E.fail("boom"),
         }).pipe(E.result);
         expect(R.isFailure(failedEffect)).toBe(true);
-        expect(existsSync(lockPath)).toBe(false);
+        const afterFail = yield* withLakeWorkspaceLock({
+          workspaceDir: ws,
+          timeoutMs: 0,
+          pollMs: 10,
+          effect: E.succeed("reacquired"),
+        }).pipe(E.result);
+        expect(R.isSuccess(afterFail)).toBe(true);
+        if (R.isSuccess(afterFail))
+          expect(afterFail.success).toBe("reacquired");
 
+        const acquiredFlag = join(tmp, "fiber-acquired");
         const fiber = yield* E.forkChild(
           withLakeWorkspaceLock({
             workspaceDir: ws,
             timeoutMs: 1_000,
             pollMs: 10,
-            effect: E.never,
+            effect: E.sync(() => {
+              writeFileSync(acquiredFlag, "yes");
+            }).pipe(E.andThen(E.never)),
           })
         );
         yield* E.promise(async () => {
-          for (let i = 0; i < 40 && !existsSync(lockPath); i += 1)
+          for (let i = 0; i < 60 && !existsSync(acquiredFlag); i += 1)
             await new Promise((resolve) => setTimeout(resolve, 10));
         });
-        expect(existsSync(lockPath)).toBe(true);
+        expect(existsSync(acquiredFlag)).toBe(true);
+        const whileHeld = yield* withLakeWorkspaceLock({
+          workspaceDir: ws,
+          timeoutMs: 0,
+          pollMs: 10,
+          effect: E.succeed("blocked"),
+        }).pipe(E.result);
+        expect(R.isFailure(whileHeld)).toBe(true);
         yield* Fiber.interrupt(fiber);
-        expect(existsSync(lockPath)).toBe(false);
+        const afterInterrupt = yield* withLakeWorkspaceLock({
+          workspaceDir: ws,
+          timeoutMs: 0,
+          pollMs: 10,
+          effect: E.succeed("unlocked"),
+        }).pipe(E.result);
+        expect(R.isSuccess(afterInterrupt)).toBe(true);
+        if (R.isSuccess(afterInterrupt))
+          expect(afterInterrupt.success).toBe("unlocked");
 
-        writeFileSync(
-          lockPath,
-          formatLakeLockRecord({
-            pid: 999_999,
-            token: "0123456789abcdef",
-            startedMs: 1,
-          })
+        const readyFlag = join(tmp, "child-ready");
+        const holder = spawn(
+          "python3",
+          [
+            "-c",
+            'import fcntl, os, pathlib, sys, time\nf = open(sys.argv[1], "r+")\nfcntl.flock(f.fileno(), fcntl.LOCK_EX)\nf.seek(0)\nf.truncate()\nf.write(f"pid={os.getpid()}\\ntoken=deadbeef01234567\\nstarted_ms=1\\n")\nf.flush()\npathlib.Path(sys.argv[2]).write_text("ready")\ntime.sleep(30)\n',
+            lockPath,
+            readyFlag,
+          ],
+          { stdio: "ignore" }
         );
-        const reclaimedDead = yield* withLakeWorkspaceLock({
-          workspaceDir: ws,
-          timeoutMs: 1_000,
-          pollMs: 10,
-          isPidAlive: (pid) => pid === process.pid,
-          effect: E.sync(() => readFileSync(lockPath, "utf8")),
-        });
-        expect(
-          Str.includes(`pid=${String(process.pid)}\n`)(reclaimedDead)
-        ).toBe(true);
-        expect(existsSync(lockPath)).toBe(false);
-
-        writeFileSync(lockPath, "corrupt-uninitialized");
-        const oldTime = new Date(Date.now() - 60_000);
-        utimesSync(lockPath, oldTime, oldTime);
-        const reclaimedExpired = yield* withLakeWorkspaceLock({
-          workspaceDir: ws,
-          timeoutMs: 1_000,
-          pollMs: 10,
-          staleMs: 5_000,
-          effect: E.succeed("expired-reclaimed"),
-        });
-        expect(reclaimedExpired).toBe("expired-reclaimed");
-        expect(existsSync(lockPath)).toBe(false);
-
-        const replacedToken = "fedcba9876543210";
-        const preserveReplaced = yield* withLakeWorkspaceLock({
-          workspaceDir: ws,
-          timeoutMs: 1_000,
-          pollMs: 10,
-          effect: E.sync(() => {
-            writeFileSync(
-              lockPath,
-              formatLakeLockRecord({
-                pid: process.pid,
-                token: replacedToken,
-                startedMs: Date.now(),
+        try {
+          yield* E.promise(async () => {
+            for (let i = 0; i < 100 && !existsSync(readyFlag); i += 1)
+              await new Promise((resolve) => setTimeout(resolve, 10));
+          });
+          expect(existsSync(readyFlag)).toBe(true);
+          const blockedByChild = yield* withLakeWorkspaceLock({
+            workspaceDir: ws,
+            timeoutMs: 60,
+            pollMs: 10,
+            effect: E.succeed("blocked"),
+          }).pipe(E.result);
+          expect(R.isFailure(blockedByChild)).toBe(true);
+          if (R.isFailure(blockedByChild))
+            expect(blockedByChild.failure.code).toBe("lock-timeout");
+          holder.kill("SIGKILL");
+          yield* E.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                holder.once("exit", () => resolve());
               })
-            );
-            return "done";
-          }),
-        });
-        expect(preserveReplaced).toBe("done");
-        expect(existsSync(lockPath)).toBe(true);
-        expect(
-          Str.includes(replacedToken)(readFileSync(lockPath, "utf8"))
-        ).toBe(true);
-        rmSync(lockPath);
+          );
+          const recovered = yield* withLakeWorkspaceLock({
+            workspaceDir: ws,
+            timeoutMs: 1_000,
+            pollMs: 10,
+            effect: E.sync(() => readFileSync(lockPath, "utf8")),
+          });
+          expect(Str.includes(`pid=${String(process.pid)}\n`)(recovered)).toBe(
+            true
+          );
+          expect(Str.includes("deadbeef01234567")(recovered)).toBe(false);
+        } finally {
+          holder.kill("SIGKILL");
+        }
 
         const promised = yield* E.promise(() =>
           withLakeWorkspaceLockPromise({
@@ -389,13 +357,16 @@ it.effect(
             timeoutMs: 1_000,
             pollMs: 10,
             run: () => {
-              expect(existsSync(lockPath)).toBe(true);
+              expect(
+                Str.includes(`pid=${String(process.pid)}\n`)(
+                  readFileSync(lockPath, "utf8")
+                )
+              ).toBe(true);
               return Promise.resolve(42);
             },
           })
         );
         expect(promised).toBe(42);
-        expect(existsSync(lockPath)).toBe(false);
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
@@ -478,31 +449,20 @@ rm -f "${activeFile}"
         expect(recordedEnv.length).toBe(4);
         for (const value of recordedEnv) expect(value).toBe("0");
 
-        const lockPath = join(rootDir, ".lake", LAKE_WORKSPACE_LOCK_FILE);
-        const sleeper = spawn("sleep", ["5"], { stdio: "ignore" });
-        try {
-          const holderPid = sleeper.pid ?? process.pid;
-          writeFileSync(
-            lockPath,
-            formatLakeLockRecord({
-              pid: holderPid,
-              token: "1122334455667788",
-              startedMs: Date.now(),
-            })
-          );
-          const timedOut = yield* auditLeanProofRoot({
+        const timedOut = yield* withLakeWorkspaceLock({
+          workspaceDir: rootDir,
+          timeoutMs: 1_000,
+          pollMs: 10,
+          effect: auditLeanProofRoot({
             rootDir,
             imports: ["Demo"],
             theorems: ["ok"],
             lakeBin: fakeLake,
             timeoutMs: 80,
-          });
-          expect(timedOut.ok).toBe(false);
-          expect(timedOut.errorCode).toBe("timeout");
-        } finally {
-          sleeper.kill("SIGKILL");
-          rmSync(lockPath, { force: true });
-        }
+          }),
+        });
+        expect(timedOut.ok).toBe(false);
+        expect(timedOut.errorCode).toBe("timeout");
 
         const symRoot = join(tmp, "sym-root");
         mkdirSync(symRoot, { recursive: true });
