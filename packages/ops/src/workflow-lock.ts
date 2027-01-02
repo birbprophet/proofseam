@@ -222,9 +222,20 @@ export const writeLock = ({
   replace,
 }: LockEdit & { readonly root: string }) =>
   Effect.gen(function* () {
-    const next = yield* lockResult(
-      relock({ ...(yield* load(root)), add, replace })
+    const loaded = yield* load(root);
+    const locked = new Set(
+      Arr.map(loaded.manifest.invariants, (entry) => entry.id)
     );
+    const unknown = Arr.filter(
+      replace,
+      (id) => !Str.startsWith("governance:")(id) && !locked.has(id)
+    );
+    if (unknown.length > 0)
+      return yield* ContractLockError.make({
+        code: "lock-refused",
+        message: `--replace names no locked invariant or governance file: ${Arr.join(unknown, ", ")}`,
+      });
+    const next = yield* lockResult(relock({ ...loaded, add, replace }));
     const updated = yield* lockResult(refreshGovernance(root, next, replace));
     const nextJson = yield* encodeManifest(updated);
     yield* writeFileAtomic(join(root, LOCK_PATH), `${nextJson}\n`);

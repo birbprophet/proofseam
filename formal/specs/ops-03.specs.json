@@ -513,9 +513,15 @@
         },
         {
           "file": "packages/ops/src/workflow-lock.ts",
-          "find": "relock({ ...(yield* load(root)), add, replace })",
-          "replace": "relock({ ...(yield* load(root)), add, replace: [] })",
+          "find": "relock({ ...loaded, add, replace })",
+          "replace": "relock({ ...loaded, add, replace: [] })",
           "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (unknown.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "only explicit governance replacements change the repository lock"
         },
         {
           "file": "packages/ops/src/workflow-lock.ts",

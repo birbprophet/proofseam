@@ -158,6 +158,8 @@ it.effect(
             "linked",
             "large",
             "unknown",
+            "typo",
+            "partial",
             "duplicate",
           ] as const,
         },
@@ -204,13 +206,15 @@ it.effect(
                 const target = path.join(root, "SECURITY.md");
                 if (edit === "other" || edit === "both")
                   put("AGENTS.md", "edited");
-                if (edit !== "unknown") put("SECURITY.md", "updated");
+                if (edit !== "unknown" && edit !== "typo")
+                  put("SECURITY.md", "updated");
                 if (edit === "missing" || edit === "linked")
                   fs.unlinkSync(target);
                 if (edit === "linked") fs.symlinkSync("AGENTS.md", target);
                 if (edit === "large")
                   fs.truncateSync(target, C.MAX_GOVERNANCE_FILE_BYTES + 1);
                 const id = "governance:SECURITY.md";
+                const typo = "Governance:SECURITY.md";
                 const readLock = () => readFileUtf8(path.join(root, LOCK_PATH));
                 if (edit === "cli") {
                   put(
@@ -231,6 +235,7 @@ it.effect(
                   ]);
                   assert.strictEqual(result.exitCode, 0, result.output);
                 } else {
+                  const requested = edit === "typo" ? typo : id;
                   const args = settled(
                     parseLockArgs([
                       "--write",
@@ -238,7 +243,10 @@ it.effect(
                         ? []
                         : [
                             "--replace",
-                            edit === "unknown" ? "governance:absent" : id,
+                            edit === "unknown"
+                              ? "governance:absent"
+                              : requested,
+                            ...(edit === "partial" ? [typo] : []),
                           ]),
                       ...(edit === "duplicate" ? [id] : []),
                       ...(edit === "both" ? ["governance:AGENTS.md"] : []),
@@ -255,6 +263,8 @@ it.effect(
                   );
                   if (Result.isFailure(result)) {
                     assert.strictEqual(readLock(), bytes);
+                    if (edit === "typo" || edit === "partial")
+                      assert.include(result.failure.message, typo);
                     if (edit === "stale" || edit === "other")
                       assert.include(
                         result.failure.message,
