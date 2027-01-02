@@ -1,0 +1,238 @@
+{
+  "mbt": {
+    "packages/core/src/contract/seek-equivalence.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/seek-equivalence.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (rawSchedule.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (maxTick !== undefined && (targetTick > maxTick || endTick > maxTick)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (input.requireDeterminismCheck !== false) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (expected.events.length !== observed.events.length) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT automatically catches lastEmittedTick unreset hidden state and shrinks failing schedule witness deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (observed.tick !== expectedTick) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (run === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "state: cloneSeamValue(obs.state),",
+          "replace": "state: obs.state,",
+          "killedBy": "universal seek / state-reset equivalence law MBT catches unreset zero-seek state, non-deterministic replay, IEEE-754 edges, and malformed or empty schedules"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "input.shrinkWitness !== false",
+          "replace": "false",
+          "killedBy": "universal seek / state-reset equivalence law MBT automatically catches lastEmittedTick unreset hidden state and shrinks failing schedule witness deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (typeof engine.attemptFailedLoad !== \"function\") {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (!rejected) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (isFailedLoad && run.faultRejected !== true) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "code: sawFailedLoad ? \"post-failed-load-contamination\" : diff.code,",
+          "replace": "code: diff.code,",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(attempt)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(validatedRejection)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const seekPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const seekPolicy = policy;",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const stepPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const stepPolicy = policy;",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "if (Result.isFailure(rejRes)) {",
+          "replace": "if (false) {",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        },
+        {
+          "file": "packages/core/src/contract/seek-equivalence.ts",
+          "find": "const obsPolicy = sawFailedLoad ? EXACT_SEAM_FLOAT_POLICY : policy;",
+          "replace": "const obsPolicy = policy;",
+          "killedBy": "universal seek / state-reset equivalence law MBT enforces failed-load fault-injection isolation proving post-error runs are bit-identical (state + events) to clean runs"
+        }
+      ]
+    },
+    "packages/core/src/contract/two-phase-oracle.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/two-phase-oracle.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (declared.size < 2) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (!declared.has(args.referenceTarget)) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (rawDigests.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (expectedTicks !== undefined && rawDigests.length < expectedTicks) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (tickVal <= prevTick) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (peerDigests.length !== refDigests.length) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT fails closed in phase 1 on missing/undeclared/duplicate/incomplete targets, empty traces, unequal lengths, tick misalignment, and invalid digests"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (peerEntry.digest !== refEntry.digest) {",
+          "replace": "} else if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT scans multi-thousand-tick traces in phase 1 and pinpoints exact first diverging tick deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (p1TickRaw !== undefined && p1TickRaw !== meta.tick) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refEntities.size === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (entityMap.has(entName)) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (refFields !== undefined && peerFields === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "if (\n    p1TickRaw !== undefined &&\n    violations.length === 0 &&\n    toleratedDeviations.length === 0\n  ) {",
+          "replace": "if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "p1.ticksScanned < refLen",
+          "replace": "false",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "} else if (computedDigest !== expectedP1Digest) {",
+          "replace": "} else if (false) {",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        snapDigest !== undefined &&\n        isSha256Digest(snapDigest) &&\n        computedDigest !== snapDigest",
+          "replace": "        false",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "        ...(phase1TickDigests !== undefined ? { phase1TickDigests } : {}),",
+          "replace": "        ...(false ? { phase1TickDigests } : {}),",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/two-phase-oracle.ts",
+          "find": "      suppliedVerdictDigest !== undefined &&\n      suppliedVerdictDigest !== p1.verdictDigest",
+          "replace": "      false",
+          "killedBy": "two-phase digests-first differential oracle MBT recomputes canonical tick digests from phase 2 snapshots and fails closed whenever a snapshot does not match its phase 1 tick digest"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)(?:\\.|(?=\\[))/u;",
+          "replace": "const ROOT_CONTAINER_PREFIX_RE = /^(?:state|events|actions)\\.?/u;",
+          "killedBy": "two-phase digests-first differential oracle MBT drills down diverging ticks to every {target, tick, entity, field, expected, actual, distance, seed, caseId} with IEEE-754 bits and per-field named tolerances"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,323 @@
+{
+  "mbt": {
+    "packages/cli/src/verify-deps.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/verify-deps.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (i.show && external)",
+          "replace": "if (false)",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (reuseOleans !== O.isSome(oleanDir))",
+          "replace": "if (false)",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (rest.length === 0)",
+          "replace": "if (rest.length === 0 || rest[0] === \"\")",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "return R.isFailure(digest)",
+          "replace": "return R.isFailure(digest) && false",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (R.isFailure(dep)) return",
+          "replace": "if (false) return",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "/^[1-9][0-9]*$/.test(raw) &&",
+          "replace": "value > 0 &&",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "&& Number.isSafeInteger(value)",
+          "replace": "",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "if (O.isSome(budget) && R.isFailure(budget.value))",
+          "replace": "if (false)",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (R.isFailure(deps)) return yield* cf(\"usage\", deps.failure);",
+          "replace": "if (R.isFailure(deps)) return vf(deps.failure);",
+          "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "      ...deps.success,\n",
+          "replace": "",
+          "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "(dep) => !T.includes(\"=\")(dep)",
+          "replace": "() => true",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "const forbiddenDecls = yield* parseNameList({",
+          "replace": "if (cfg.show && cfg.forbidDecl.length > 0) return yield* cf(\"usage\", \"refused\");\n    const forbiddenDecls = yield* parseNameList({",
+          "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "const policy = yield* sync(() => resolveDepPolicy(c));",
+          "replace": "const policy = yield* sync(() => resolveDepPolicy({ ...c, forbiddenDecls: [] }));",
+          "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "...(forbiddenDecls.length === 0 ? {} : { forbiddenDecls }),",
+          "replace": "",
+          "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "({ ...dep, meta: true })",
+          "replace": "dep",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        },
+        {
+          "file": "packages/cli/src/verify-deps.ts",
+          "find": "[...leanDep, ...leanMetaDep],",
+          "replace": "leanDep,",
+          "killedBy": "parses verify dependency options exactly or refuses them"
+        }
+      ]
+    },
+    "packages/cli/src/verify-assay.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/index.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "S.Int.check(S.isBetween({ minimum: 1, maximum: 100_000 }))",
+          "replace": "S.Int",
+          "killedBy": "validates ProofseamConfig.verifier fail-closed across valid and invalid inputs"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "Opt(S.NonEmptyArray(AssayTargetName))",
+          "replace": "Opt(A(AssayTargetName))",
+          "killedBy": "validates ProofseamConfig.verifier fail-closed across valid and invalid inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "if (n === \"\") throw cf(\"usage\", `Empty name in ${flag}`);",
+          "replace": "if (n === \"\") continue;",
+          "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "if (samples !== undefined && !assayRequested)",
+          "replace": "if (false)",
+          "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "if (!Number.isSafeInteger(n) || n < 1 || n > 100_000)",
+          "replace": "if (false)",
+          "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "if (cfg.show && (assayRequested || samples !== undefined))",
+          "replace": "if (false)",
+          "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (effectiveSamples !== undefined && !assayRequested)",
+          "replace": "if (false)",
+          "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "if (assayRequested && !plan.verifier)",
+          "replace": "if (false)",
+          "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
+        }
+      ]
+    },
+    "packages/cli/src/verify-assay-integration.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/verify-assay-harness.fake.ts",
+        "packages/cli/src/verify-assay-check-integration.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "exitCode: ok ? 0 : 2,",
+          "replace": "exitCode: 0,",
+          "killedBy": "exercises real Lean + real sandbox Assay verify acceptance, refusal, unioned targets, and backward-compatible JSON"
+        }
+      ]
+    },
+    "packages/cli/src/verify-assay-check-integration.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/verify-assay-harness.fake.ts",
+        "packages/cli/src/verify-assay-integration.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "A.every(results, (r) => r.ok) && V.assayGatePassed(allAssayReports);",
+          "replace": "true;",
+          "killedBy": "enforces real sandboxed Assay gates across imported modules in proofseam check"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "return [...rootResults, ...importedResults];",
+          "replace": "return rootResults;",
+          "killedBy": "enforces real sandboxed Assay gates across imported modules in proofseam check"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "st.result = { output, exitCode: check.ok ? 0 : 2, check };",
+          "replace": "st.result = { output, exitCode: 0, check };",
+          "killedBy": "enforces real sandboxed Assay gates across imported modules in proofseam check"
+        }
+      ]
+    },
+    "packages/cli/src/contract-gates.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/stateful-drift.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "fs.lstatSync(cur, { throwIfNoEntry: false })",
+          "replace": "fs.statSync(cur, { throwIfNoEntry: false })",
+          "killedBy": "CLI gate contract-lock enforces workflow confinement, manifest monotonicity, and exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (basePath === undefined || headPath === undefined)",
+          "replace": "if (false)",
+          "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "if (manifestPath === undefined) {\n      const verdict = makeContractFailVerdict(",
+          "replace": "if (false) {\n      const verdict = makeContractFailVerdict(",
+          "killedBy": "CLI gate contract-lock enforces workflow confinement, manifest monotonicity, and exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "exitCode: ok ? 0 : 2,",
+          "replace": "exitCode: 0,",
+          "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "return { output, exitCode: verdict.accepted ? 0 : 2 };",
+          "replace": "return { output, exitCode: 0 };",
+          "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "if (\n      cfg.show &&\n      (baseReceiptPath !== undefined ||\n        baseStatementsPath !== undefined ||\n        closureDigest !== undefined ||\n        patchDigest !== undefined)\n    )",
+          "replace": "if (false)",
+          "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (O.isSome(cfg[optKey]) && !allowedOptions.has(optKey))",
+          "replace": "if (false)",
+          "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "if (assayRequested && baseReceiptPath !== undefined)",
+          "replace": "if (false)",
+          "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift.ts",
+          "find": "  session.cleanupError ??= error;\n",
+          "replace": "",
+          "killedBy": "makeZ3Runner fails closed on WASM faults, cleanup errors, timeouts, and interrupts with clean recovery"
+        }
+      ]
+    },
+    "packages/cli/src/empty-run.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/cli/src/empty-run-2.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty",
+          "replace": "false",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "V.authoredTheoremCount(audit) === 0 && !cfg.allowEmpty",
+          "replace": "V.authoredTheoremCount(audit) === 0",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (refusesEmpty(audit)) return empty;",
+          "replace": "",
+          "killedBy": "verify refuses a module without authored theorems unless the caller opts in"
+        }
+      ]
+    }
+  }
+}

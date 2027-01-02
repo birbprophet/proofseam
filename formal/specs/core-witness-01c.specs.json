@@ -1,0 +1,233 @@
+{
+  "mbt": {
+    "packages/core/src/witness/nondeterminism-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/js-parse.ts",
+        "packages/core/src/witness/nondeterminism-2.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-4.mbt.test.ts",
+        "packages/core/src/witness/nondeterminism-5.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "            ? resolve(v[\"left\"])\n",
+          "replace": "            ? []\n",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "LOGICAL_ASSIGNMENTS.has(text(v, \"operator\") ?? \"\")",
+          "replace": "true",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"||=\", \"&&=\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"??=\", \"&&=\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "[\"??=\", \"||=\", \"&&=\"]",
+          "replace": "[\"??=\", \"||=\"]",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return resolve(v[\"argument\"]);",
+          "replace": "return [];",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return moduleChains(v[\"expression\"]);",
+          "replace": "return [];",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "return moduleChains(v[\"source\"]);",
+          "replace": "return [];",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (root === LOADER || key",
+          "replace": "if (key",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"AssignmentExpression\":\n    case \"AssignmentPattern\":\n      return [{",
+          "replace": "    case \"AssignmentPattern\":\n      return [{",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    case \"AssignmentExpression\":\n    case \"AssignmentPattern\":\n      return [{",
+          "replace": "    case \"AssignmentExpression\":\n      return [{",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "{ pattern: node[\"id\"], chains: resolve(node[\"moduleReference\"]) },",
+          "replace": "",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      if (node[\"importKind\"] === \"type\") return [];\n      return A.flatMap(",
+          "replace": "      return A.flatMap(",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "!isNode(specifier) || specifier[\"importKind\"] === \"type\"",
+          "replace": "!isNode(specifier)",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (node[\"exportKind\"] === \"type\") return [];",
+          "replace": "",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "          specifier[\"exportKind\"] === \"type\" ||\n",
+          "replace": "",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "chains: A.flatMap(chains, (chain) => extend(chain, local)),",
+          "replace": "chains: [],",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "chains: A.flatMap(chains, (chain) => extend(chain, key)),",
+          "replace": "chains: [],",
+          "killedBy": "reports exactly the nondeterministic lines of a mixed file"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "imported === undefined\n                ? chains\n",
+          "replace": "imported === undefined\n                ? []\n",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  if (WRAPPERS.has(type))\n    spread({ pattern: pattern[\"expression\"], chains }, bind);\n  else if",
+          "replace": "  if",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "        spread({ pattern: property[\"argument\"], chains }, bind);\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "          grew = true;\n",
+          "replace": "",
+          "killedBy": "finds a source through any mix of spellings, wrappers, and aliases, only on the line that obtains it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "A.dedupeWith(chains, sameChain)",
+          "replace": "chains",
+          "killedBy": "holds each reachable global once however many equivalent alternatives lead to it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (fresh.length === 0) return;",
+          "replace": "if (fresh.length === 0 || known.length > 0) return;",
+          "killedBy": "holds each reachable global once however many equivalent alternatives lead to it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(!built ||\n      A.every(",
+          "replace": "(!built ||\n      A.some(",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "    (!built ||\n",
+          "replace": "    (built ||\n",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(arg) => text(arg, \"type\") === \"SpreadElement\"",
+          "replace": "() => false",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!built && node[\"type\"] !== \"CallExpression\") return false;",
+          "replace": "if (!built) return false;",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      readsWallClock(node, resolve) ||\n",
+          "replace": "      false ||\n",
+          "killedBy": "reports a date exactly when it is called as a function or may be built without a value"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(node[\"type\"] === \"MemberExpression\" &&\n        !written.has(node) &&\n        A.some(resolve(node), isSource))",
+          "replace": "false",
+          "killedBy": "follows Node modules through every import form"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "        !written.has(node) &&\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(node[\"type\"] === \"AssignmentExpression\" && node[\"operator\"] === \"=\")",
+          "replace": "node[\"type\"] === \"AssignmentExpression\"",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "(node[\"type\"] === \"AssignmentExpression\" && node[\"operator\"] === \"=\") ||\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "      node[\"type\"] === \"ForOfStatement\" ||\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": " ||\n      node[\"type\"] === \"ForInStatement\"",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "  if (WRAPPERS.has(type)) return targetsOf(target[\"expression\"]);\n",
+          "replace": "",
+          "killedBy": "separates overwriting a source from reading it"
+        }
+      ]
+    }
+  }
+}

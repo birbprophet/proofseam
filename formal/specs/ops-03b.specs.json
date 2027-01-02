@@ -1,0 +1,280 @@
+{
+  "mbt": {
+    "packages/ops/src/contract-lock-self.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/workflow-observer.ts",
+        "packages/ops/src/workflow-lock.ts",
+        ".github/contract-lock.json",
+        ".github/workflows/ready.yml",
+        "toolchain.manifest.json",
+        "package.json",
+        "packages/ops/src/vite-tasks.ts",
+        "vite.config.ts",
+        "packages/ops/src/contract-lock-self-2.mbt.test.ts",
+        "AGENTS.md",
+        "SECURITY.md",
+        "skills/proofseam/SKILL.md"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "aggregate[\"if\"] === \"always()\" &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Arr.every(required, (id) => Arr.contains(needs, id)) &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!ignoresFailure(job) &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Arr.some(recordsAt(job, \"steps\"), ignoresFailure)",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "options[\"ref\"] === HEAD_REF &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(options, \"repository\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(options, \"path\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(step, \"if\")",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.has(triggers, \"pull_request\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.size(recordAt(triggers, \"pull_request\")) === 0 &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.size(recordAt(triggers, \"push\")) === 1 &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Arr.contains(branches, \"main\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "!Rec.has(workflow, \"defaults\") &&",
+          "replace": "true &&",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "/^[A-Z]+(?:_[A-Z]+)*_VERSION$/u.test(key)",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "(first !== undefined && isCheckout(first))",
+          "replace": "first !== undefined",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "return found.length === 1 ? found[0] : undefined;",
+          "replace": "return found[0];",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "oracleText: C.canonicalJson(oracle),",
+          "replace": "oracleText: id,",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "rule.holds(sources)",
+          "replace": "true",
+          "killedBy": "locks the checked-in CI contract and names every way of weakening it"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "if (name !== \"\") return undefined;",
+          "replace": "",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "if (broken.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "        \"timeout-minutes\",\n",
+          "replace": "        \"timeout-minutes\",\n        \"outputs\",\n",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "        \"timeout-minutes\",\n",
+          "replace": "        \"timeout-minutes\",\n        \"strategy\",\n",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-observer.ts",
+          "find": "Rec.has(all, name) ? all[name] : undefined",
+          "replace": "all[name]",
+          "killedBy": "locks new checks, scripts, and tasks, and refuses ids it cannot find"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "...(base === undefined ? [] : [\"--base-manifest\", files.base]),",
+          "replace": "",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (gate.exitCode !== 0 || !verdict.accepted)",
+          "replace": "if (false)",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "const { root, base } = input;",
+          "replace": "const { root } = input;\n    const base: string | undefined = undefined;",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "writeFileAtomic(files.base, base)",
+          "replace": "writeFileAtomic(files.base, JSON.stringify(loaded.manifest))",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "relock({ ...loaded, add, replace })",
+          "replace": "relock({ ...loaded, add, replace: [] })",
+          "killedBy": "enforces the files on disk against their own lock and the merge-base lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "if (unknown.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "only explicit governance replacements change the repository lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "else if (current.sha256 !== entry.sha256)",
+          "replace": "else if (false)",
+          "killedBy": "only explicit governance replacements change the repository lock"
+        },
+        {
+          "file": "packages/ops/src/workflow-lock.ts",
+          "find": "governanceFiles.push({ ...entry, sha256: current.sha256 });",
+          "replace": "governanceFiles.push(entry);",
+          "killedBy": "only explicit governance replacements change the repository lock"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/ops/src/merge-base.mbt.test.ts": {
+      "covers": ["packages/ops/src/merge-base.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot find the previous commit ${before ?? \"\"}`);",
+          "replace": "return Result.succeed(head);",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "pushed === head ?",
+          "replace": "false ?",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "\"--end-of-options\", ",
+          "replace": "",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at ${base}`);",
+          "replace": "return Result.succeed(undefined);",
+          "killedBy": "fails when the merge base lists a file whose contents are gone"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "? Result.fail(`cannot read ${file} at ${base}`)",
+          "replace": "? Result.succeed(undefined)",
+          "killedBy": "fails when the merge base lists a file whose contents are gone"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(\"cannot find the merge base with origin/main\");",
+          "replace": "return Result.succeed(\"HEAD\");",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "? Result.fail(\"cannot find the parent of HEAD\")",
+          "replace": "? Result.succeed(\"HEAD\")",
+          "killedBy": "reads a file at the merge base, before a push, or at the parent, and fails when it cannot"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return main === \"\"",
+          "replace": "return main !== undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "return Result.fail(`cannot list ${file} at origin/main`);",
+          "replace": "return Result.succeed(undefined);",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        },
+        {
+          "file": "packages/ops/src/merge-base.ts",
+          "find": "git({ root, args: [\"rev-parse\", \"--is-shallow-repository\"] }) !== \"false\"",
+          "replace": "git({ root, args: [\"rev-parse\", \"--is-shallow-repository\"] }) === undefined",
+          "killedBy": "requires a readable main and full shared history before admitting a first file"
+        }
+      ]
+    }
+  }
+}

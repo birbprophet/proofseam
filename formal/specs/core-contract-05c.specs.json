@@ -1,0 +1,162 @@
+{
+  "mbt": {
+    "packages/core/src/contract/solana-tx-envelope.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/solana-tx-envelope.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (envelope.feePayer !== policy.expectedFeePayer)",
+          "replace": "if (false && envelope.feePayer !== policy.expectedFeePayer)",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "!allowedAtaPayerSet.has(payerMeta.pubkey)",
+          "replace": "false",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (pinned === undefined || pinned !== claim.pubkey)",
+          "replace": "if (pinned === undefined)",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (acc.isWritable) {\n          const kind = protectedMap.get(acc.pubkey);",
+          "replace": "if (false && acc.isWritable) {\n          const kind = protectedMap.get(acc.pubkey);",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (acc.isSigner)\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: acc.pubkey,\n            code: \"wallet-injection-signer-escalation\",",
+          "replace": "if (false && acc.isSigner)\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: acc.pubkey,\n            code: \"wallet-injection-signer-escalation\",",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "for (const cpi of ix.cpiProgramIds ?? [])\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: cpi,\n            code: \"wallet-injection-cpi-forbidden\",",
+          "replace": "for (const cpi of [])\n          push({\n            instructionIndex: idx,\n            programId: ix.programId,\n            account: cpi,\n            code: \"wallet-injection-cpi-forbidden\",",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (effectivePriorityFeeLamports > maxPriorityFee)",
+          "replace": "if (false && effectivePriorityFeeLamports > maxPriorityFee)",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (effectiveCuLimit < needed)",
+          "replace": "if (effectiveCuLimit < envelope.estimatedComputeUnits)",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (envelope.instructions.length > 0 && firstCoreIdx === -1)",
+          "replace": "if (false && envelope.instructions.length > 0 && firstCoreIdx === -1)",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "if (txSignerSet.has(signer))",
+          "replace": "if (false && txSignerSet.has(signer))",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        },
+        {
+          "file": "packages/core/src/contract/solana-tx-envelope.ts",
+          "find": "      if (coreRule === undefined) continue;",
+          "replace": "      continue;",
+          "killedBy": "Solana Transaction Envelope & Wallet-Injection Allowlist MBT fails closed with exact witnesses across program, payer, signer, compute-budget, and wallet-injection faults"
+        }
+      ]
+    },
+    "packages/core/src/contract/totality-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/totality-seam.ts",
+        "packages/core/src/contract/seam-value.ts",
+        "packages/core/src/tape-replay.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (silentDropCount > 0) {",
+          "replace": "if (false) {",
+          "killedBy": "totality seam contract MBT catches filter_map silent drops and unattributed partial outputs across arbitrary batch sizes"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (outputCount > inputCount || accounted > inputCount) {",
+          "replace": "if (false) {",
+          "killedBy": "totality seam contract MBT rejects forged, duplicate, overlapping, out-of-range, and overflowing item mappings and rejections"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (isPartial && !hasMappings) {",
+          "replace": "if (false) {",
+          "killedBy": "totality seam contract MBT catches filter_map silent drops and unattributed partial outputs across arbitrary batch sizes"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (inputCount === 0 && !allowEmptyInput) {",
+          "replace": "if (false) {",
+          "killedBy": "totality seam contract MBT fails closed on NaN, negative, -0, fractional, empty, prototype-polluted, duplicate-JSON, and throwing inputs"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (rawCount === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "totality seam contract MBT rejects forged, duplicate, overlapping, out-of-range, and overflowing item mappings and rejections"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "} else if (rejectedInputs.has(inIdx)) {",
+          "replace": "} else if (false) {",
+          "killedBy": "totality seam contract MBT rejects forged, duplicate, overlapping, out-of-range, and overflowing item mappings and rejections"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "} else if (mappedOutputs.has(outIdx)) {",
+          "replace": "} else if (false) {",
+          "killedBy": "totality seam contract MBT rejects forged, duplicate, overlapping, out-of-range, and overflowing item mappings and rejections"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (entryValid) validUniqueIndices.add(idx);",
+          "replace": "validUniqueIndices.add(idx);",
+          "killedBy": "totality seam contract MBT rejects forged, duplicate, overlapping, out-of-range, and overflowing item mappings and rejections"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  v >= 0 &&\n  !Object.is(v, -0);",
+          "replace": "  v >= 0;",
+          "killedBy": "totality seam contract MBT fails closed on NaN, negative, -0, fractional, empty, prototype-polluted, duplicate-JSON, and throwing inputs"
+        },
+        {
+          "file": "packages/core/src/contract/seam-value.ts",
+          "find": "  Number.isSafeInteger(v) &&\n  v >= 0 &&",
+          "replace": "  v >= 0 &&",
+          "killedBy": "totality seam contract MBT fails closed on NaN, negative, -0, fractional, empty, prototype-polluted, duplicate-JSON, and throwing inputs"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "  const frozenInputItems: ReadonlyArray<I> = Object.freeze(\n    Arr.copy(preCallItems)\n  );",
+          "replace": "  const frozenInputItems: ReadonlyArray<I> = input.items;",
+          "killedBy": "totality seam contract MBT freezes inputs and preserves pre-call cardinality and item identities against mutating adapters"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "    inputCount: preCallInputCount,\n    ...metaFields,",
+          "replace": "    inputCount: input.items.length,\n    ...metaFields,",
+          "killedBy": "totality seam contract MBT freezes inputs and preserves pre-call cardinality and item identities against mutating adapters"
+        },
+        {
+          "file": "packages/core/src/contract/totality-seam.ts",
+          "find": "if (mutationReason !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "totality seam contract MBT freezes inputs and preserves pre-call cardinality and item identities against mutating adapters"
+        }
+      ]
+    }
+  }
+}

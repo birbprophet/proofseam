@@ -1,0 +1,264 @@
+{
+  "mbt": {
+    "packages/core/src/contract/shell-scan-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/shell-scan.ts",
+        "packages/core/src/contract/shell-scan.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "at > 0 ? insideCompound(command) : command",
+          "replace": "command",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.total && !frame.falls) leave(\"succeed\", 1);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "leave(succeeds ? \"succeed\" : \"fail\");",
+          "replace": "top().dead = true;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (frame.kind === \"(\" || frame.defines) return;",
+          "replace": "if (frame.kind === \"(\" || frame.lost) return;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (!balanced || frames.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", negated)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "open(\"(\", negated || operators.length > 0)",
+          "replace": "open(\"(\", operators.length > 0)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "frameOf(kind, lost || inFunction, inFunction)",
+          "replace": "frameOf(kind, lost)",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && ended)",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "root.dead ||= /exit(?:_|$)/u.test(command);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "startsCommand({ run, required, from, element }) &&",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (COMPOUND.test(rest) || /^!(?:\\s|$)/u.test(rest)) {",
+          "replace": "while (COMPOUND.test(rest)) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "endsWord({ run, required, from, data }) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end] !== true && ",
+          "replace": "return ",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "while (run[end] === \"\\\\\" && run[end + 1] === \"\\n\") end += 2;",
+          "replace": "",
+          "killedBy": "required text counts only as whole words that bash hands to the command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (/\\\\\\s?$/u.test(required)) return false;",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "return data[end - 1] === false;",
+          "replace": "return false;",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "element.external &&",
+          "replace": "true &&",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "true &&",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "/(?:^|[^\\\\])\\s$/u.test(words) &&",
+          "replace": "/\\s$/u.test(words) &&",
+          "killedBy": "required text counts only as whole words that bash hands to the command"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "true",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!/(?:[<>][|&]?|<<-)$/u.test(Str.trimEnd(words))",
+          "replace": "!/[<>]$/u.test(Str.trimEnd(words))",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (redirect === undefined) {",
+          "replace": "if (true) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (kept !== \"\" && !operand) words.push(kept);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "operand = /[<>][|&]?$/u.test(redirect);",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!SETUP.has(nameOf(name)) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!TESTS.has(nameOf(name)) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!BUILTINS.has(nameOf(name)),",
+          "replace": "true,",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "(e.enforced && !e.setup)",
+          "replace": "e.enforced",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "for (const element of previous) element.enforced = false;",
+          "replace": "for (const element of previous) void element;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (ch === \"(\" && (!starts || next === \"(\")) {",
+          "replace": "if (false) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "ansi = ch === \"'\" && Str.endsWith(\"$\")(source);",
+          "replace": "ansi = false;",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (quote !== \"'\" && ch === \"{\" && before === \"$\") {",
+          "replace": "if (false) {",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(backtickEnd(text, at));",
+          "replace": "hide(Math.max(at + 1, indexFrom(text, \"`\", at + 1) + 1));",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "tabs: heredoc[1] === \"-\",",
+          "replace": "tabs: true,",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (arg === \"--\" || arg === \"-\") ended = true;",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "if (on && (ended || frames.length > 0 || operators.length > 0))",
+          "replace": "if (on && (frames.length > 0 || operators.length > 0))",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!LOOKUP.test(command) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "!VARIABLE.test(name) &&",
+          "replace": "",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "else source += /[A-Za-z0-9]/u.test(next) ? next : \"_\";",
+          "replace": "else source += \"_\";",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "hide(afterHeredoc(text, at, delimiter));",
+          "replace": "",
+          "killedBy": "the command floor calls a gate enforced only when bash really fails with it"
+        },
+        {
+          "file": "packages/core/src/contract/shell-scan.ts",
+          "find": "Arr.some(elements, (e) => (e.enforced && !e.setup) || e.writes)",
+          "replace": "true",
+          "killedBy": "the command floor accepts every plain use of a gate and refuses every neutralized one"
+        }
+      ]
+    }
+  }
+}
