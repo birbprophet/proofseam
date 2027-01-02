@@ -45,9 +45,14 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
+      const runs = 4_000;
+      let expectedSuccess = 0;
+      let completedSuccess = 0;
+      let expectedFailure = 0;
+      let completedFailure = 0;
       const verdict = yield* checkTape({
         seed: 0x218_101,
-        runs: 4_000,
+        runs,
         gen: (t) => ({
           budget: t.int(0, BUDGETS.length - 1),
           deps: Arr.makeBy(t.int(0, 2), () => t.int(0, DEPS.length - 1)),
@@ -77,10 +82,9 @@ it.effect(
               ["show", "pair", "dep", "budget"] as const,
               (k) => faults[k]
             );
-            seen.add(active.length === 0 ? "valid" : Arr.join(active, " "));
-            if (show && active.length === 0 && specs.length > 0)
-              seen.add("shown");
-            if (meta.length > 0 && active.length === 0) seen.add("meta");
+            const isValid = active.length === 0;
+            if (isValid) expectedSuccess += 1;
+            else expectedFailure += 1;
             const result = parseVerifyDeps({
               input: {
                 leanPath: paths,
@@ -94,11 +98,7 @@ it.effect(
               show,
             });
             const label = JSON.stringify({ raw, specs, paths, active });
-            assert.strictEqual(
-              Result.isSuccess(result),
-              active.length === 0,
-              label
-            );
+            assert.strictEqual(Result.isSuccess(result), isValid, label);
             if (Result.isSuccess(result)) {
               assert.deepStrictEqual(
                 result.success,
@@ -127,14 +127,32 @@ it.effect(
                 },
                 label
               );
+              completedSuccess += 1;
+              seen.add("valid");
+              if (show && specs.length > 0) seen.add("shown");
+              if (meta.length > 0) seen.add("meta");
+              if (paths.length > 0) seen.add("paths");
+              if (oleanDir) seen.add("olean");
+              if (raw !== undefined) seen.add("budgetValue");
+            } else {
+              completedFailure += 1;
+              seen.add(Arr.join(active, " "));
             }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAbove(expectedSuccess, 0);
+      assert.isAbove(expectedFailure, 0);
+      assert.strictEqual(completedSuccess, expectedSuccess);
+      assert.strictEqual(completedFailure, expectedFailure);
+      assert.strictEqual(completedSuccess + completedFailure, runs);
       for (const kind of [
         "valid",
         "shown",
         "meta",
+        "paths",
+        "olean",
+        "budgetValue",
         "show",
         "pair",
         "dep",

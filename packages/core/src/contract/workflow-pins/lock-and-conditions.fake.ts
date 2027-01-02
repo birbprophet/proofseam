@@ -160,10 +160,14 @@ export const runConditionsAndContinueOnError = () =>
       "jobNever",
       "neededJobNever",
     ] as const;
+    const allows = [true, false] as const;
+    const completedLocked = new Set<string>();
+    const completedRefused = new Set<string>();
     const verdict = yield* exhaustive({
-      axes: { name: cases, allow: [true, false] },
+      axes: { name: cases, allow: allows },
       prop: ({ name, allow }) =>
         Effect.sync(() => {
+          const key = `${name}:${String(allow)}`;
           const files = applied(FILES, name);
           const locked = C.lockWorkflow(sourceOf(files, allow));
           const ignores = Str.includes("Ignored")(name);
@@ -194,10 +198,33 @@ export const runConditionsAndContinueOnError = () =>
               ignores ? [...IGNORED] : [...CONDITION],
               name
             );
+            completedLocked.add(key);
+          } else {
+            completedRefused.add(key);
           }
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    const expectedLocked = Arr.flatMap(cases, (name) =>
+      Arr.flatMap(allows, (allow) => {
+        const ignores = Str.includes("Ignored")(name);
+        const never = Str.includes("Never")(name);
+        return (never ? false : allow || !ignores)
+          ? [`${name}:${String(allow)}`]
+          : [];
+      })
+    );
+    const expectedRefused = Arr.flatMap(cases, (name) =>
+      Arr.flatMap(allows, (allow) => {
+        const ignores = Str.includes("Ignored")(name);
+        const never = Str.includes("Never")(name);
+        return (never ? false : allow || !ignores)
+          ? []
+          : [`${name}:${String(allow)}`];
+      })
+    );
+    assert.sameMembers([...completedLocked], expectedLocked);
+    assert.sameMembers([...completedRefused], expectedRefused);
     const files = applied(FILES, "stepConditional");
     const alone = manifestOf(
       without(settled(C.lockWorkflow(sourceOf(files))), (pins) => ({

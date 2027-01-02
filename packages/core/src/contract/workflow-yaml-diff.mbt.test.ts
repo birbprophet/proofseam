@@ -414,15 +414,38 @@ const ENDINGS = [
   "\rname: x\n",
 ];
 
+const EXPECTED_WORKFLOW_ACCEPTED: Readonly<Record<Family, number>> = {
+  plain: 53,
+  single: 74,
+  double: 18,
+  flow: 50,
+  block: 40,
+  node: 19,
+};
+const EXPECTED_SLOT_ACCEPTED: Readonly<Record<(typeof SLOTS)[number], number>> =
+  {
+    name: 41,
+    trigger: 44,
+    permission: 41,
+    condition: 29,
+    run: 28,
+    env: 32,
+    needs: 39,
+  };
+const EXPECTED_WORKFLOW_TOTAL_ACCEPTED = 254;
+
 it.effect(
   "generated workflows never decode differently from the reference parser",
   () =>
     Effect.gen(function* () {
+      const runs = 900;
       const accepted = new Map<Family, number>();
-      const slots = new Set<string>();
+      const acceptedSlots = new Map<(typeof SLOTS)[number], number>();
+      let completedAccepted = 0;
+      let completedRefused = 0;
       const verdict = yield* checkTape({
         seed: 0x234_0001,
-        runs: 900,
+        runs,
         gen: (t) => {
           const family = t.pick(FAMILY_NAMES) ?? "plain";
           const slot = t.pick(SLOTS) ?? "run";
@@ -442,14 +465,30 @@ it.effect(
           Effect.sync(() => {
             if (agrees(raw)) {
               accepted.set(family, (accepted.get(family) ?? 0) + 1);
-              slots.add(slot);
+              acceptedSlots.set(slot, (acceptedSlots.get(slot) ?? 0) + 1);
+              completedAccepted += 1;
+            } else {
+              completedRefused += 1;
             }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.strictEqual(completedAccepted + completedRefused, runs);
+      assert.isAtLeast(completedAccepted, EXPECTED_WORKFLOW_TOTAL_ACCEPTED);
+      assert.isAbove(completedRefused, 0);
       for (const family of FAMILY_NAMES)
-        assert.isAtLeast(accepted.get(family) ?? 0, 12, family);
-      assert.sameMembers([...slots], [...SLOTS]);
+        assert.isAtLeast(
+          accepted.get(family) ?? 0,
+          EXPECTED_WORKFLOW_ACCEPTED[family],
+          family
+        );
+      for (const slot of SLOTS)
+        assert.isAtLeast(
+          acceptedSlots.get(slot) ?? 0,
+          EXPECTED_SLOT_ACCEPTED[slot],
+          slot
+        );
+      assert.sameMembers([...acceptedSlots.keys()], [...SLOTS]);
     }),
   30_000
 );

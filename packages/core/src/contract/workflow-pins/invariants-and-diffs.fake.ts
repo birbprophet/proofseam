@@ -141,6 +141,8 @@ export const runBaseLockRefusesWidenedPins = () =>
     const rule = settled(C.lockWorkflow(sourceOf(files)));
     const base = manifestOf(rule);
     const changes = { ...LOOSER, ...TIGHTER };
+    const completedLooser = new Set<string>();
+    const completedTighter = new Set<string>();
     const verdict = yield* exhaustive({
       axes: { name: Rec.keys(changes) },
       prop: ({ name }) =>
@@ -150,8 +152,12 @@ export const runBaseLockRefusesWidenedPins = () =>
           const diff = C.diffContractLockManifests({ base, head });
           const tighter = Arr.some(Rec.keys(TIGHTER), (kept) => kept === name);
           assert.strictEqual(diff.accepted, tighter, name);
-          if (!tighter)
+          if (!tighter) {
             assert.deepStrictEqual(codesOf(diff), ["workflow-lock-weakened"]);
+            completedLooser.add(name);
+          } else {
+            completedTighter.add(name);
+          }
           assert.strictEqual(
             head.manifestDigest === base.manifestDigest,
             name === "same",
@@ -160,6 +166,8 @@ export const runBaseLockRefusesWidenedPins = () =>
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.sameMembers([...completedLooser], Rec.keys(LOOSER));
+    assert.sameMembers([...completedTighter], Rec.keys(TIGHTER));
     const { pins: _, ...unpinned } = rule;
     assert.isFalse(
       C.diffContractLockManifests({ base, head: manifestOf(unpinned) }).accepted
