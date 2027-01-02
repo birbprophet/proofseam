@@ -1,12 +1,13 @@
-use std::io::{self, BufRead};
+use std::io;
 use std::ops::Range;
 
 use proofseam_kcheck_core::nbe::{Binding, Records};
 
-use super::pipeline::direct::decode_packed_run;
+use super::pipeline::{direct::decode_packed_run, starts_run};
 use crate::json::{Decimal, binder, decode_apps_with};
 
 const BINDER: u32 = 1 << 31;
+const ONES: u64 = 0x0101_0101_0101_0101;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Run {
@@ -88,6 +89,23 @@ fn binding(bytes: &[u8], expected: &Decimal, id: usize) -> Option<([u32; 2], usi
 }
 
 #[inline]
+fn line_len(bytes: &[u8]) -> usize {
+    let (words, tail) = bytes.as_chunks::<8>();
+    let mut at = 0_usize;
+    for word in words {
+        let found = u64::from_le_bytes(*word) ^ (ONES * 0x0a);
+        let marks = found.wrapping_sub(ONES) & !found & (ONES << 7);
+        if marks != 0 {
+            let before = usize::try_from(marks.trailing_zeros().wrapping_shr(3)).unwrap_or(0);
+            return at.wrapping_add(before).wrapping_add(1);
+        }
+        at = at.wrapping_add(8);
+    }
+    let found = tail.iter().position(|&b| b == b'\n');
+    at.wrapping_add(found.map_or(tail.len(), |before| before.wrapping_add(1)))
+}
+
+#[inline]
 fn is_numbered(line: &[u8]) -> bool {
     match line.get(2) {
         Some(b'a') => line.starts_with(b"{\"app\""),
@@ -104,52 +122,71 @@ fn is_numbered(line: &[u8]) -> bool {
     }
 }
 
+#[derive(Default)]
+struct Expected {
+    id: usize,
+    text: Decimal,
+}
+
+impl Expected {
+    fn at(&mut self, id: usize) -> &mut Decimal {
+        if self.id != id || id == 0 {
+            *self = Self {
+                id,
+                text: Decimal::new(id),
+            };
+        }
+        &mut self.text
+    }
+
+    fn advance(&mut self, id: usize) {
+        self.id = id;
+        self.text.advance(id);
+    }
+}
+
 impl Block {
     pub fn decode(&mut self) {
         self.pieces.clear();
         self.nodes.clear();
-        let (mut at, mut id, mut expected) = (0_usize, 0_usize, Decimal::default());
+        let (mut at, mut id, mut expected) = (0_usize, 0_usize, Expected::default());
         let mut seeded = false;
         while at < self.bytes.len() {
             let start = at;
             let first = id;
             let from = self.nodes.len();
             let mut names = 0;
-            if seeded {
-                let mut limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
-                while let Some(rest) = self.bytes.get(at..) {
-                    let packed_used = decode_packed_run(rest, &mut id, &mut names, &mut self.nodes);
-                    if packed_used != 0 {
-                        at = at.wrapping_add(packed_used);
-                        expected = Decimal::new(id);
-                        limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
-                        continue;
-                    }
-                    if rest.get(2) == Some(&b'a') {
-                        let (used, added) = decode_apps_with(
-                            rest,
-                            &mut expected,
-                            &mut id,
-                            &mut limit,
-                            usize::MAX,
-                            |pair| self.nodes.push(pair),
-                        );
-                        if added == 0 {
-                            break;
-                        }
-                        at = at.wrapping_add(used);
-                        continue;
-                    }
-                    let Some((pair, name, len)) = binding(rest, &expected, id) else {
-                        break;
-                    };
-                    names = names.max(name);
-                    self.nodes.push(pair);
-                    at = at.wrapping_add(len);
-                    id = id.wrapping_add(1);
-                    limit = limit.saturating_add(1).min(BINDER);
-                    expected.advance(id);
+            while seeded
+                && let Some(rest) = self.bytes.get(at..)
+                && starts_run(rest)
+            {
+                let used = decode_packed_run(rest, &mut id, &mut names, &mut self.nodes);
+                if used != 0 {
+                    at = at.wrapping_add(used);
+                    continue;
                 }
+                let text = expected.at(id);
+                if rest.get(2) == Some(&b'a') {
+                    let mut limit = u32::try_from(id).map_or(BINDER, |n| n.min(BINDER));
+                    let (used, added) =
+                        decode_apps_with(rest, text, &mut id, &mut limit, usize::MAX, |pair| {
+                            self.nodes.push(pair);
+                        });
+                    expected.id = id;
+                    if added == 0 {
+                        break;
+                    }
+                    at = at.wrapping_add(used);
+                    continue;
+                }
+                let Some((pair, name, len)) = binding(rest, text, id) else {
+                    break;
+                };
+                names = names.max(name);
+                self.nodes.push(pair);
+                at = at.wrapping_add(len);
+                id = id.wrapping_add(1);
+                expected.advance(id);
             }
             if at > start {
                 self.pieces.push(Piece {
@@ -163,8 +200,7 @@ impl Block {
                 continue;
             }
             let rest = self.bytes.get(at..).unwrap_or_default();
-            let mut after = rest;
-            let len = after.skip_until(b'\n').unwrap_or(0).max(1);
+            let len = line_len(rest).max(1);
             let line = rest.get(..len).unwrap_or(rest);
             if is_numbered(line) {
                 if let Some(found) = line_id(line)
@@ -172,11 +208,9 @@ impl Block {
                 {
                     seeded = true;
                     id = found;
-                    expected = Decimal::new(found);
                     continue;
                 }
                 id = id.wrapping_add(1);
-                expected.advance(id);
             }
             at = at.wrapping_add(len);
             match self.pieces.last_mut() {
@@ -186,6 +220,31 @@ impl Block {
                     bytes: start..at,
                 }),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::line_len;
+    use crate::json::model::Generator;
+
+    #[test]
+    fn line_lengths_match_a_byte_scan() {
+        let mut generator = Generator(731);
+        let near = [
+            0x0a, 0x0b, 0x09, 0x8a, 0xf5, 0, 0xff, b'x', b'{', b'}', 0x0b, 0x8a,
+        ];
+        for _ in 0..40_000 {
+            let bytes: Vec<u8> = (0..generator.below(40))
+                .map(|_| {
+                    let at = generator.below(near.len());
+                    near.get(at).copied().unwrap_or(b'x')
+                })
+                .collect();
+            let wanted = bytes.iter().position(|&b| b == b'\n');
+            let wanted = wanted.map_or(bytes.len(), |at| at.saturating_add(1));
+            assert_eq!(line_len(&bytes), wanted, "{bytes:?}");
         }
     }
 }

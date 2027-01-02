@@ -79,7 +79,7 @@ impl<R: Read> Source<R> {
     }
 }
 
-fn starts_run(bytes: &[u8]) -> bool {
+pub(super) fn starts_run(bytes: &[u8]) -> bool {
     matches!(bytes.get(2), Some(b'a' | b'f')) || bytes.get(2..4) == Some(b"ie")
 }
 

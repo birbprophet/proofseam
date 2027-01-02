@@ -2,11 +2,15 @@ mod record;
 
 use proofseam_kcheck_core::nbe::{Binding, Records};
 
-use super::super::{CheckError, Store, StreamState, skip_binder_info};
-use crate::json::{Cursor, Decimal, spelled};
+use super::super::{CheckError, Store, StreamState};
+use crate::json::{Decimal, after, spelled, word_in};
 
 const ID_BLOCK: usize = 100_000_000;
 const BINDER_FLAG: u32 = 1 << 31;
+const APP_WINDOW: usize = 72;
+const BINDER_WINDOW: usize = 128;
+const ZEROS: u64 = 0x3030_3030_3030_3030;
+const NINE: u64 = 0x39 << 56;
 const _: () = assert!(1_000_000_000 < BINDER_FLAG);
 
 struct Direct<'a, const WIDTH: usize> {
@@ -17,6 +21,12 @@ struct Direct<'a, const WIDTH: usize> {
     high: u8,
 }
 
+struct Bound {
+    found: Binding,
+    name: usize,
+    len: usize,
+}
+
 #[inline]
 fn packed<const WIDTH: usize>(value: usize) -> u64 {
     let last = u64::try_from(value.checked_rem(ID_BLOCK).unwrap_or(0)).unwrap_or(0);
@@ -25,38 +35,75 @@ fn packed<const WIDTH: usize>(value: usize) -> u64 {
         2..=5 => 0,
         6 => u64::from_be_bytes(*b"\":\0\0\0\0\0\0"),
         7 => u64::from_be_bytes(*b":\0\0\0\0\0\0\0"),
-        _ => return digits,
+        _ => return digits.swap_bytes(),
     };
     let bits = u32::try_from(WIDTH).unwrap_or(0).wrapping_shl(3);
-    lead | digits & 1_u64.wrapping_shl(bits).wrapping_sub(1)
+    (lead | digits & 1_u64.wrapping_shl(bits).wrapping_sub(1)).swap_bytes()
 }
 
 #[inline]
-fn increment(previous: u64) -> u64 {
-    if previous & 255 != u64::from(b'9') {
-        return previous.wrapping_add(1);
+const fn increment(previous: u64) -> u64 {
+    if previous >= NINE {
+        return carried(previous);
     }
+    previous.wrapping_add(1 << 56)
+}
+
+#[inline(never)]
+const fn carried(previous: u64) -> u64 {
+    let previous = previous.swap_bytes();
     let places = (previous ^ 0x3939_3939_3939_3939).trailing_zeros() & !7;
     let mask = (1_u64.wrapping_shl(places)).wrapping_sub(1);
     previous
         .wrapping_sub(mask & 0x0909_0909_0909_0909)
         .wrapping_add(1_u64.wrapping_shl(places))
+        .swap_bytes()
 }
 
 #[inline]
-fn word(bytes: &[u8], end: usize) -> Option<u64> {
-    Some(u64::from_be_bytes(
-        *bytes.get(end.wrapping_sub(8)..)?.first_chunk()?,
-    ))
+fn half<const N: usize>(window: &[u8; N], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(*window.get(at..)?.first_chunk()?))
+}
+
+#[inline]
+const fn low(value: usize) -> u32 {
+    let [a, b, c, d, ..] = value.to_le_bytes();
+    u32::from_le_bytes([a, b, c, d])
+}
+
+#[inline]
+fn after_app<const N: usize>(window: &[u8; N]) -> Option<usize> {
+    let opens = word_in(window, 0)? == u64::from_le_bytes(*b"{\"app\":{");
+    if !opens {
+        return None;
+    }
+    (word_in(window, 6)? == u64::from_le_bytes(*b":{\"arg\":")).then_some(14)
+}
+
+#[inline]
+fn after_fn<const N: usize>(window: &[u8; N], at: usize) -> Option<usize> {
+    let opens = half(window, at)? == u32::from_le_bytes(*b",\"fn");
+    if !opens {
+        return None;
+    }
+    after(window, at.wrapping_add(4), b"\":")
+}
+
+#[inline]
+fn after_info(window: &[u8; BINDER_WINDOW], at: usize) -> Option<usize> {
+    after(window, at, b"default\",\"body\":")
+        .or_else(|| after(window, at, b"implicit\",\"body\":"))
+        .or_else(|| after(window, at, b"instImplicit\",\"body\":"))
+        .or_else(|| after(window, at, b"strictImplicit\",\"body\":"))
 }
 
 impl<'a, const WIDTH: usize> Direct<'a, WIDTH> {
-    const MASK: u64 = match WIDTH {
-        2 => 0x0000_0000_0000_ffff,
-        3 => 0x0000_0000_00ff_ffff,
-        4 => 0x0000_0000_ffff_ffff,
-        5 => 0x0000_00ff_ffff_ffff,
-        _ => u64::MAX,
+    const UNUSED: u32 = match WIDTH {
+        2 => 48,
+        3 => 40,
+        4 => 32,
+        5 => 24,
+        _ => 0,
     };
 
     fn new(rest: &'a [u8], names: usize, first: usize) -> Self {
@@ -71,39 +118,31 @@ impl<'a, const WIDTH: usize> Direct<'a, WIDTH> {
     }
 
     #[inline]
-    fn operand<const N: usize>(
-        &self,
-        bytes: &[u8; N],
-        start: usize,
-        at: usize,
-    ) -> Option<(u32, usize)> {
-        let end = start.wrapping_add(WIDTH);
-        let raw = word(bytes, end)? & Self::MASK;
-        let high = if WIDTH > 8 { *bytes.get(start)? } else { 0 };
-        if raw == self.previous && (WIDTH <= 8 || high == self.high) {
-            return Some((u32::try_from(at.wrapping_sub(1)).ok()?, end));
-        }
-        Self::number(bytes, start)
+    fn spells<const N: usize>(window: &[u8; N], at: usize, digits: u64, high: u8) -> Option<usize> {
+        let end = at.wrapping_add(WIDTH);
+        let same = (word_in(window, end.wrapping_sub(8))? ^ digits).wrapping_shr(Self::UNUSED) == 0;
+        (same && (WIDTH <= 8 || window.get(at)? == &high)).then_some(end)
     }
 
     #[inline]
-    fn number<const N: usize>(bytes: &[u8; N], start: usize) -> Option<(u32, usize)> {
-        let digits =
-            u64::from_le_bytes(*bytes.get(start..)?.first_chunk()?) ^ 0x3030_3030_3030_3030;
+    fn number<const N: usize>(window: &[u8; N], at: usize) -> Option<(u32, usize)> {
+        let digits = word_in(window, at)? ^ ZEROS;
         let marks = (digits.wrapping_add(0x7676_7676_7676_7676) | digits) & 0x8080_8080_8080_8080;
         let bits = marks.trailing_zeros() & !7;
-        if bits == 0 || (digits.trailing_zeros() >= 8 && bits != 8) {
+        let [first, ..] = digits.to_le_bytes();
+        if first.wrapping_sub(1) > 8 && (first != 0 || bits != 8) {
             return None;
         }
         let padded = digits.wrapping_shl(bits.wrapping_neg());
         let pairs = padded.wrapping_mul(10 << 8 | 1).wrapping_shr(8) & 0x00ff_00ff_00ff_00ff;
         let quads = pairs.wrapping_mul(100 << 16 | 1).wrapping_shr(16) & 0x0000_ffff_0000_ffff;
-        let result = quads.wrapping_mul((10_000 << 32) | 1).wrapping_shr(32);
-        let end = start.wrapping_add(usize::try_from(bits >> 3).ok()?);
-        let value = u32::try_from(result).ok()?;
+        let value = quads.wrapping_mul((10_000 << 32) | 1).wrapping_shr(32);
+        let [a, b, c, d, ..] = value.to_le_bytes();
+        let value = u32::from_le_bytes([a, b, c, d]);
+        let end = at.wrapping_add(usize::try_from(bits.wrapping_shr(3)).ok()?);
         if WIDTH > 8
             && bits == 64
-            && let Some(digit @ b'0'..=b'9') = bytes.get(end)
+            && let Some(digit @ b'0'..=b'9') = window.get(end)
         {
             return Some((
                 value.wrapping_mul(10).wrapping_add(u32::from(digit & 15)),
@@ -114,95 +153,95 @@ impl<'a, const WIDTH: usize> Direct<'a, WIDTH> {
     }
 
     #[inline]
-    fn suffix<const N: usize>(
-        &self,
-        bytes: &[u8; N],
-        offset: usize,
-        expected: u64,
-    ) -> Option<usize> {
-        let end = offset.wrapping_add(WIDTH.wrapping_add(7));
-        let after = end.wrapping_add(2);
-        if u64::from_le_bytes(*bytes.get(offset..)?.first_chunk()?) << 8
-            == u64::from_le_bytes(*b"\0},\"ie\":")
-            && (WIDTH <= 8 || bytes.get(offset.wrapping_add(7))? == &self.high)
-            && (word(bytes, end)? & Self::MASK) == expected
-            && bytes.get(end..after)? == b"}\n"
-        {
-            return Some(after);
+    fn operand<const N: usize>(
+        window: &[u8; N],
+        at: usize,
+        previous: u64,
+        high: u8,
+        id: usize,
+    ) -> Option<(u32, usize)> {
+        if let Some(end) = Self::spells(window, at, previous, high) {
+            return Some((low(id.wrapping_sub(1)), end));
         }
-        None
+        Self::number(window, at)
+    }
+
+    #[inline]
+    fn suffix<const N: usize>(window: &[u8; N], at: usize, digits: u64, high: u8) -> Option<usize> {
+        if half(window, at)? != u32::from_le_bytes(*b"},\"i") {
+            return None;
+        }
+        if half(window, at.wrapping_add(3))? != u32::from_le_bytes(*b"ie\":") {
+            return None;
+        }
+        let end = Self::spells(window, at.wrapping_add(7), digits, high)?;
+        after(window, end, b"}\n")
+    }
+
+    #[inline(never)]
+    fn bound(rest: &[u8], previous: u64, high: u8, id: usize) -> Option<Bound> {
+        let window = rest.first_chunk::<BINDER_WINDOW>()?;
+        let next = increment(previous);
+        let forall = after(window, 0, b"{\"forallE\":{\"binderInfo\":\"");
+        let at = if let Some(at) = forall {
+            at
+        } else {
+            let at = after(window, 0, b"{\"ie\":")?;
+            let at = Self::spells(window, at, next, high)?;
+            after(window, at, b",\"lam\":{\"binderInfo\":\"")?
+        };
+        let at = after_info(window, at)?;
+        let (body, at) = Self::operand(window, at, previous, high, id)?;
+        let at = after(window, at, b",\"name\":")?;
+        let (name, at) = Self::number(window, at)?;
+        let at = after(window, at, b",\"type\":")?;
+        let (ty, at) = Self::operand(window, at, previous, high, id)?;
+        let len = if forall.is_some() {
+            Self::suffix(window, at, next, high)?
+        } else {
+            after(window, at, b"}}\n")?
+        };
+        (body.max(ty) < low(id)).then_some(Bound {
+            found: Binding {
+                is_forall: forall.is_some(),
+                ty,
+                body,
+            },
+            name: usize::try_from(name).ok()?,
+            len,
+        })
     }
 }
 
 impl<const WIDTH: usize> Records for Direct<'_, WIDTH> {
     #[inline]
-    fn application(&mut self, at: usize) -> Option<(u32, u32)> {
-        let bytes = self.rest.first_chunk::<64>()?;
-        if !bytes.starts_with(b"{\"app\":{\"arg\":") {
+    fn application(&mut self, id: usize) -> Option<(u32, u32)> {
+        let window = self.rest.first_chunk::<APP_WINDOW>()?;
+        let (previous, high) = (self.previous, self.high);
+        let at = after_app(window)?;
+        let (arg, at) = Self::operand(window, at, previous, high, id)?;
+        let at = after_fn(window, at)?;
+        let (function, at) = Self::operand(window, at, previous, high, id)?;
+        let next = increment(previous);
+        let end = Self::suffix(window, at, next, high)?;
+        if usize::try_from(function).ok()? >= id || usize::try_from(arg).ok()? >= id {
             return None;
         }
-        let (arg, middle) = self.operand(bytes, 14, at)?;
-        if u64::from_le_bytes(*bytes.get(middle..)?.first_chunk()?) << 16
-            != u64::from_le_bytes(*b"\0\0,\"fn\":")
-        {
-            return None;
-        }
-        let (function, suffix) = self.operand(bytes, middle.wrapping_add(6), at)?;
-        if usize::try_from(arg.max(function)).ok()? >= at {
-            return None;
-        }
-        let next = increment(self.previous);
-        let end = self.suffix(bytes, suffix, next)?;
         self.rest = self.rest.get(end..)?;
         self.previous = next;
         Some((function, arg))
     }
 
-    #[inline(never)]
-    fn binding(&mut self, at: usize) -> Option<Binding> {
-        let bytes = self.rest.first_chunk::<128>()?;
-        let next = increment(self.previous);
-        let mut scan = Cursor(bytes);
-        let is_forall = scan.skip(b"{\"forallE\":{\"binderInfo\":\"").is_some();
-        if !is_forall {
-            scan.skip(b"{\"ie\":")?;
-            if (word(bytes, WIDTH.wrapping_add(6))? & Self::MASK) != next
-                || (WIDTH > 8 && bytes.get(6)? != &self.high)
-            {
-                return None;
-            }
-            scan.0 = scan.0.get(WIDTH..)?;
-            scan.skip(b",\"lam\":{\"binderInfo\":\"")?;
-        }
-        skip_binder_info(&mut scan)?;
-        scan.skip(b"\",\"body\":")?;
-        let (body, at_name) = self.operand(bytes, bytes.len().wrapping_sub(scan.0.len()), at)?;
-        if !bytes.get(at_name..)?.starts_with(b",\"name\":") {
+    #[inline]
+    fn binding(&mut self, id: usize) -> Option<Binding> {
+        let bound = Self::bound(self.rest, self.previous, self.high, id)?;
+        if bound.name >= self.names {
             return None;
         }
-        let (name, at_type) = Self::number(bytes, at_name.wrapping_add(8))?;
-        if !bytes.get(at_type..)?.starts_with(b",\"type\":") {
-            return None;
-        }
-        let (ty, end) = self.operand(bytes, at_type.wrapping_add(8), at)?;
-        let name_idx = usize::try_from(name).ok()?;
-        if name_idx >= self.names || usize::try_from(body.max(ty)).ok()? >= at {
-            return None;
-        }
-        let len = if is_forall {
-            self.suffix(bytes, end, next)?
-        } else {
-            bytes.get(end..)?.strip_prefix(b"}}\n")?;
-            end.wrapping_add(3)
-        };
-        self.rest = self.rest.get(len..)?;
-        self.previous = next;
-        self.max_name = self.max_name.max(name_idx.saturating_add(1));
-        Some(Binding {
-            is_forall,
-            body,
-            ty,
-        })
+        self.rest = self.rest.get(bound.len..)?;
+        self.previous = increment(self.previous);
+        self.max_name = self.max_name.max(bound.name.saturating_add(1));
+        Some(bound.found)
     }
 }
 
@@ -215,21 +254,19 @@ fn decode_packed_width<const WIDTH: usize>(
     nodes: &mut Vec<[u32; 2]>,
 ) -> usize {
     let mut direct = Direct::<WIDTH>::new(bytes, usize::MAX, *id);
-    while *id < limit {
-        let cur = *id;
-        if let Some(pair) = direct.application(cur) {
+    let mut next = *id;
+    while next < limit {
+        if let Some(pair) = direct.application(next) {
             nodes.push(<[u32; 2]>::from(pair));
-            *id = cur.wrapping_add(1);
-            continue;
-        }
-        if let Some(found) = direct.binding(cur) {
+        } else if let Some(found) = direct.binding(next) {
             let forall = if found.is_forall { BINDER_FLAG } else { 0 };
             nodes.push([found.ty | BINDER_FLAG, found.body | forall]);
-            *id = cur.wrapping_add(1);
-            continue;
+        } else {
+            break;
         }
-        break;
+        next = next.wrapping_add(1);
     }
+    *id = next;
     *names = (*names).max(direct.max_name);
     bytes.len().wrapping_sub(direct.rest.len())
 }
