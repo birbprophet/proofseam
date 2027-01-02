@@ -243,31 +243,46 @@ it.live(
               },
             ],
           }).pipe(
-            Effect.provideService(VerifyStepLimit, 2_000),
+            Effect.provideService(VerifyStepLimit, 200),
             Effect.provideService(
               ChildProcessSpawner.ChildProcessSpawner,
               makeLeanSpySpawner({
                 fakeLean,
                 observed: observedIsolated,
                 observedArgs: observedIsolatedArgs,
-                onLean: "fail",
+                onLean: (args) =>
+                  A.contains(args, "SecondMod") ? "succeed" : "sleep",
               })
             )
           );
           assert.strictEqual(isolated.length, 2);
           assert.strictEqual(isolated[0]?.moduleName, "BadMod");
           assert.isFalse(isolated[0]?.ok ?? true);
+          assert.isTrue(
+            Str.includes("timed out")(isolated[0]?.errorMessage ?? "") &&
+              Str.includes("200ms")(isolated[0]?.errorMessage ?? ""),
+            isolated[0]?.errorMessage ?? ""
+          );
           assert.strictEqual(isolated[1]?.moduleName, "SecondMod");
           assert.isTrue(
-            isolated[1]?.ok === true || isolated[1]?.errorMessage !== undefined
+            isolated[1]?.ok === true,
+            isolated[1]?.errorMessage ?? ""
           );
-          assert.strictEqual(observedIsolated.length, 2);
+          if (isolated[1]?.ok === true) {
+            assert.strictEqual(isolated[1].receipt.moduleName, "SecondMod");
+            assert.strictEqual(isolated[1].receipt.theoremCount, 1);
+          }
+          assert.strictEqual(observedIsolated.length, 3);
           assert.isTrue(
-            A.every(observedIsolated, (ms) => ms === 2_000),
+            A.every(observedIsolated, (ms) => ms === 200),
             JSON.stringify(observedIsolated)
           );
           assert.isTrue(A.contains(observedIsolatedArgs[0] ?? [], "BadMod"));
+          assert.isTrue(A.contains(observedIsolatedArgs[0] ?? [], "build"));
           assert.isTrue(A.contains(observedIsolatedArgs[1] ?? [], "SecondMod"));
+          assert.isTrue(A.contains(observedIsolatedArgs[1] ?? [], "build"));
+          assert.isTrue(A.contains(observedIsolatedArgs[2] ?? [], "SecondMod"));
+          assert.isTrue(A.contains(observedIsolatedArgs[2] ?? [], "audit"));
 
           putFile(dir)("artifact.json", '{"ok":true}\n');
           const validBindingJson = JSON.stringify({
