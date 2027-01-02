@@ -1,0 +1,300 @@
+{
+  "mbt": {
+    "packages/cli/src/boundary-values-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/boundary-values.ts",
+        "packages/cli/src/boundary-gate.ts",
+        "packages/cli/src/boundary-values.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "base === \"require\" && key === \"resolve\"",
+          "replace": "base === \"require\" && key === \"lookup\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent !== \"read\"",
+          "replace": "parent !== \"observe\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "k !== \"test\") role = parent",
+          "replace": "k !== \"alternate\") role = parent",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent === \"const\"",
+          "replace": "parent === \"let\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "role !== \"write\"",
+          "replace": "role !== \"assignment\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "v[\"operator\"] === \"delete\"",
+          "replace": "v[\"operator\"] === \"typeof\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (parent === \"call\")",
+          "replace": "if (parent === \"construct\")",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "constant(v[\"property\"], scope) !== \"constructor\"",
+          "replace": "constant(v[\"property\"], scope) !== \"method\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(scope, node[\"alternate\"], write);",
+          "replace": "expose(scope, node[\"test\"], write);",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(def.scope, def.init, write);",
+          "replace": "expose(def.scope, kind(def.init), write);",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent !== \"alias\"",
+          "replace": "parent !== \"CallExpression\" && parent !== \"alias\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.contains(arms, \"object method\")",
+          "replace": "A.contains(arms, \"own method\")",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "text(item, \"kind\") === \"get\"",
+          "replace": "text(item, \"kind\") === \"set\"",
+          "killedBy": "value histories retain facts exactly until a mutation or escape"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"TemplateLiteral\"",
+          "replace": "t === \"StringLiteral\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "kind(item) === \"RestElement\"",
+          "replace": "kind(item) === \"SpreadElement\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "parent === \"var\" || parent === \"conditional var\"",
+          "replace": "parent === \"let\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"LogicalExpression\"",
+          "replace": "t === \"BooleanExpression\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "module process crypto perf_hooks",
+          "replace": "module process crypto",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "t === \"ExportAllDeclaration\" &&",
+          "replace": "t === \"ExportNamedDeclaration\" &&",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "emit(v, () => [\"Effect.*\"])",
+          "replace": "emit(v, () => [\"Effect.succeed\"])",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "A.flatMap(keys, (value)",
+          "replace": "A.flatMap(A.take(keys, 1), (value)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "type: \"NewExpression\",",
+          "replace": "type: \"CallExpression\",",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "stable(args, scope, nonempty)",
+          "replace": "stable(target, scope, nonempty)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "targets[0] !== \"Reflect.construct\"",
+          "replace": "targets[0] !== \"Reflect.apply\"",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "info.start <= offset(node, \"start\")",
+          "replace": "info.start <= offset(node, \"start\") + 1024",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "(t !== \"VariableDeclarator\" || kind(child) === \"Identifier\")",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (base === \"crypto\" && key === \"webcrypto\") return [\"crypto\"];",
+          "replace": "if (base === \"crypto\" && key === \"webcrypto\") return [];",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "module process crypto perf_hooks",
+          "replace": "module process perf_hooks",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "else if (origin === \"process\")",
+          "replace": "else if (origin === \"proc\")",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "else if (origin === \"crypto\") emit(v, () => [\"crypto.randomBytes\"]);",
+          "replace": "else if (origin === \"crypto\") emit(v, () => []);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (joined.size >= 256 || a.length + b.length > 1026)",
+          "replace": "if (false)",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "(t === \"ForInStatement\" || t === \"ForOfStatement\") &&",
+          "replace": "false &&",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "plainObject(init) ||",
+          "replace": "kind(init) === \"ObjectExpression\" ||",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "if (write) initialized.delete(value);",
+          "replace": "if (false) initialized.delete(value);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "info.owner === undefined || localScope(scope) === info.owner",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "name(item[\"key\"]) !== \"__proto__\"",
+          "replace": "true",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        },
+        {
+          "file": "packages/cli/src/boundary-values.ts",
+          "find": "expose(scope, arg, true);",
+          "replace": "expose(scope, arg, false);",
+          "killedBy": "generated origins retain ambient findings and check each possible runtime target"
+        }
+      ]
+    },
+    "packages/cli/src/cache-hmac.mbt.test.ts": {
+      "covers": ["packages/cli/src/cache.ts"],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (forged !== undefined) return bad(\"hmac-rejected\", forged);",
+          "replace": "",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (hmacKey === undefined) return undefined;",
+          "replace": "if (hmacKey === undefined || r.hmacSha256 === undefined) return undefined;",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (badTag !== undefined) return sf(\"schema\", badTag);",
+          "replace": "",
+          "killedBy": "Merkle receipt cache HMAC MBT stores refuse unauthenticated receipts and never adopt an unauthenticated entry"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "const ex = getCachedReceipt(input);",
+          "replace": "const ex = getCachedReceipt({ cacheDir: input.cacheDir, key: input.key });",
+          "killedBy": "Merkle receipt cache HMAC MBT stores refuse unauthenticated receipts and never adopt an unauthenticated entry"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "hmacKey === undefined || C.isUsableHmacKey(hmacKey)",
+          "replace": "true",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "preserveEmptyStrings: true",
+          "replace": "preserveEmptyStrings: false",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "onSome: (hmacKey) => ({ hmacKey }),",
+          "replace": "onSome: () => ({}),",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "receipt: rec.success,\n        ...hmac,",
+          "replace": "receipt: rec.success,",
+          "killedBy": "Merkle receipt cache HMAC MBT stores refuse unauthenticated receipts and never adopt an unauthenticated entry"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "? { cacheDir, key, ...hmac }",
+          "replace": "? { cacheDir, key }",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "cacheKey: cacheKey ?? \"\", ...hmac }",
+          "replace": "cacheKey: cacheKey ?? \"\" }",
+          "killedBy": "Merkle receipt cache HMAC MBT lookups verify the receipt tag whenever a key is active"
+        }
+      ]
+    }
+  }
+}

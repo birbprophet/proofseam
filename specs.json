@@ -163,6 +163,8 @@
   "includes": [
     "formal/specs/apps.specs.json",
     "formal/specs/cli-01.specs.json",
+    "formal/specs/cli-01b.specs.json",
+    "formal/specs/cli-01c.specs.json",
     "formal/specs/cli-02.specs.json",
     "formal/specs/cli-03.specs.json",
     "formal/specs/cli-04.specs.json",
@@ -186,6 +188,8 @@
     "formal/specs/core-contract-13b.specs.json",
     "formal/specs/core-contract-14.specs.json",
     "formal/specs/core-contract-15.specs.json",
+    "formal/specs/core-contract-15b.specs.json",
+    "formal/specs/core-contract-15c.specs.json",
     "formal/specs/core-harness.specs.json",
     "formal/specs/core-realize-01.specs.json",
     "formal/specs/core-realize-02.specs.json",
