@@ -51,6 +51,15 @@ export const partitionControls = (delegated: ReadonlyArray<string>) => ({
       return;
     it.effect(...args);
   },
+  live: (...args: Parameters<typeof vitest.live>): void => {
+    if (
+      current === undefined &&
+      process.env["FORMAL_MUTANT_PLAN"] !== undefined &&
+      delegated.includes(args[0])
+    )
+      return;
+    it.live(...args);
+  },
 });
 
 export const casesOf = <const K extends string>(

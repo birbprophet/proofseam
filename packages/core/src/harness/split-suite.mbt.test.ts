@@ -77,14 +77,16 @@ const REQUESTS = {
     outcome: "one two",
   },
   partitioned: {
-    tests: ["delegated", "retained"],
+    tests: ["delegated", "retained", "liveDelegated", "liveRetained"],
     cases: undefined,
     load: () => {
-      const controls = partitionControls(["delegated"]);
+      const controls = partitionControls(["delegated", "liveDelegated"]);
       controls.effect("retained", () => Effect.void);
       controls.effect("delegated", () => Effect.void);
+      controls.live("liveRetained", () => Effect.void);
+      controls.live("liveDelegated", () => Effect.void);
     },
-    outcome: "delegated retained",
+    outcome: "delegated retained liveDelegated liveRetained",
   },
   "loading fails": {
     tests: ["one"],
