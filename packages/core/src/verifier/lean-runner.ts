@@ -289,22 +289,24 @@ export const makeLeanAudit = ({
         driver: (nonce, m) => runD("kernel replay", "replay", nonce, [m]),
       });
       const chk = Effect.forEach(sc.closure, lc, { concurrency: 2 });
-      const [, rOut] = yield* Effect.all(
-        [chk, runD("audit", "audit", n, sc.closure)],
-        {
-          concurrency: 2,
-        }
-      );
       const { forbidden } = policy;
       const fn = rnd();
-      const fOut =
+      const forbidEff =
         forbidden.length === 0
-          ? ""
-          : yield* runD("forbidden declaration check", "forbid", fn, [
+          ? Effect.succeed("")
+          : runD("forbidden declaration check", "forbid", fn, [
               String(forbidden.length),
               ...forbidden,
               ...sc.closure,
             ]);
+      const auditEff = runD("audit", "audit", n, sc.closure);
+      const [chkExit, auditExit, forbidExit] = yield* Effect.all(
+        [Effect.exit(chk), Effect.exit(auditEff), Effect.exit(forbidEff)],
+        { concurrency: 3 }
+      );
+      yield* chkExit;
+      const rOut = yield* auditExit;
+      const fOut = yield* forbidExit;
       yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));
       const tag = s0[0] ? SB_TAG[s0[2]] : "none";
       const tags = [rOut, n, tag, mg.kind] as const;
@@ -362,20 +364,22 @@ export const makeLeanAuditContext = (c: Lean4VerifierConfig) =>
         ? getSpawnerProbeCache({ cache: sharedDrv, spawner: s })
         : undefined;
     const sbKey = `${c.sandboxMode ?? "strict"}|${env.PATH ?? ""}`;
+    const probeSb = Effect.gen(function* () {
+      const sharedHit = probeCache?.sb.get(sbKey);
+      if (sharedHit !== undefined) return sharedHit;
+      const res = yield* resolveSb({ s, c, ep: env.PATH });
+      if (res[0] || c.sandboxMode === "off") probeCache?.sb.set(sbKey, res);
+      return res;
+    });
     const sb: SbRes = sbSem.withPermit(
       Effect.gen(function* () {
         const cached = yield* Ref.get(sbRef);
         if (cached !== undefined) return cached;
-        const sharedHit = probeCache?.sb.get(sbKey);
-        if (sharedHit !== undefined) {
-          yield* Ref.set(sbRef, sharedHit);
-          return sharedHit;
-        }
-        const res = yield* resolveSb({ s, c, ep: env.PATH });
-        if (res[0] || c.sandboxMode === "off") {
-          yield* Ref.set(sbRef, res);
-          probeCache?.sb.set(sbKey, res);
-        }
+        const res =
+          probeCache === undefined
+            ? yield* probeSb
+            : yield* probeCache.sbSem.withPermit(probeSb);
+        if (res[0] || c.sandboxMode === "off") yield* Ref.set(sbRef, res);
         return res;
       })
     );
@@ -394,18 +398,21 @@ export const makeLeanAuditContext = (c: Lean4VerifierConfig) =>
     const host = nodeProbeHost(process.env);
     const maxMiB = DEFAULT_MEMORY_MAX_MIB;
     const memKey = `${host.platform}|${host.probeBin}|${host.env.XDG_RUNTIME_DIR ?? ""}|${host.env.DBUS_SESSION_BUS_ADDRESS ?? ""}`;
+    const probeMem = Effect.gen(function* () {
+      const hit = probeCache?.mem.get(memKey);
+      if (hit !== undefined) return { ...hit, maxMiB };
+      const probed = yield* probeMemGuard({
+        run: spawnOk(s),
+        host,
+        maxMiB,
+      });
+      probeCache?.mem.set(memKey, probed);
+      return probed;
+    });
     const mem = yield* Effect.cached(
-      Effect.gen(function* () {
-        const hit = probeCache?.mem.get(memKey);
-        if (hit !== undefined) return { ...hit, maxMiB };
-        const probed = yield* probeMemGuard({
-          run: spawnOk(s),
-          host,
-          maxMiB,
-        });
-        probeCache?.mem.set(memKey, probed);
-        return probed;
-      })
+      probeCache === undefined
+        ? probeMem
+        : probeCache.memSem.withPermit(probeMem)
     );
     const pd = P.resolve(c.projectDir);
     const ctx: RunCtx = [s, fs, pd, env, eh, sb, getDrv, mem, policy];

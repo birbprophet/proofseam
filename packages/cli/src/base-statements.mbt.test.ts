@@ -70,10 +70,14 @@ it.live(
             Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
         );
         const runFull = Arr.contains(KEPT_PARTS, "full");
-        const variants = runFull
-          ? VARIANT_KEYS
-          : (["same", "weakened"] as const);
-        for (const name of variants) {
+        const includeWeakened =
+          !runFull || process.env["FORMAL_MUTANT_PLAN"] === undefined;
+        const pickVariants = () => {
+          if (!runFull) return ["same", "weakened"] as const;
+          if (includeWeakened) return VARIANT_KEYS;
+          return ["same", "proofs"] as const;
+        };
+        for (const name of pickVariants()) {
           const [lib, main] = VARIANTS[name];
           fs.mkdirSync(path.join(root, name, "Lib"), { recursive: true });
           fs.writeFileSync(path.join(root, name, "Lib", "Core.lean"), lib);
@@ -90,20 +94,9 @@ it.live(
             "--json",
             ...flags,
           ]);
-        const [checked, shown, reached] = yield* Effect.all(
-          [
-            verify("same", GUARD),
-            verify("same", [...GUARD, "--show"]),
-            runFull
-              ? verify("same", [
-                  "--forbid-decl",
-                  "Main.two",
-                  "--forbid-decl",
-                  "Lib.step",
-                ])
-              : Effect.undefined,
-          ],
-          { concurrency: 3 }
+        const [checked, shown] = yield* Effect.all(
+          [verify("same", GUARD), verify("same", [...GUARD, "--show"])],
+          { concurrency: 2 }
         );
         assert.deepStrictEqual([checked.exitCode, shown.exitCode], [0, 0]);
         const report = yield* Schema.decodeEffect(Report)(shown.output);
@@ -124,19 +117,40 @@ it.live(
         ];
         fs.writeFileSync(receiptFile, checked.output);
         fs.writeFileSync(statementsFile, shown.output);
-        const selectedRuns = runFull ? RUNS : ([RUNS[2]] as const);
-        const diffs = yield* Effect.forEach(
-          selectedRuns,
-          ([name, flags]) =>
-            verify(name, [
-              "--base-receipt",
-              receiptFile,
-              "--base-statements",
-              statementsFile,
-              ...flags,
-            ]),
-          { concurrency: 3 }
+        const pickRuns = () => {
+          if (!runFull) return [RUNS[2]] as const;
+          if (includeWeakened) return RUNS;
+          return [RUNS[0], RUNS[1]] as const;
+        };
+        const selectedRuns = pickRuns();
+        const phaseTwoConcurrency =
+          process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 3;
+        const phaseTwo = yield* Effect.all(
+          [
+            ...Arr.map(selectedRuns, ([name, flags]) =>
+              verify(name, [
+                "--base-receipt",
+                receiptFile,
+                "--base-statements",
+                statementsFile,
+                ...flags,
+              ])
+            ),
+            ...(runFull
+              ? [
+                  verify("same", [
+                    "--forbid-decl",
+                    "Main.two",
+                    "--forbid-decl",
+                    "Lib.step",
+                  ]),
+                ]
+              : []),
+          ],
+          { concurrency: phaseTwoConcurrency }
         );
+        const diffs = Arr.take(phaseTwo, selectedRuns.length);
+        const reached = runFull ? phaseTwo[selectedRuns.length] : undefined;
         const checkDiff = (index: number) =>
           Effect.gen(function* () {
             const [name, , expected] = selectedRuns[index] ?? selectedRuns[0];

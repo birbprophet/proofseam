@@ -115,6 +115,7 @@ export const executeVerify = (
           V.inspectStatements({
             config: {
               ...config,
+              driverCache: Sh.DRIVER_CACHE,
               zeroCache: true,
               ...(auditTimeoutMs === undefined
                 ? {}
@@ -207,7 +208,7 @@ export const executeVerify = (
         exitCode: ok ? 0 : 2,
       } satisfies CliResult;
     }
-    const ex = yield* E.exit(
+    const runAudit = E.exit(
       withLimit(
         Sh.auditModuleStrict({
           config,
@@ -215,20 +216,19 @@ export const executeVerify = (
         })
       )
     );
-    if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
-    const rec = ex.value.receipt;
-    if (pin !== undefined && pin !== rec.specHash)
-      return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
-    if (refusesEmpty(ex.value)) return empty;
     if (mode._tag === "ImmutabilityDiff") {
       const { baseReceiptPath, baseStatementsPath } = mode;
       const { closureDigest, patchDigest } = mode;
-      let headStatements: V.StatementInspectReport | undefined;
+      let ex: Exit.Exit<V.LeanAuditReport, V.VerifierError>;
+      let stmtEx:
+        | Exit.Exit<V.StatementInspectReport, V.VerifierError>
+        | undefined;
       if (baseStatementsPath !== undefined) {
-        const stmtEx = yield* E.exit(
+        const runInspect = E.exit(
           V.inspectStatements({
             config: {
               ...config,
+              driverCache: Sh.DRIVER_CACHE,
               zeroCache: true,
               ...(auditTimeoutMs === undefined
                 ? {}
@@ -237,12 +237,27 @@ export const executeVerify = (
             request: {
               moduleName: mod,
               sourcePath,
-              specHash: rec.specHash,
+              ...(pin === undefined ? {} : { specHash: pin }),
               includeImports: true,
             },
           }).pipe(withLimit)
         );
+        [ex, stmtEx] = yield* E.all([runAudit, runInspect], { concurrency: 2 });
+      } else {
+        ex = yield* runAudit;
+      }
+      if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
+      const rec = ex.value.receipt;
+      if (pin !== undefined && pin !== rec.specHash)
+        return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
+      if (refusesEmpty(ex.value)) return empty;
+      let headStatements: V.StatementInspectReport | undefined;
+      if (stmtEx !== undefined) {
         if (Exit.isFailure(stmtEx)) return vf(Sh.errorMessage(stmtEx.cause));
+        if (stmtEx.value.specHash !== rec.specHash)
+          return vf(
+            `${mod} spec hash ${stmtEx.value.specHash} != pinned ${rec.specHash}`
+          );
         headStatements = stmtEx.value;
       }
       return yield* verifyAgainstBaseReceipt({
@@ -255,6 +270,12 @@ export const executeVerify = (
         json: cfg.json,
       });
     }
+    const ex = yield* runAudit;
+    if (Exit.isFailure(ex)) return vf(Sh.errorMessage(ex.cause));
+    const rec = ex.value.receipt;
+    if (pin !== undefined && pin !== rec.specHash)
+      return vf(`${mod} spec hash ${rec.specHash} != pinned ${pin}`);
+    if (refusesEmpty(ex.value)) return empty;
     return yield* cliCommandsOps.finishStandardVerify({
       mod,
       rec,
