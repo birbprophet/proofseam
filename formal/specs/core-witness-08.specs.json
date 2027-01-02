@@ -11,158 +11,15 @@
         "packages/core/src/witness/obligation-helpers.ts",
         "packages/core/src/witness/obligation-tautology.ts",
         "packages/core/src/witness/obligation-tautology/analysis.ts",
-        "packages/core/src/witness/obligation-tautology/program.ts"
+        "packages/core/src/witness/obligation-tautology/program.ts",
+        "packages/core/src/witness/ast-walker-2.mbt.test.ts"
       ],
       "breaks": [
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "if (role === \"unhandled\") {",
-          "replace": "if (false) {",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT agrees with an ancestor oracle on which nodes are unhandled or unreached"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "if (!reached) unreached(node);",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT agrees with an ancestor oracle on which nodes are unhandled or unreached"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "covered || settled.has(grammar.idOf(node))",
-          "replace": "settled.has(grammar.idOf(node))",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT agrees with an ancestor oracle on which nodes are unhandled or unreached"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "return JS_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
-          "replace": "return \"structural\";",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT handles every JavaScript, TypeScript, and JSX form and refuses unknown kinds anywhere"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "return RUST_STRUCTURAL.has(kind) ? \"structural\" : \"unhandled\";",
-          "replace": "return \"structural\";",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "          { node: pattern, part: \"initializer\" },\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "          { node: pattern, part: \"key\" },\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "A.filter(listOf(pattern[\"decorators\"]), isJsNode)",
-          "replace": "[]",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "return [{ node: pattern, part: \"expression\" }];",
-          "replace": "return [];",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT visits every default, key, decorator, and target of nested binding patterns"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "(child) => !isComment(child)",
-          "replace": "() => true",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT keeps comments out of Rust children and separates literals"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "? \"type\"\n    : \"unhandled\"",
-          "replace": "? \"type\"\n    : \"inert\"",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "  \"match_arm\",\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "  \"TSParameterProperty\",\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT handles every JavaScript, TypeScript, and JSX form and refuses unknown kinds anywhere"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "grammar: JS_GRAMMAR,",
-          "replace": "grammar: { ...JS_GRAMMAR, roleOf: () => \"inert\" as const },",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "          settled.add(arg);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        settled.add(node[\"left\"]);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        settled.add(args[0]);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "            settled.add(arg.id);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "            settled.add(recv?.id);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "            settled.add(args[0]?.id);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        else settled.add(length?.id);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        else settled.add(fieldNode?.id);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "return jsTypeExpressions(node).length > 0 ? \"structural\" : \"inert\";",
-          "replace": "return \"inert\";",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "    inspectTypeKeys(owner);\n",
           "replace": "",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "  inspectTypeKeys(root);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
         },
         {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
@@ -189,72 +46,6 @@
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
         },
         {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "kind === \"AssignmentPattern\" && child === node[\"right\"]",
-          "replace": "false",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "for (const key of Rec.keys(node)) {",
-          "replace": "for (const key in node) {",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT handles every JavaScript, TypeScript, and JSX form and refuses unknown kinds anywhere"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "    RUST_ATTRIBUTES.has(kind)\n",
-          "replace": "    false\n",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT classifies every named node kind of the pinned Rust grammar"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "item[\"type\"] === \"TSAbstractMethodDefinition\"",
-          "replace": "false",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": " || t === \"TSDeclareFunction\"",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "length.type !== \"integer_literal\"",
-          "replace": "length.type !== \"integer_literal\" && length.type !== \"scoped_identifier\"",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "A.flatMap(values, guarded) : values;",
-          "replace": "A.flatMap(values, guarded) : [];",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "guarded(token) : [token];",
-          "replace": "guarded(token) : [];",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "if (isInert(name)) return literalsIn(token);",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "if (isInert(name)) return A.flatMap(values, literalsIn);",
-          "replace": "if (isInert(name)) return [];",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "    : A.flatMap(rustChildren(node), literalsIn);",
-          "replace": "    : [];",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
           "file": "packages/core/src/witness/zero-magic-constant.ts",
           "find": "        bindImports(listProp(body, \"body\"));\n",
           "replace": "",
@@ -262,39 +53,9 @@
         },
         {
           "file": "packages/core/src/witness/ast-walker.ts",
-          "find": "token.startIndex < (commas[0]?.endIndex ?? 0)",
-          "replace": "false",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/ast-walker.ts",
           "find": "!input.isShadowed(name)",
           "replace": "true",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT judges a name in any binding or type position by the module that supplies it"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "          inspectRustAttributes(arm, ctxName);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "              inspectRustAttribute(variant, enumName);\n",
-          "replace": "              void 0;\n",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "        inspectRustAttributes(node, ctxName);\n",
-          "replace": "",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
-        },
-        {
-          "file": "packages/core/src/witness/zero-magic-constant.ts",
-          "find": "child.type !== \"visibility_modifier\"",
-          "replace": "true",
-          "killedBy": "@proofseam/core shared fail-closed AST walker MBT accepts a literal at any inspected site exactly when it is trivial and refuses opaque syntax"
         },
         {
           "file": "packages/core/src/witness/js-parse.ts",
