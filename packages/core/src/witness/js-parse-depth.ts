@@ -52,56 +52,93 @@ const scanQuoted = (src: string, start: number, quote: string): number => {
   return n;
 };
 
-const scanRegex = (src: string, start: number, depth: number): number => {
+interface RegexScan {
+  readonly end: number;
+  readonly hasV: boolean;
+  readonly exceeded: boolean;
+  readonly sawNestedBracket: boolean;
+}
+
+const scanRegexMode = (
+  src: string,
+  start: number,
+  depth: number,
+  vMode: boolean
+): RegexScan | null => {
   const n = src.length;
   let i = start + 1;
   let inClass = false;
   let parenDepth = 0;
   let braceDepth = 0;
   let bracketDepth = 0;
-  const check = (): void => {
+  let exceeded = false;
+  let sawNestedBracket = false;
+  const noteDepth = (): void => {
     if (
       depth + parenDepth + braceDepth + bracketDepth >
       MAX_PARSE_NESTING_DEPTH
     )
-      throw new Error("Maximum syntax nesting depth exceeded");
+      exceeded = true;
   };
   while (i < n) {
     const ch = src[i] ?? "";
-    if (isLineTerm(ch)) return -1;
+    if (isLineTerm(ch)) return null;
     if (ch === "\\") {
       const next = src[i + 1] ?? "";
-      if (i + 1 >= n || isLineTerm(next)) return -1;
+      if (i + 1 >= n || isLineTerm(next)) return null;
       i += 2;
       continue;
     }
     if (ch === "[") {
+      if (inClass) sawNestedBracket = true;
       inClass = true;
       bracketDepth += 1;
-      check();
+      noteDepth();
     } else if (ch === "]") {
-      if (bracketDepth > 0) bracketDepth -= 1;
-      inClass = false;
+      if (vMode) {
+        if (bracketDepth > 0) bracketDepth -= 1;
+        inClass = bracketDepth > 0;
+      } else {
+        bracketDepth = 0;
+        inClass = false;
+      }
     } else if (!inClass) {
       if (ch === "(") {
         parenDepth += 1;
-        check();
+        noteDepth();
       } else if (ch === ")") {
         if (parenDepth > 0) parenDepth -= 1;
       } else if (ch === "{") {
         braceDepth += 1;
-        check();
+        noteDepth();
       } else if (ch === "}") {
         if (braceDepth > 0) braceDepth -= 1;
       } else if (ch === "/") {
         i += 1;
-        while (i < n && isIdentStart(src[i] ?? "")) i += 1;
-        return i;
+        let hasV = false;
+        while (i < n && isIdentStart(src[i] ?? "")) {
+          if (src[i] === "v") hasV = true;
+          i += 1;
+        }
+        return { end: i, hasV, exceeded, sawNestedBracket };
       }
     }
     i += 1;
   }
-  return -1;
+  return null;
+};
+
+const scanRegex = (src: string, start: number, depth: number): number => {
+  const vScan = scanRegexMode(src, start, depth, true);
+  if (vScan !== null && (vScan.hasV || !vScan.sawNestedBracket)) {
+    if (vScan.exceeded)
+      throw new Error("Maximum syntax nesting depth exceeded");
+    return vScan.end;
+  }
+  const base = scanRegexMode(src, start, depth, false);
+  if (base === null) return -1;
+  if (base.exceeded) throw new Error("Maximum syntax nesting depth exceeded");
+  return base.end;
 };
 
 export const assertParseDelimiterDepth = (source: string): void => {
