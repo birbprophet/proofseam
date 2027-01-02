@@ -272,7 +272,7 @@ export const testRoutingAndWorkflow = () =>
     };
     const mutantCache = step("Restore kcheck-mutants target cache");
     const mutantKey =
-      "key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/proofseam-kcheck-core/**', 'rust/proofseam-kcheck/**') }}";
+      "key: kcheck-mutants-v2-${{ runner.os }}-${{ runner.arch }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/proofseam-kcheck-core/**', 'rust/proofseam-kcheck/**') }}";
     assert.include(step("Save kcheck-mutants target cache"), mutantKey);
     assert.include(mutantCache, mutantKey);
     assert.notInclude(mutantCache, "restore-keys:");
