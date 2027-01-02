@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { withTempProject, writeLeanFile } from "./assay-harness.fake.ts";
 import { LEAN, driverSection } from "./driver-batch.fake.ts";
 import { buildFixture, reusingCompile } from "./lean-services.fake.ts";
+import { isExec } from "./types.ts";
 
 const exec = promisify(execFile);
 
@@ -168,7 +169,7 @@ export const runDriverProbe = ({
       const canCompile =
         process.platform !== "win32" &&
         fs.existsSync(path.join(sysroot, "lib/lean")) &&
-        fs.existsSync(leanc);
+        isExec(leanc);
       writeLeanFile(probeDir)("Probe.lean", source);
       const buildProbe = canCompile
         ? compileProbeBin({ probeDir, probeSrc, probeC, probeBin })
