@@ -1,9 +1,11 @@
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::super::super::source::{Binding, Records, Source};
 use super::super::super::table::{Kept, index};
-use super::super::super::term::{Node, Term, TermId};
+use super::super::super::term::{Node, Term, TermId, refusal};
 use super::super::FAR;
 use super::super::copies_test::spread_test::{Free, free_of};
 use super::super::copies_test::{ReferenceCopies, next_rand, renaming};
@@ -125,31 +127,134 @@ pub(super) fn towers(state: &mut u64, steps: &mut Vec<Step>) {
     }
 }
 
+struct Run<'s>(&'s [Step]);
+
+impl Run<'_> {
+    fn next(&mut self) -> Option<Step> {
+        let (&step, rest) = self.0.split_first()?;
+        self.0 = rest;
+        Some(step)
+    }
+}
+
+impl Records for Run<'_> {
+    fn application(&mut self, _: usize) -> Option<(u32, u32)> {
+        let Some(&Step::Pair(f, x)) = self.0.first() else {
+            return None;
+        };
+        self.next().map(|_| (f, x))
+    }
+
+    fn binding(&mut self, at: usize) -> Option<Binding> {
+        One(self.next()).binding(at)
+    }
+}
+
+fn add(source: &mut Source, levels: &LevelArena, step: Step) -> bool {
+    let id = ExportId;
+    match step {
+        Step::Pair(f, x) => source.push_app(id(f), id(x)).is_some(),
+        Step::Bind(true, ty, body) => source.push_forall(id(ty), id(body)).is_some(),
+        Step::Bind(false, ty, body) => source.push_lam(id(ty), id(body)).is_some(),
+        Step::Var(idx) => source.push_export(levels, ExportNode::BVar(idx)).is_some(),
+        Step::Let(ty, value, body) => {
+            let node = ExportNode::Let(id(ty), id(value), id(body));
+            source.push_export(levels, node).is_some()
+        }
+        Step::Proj(name, idx, value) => {
+            let node = ExportNode::Proj(NameId(name), idx, id(value));
+            source.push_export(levels, node).is_some()
+        }
+    }
+}
+
 pub(super) fn built(steps: &[Step], fused: bool) -> Source {
     let (levels, mut source) = (LevelArena::new(), Source::new(1 << 20));
     for &step in steps {
-        let id = ExportId;
         let made = match step {
             Step::Pair(..) | Step::Bind(..) if fused => {
                 source.append_run(1, &mut One(Some(step))) == Some(1)
             }
-            Step::Pair(f, x) => source.push_app(id(f), id(x)).is_some(),
-            Step::Bind(true, ty, body) => source.push_forall(id(ty), id(body)).is_some(),
-            Step::Bind(false, ty, body) => source.push_lam(id(ty), id(body)).is_some(),
-            Step::Var(idx) => source.push_export(&levels, ExportNode::BVar(idx)).is_some(),
-            Step::Let(ty, value, body) => {
-                let node = ExportNode::Let(id(ty), id(value), id(body));
-                source.push_export(&levels, node).is_some()
-            }
-            Step::Proj(name, idx, value) => {
-                let node = ExportNode::Proj(NameId(name), idx, id(value));
-                source.push_export(&levels, node).is_some()
-            }
+            _ => add(&mut source, &levels, step),
         };
         assert!(made, "{step:?}");
     }
     source.seal();
     source
+}
+
+fn loaded(steps: &[Step], fused: bool, outlined: bool, refused: Option<u32>) -> (String, bool) {
+    let (levels, mut source) = (LevelArena::new(), Source::new(1 << 20));
+    if !outlined {
+        source.forgo_outlines();
+    }
+    if let Some(after) = refused {
+        refusal::arm(after);
+    }
+    let (mut left, mut failures) = (steps, 0_u32);
+    while let Some((&step, rest)) = left.split_first() {
+        let before = source.export_len();
+        let most = left
+            .iter()
+            .take_while(|step| matches!(step, Step::Pair(..) | Step::Bind(..)))
+            .count();
+        let made = if fused && most > 0 {
+            let mut run = Run(left);
+            let made = source.append_run(most, &mut run).is_some();
+            let added = source.export_len().saturating_sub(before);
+            assert_eq!(left.len().saturating_sub(run.0.len()), added, "{refused:?}");
+            left = run.0;
+            made
+        } else {
+            let made = add(&mut source, &levels, step);
+            assert_eq!(
+                source.export_len().saturating_sub(before),
+                usize::from(made)
+            );
+            left = if made { rest } else { left };
+            made
+        };
+        failures = failures.saturating_add(u32::from(!made));
+    }
+    assert!(failures <= 1, "{refused:?}: {failures}");
+    let armed = refusal::disarm();
+    assert_eq!(failures == 1, refused.is_some() && !armed, "{refused:?}");
+    source.seal();
+    (format!("{source:?}"), failures == 1)
+}
+
+#[test]
+fn a_refused_reservation_fails_one_load_step_and_changes_nothing() {
+    let mut refusals = 0_usize;
+    for seed in 1..=4_u64 {
+        let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let mut steps = script(&mut state, 300, 60);
+        towers(&mut state, &mut steps);
+        let bound = steps.len();
+        for _ in 0..600 {
+            let (a, b) = (next_rand(&mut state, bound), next_rand(&mut state, bound));
+            steps.push(if next_rand(&mut state, 4) == 0 {
+                Step::Bind(next_rand(&mut state, 2) == 0, a, b)
+            } else {
+                Step::Pair(a, b)
+            });
+        }
+        for (fused, outlined) in [(false, true), (true, true), (true, false)] {
+            let (whole, _) = loaded(&steps, fused, outlined, None);
+            let mut after = 0;
+            loop {
+                let (found, refused) = loaded(&steps, fused, outlined, Some(after));
+                assert!(found == whole, "seed {seed} {fused} {outlined} {after}");
+                if !refused {
+                    break;
+                }
+                refusals = refusals.saturating_add(1);
+                after = after.saturating_add(1);
+            }
+            assert!(after > 8, "seed {seed} {fused} {outlined} {after}");
+        }
+    }
+    assert!(refusals > 150, "{refusals}");
 }
 
 pub(super) fn captures(source: &Source, id: TermId) -> Vec<u32> {

@@ -65,6 +65,62 @@ struct Distance {
 
 const INVALID: Term = Term::new(Node::BVar(u32::MAX), FAR, 0, 0);
 
+#[cfg(test)]
+pub(super) mod refusal {
+    extern crate std;
+
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static LEFT: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::nbe) fn arm(after: u32) {
+        LEFT.with(|left| left.set(Some(after)));
+    }
+
+    pub(in crate::nbe) fn disarm() -> bool {
+        LEFT.with(|left| left.take().is_some())
+    }
+
+    pub(super) fn due() -> bool {
+        LEFT.with(|left| {
+            let now = left.get();
+            left.set(now.and_then(|count| count.checked_sub(1)));
+            now == Some(0)
+        })
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow<T>(buf: &mut Vec<T>, more: usize) -> Option<()> {
+    #[cfg(test)]
+    if refusal::due() {
+        return None;
+    }
+    buf.try_reserve(more).ok()
+}
+
+#[inline]
+pub(super) fn spare<T>(buf: &mut Vec<T>, more: usize) -> Option<()> {
+    if buf.capacity().wrapping_sub(buf.len()) < more {
+        grow(buf, more)
+    } else {
+        Some(())
+    }
+}
+
+#[inline]
+fn store<T>(buf: &mut Vec<T>, value: T) -> Option<()> {
+    if buf.len() < buf.capacity() {
+        buf.push(value);
+        Some(())
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Base {
     terms: Vec<Term>,
@@ -132,13 +188,26 @@ impl Base {
             .map(|(_, own)| own)
     }
 
+    fn spare_blocks(&mut self, last: usize) -> Option<()> {
+        let missing = last.saturating_add(1).saturating_sub(self.marks.len());
+        spare(&mut self.starts, missing)?;
+        spare(&mut self.marks, missing)
+    }
+
+    #[inline]
+    pub(super) fn open(&mut self, more: usize) -> Option<()> {
+        spare(&mut self.terms, more)?;
+        spare(&mut self.far, more)?;
+        self.spare_blocks(self.terms.len().saturating_add(more).wrapping_shr(6))
+    }
+
     fn mark(&mut self, range: u32) -> Option<()> {
         let at = self.terms.len();
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
+        spare(&mut self.far, 1)?;
         if self.marks.len() <= block {
-            let missing = block.saturating_add(1).saturating_sub(self.starts.len());
-            self.starts.try_reserve(missing).ok()?;
+            self.spare_blocks(block)?;
             self.starts.resize(block.saturating_add(1), start);
             self.marks.resize(block.saturating_add(1), 0);
         }
@@ -171,6 +240,7 @@ impl Base {
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
+        spare(&mut self.terms, 1)?;
         if made.term.uses_far() {
             self.mark(made.range)?;
         }
@@ -205,8 +275,7 @@ impl Base {
         if mask & FAR != 0 {
             return self.bridge::<OUTLINED>(origins, (node, mask, shape), rank, (f, x, false));
         }
-        self.keep::<OUTLINED>(node, mask, shape, rank);
-        Some(())
+        self.keep::<OUTLINED>(node, mask, shape, rank)
     }
 
     #[inline]
@@ -245,8 +314,7 @@ impl Base {
                 (ty, body, true),
             );
         }
-        self.keep::<OUTLINED>(node, mask, shape, rank);
-        Some(())
+        self.keep::<OUTLINED>(node, mask, shape, rank)
     }
 
     #[inline]
@@ -259,12 +327,18 @@ impl Base {
     }
 
     #[inline]
-    fn keep<const OUTLINED: bool>(&mut self, node: Node, mask: u32, shape: u32, rank: u32) {
+    fn keep<const OUTLINED: bool>(
+        &mut self,
+        node: Node,
+        mask: u32,
+        shape: u32,
+        rank: u32,
+    ) -> Option<()> {
         let mut term = Term::shaped(node, mask, shape);
         if OUTLINED {
             term.assign(if mask == 0 { USED } else { PENDING | rank });
         }
-        self.terms.push(term);
+        store(&mut self.terms, term)
     }
 
     #[inline]
@@ -323,8 +397,7 @@ impl Base {
         if OUTLINED && origins.live() {
             term.assign(PENDING | rank);
         }
-        self.terms.push(term);
-        Some(())
+        store(&mut self.terms, term)
     }
 
     fn list(&mut self, origins: &mut Origins, id: u32, rank: u32) {
@@ -1020,6 +1093,7 @@ impl<'a> Terms<'a> {
         let mut made = made;
         made.term.share();
         let id = admit(self.scratch.len(), self.max_scratch)?;
+        spare(&mut self.levels, 1).ok_or(Fail::Nodes)?;
         self.scratch.push(&made).ok_or(Fail::Nodes)?;
         self.levels.push(made.level);
         self.known_scratch.add(hash, id);

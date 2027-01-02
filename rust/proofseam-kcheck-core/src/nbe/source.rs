@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use super::copies::origins::Origins;
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
-use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
+use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit, spare};
 use crate::expr::{ConstArgsId, ExportId, ExportNode, ExprId, LitId, Literal};
 use crate::level::{LevelArena, LevelId};
 use crate::limits::payload_limit;
@@ -125,9 +125,16 @@ impl Source {
         let at = self.exported(id).ok_or(Fail::Invalid)?;
         let next = self.admit(self.export_len())?;
         let len = u32::try_from(self.base.len()).map_err(|_| Fail::Nodes)?;
-        self.exports
-            .get_or_insert_with(|| (0..len).map(TermId).collect())
-            .push(at);
+        let mut exports = self.exports.take().unwrap_or_default();
+        let known = exports.len();
+        let first = if known == 0 { index(len) } else { 0 };
+        let room = spare(&mut exports, first.saturating_add(1));
+        if room.is_some() {
+            exports.extend((0..len).take(first).map(TermId));
+            exports.push(at);
+        }
+        self.exports = Some(exports).filter(|exports| !exports.is_empty());
+        room.ok_or(Fail::Nodes)?;
         Ok(next)
     }
 
@@ -179,7 +186,10 @@ impl Source {
     pub(super) fn append(&mut self, term: Measured) -> Result<TermId, Code> {
         self.admit(self.export_len())?;
         let id = self.admit(self.base.len())?;
-        self.base.push(&term).ok_or(Fail::Invalid)?;
+        if let Some(exports) = &mut self.exports {
+            spare(exports, 1).ok_or(Fail::Nodes)?;
+        }
+        self.base.push(&term).ok_or(Fail::Nodes)?;
         let origins = &mut self.origins;
         self.base.enlist(origins, id).ok_or(Fail::Invalid)?;
         if self.origins.full() {
@@ -251,6 +261,10 @@ impl Source {
         let mut whole = Some(());
         while count < most {
             if count.is_multiple_of(GATHERED) {
+                whole = base.open(GATHERED.min(most.wrapping_sub(count)));
+                if whole.is_none() {
+                    break;
+                }
                 base.gather(records.ahead(GATHERED));
                 if OUTLINED && self.origins.full() {
                     self.origins.settle(&mut base);
