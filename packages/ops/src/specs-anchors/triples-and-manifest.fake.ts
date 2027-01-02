@@ -123,6 +123,13 @@ export const registerTriplesAndManifestTests = () => {
     "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats",
     () =>
       Effect.gen(function* () {
+        const sources = ["none", "once", "twice", "overlapping"] as const;
+        const targets = R.keys(PATHS);
+        const edits = ["plain", "empty", "noop"] as const;
+        const copies = ["none", "same suite", "other suite"] as const;
+        const completedAccepted = new Set<string>();
+        const completedProblem = new Set<string>();
+        const completedInvalid = new Set<string>();
         const verdict = yield* inTempRoot((top) => {
           const root = path.join(top, "repo");
           write({ root, file: "src/other.ts", text: "one" });
@@ -132,13 +139,14 @@ export const registerTriplesAndManifestTests = () => {
           fs.symlinkSync("../../outside.ts", path.join(root, "src/out.ts"));
           return exhaustive({
             axes: {
-              source: ["none", "once", "twice", "overlapping"] as const,
-              target: R.keys(PATHS),
-              edit: ["plain", "empty", "noop"] as const,
-              copy: ["none", "same suite", "other suite"] as const,
+              source: sources,
+              target: targets,
+              edit: edits,
+              copy: copies,
             },
             prop: ({ source, target, edit: editKey, copy }) =>
               Effect.sync(() => {
+                const key = `${source}:${target}:${editKey}:${copy}`;
                 const { text, problem: matchProblem } = SOURCES[source];
                 write({ root, file: "src/a.ts", text });
                 const [file, pathProblem] = PATHS[target];
@@ -193,23 +201,58 @@ export const registerTriplesAndManifestTests = () => {
                     Result.isSuccess(checked),
                     expected.length === 0
                   );
-                  return;
+                  if (expected.length === 0) completedAccepted.add(key);
+                  else completedProblem.add(key);
+                } else {
+                  const [first, ...others] = problemsOf(checked);
+                  const refusal = String(first);
+                  assert.deepStrictEqual(others, []);
+                  assert.isTrue(
+                    Str.startsWith(
+                      "cannot read specs.json in the working tree: mbt first breaks[1]: "
+                    )(refusal),
+                    refusal
+                  );
+                  assert.include(refusal, invalid);
+                  assert.isTrue(Str.endsWith(triple)(refusal), refusal);
+                  completedInvalid.add(key);
                 }
-                const [first, ...others] = problemsOf(checked);
-                const refusal = String(first);
-                assert.deepStrictEqual(others, []);
-                assert.isTrue(
-                  Str.startsWith(
-                    "cannot read specs.json in the working tree: mbt first breaks[1]: "
-                  )(refusal),
-                  refusal
-                );
-                assert.include(refusal, invalid);
-                assert.isTrue(Str.endsWith(triple)(refusal), refusal);
               }),
           });
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const expectedAccepted: Array<string> = [];
+        const expectedProblem: Array<string> = [];
+        const expectedInvalid: Array<string> = [];
+        for (const source of sources) {
+          for (const target of targets) {
+            const [, pathProblem] = PATHS[target];
+            const matchProblem = SOURCES[source].problem;
+            for (const editKey of edits) {
+              const editProblem = EDITS[editKey].problem;
+              const invalid = Arr.contains([UNNORMALIZED, EMPTY], pathProblem)
+                ? pathProblem
+                : editProblem;
+              for (const copy of copies) {
+                const key = `${source}:${target}:${editKey}:${copy}`;
+                if (invalid !== undefined) {
+                  expectedInvalid.push(key);
+                } else if (
+                  pathProblem === undefined &&
+                  matchProblem === undefined &&
+                  copy === "none"
+                ) {
+                  expectedAccepted.push(key);
+                } else {
+                  expectedProblem.push(key);
+                }
+              }
+            }
+          }
+        }
+        assert.sameMembers([...completedAccepted], expectedAccepted);
+        assert.sameMembers([...completedProblem], expectedProblem);
+        assert.sameMembers([...completedInvalid], expectedInvalid);
       }),
     { timeout: 120_000 }
   );

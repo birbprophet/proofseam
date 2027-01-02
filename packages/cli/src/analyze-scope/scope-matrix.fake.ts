@@ -272,15 +272,22 @@ export const registerScopeMatrixTests = () => {
     () =>
       withConsumer((dir) =>
         Effect.gen(function* () {
+          const verbs = ["generated", "dir"] as const;
+          const times = ["2s", "150ms", "1.5 s", "7 ms"] as const;
+          const tails = ["/**", "/b in 3s.ts"] as const;
+          const fields = ["include", "baseline"] as const;
+          const completedBaseline = new Set<string>();
+          const completedInclude = new Set<string>();
           const verdict = yield* exhaustive({
             axes: {
-              verb: ["generated", "dir"] as const,
-              time: ["2s", "150ms", "1.5 s", "7 ms"] as const,
-              tail: ["/**", "/b in 3s.ts"] as const,
-              field: ["include", "baseline"] as const,
+              verb: verbs,
+              time: times,
+              tail: tails,
+              field: fields,
             },
             prop: ({ verb, time, tail, field }) =>
               Effect.gen(function* () {
+                const key = `${verb}:${time}:${tail}`;
                 const named = `${verb} in ${time}${tail}`;
                 const cwd = plant(dir);
                 configure(cwd, {
@@ -296,14 +303,25 @@ export const registerScopeMatrixTests = () => {
                 assert.strictEqual(tier.exitCode, 1);
                 assert.isTrue(Str.endsWith(named)(tier.summary), tier.summary);
                 assert.include(check.output, tier.summary);
-                if (field === "baseline") return;
-                const direct = yield* Effect.flip(
-                  W.runCli(["analyze", "--cwd", cwd, "--include", named])
-                );
-                assert.strictEqual(tier.summary, direct.message);
+                if (field === "baseline") {
+                  completedBaseline.add(key);
+                } else {
+                  const direct = yield* Effect.flip(
+                    W.runCli(["analyze", "--cwd", cwd, "--include", named])
+                  );
+                  assert.strictEqual(tier.summary, direct.message);
+                  completedInclude.add(key);
+                }
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          const expectedKeys = Arr.flatMap(verbs, (verb) =>
+            Arr.flatMap(times, (time) =>
+              Arr.map(tails, (tail) => `${verb}:${time}:${tail}`)
+            )
+          );
+          assert.sameMembers([...completedBaseline], expectedKeys);
+          assert.sameMembers([...completedInclude], expectedKeys);
         })
       ).pipe(Effect.provide(NodeServices.layer)),
     { timeout: 60_000 }

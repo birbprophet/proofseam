@@ -68,14 +68,20 @@ export const registerProbeTests = () => {
 
   it.effect("preserves the file and title of every break and model twin", () =>
     Effect.gen(function* () {
+      const sections = ["mbt", "proofs", "security"] as const;
+      const namedFlags = [false, true] as const;
+      const twins = ["missing", "valid", "malformed"] as const;
+      const completedMalformed = new Set<string>();
+      const completedValid = new Set<string>();
       const result = yield* exhaustive({
         axes: {
-          section: ["mbt", "proofs", "security"],
-          named: [false, true],
-          twin: ["missing", "valid", "malformed"],
+          section: sections,
+          named: namedFlags,
+          twin: twins,
         },
         prop: ({ section, named, twin }) =>
           Effect.sync(() => {
+            const key = `${section}:${String(named)}:${twin}`;
             const file = "nested suite.test.ts";
             const test = "named";
             const name = named ? test : undefined;
@@ -102,27 +108,51 @@ export const registerProbeTests = () => {
             });
             if (twin === "malformed") {
               assert.isTrue(Result.isFailure(actual));
-              return;
+              completedMalformed.add(key);
+            } else {
+              assert.deepStrictEqual(
+                Result.isSuccess(actual) ? actual.success : actual.failure,
+                [
+                  { file, at: suite + " breaks[0] killedBy", name },
+                  { file, at: suite + " breaks[1] killedBy", name: undefined },
+                  ...(twin === "valid"
+                    ? [
+                        {
+                          file: ref.path,
+                          at: "specs model.spock twinTestRef",
+                          name: ref.test,
+                        },
+                      ]
+                    : []),
+                ]
+              );
+              completedValid.add(key);
             }
-            assert.deepStrictEqual(
-              Result.isSuccess(actual) ? actual.success : actual.failure,
-              [
-                { file, at: suite + " breaks[0] killedBy", name },
-                { file, at: suite + " breaks[1] killedBy", name: undefined },
-                ...(twin === "valid"
-                  ? [
-                      {
-                        file: ref.path,
-                        at: "specs model.spock twinTestRef",
-                        name: ref.test,
-                      },
-                    ]
-                  : []),
-              ]
-            );
           }),
       });
       assert.strictEqual(result._tag, "Passed", JSON.stringify(result));
+      const allKeys = Arr.flatMap(sections, (section) =>
+        Arr.flatMap(namedFlags, (named) =>
+          Arr.map(twins, (twin) => ({
+            key: `${section}:${String(named)}:${twin}`,
+            twin,
+          }))
+        )
+      );
+      assert.sameMembers(
+        [...completedMalformed],
+        Arr.map(
+          Arr.filter(allKeys, (c) => c.twin === "malformed"),
+          (c) => c.key
+        )
+      );
+      assert.sameMembers(
+        [...completedValid],
+        Arr.map(
+          Arr.filter(allKeys, (c) => c.twin !== "malformed"),
+          (c) => c.key
+        )
+      );
     })
   );
 };

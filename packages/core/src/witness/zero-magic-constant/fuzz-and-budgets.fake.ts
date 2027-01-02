@@ -39,15 +39,19 @@ export const registerFuzzAndBudgetTests = () => {
           "-5",
         ] as const;
         const ops = ["+", "-", "*"] as const;
+        const runs = 300;
         let sawAccepted = 0;
         const checkedLanguages = new Set<string>();
         const completedCells = new Set<string>();
+        const expectedByMode = new Map<string, number>();
         const completedByMode = new Map<string, number>();
+        let expectedSkippedHexFloat = 0;
+        let completedSkippedHexFloat = 0;
         let sawRejected = 0;
 
         const verdict = yield* checkTape({
           seed: 0x289_0001,
-          runs: 300,
+          runs,
           gen: (t) => ({
             lang: t.pick(["ts", "rust"] as const) ?? "ts",
             mode:
@@ -59,6 +63,25 @@ export const registerFuzzAndBudgetTests = () => {
           }),
           prop: ({ lang, mode, n1, n2, op }) =>
             Effect.sync(() => {
+              const modeKey = `${lang}:${mode}`;
+              const hasFloat =
+                Str.includes(".")(n1) ||
+                Str.includes("e")(n1) ||
+                Str.includes(".")(n2) ||
+                Str.includes("e")(n2);
+              const expectedSkip =
+                lang === "rust" &&
+                hasFloat &&
+                ((mode !== "governed" && Str.startsWith("0x")(n1)) ||
+                  (mode === "fold" && Str.startsWith("0x")(n2)));
+              if (expectedSkip) {
+                expectedSkippedHexFloat += 1;
+              } else {
+                expectedByMode.set(
+                  modeKey,
+                  (expectedByMode.get(modeKey) ?? 0) + 1
+                );
+              }
               const isTriv = (s: string) => trivialSet.has(s);
               let source = "";
               let expectedPass = false;
@@ -80,7 +103,6 @@ export const registerFuzzAndBudgetTests = () => {
                 assertValidVerdict(res);
                 assert.strictEqual(res.accepted, expectedPass, source);
                 checkedLanguages.add(lang);
-                const modeKey = `${lang}:${mode}`;
                 completedCells.add(`${modeKey}:${String(expectedPass)}`);
                 completedByMode.set(
                   modeKey,
@@ -117,7 +139,9 @@ export const registerFuzzAndBudgetTests = () => {
                   isFloat &&
                   ((mode !== "governed" && Str.startsWith("0x")(a1)) ||
                     (mode === "fold" && Str.startsWith("0x")(a2)));
-                if (!skipHexFloat) {
+                if (skipHexFloat) {
+                  completedSkippedHexFloat += 1;
+                } else {
                   if (mode === "governed") {
                     source = `pub fn f(x: ${ty}, config: &Cfg) -> ${ty} { x ${op} config.k }\n`;
                     expectedPass = true;
@@ -137,7 +161,6 @@ export const registerFuzzAndBudgetTests = () => {
                   assertValidVerdict(res);
                   assert.strictEqual(res.accepted, expectedPass, source);
                   checkedLanguages.add(lang);
-                  const modeKey = `${lang}:${mode}`;
                   completedCells.add(`${modeKey}:${String(expectedPass)}`);
                   completedByMode.set(
                     modeKey,
@@ -177,8 +200,20 @@ export const registerFuzzAndBudgetTests = () => {
           "rust:literal",
           "rust:fold",
           "rust:alias",
-        ])
-          assert.isAtLeast(completedByMode.get(modeKey) ?? 0, 15, modeKey);
+        ]) {
+          const expected = expectedByMode.get(modeKey) ?? 0;
+          assert.isAtLeast(expected, 15, modeKey);
+          assert.strictEqual(
+            completedByMode.get(modeKey) ?? 0,
+            expected,
+            modeKey
+          );
+        }
+        assert.strictEqual(completedSkippedHexFloat, expectedSkippedHexFloat);
+        assert.strictEqual(
+          sawAccepted + sawRejected + completedSkippedHexFloat,
+          runs
+        );
         assert.isAtLeast(sawAccepted + sawRejected, 280);
         assert.isAbove(sawAccepted, 20);
         assert.isAbove(sawRejected, 100);
