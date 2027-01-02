@@ -16,10 +16,6 @@ import {
 } from "./weights.ts";
 
 const FIXED_NON_SHARD_JOBS = 7;
-const suiteAuditCache = new WeakMap<
-  ReadonlyArray<FormalSuite>,
-  { readonly ambiguous: boolean; readonly incomplete: boolean }
->();
 
 export interface SelectMatrixEntry {
   readonly id:
@@ -191,25 +187,21 @@ export const buildSelectOutput = ({
       if (!allTargetsSafe) return "unsafe target";
       if (reached.length === 0) return "no reached suites";
       if (formalTargets?.length === 0) return "empty targets";
-      let audit = suiteAuditCache.get(suites);
-      if (audit === undefined) {
-        const ambiguous =
-          new Set(suites.map((suite) => suite.path)).size !== suites.length;
-        const incomplete = suites.some(
-          ({ inputs, closure, path }) =>
-            closure === undefined ||
-            !closure.has(path) ||
-            [...inputs].some((input) => !closure.has(input))
-        );
-        audit = { ambiguous, incomplete };
-        suiteAuditCache.set(suites, audit);
-      }
-      if (audit.ambiguous) return "ambiguous suite paths";
+      if (new Set(suites.map((suite) => suite.path)).size !== suites.length)
+        return "ambiguous suite paths";
       const missing = formalTargets?.find(
         (file) => !reached.some((suite) => matchesSuite(suite, file, true))
       );
       if (missing !== undefined) return `unmatched target ${missing}`;
-      if (audit.incomplete) return "incomplete import closure";
+      if (
+        suites.some(
+          ({ inputs, closure, path }) =>
+            closure === undefined ||
+            !closure.has(path) ||
+            [...inputs].some((input) => !closure.has(input))
+        )
+      )
+        return "incomplete import closure";
       if (reached.length !== declared.length) return "undeclared dependency";
       return undefined;
     };

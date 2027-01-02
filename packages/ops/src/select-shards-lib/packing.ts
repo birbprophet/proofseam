@@ -35,11 +35,6 @@ export interface FormalShard {
   readonly seconds: number;
 }
 
-const packSlotsCache = new WeakMap<
-  ReadonlyArray<FormalSuite>,
-  Map<string, ReadonlyArray<FormalShard>>
->();
-
 export const packSlots = ({
   suites,
   numbered,
@@ -51,11 +46,6 @@ export const packSlots = ({
   readonly targetSeconds?: number | undefined;
   readonly maxShards?: number | undefined;
 }): ReadonlyArray<FormalShard> => {
-  const cacheKey = `${targetSeconds}:${maxShards ?? ""}`;
-  if (suites === numbered) {
-    const cached = packSlotsCache.get(numbered)?.get(cacheKey);
-    if (cached !== undefined) return cached;
-  }
   const bySlot = (a: FormalSuite, b: FormalSuite): number => {
     if (a.breaks !== b.breaks) return b.breaks - a.breaks;
     return a.path < b.path ? -1 : 1;
@@ -103,20 +93,11 @@ export const packSlots = ({
     lightest.slots.push(slot);
     lightest.seconds += seconds;
   }
-  const result = bins.map(({ slots, seconds }) => ({
+  return bins.map(({ slots, seconds }) => ({
     slots,
     seconds,
     total: numbered.length,
   }));
-  if (suites === numbered) {
-    let byKey = packSlotsCache.get(numbered);
-    if (byKey === undefined) {
-      byKey = new Map();
-      packSlotsCache.set(numbered, byKey);
-    }
-    byKey.set(cacheKey, result);
-  }
-  return result;
 };
 
 export const packFormalShards = (
