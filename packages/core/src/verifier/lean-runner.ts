@@ -210,29 +210,34 @@ export const makeLeanAudit = ({
       });
       const noOleans: ReadonlyArray<OleanArtifact> = [];
       const [[rD, dBin], oleans] = external
-        ? yield* Effect.all(
-            [
-              drv,
-              stageExternalOleans({
-                spawner,
-                fs,
-                lean,
-                env: e1,
-                sandboxBin: s0[1] ?? "",
-                guard: mg,
-                timeoutMs: ms,
-                nonce: rnd,
-                run,
-                stage: oleanStage,
-                projectDir: realpathSync(projDir),
-                dirs: searchDirs,
-                roots: policy.roots,
-                metaRoots: policy.metaRoots,
-                seeds: local.externals,
-              }),
-            ],
-            { concurrency: 2 }
-          )
+        ? yield* Effect.gen(function* () {
+            const [drvExit, oleansExit] = yield* Effect.all(
+              [
+                Effect.exit(drv),
+                Effect.exit(
+                  stageExternalOleans({
+                    spawner,
+                    fs,
+                    lean,
+                    env: e1,
+                    sandboxBin: s0[1] ?? "",
+                    guard: mg,
+                    timeoutMs: ms,
+                    nonce: rnd,
+                    run,
+                    stage: oleanStage,
+                    projectDir: realpathSync(projDir),
+                    dirs: searchDirs,
+                    roots: policy.roots,
+                    metaRoots: policy.metaRoots,
+                    seeds: local.externals,
+                  })
+                ),
+              ],
+              { concurrency: 2 }
+            );
+            return [yield* drvExit, yield* oleansExit] as const;
+          })
         : [yield* drv, noOleans] as const;
       const sc = external
         ? {
