@@ -111,7 +111,7 @@ fn speculative_failure_marks_only_expensive_comparisons() -> Res<()> {
                     assert_eq!(c.caches.conv.get(key(first, second)), None);
                     assert_eq!(
                         c.caches.conv.get(failed_key(first, second)),
-                        (enabled && budget >= threshold).then_some(HEAVY)
+                        (enabled && budget >= threshold).then_some(u64::from(HEAVY))
                     );
                 }
                 let spent = c.steps;
@@ -145,7 +145,10 @@ fn speculative_failure_markers_survive_beyond_the_success_window() -> Res<()> {
             assert_eq!((c.steps, c.depth, c.elided_depth), (12_001, 0, 0));
             for (left, right) in [root, tail, args] {
                 assert_eq!(c.caches.conv.get(key(left, right)), None);
-                assert_eq!(c.caches.conv.get(failed_key(left, right)), Some(HEAVY));
+                assert_eq!(
+                    c.caches.conv.get(failed_key(left, right)),
+                    Some(u64::from(HEAVY))
+                );
             }
             let spent = c.steps;
             c.limits.max_steps = spent.saturating_add(64);

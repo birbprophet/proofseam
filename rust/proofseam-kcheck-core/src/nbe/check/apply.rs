@@ -12,7 +12,7 @@ use super::super::value::{Cell, SHORT_APP, Scope, Val};
 use super::{Held, Typed};
 use crate::level::NameId;
 
-pub(super) const DIRECT: usize = 12;
+pub(super) const DIRECT: usize = 15;
 const SPINE_START: usize = 4;
 
 struct Callee {

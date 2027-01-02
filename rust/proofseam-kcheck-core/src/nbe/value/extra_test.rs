@@ -797,3 +797,46 @@ fn pair_map_and_out_args_oom_fail_atomically() -> Result<(), Code> {
     assert_eq!(peeled.len(), 1_usize.saturating_add(walked));
     Ok(())
 }
+
+#[test]
+fn the_last_difference_matches_a_walk_and_refuses_uneven_arguments() -> Result<(), Code> {
+    let source = Source::new(NODES);
+    let mut heap = Heap::new(&source, NODES, true, true);
+    let sort = heap.make(Cell::Sort(LevelId(0)))?;
+    let atoms = [heap.local(0, sort)?, heap.local(1, sort)?];
+    let mut rng = 0x2545_f491_4f6c_dd1d_u64;
+    let mut pick = |bound: usize| {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        usize::try_from(rng % u64::try_from(bound).unwrap_or(1)).unwrap_or(0)
+    };
+    let mut apart = 0_usize;
+    for _ in 0..600 {
+        let width = 1 + pick(FLAT_APP_LIMIT);
+        let own: Vec<Val> = (0..width)
+            .filter_map(|_| atoms.get(pick(2)).copied())
+            .collect();
+        let mut other = own.clone();
+        for _ in 0..pick(4) {
+            if let (Some(slot), Some(&atom)) = (other.get_mut(pick(width)), atoms.get(pick(2))) {
+                *slot = atom;
+            }
+        }
+        let (left, right) = (heap.apply(sort, &own)?, heap.apply(sort, &other)?);
+        assert!(heap.both_flat(left, right, width) && !heap.both_flat(left, right, width + 1));
+        for until in 0..=width {
+            let wanted = (0..until).rev().find_map(|at| {
+                let (&x, &y) = own.get(at).zip(other.get(at))?;
+                (x != y).then_some((at, x, y))
+            });
+            assert_eq!(heap.last_apart(left, right, until)?, wanted);
+            apart = apart.saturating_add(usize::from(wanted.is_some()));
+        }
+        let wide = heap.last_apart(left, right, width + 1);
+        assert_eq!(wide, Err(Fail::Invalid.into()));
+        assert_eq!(heap.last_apart(left, sort, 1), Err(Fail::Invalid.into()));
+    }
+    assert!(apart > 1_000, "{apart}");
+    Ok(())
+}

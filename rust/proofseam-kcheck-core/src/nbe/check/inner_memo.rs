@@ -418,9 +418,45 @@ fn try_push_with<T>(
     }
 }
 
+const INLINE_DOMAINS: usize = 12;
+
+struct Domains {
+    inline: [LevelId; INLINE_DOMAINS],
+    spill: Vec<LevelId>,
+    len: usize,
+}
+
+impl Domains {
+    const fn new() -> Self {
+        Self {
+            inline: [LevelId(0); INLINE_DOMAINS],
+            spill: Vec::new(),
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, level: LevelId) -> Res<()> {
+        if let Some(slot) = self.inline.get_mut(self.len) {
+            *slot = level;
+        } else {
+            try_push_res(&mut self.spill, level)?;
+        }
+        self.len = self.len.saturating_add(1);
+        Ok(())
+    }
+
+    fn rev(&self) -> impl Iterator<Item = (usize, LevelId)> + '_ {
+        let inline = self.inline.iter().take(self.len);
+        let all = inline.len().saturating_add(self.spill.len());
+        let back = self.spill.iter().rev().chain(inline.rev());
+        (0..all).rev().zip(back.copied())
+    }
+}
+
 fn build_pi_ready_with(
     mut imax: impl FnMut(LevelId, LevelId) -> Res<LevelId>,
-    domains: &[LevelId],
+    domains: impl Iterator<Item = (usize, LevelId)>,
     mut level: LevelId,
     missed: &mut Vec<(usize, Key)>,
     reserve: impl FnOnce(&mut Vec<(LevelId, Key)>, usize) -> bool,
@@ -431,7 +467,7 @@ fn build_pi_ready_with(
     if !can_record {
         missed.clear();
     }
-    for (idx, &domain) in domains.iter().enumerate().rev() {
+    for (idx, domain) in domains {
         level = imax(domain, level)?;
         if can_record
             && missed.last().is_some_and(|&(at, _)| at == idx)
@@ -529,12 +565,12 @@ pub(super) fn check_pi<'a>(
     scope: &Scope,
 ) -> Res<(LevelId, Vec<(LevelId, Key)>)> {
     let (mut term, mut scope) = (term, *scope);
-    let mut domains = Vec::new();
+    let mut domains = Domains::new();
     let mut missed = Vec::new();
     let mut newest = Val::NONE;
     let mut tail_level = None;
     while let Node::Pi(ty, body) = host.node(term) {
-        if !domains.is_empty() {
+        if domains.len != 0 {
             let mut key = Key::EMPTY;
             match probe(host, term, &scope, &mut key)? {
                 Inner::Hit(known_ty, _) => {
@@ -543,7 +579,7 @@ pub(super) fn check_pi<'a>(
                     break;
                 }
                 Inner::Miss => {
-                    let _ = try_push(&mut missed, (domains.len(), key));
+                    let _ = try_push(&mut missed, (domains.len, key));
                 }
                 Inner::Skip => {}
             }
@@ -551,7 +587,7 @@ pub(super) fn check_pi<'a>(
         let _ = host.op(Op::Tick)?;
         let level;
         (level, scope) = enter_binder(host, term, &scope, &mut newest, ty, body)?;
-        try_push_res(&mut domains, level)?;
+        domains.push(level)?;
         term = body;
     }
     let level = match tail_level {
@@ -562,7 +598,7 @@ pub(super) fn check_pi<'a>(
         let (found, _) = host.op(Op::Imax(domain, level))?;
         Ok(LevelId(found.0))
     };
-    build_pi_ready_with(imax, &domains, level, &mut missed, |ready, need| {
+    build_pi_ready_with(imax, domains.rev(), level, &mut missed, |ready, need| {
         ready.try_reserve_exact(need).is_ok()
     })
 }
@@ -869,7 +905,7 @@ mod inner_memo_test;
 mod alloc_refusal_tests {
     use alloc::vec::Vec;
 
-    use super::{build_pi_ready_with, try_push_with};
+    use super::{Domains, INLINE_DOMAINS, build_pi_ready_with, try_push_with};
     use crate::level::{LevelArena, LevelId};
     use crate::nbe::fail::{Code, Fail};
     use crate::nbe::recall::Key;
@@ -892,6 +928,23 @@ mod alloc_refusal_tests {
     }
 
     #[test]
+    fn domains_read_back_in_reverse_past_the_inline_buffer() -> Result<(), Code> {
+        for len in 0..=INLINE_DOMAINS * 3 {
+            let (mut domains, mut model) = (Domains::new(), Vec::new());
+            for at in 0..len {
+                let level = LevelId(u32::try_from(at).map_err(|_| Fail::Nodes)?);
+                domains.push(level)?;
+                model.push((at, level));
+            }
+            model.reverse();
+            assert_eq!(domains.len, len);
+            assert_eq!(domains.rev().collect::<Vec<_>>(), model);
+            assert_eq!(domains.spill.is_empty(), len <= INLINE_DOMAINS);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn check_pi_ready_refusal_preserves_level_and_clears_optional_memo() -> Result<(), Code> {
         let mut levels = LevelArena::new();
         let zero = levels.zero();
@@ -909,7 +962,7 @@ mod alloc_refusal_tests {
         let mut missed_refused = alloc::vec![(0_usize, k0), (2_usize, k2)];
         let (lvl_refused, ready_refused) = build_pi_ready_with(
             |a, b| levels.mk_imax(a, b).ok_or_else(|| Fail::Nodes.into()),
-            &domains,
+            domains.iter().copied().enumerate().rev(),
             one,
             &mut missed_refused,
             |_, _| false,
@@ -920,7 +973,7 @@ mod alloc_refusal_tests {
         let mut missed_short = alloc::vec![(0_usize, k0), (2_usize, k2)];
         let (lvl_short, ready_short) = build_pi_ready_with(
             |a, b| levels.mk_imax(a, b).ok_or_else(|| Fail::Nodes.into()),
-            &domains,
+            domains.iter().copied().enumerate().rev(),
             one,
             &mut missed_short,
             |buf, _| buf.try_reserve_exact(1).is_ok(),
@@ -931,7 +984,7 @@ mod alloc_refusal_tests {
         let mut missed_ok = alloc::vec![(0_usize, k0), (2_usize, k2)];
         let (lvl_ok, ready_ok) = build_pi_ready_with(
             |a, b| levels.mk_imax(a, b).ok_or_else(|| Fail::Nodes.into()),
-            &domains,
+            domains.iter().copied().enumerate().rev(),
             one,
             &mut missed_ok,
             |buf, n| buf.try_reserve_exact(n).is_ok(),

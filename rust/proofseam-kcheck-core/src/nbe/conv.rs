@@ -31,8 +31,8 @@ pub(super) struct Look {
 pub(super) const ALIGN_BUDGET: u64 = 1 << 12;
 const SAME_BUDGET: u64 = 1 << 20;
 const HEAVY_STEPS: u64 = ALIGN_BUDGET >> 1;
-const REFUTED: u64 = 0;
-const HEAVY: u64 = 1;
+const REFUTED: u32 = 0;
+const HEAVY: u32 = 1;
 const LEAST_BUDGET: u64 = 1 << 8;
 const MOST_WASTED: u64 = 1 << 23;
 pub(super) const NATIVE_BUDGET: u64 = 1 << 16;
@@ -605,9 +605,9 @@ impl Core<'_> {
         Ok(Outcome::Tail(first, second))
     }
 
-    fn irrelevant(&mut self, a: Val, b: Val) -> Res<Option<bool>> {
-        let left = self.look(a)?.proof;
-        if left == Proof::Never || self.look(b)?.proof == Proof::Never {
+    #[inline]
+    fn irrelevant(&mut self, a: Val, b: Val, left: Proof, right: Proof) -> Res<Option<bool>> {
+        if left == Proof::Never || right == Proof::Never {
             return Ok(None);
         }
         let ty = self.infer(a)?;
@@ -634,7 +634,7 @@ impl Core<'_> {
     }
 
     fn aligned(&mut self, a: Val, b: Val) -> Res<bool> {
-        if self.caches.conv.get(failed_key(a, b)).is_some() {
+        if self.caches.conv.find(failed_key(a, b)).is_some() {
             return Ok(false);
         }
         let (first, second) = (self.heap.head(a), self.heap.head(b));
@@ -676,8 +676,10 @@ impl Core<'_> {
             hit(Event::ConvDecided);
             return Ok(result);
         }
-        if self.look(a)?.proof == Proof::Always
-            && let Some(result) = self.irrelevant(a, b)?
+        let first = self.look(a)?;
+        if first.proof == Proof::Always
+            && let Proof::Always | Proof::Maybe = self.look(b)?.proof
+            && let Some(result) = self.irrelevant(a, b, Proof::Always, Proof::Maybe)?
         {
             hit(Event::ConvProof);
             return Ok(Step::Decided(result));
@@ -694,19 +696,34 @@ impl Core<'_> {
                 }
             }
         }
-        if let Some(result) = self.irrelevant(a, b)? {
+        let second = self.look(b)?;
+        if let Some(result) = self.irrelevant(a, b, first.proof, second.proof)? {
             hit(Event::ConvProof);
             return Ok(Step::Decided(result));
         }
-        let left = self.whnf(a, Mode::Cheap)?;
-        let right = self.whnf(b, Mode::Cheap)?;
+        let left = if first.settled() {
+            a
+        } else {
+            self.whnf(a, Mode::Cheap)?
+        };
+        let right = if second.settled() {
+            b
+        } else {
+            self.whnf(b, Mode::Cheap)?
+        };
         if (left != a || right != b)
             && let Some(result) = self.decide(left, right)?
         {
             hit(Event::ConvCheap);
             return Ok(result);
         }
-        let result = self.lazy_delta(left, right)?;
+        let first = if left == a { first } else { self.look(left)? };
+        let second = if right == b {
+            second
+        } else {
+            self.look(right)?
+        };
+        let result = self.lazy_delta((left, first), (right, second))?;
         if !matches!(result, Step::Stuck(..)) {
             hit(Event::ConvDelta);
         }
@@ -807,10 +824,8 @@ impl Core<'_> {
             .transpose()
     }
 
-    fn lazy_delta(&mut self, a: Val, b: Val) -> Res<Step> {
-        let (mut a, mut b) = (a, b);
-        let mut left = self.look(a)?;
-        let mut right = self.look(b)?;
+    fn lazy_delta(&mut self, left: (Val, Look), right: (Val, Look)) -> Res<Step> {
+        let ((mut a, mut left), (mut b, mut right)) = (left, right);
         let (mut heavy, mut probes) = ((false, false), (ArgProbe::new(), ArgProbe::new()));
         loop {
             self.tick()?;
@@ -820,7 +835,7 @@ impl Core<'_> {
             for (at, look, other, heavy) in
                 [(a, &left, b, &mut heavy.0), (b, &right, a, &mut heavy.1)]
             {
-                if *heavy {
+                if *heavy || self.hurried() && !look.native() {
                     continue;
                 }
                 match self.attempt(NATIVE_BUDGET, |core| core.native_try(at, look.kind))? {
@@ -962,7 +977,7 @@ impl Core<'_> {
             return Ok(false);
         }
         let failed = failed_key(a, b);
-        if self.caches.conv.get(failed) == Some(REFUTED) {
+        if self.caches.conv.find(failed) == Some(REFUTED) {
             return Ok(false);
         }
         hit(Event::SameHead);
@@ -971,7 +986,7 @@ impl Core<'_> {
             hit(Event::SameHeadFailed);
         }
         if equal == Some(false) {
-            self.caches.conv.set(failed, REFUTED);
+            self.caches.conv.keep(failed, REFUTED);
         }
         Ok(equal == Some(true))
     }
@@ -995,6 +1010,17 @@ impl Core<'_> {
             (left, right) = (l, prev);
         }
         let rest = count.saturating_sub(peeled.len());
+        if left != right && self.heap.both_flat(left, right, rest) {
+            let mut past = rest;
+            while let Some((next, x, y)) = self.heap.last_apart(left, right, past)? {
+                let at = rest.wrapping_sub(next).wrapping_sub(1);
+                if !self.agrees(skip, at, x, y)? {
+                    return Ok(false);
+                }
+                past = next;
+            }
+            return self.agree_peeled(skip, rest, count, &peeled);
+        }
         for (past, at) in (0..rest).rev().zip(0..).filter(|_| left != right) {
             let x = self.heap.app_arg(left, past).ok_or(Fail::Invalid)?;
             let y = self.heap.app_arg(right, past).ok_or(Fail::Invalid)?;
@@ -1002,6 +1028,17 @@ impl Core<'_> {
                 return Ok(false);
             }
         }
+        self.agree_peeled(skip, rest, count, &peeled)
+    }
+
+    #[inline]
+    fn agree_peeled(
+        &mut self,
+        skip: u64,
+        rest: usize,
+        count: usize,
+        peeled: &[(Val, Val)],
+    ) -> Res<bool> {
         for (at, &(x, y)) in (rest..count).zip(peeled.iter().rev()) {
             if !self.agrees(skip, at, x, y)? {
                 return Ok(false);

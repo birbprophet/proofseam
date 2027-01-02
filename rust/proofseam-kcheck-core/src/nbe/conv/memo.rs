@@ -6,18 +6,18 @@ impl Core<'_> {
             return Some(true);
         }
         hit(Event::ConvCall);
-        let known = self.caches.conv.get(key(a, b))?;
+        let known = self.caches.conv.find(key(a, b))?;
         hit(Event::ConvCached);
         Some(known != 0)
     }
 
     pub(super) fn finish_pair(&mut self, a: Val, b: Val, start: u64, result: Res<bool>) {
         match result {
-            Ok(equal) => self.caches.conv.set(key(a, b), u64::from(equal)),
+            Ok(equal) => self.caches.conv.keep(key(a, b), u32::from(equal)),
             Err(Code::BUDGET) if self.steps.saturating_sub(start) >= HEAVY_STEPS => {
                 let probed = failed_key(a, b);
-                if self.caches.conv.get(probed).is_none() {
-                    self.caches.conv.set(probed, HEAVY);
+                if self.caches.conv.find(probed).is_none() {
+                    self.caches.conv.keep(probed, HEAVY);
                 }
             }
             Err(_) => {}

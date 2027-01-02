@@ -982,6 +982,26 @@ impl<'a> Heap<'a> {
 
     #[must_use]
     #[inline]
+    pub fn both_flat(&self, left: Val, right: Val, count: usize) -> bool {
+        self.args(left).len() == count && self.args(right).len() == count
+    }
+
+    #[inline]
+    pub fn last_apart(
+        &self,
+        left: Val,
+        right: Val,
+        until: usize,
+    ) -> Result<Option<(usize, Val, Val)>, Code> {
+        let own = self.args(left).get(..until).ok_or(Fail::Invalid)?;
+        let other = self.args(right).get(..until).ok_or(Fail::Invalid)?;
+        let pairs = own.iter().zip(other).enumerate().rev();
+        let mut apart = pairs.filter(|(_, (x, y))| x != y);
+        Ok(apart.next().map(|(at, (&x, &y))| (at, x, y)))
+    }
+
+    #[must_use]
+    #[inline]
     pub fn app_arity(&self, at: Val) -> usize {
         match self.cell(at) {
             Cell::App { count, .. } | Cell::AppStep { count, .. } => index(count),

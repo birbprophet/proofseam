@@ -184,8 +184,8 @@
       "oracle": "bun run packages/ops/src/kcheck-alloc-guard.ts .",
       "knownBadSoundness": true,
       "file": "rust/proofseam-kcheck-core/src/nbe/check/inner_memo.rs",
-      "find": "try_push_res(&mut domains, level)?;",
-      "replace": "try_push_res(&mut domains, *alloc::boxed::Box::new(level))?;",
+      "find": "domains.push(level)?;\n        term = body;",
+      "replace": "domains.push(*alloc::boxed::Box::new(level))?;\n        term = body;",
       "expectedOutcome": "killed"
     },
     {

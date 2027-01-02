@@ -3,8 +3,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use super::super::super::model::script::{Made, Random, Script};
-use super::super::super::state::Switches;
+use super::super::super::constant::Kind;
+use super::super::super::fail::Res;
+use super::super::super::model::script::{Made, Random, Script, Setup};
+use super::super::super::state::{Core, Mode, Switches};
 use super::super::super::term::TermId;
 use super::super::super::value::Cell;
 use super::super::ALIGN_BUDGET;
@@ -13,6 +15,7 @@ use super::{
     TEST_LIMITS, app_chain, build_rescan_script, const_term, eval_top, inside_ok, lam_const,
     on_big_stack, open_session, setup_with, spine_app, spine_spec, spine_type,
 };
+use crate::level::NameId;
 
 fn build_deep_hit_miss_script() -> Made<Script> {
     let mut src =
@@ -191,4 +194,60 @@ fn lazy_delta_returns_direct_and_app_cell_checks() -> Made<()> {
         assert!(found);
         Ok(())
     })
+}
+
+const KINDS: &str = r"
+(axiom A () Type)
+(axiom a0 () A)
+(def Alias () Type A)
+(def same () (-> A A) (\ (x A) x))
+(thm kept () (! (p Prop) (-> p p)) (\ (p Prop) (h p) h))
+(data Pair () 0 0 0 - Type ((Pair.mk 2 (! (a A) (b A) Pair)))
+ ((Pair.rec (u) n 1 1 ((m (-> Pair (S u))) (i (! (a A) (b A) (m (Pair.mk a b)))))
+  (! (t Pair) (m t)) ((Pair.mk 2 (\ (a A) (b A) (i a b)))))))
+";
+
+#[test]
+fn a_settled_head_is_returned_by_cheap_reduction_at_no_cost() -> Made<()> {
+    let script = Script::parse(KINDS)?;
+    for switches in [Switches::ALL, Switches::NONE] {
+        let setup = Setup {
+            v320: false,
+            ..setup_with(switches, TEST_LIMITS)
+        };
+        let mut session = open_session(&script, setup)?;
+        inside_ok(&mut session, |core| {
+            let (mut settled, mut reduced) = (0_usize, 0_usize);
+            let count = u32::try_from(core.names.len()).map_err(|_| "names")?;
+            for name in (0..count).map(NameId) {
+                let Some(constant) = core.constant(name) else {
+                    continue;
+                };
+                let (arity, recursor) =
+                    (constant.arity, matches!(constant.kind, Kind::Recursor(_)));
+                let zeros = alloc::vec![core.levels.zero(); arity];
+                let mut run = |core: &mut Core<'_>| -> Res<()> {
+                    let levels = core.heap.terms.level_list(&zeros)?;
+                    let bare = core.heap.make(Cell::Const { name, levels })?;
+                    let arg = core.sort(core.levels.zero())?;
+                    for at in [bare, core.heap.app(bare, arg)?] {
+                        let known = core.look(at)?.settled();
+                        let before = core.steps;
+                        let found = core.whnf(at, Mode::Cheap)?;
+                        if known {
+                            assert_eq!((found, core.steps), (at, before), "{name:?}");
+                            settled = settled.saturating_add(1);
+                        }
+                        assert!(!(known && recursor), "{name:?}");
+                        reduced = reduced.saturating_add(usize::from(core.steps != before));
+                    }
+                    Ok(())
+                };
+                run(core).map_err(|e| format!("{e:?}"))?;
+            }
+            assert!(settled >= 14 && reduced >= 1, "{settled} {reduced}");
+            Ok(())
+        })?;
+    }
+    Ok(())
 }

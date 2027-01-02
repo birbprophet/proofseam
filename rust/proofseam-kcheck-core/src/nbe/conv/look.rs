@@ -1,5 +1,30 @@
 use super::{Cell, Core, Fail, Kind, Look, NAMELESS, Proof, Res, Val, Word};
 
+impl Look {
+    #[inline]
+    pub(super) const fn settled(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Definition { .. }
+                | Kind::Theorem { .. }
+                | Kind::Inductive(_)
+                | Kind::Constructor(_)
+                | Kind::Axiom
+        )
+    }
+
+    #[inline]
+    pub(super) const fn native(&self) -> bool {
+        matches!(
+            self.kind,
+            Kind::Definition {
+                native: Some(_),
+                ..
+            }
+        )
+    }
+}
+
 impl Core<'_> {
     pub(in super::super) fn look(&self, at: Val) -> Res<Look> {
         let mut look = Look {

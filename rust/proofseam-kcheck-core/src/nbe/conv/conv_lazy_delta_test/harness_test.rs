@@ -152,7 +152,9 @@ pub(super) fn measure_delta(
         let outcome = if use_ref {
             lazy_delta_ref(&mut core, lv, rv)
         } else {
-            core.lazy_delta(lv, rv)
+            core.look(lv)
+                .and_then(|first| Ok((first, core.look(rv)?)))
+                .and_then(|(first, second)| core.lazy_delta((lv, first), (rv, second)))
         };
         let res = match outcome {
             Ok(step @ (Step::Decided(_) | Step::Binders(..))) => core.resolve(step),
