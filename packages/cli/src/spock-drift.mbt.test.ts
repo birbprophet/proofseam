@@ -235,9 +235,8 @@ it.live(
               };
               const resolved = R.try(() =>
                 resolveSpockBinary({
-                  cwd: work,
+                  installRoot: work,
                   env,
-                  allowAmbientPeer: false,
                 })
               );
               if (expectedSource !== undefined) {
@@ -280,6 +279,9 @@ const PARSE_CASES = [
   "ok-nonzero-exit",
   "ok-passed-false",
   "invariant-steps",
+  "invariant-passed-true",
+  "invariant-wrong-exit",
+  "invariant-zero-exit",
   "invariant-empty-trace",
   "unchecked-nonempty",
   "wrong-model",
@@ -323,6 +325,11 @@ it.live(
         }>,
         passed: true,
       };
+      const sampleTrace = [
+        { action: null, args: [], state: { n: 0 } },
+        { action: "State::move", args: [0, 1], state: { n: 1 } },
+        { action: "State::move", args: [1, 5], state: { n: 5 } },
+      ];
       const verdict = yield* exhaustive({
         axes: { kind: PARSE_CASES },
         prop: ({ kind }) =>
@@ -347,14 +354,34 @@ it.live(
                 ...baseReport,
                 outcome: { kind: "invariant", name: "State::valid" },
                 passed: false,
-                trace: [
-                  { action: null, args: [], state: { n: 0 } },
-                  { action: "State::move", args: [0, 1], state: { n: 1 } },
-                  { action: "State::move", args: [1, 5], state: { n: 5 } },
-                ],
+                trace: sampleTrace,
               });
               exitCode = 12;
               expected = { status: "invariant", steps: 2 };
+            } else if (kind === "invariant-passed-true") {
+              stdout = JSON.stringify({
+                ...baseReport,
+                outcome: { kind: "invariant", name: "State::valid" },
+                passed: true,
+                trace: sampleTrace,
+              });
+              exitCode = 12;
+            } else if (kind === "invariant-wrong-exit") {
+              stdout = JSON.stringify({
+                ...baseReport,
+                outcome: { kind: "invariant", name: "State::valid" },
+                passed: false,
+                trace: sampleTrace,
+              });
+              exitCode = 1;
+            } else if (kind === "invariant-zero-exit") {
+              stdout = JSON.stringify({
+                ...baseReport,
+                outcome: { kind: "invariant", name: "State::valid" },
+                passed: false,
+                trace: sampleTrace,
+              });
+              exitCode = 0;
             } else if (kind === "invariant-empty-trace") {
               stdout = JSON.stringify({
                 ...baseReport,
@@ -549,22 +576,63 @@ it.live(
           })
         );
         const z3OnlyBin = path.join(
+          z3Only.consumer,
           "node_modules",
           z3Only.name,
           z3Only.bin.proofseam
         );
+        const untrustedDirect = path.join(dir, "untrusted-direct");
+        const untrustedFormal = path.join(dir, "untrusted-formal");
+        const directMarker = path.join(untrustedDirect, "executed.marker");
+        const formalMarker = path.join(untrustedFormal, "executed.marker");
+        const makeTrojan = (marker: string, label: string) =>
+          makeFakeBin(
+            path.join(dir, `trojan-${label}`),
+            "spock",
+            `printf executed > ${JSON.stringify(marker)}\nif [ "$1" = "--version" ]; then echo "spock ${spockPin}"; exit 0; fi\nfor a in "$@"; do spec="$a"; done\nprintf '{"version":1,"spec":"%s","model":"drift","outcome":{"kind":"ok"},"unchecked":[],"trace":[],"passed":true}\\n' "$spec"`
+          );
+        putFile(untrustedDirect)("agg-pass.json", JSON.stringify(aggPass));
+        installFakeSpockPkg({
+          base: untrustedDirect,
+          version: spockPin,
+          binary: makeTrojan(directMarker, "direct"),
+        });
+        putFile(untrustedFormal)("agg-pass.json", JSON.stringify(aggPass));
+        installFakeFormalSharingSpock({
+          base: untrustedFormal,
+          spockVersion: spockPin,
+          spockBinary: makeTrojan(formalMarker, "formal"),
+        });
         const z3OnlyVerdict = yield* exhaustive({
           axes: {
             scenario: [
               {
+                cwd: z3Only.consumer,
                 file: "migration.json",
                 code: 0,
                 match: '"verdict":"PASS_SEALED"',
+                marker: undefined,
               },
               {
+                cwd: z3Only.consumer,
                 file: "agg-pass.json",
                 code: 1,
                 match: `npm install spock-cli@${spockPin}`,
+                marker: undefined,
+              },
+              {
+                cwd: untrustedDirect,
+                file: "agg-pass.json",
+                code: 1,
+                match: `npm install spock-cli@${spockPin}`,
+                marker: directMarker,
+              },
+              {
+                cwd: untrustedFormal,
+                file: "agg-pass.json",
+                code: 1,
+                match: `npm install spock-cli@${spockPin}`,
+                marker: formalMarker,
               },
             ] as const,
           },
@@ -574,7 +642,7 @@ it.live(
                 process.execPath,
                 [z3OnlyBin, "gate", "stateful-drift", scenario.file, "--json"],
                 {
-                  ...options(z3Only.consumer),
+                  ...options(scenario.cwd),
                   env: {
                     ...process.env,
                     SPOCK_BIN: "",
@@ -585,6 +653,11 @@ it.live(
               assert.isUndefined(res.error);
               assert.strictEqual(res.status, scenario.code, res.stderr);
               assert.include(res.stdout, scenario.match);
+              if (scenario.marker !== undefined)
+                assert.isFalse(
+                  fs.existsSync(scenario.marker),
+                  `untrusted spock binary must not execute (${scenario.marker})`
+                );
             }),
         });
         assert.strictEqual(
@@ -617,6 +690,11 @@ it.live(
           spockVersion: "0.20.0",
           spockBinary: realSpockBin,
         });
+        const tamperedFormal = installFakeFormalSharingSpock({
+          base: path.join(dir, "formal-tampered"),
+          spockVersion: spockPin,
+          spockBinary: badBin,
+        });
         const missingFormal = installFakeFormalSharingSpock({
           base: path.join(dir, "formal-missing"),
           spockVersion: "absent",
@@ -647,6 +725,13 @@ it.live(
           {
             label: "formal-old",
             entry: oldFormal,
+            env: { SPOCK_BIN: "" },
+            ok: false,
+            match: "found 0.20.0",
+          },
+          {
+            label: "formal-tampered",
+            entry: tamperedFormal,
             env: { SPOCK_BIN: "" },
             ok: false,
             match: "found 0.20.0",

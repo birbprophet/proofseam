@@ -616,15 +616,10 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
           code: "schema",
           message: `Invalid JSON: ${json.failure.message}`,
         });
-      const driftCwd =
-        mode.input !== undefined && mode.input !== "-"
-          ? path.dirname(path.resolve(mode.input))
-          : undefined;
       return yield* cliCommandsOps.runStatefulDriftLoaded(
         json.success,
         mode.knownViolations,
-        gf,
-        driftCwd
+        gf
       );
     }
     return yield* cliCommandsOps.runVerdictGate(mode.gate, raw.success, gf);

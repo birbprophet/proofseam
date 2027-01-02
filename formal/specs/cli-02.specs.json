@@ -227,6 +227,18 @@
           "killedBy": "formal preflight refuses mismatched SPOCK_BIN and missing or mismatched formal spock-cli"
         },
         {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    const binary = spockVendorBinary({ root });\n    verifySpockBinary(binary);",
+          "replace": "    spockVendorBinary({ root });",
+          "killedBy": "formal preflight refuses mismatched SPOCK_BIN and missing or mismatched formal spock-cli"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "    const manifestFile = resolveSpockManifest(input?.installRoot);",
+          "replace": "    const manifestFile = resolveSpockManifest(input?.installRoot ?? process.cwd());",
+          "killedBy": "aggregate stateful-drift runs with peer z3-solver and spock-cli without @milkenjoyer/formal and refuses missing or mismatched spock-cli"
+        },
+        {
           "file": "packages/cli/src/spock-drift.ts",
           "find": "  if (report.model !== \"drift\")",
           "replace": "  if (false)",
@@ -242,6 +254,18 @@
           "file": "packages/cli/src/spock-drift.ts",
           "find": "    if (input.exitCode !== 0 || !report.passed)",
           "replace": "    if (false)",
+          "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "    if (input.exitCode !== SPOCK_INVARIANT_EXIT_CODE || report.passed)",
+          "replace": "    if (report.passed)",
+          "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "    if (input.exitCode !== SPOCK_INVARIANT_EXIT_CODE || report.passed)",
+          "replace": "    if (input.exitCode !== SPOCK_INVARIANT_EXIT_CODE)",
           "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
         },
         {

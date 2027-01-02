@@ -235,55 +235,44 @@ const findPackageFrom = (
   }
 };
 
-const resolveSpockManifest = (
-  fromDir?: string,
-  allowAmbientPeer = true
-): string | undefined => {
-  const fromBase =
-    fromDir === undefined
-      ? undefined
-      : path.join(path.resolve(fromDir), "package.json");
-  if (allowAmbientPeer) {
-    const peer = tryResolveOptional(() =>
-      fileURLToPath(import.meta.resolve("spock-cli/package.json"))
-    );
-    if (peer.found) return peer.file;
-  }
-  if (fromBase !== undefined) {
-    const local = findPackageFrom(
+const resolveSpockManifest = (installRoot?: string): string | undefined => {
+  if (installRoot !== undefined) {
+    const fromBase = path.join(path.resolve(installRoot), "package.json");
+    const peer = findPackageFrom(
       "spock-cli",
       "spock-cli/package.json",
       fromBase
     );
-    if (local !== undefined) return local;
-  }
-  if (allowAmbientPeer) {
-    const formalPeer = tryResolveOptional(() =>
-      fileURLToPath(import.meta.resolve("@milkenjoyer/formal/spock"))
-    );
-    if (formalPeer.found) {
-      const shared = findPackageFrom(
-        "spock-cli",
-        "spock-cli/package.json",
-        formalPeer.file
-      );
-      if (shared !== undefined) return shared;
-    }
-  }
-  if (fromBase !== undefined) {
-    const formalLocal = findPackageFrom(
+    if (peer !== undefined) return peer;
+    const formal = findPackageFrom(
       "@milkenjoyer/formal",
       "@milkenjoyer/formal/spock",
       fromBase
     );
-    if (formalLocal !== undefined) {
+    if (formal !== undefined) {
       const shared = findPackageFrom(
         "spock-cli",
         "spock-cli/package.json",
-        formalLocal
+        fs.realpathSync(formal)
       );
       if (shared !== undefined) return shared;
     }
+    return undefined;
+  }
+  const peer = tryResolveOptional(() =>
+    fileURLToPath(import.meta.resolve("spock-cli/package.json"))
+  );
+  if (peer.found) return peer.file;
+  const formalPeer = tryResolveOptional(() =>
+    fileURLToPath(import.meta.resolve("@milkenjoyer/formal/spock"))
+  );
+  if (formalPeer.found) {
+    const shared = findPackageFrom(
+      "spock-cli",
+      "spock-cli/package.json",
+      fs.realpathSync(formalPeer.file)
+    );
+    if (shared !== undefined) return shared;
   }
   return undefined;
 };
@@ -295,9 +284,8 @@ export interface ResolvedSpockBinary {
 }
 
 export const resolveSpockBinary = (input?: {
-  readonly cwd?: string | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  readonly allowAmbientPeer?: boolean | undefined;
+  readonly installRoot?: string | undefined;
 }): ResolvedSpockBinary => {
   const env = input?.env ?? process.env;
   const override = T.trim(env["SPOCK_BIN"] ?? "");
@@ -305,9 +293,8 @@ export const resolveSpockBinary = (input?: {
     const version = verifySpockBinary(override);
     return { binary: override, version, source: "env" };
   }
-  if (!native || input?.cwd !== undefined) {
-    const allowPeer = !native && input?.allowAmbientPeer !== false;
-    const manifestFile = resolveSpockManifest(input?.cwd, allowPeer);
+  if (!native) {
+    const manifestFile = resolveSpockManifest(input?.installRoot);
     if (manifestFile !== undefined) {
       const { root } = inspect("spock-cli", fs.realpathSync(manifestFile));
       const binary = spockVendorBinary({ root });
@@ -465,7 +452,8 @@ export const checkFormalSpock = (input: {
       throw failure("spock-cli")("missing dependency", "missing");
     const { root } = inspect("spock-cli", fs.realpathSync(file));
     found = supported["spock-cli"];
-    spockVendorBinary({ root });
+    const binary = spockVendorBinary({ root });
+    verifySpockBinary(binary);
   } catch (cause) {
     throw failure("spock-cli")(cause, found);
   }

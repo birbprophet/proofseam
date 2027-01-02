@@ -26,7 +26,7 @@ import {
   applyStatefulDriftKnownViolations,
   loadKnownViolations,
 } from "./known-violations.ts";
-import { statefulDriftIn } from "./stateful-drift.ts";
+import { statefulDrift } from "./stateful-drift.ts";
 import type { VerifyDepInput } from "./verify-deps.ts";
 
 export const encVerifyAssay = S.encodeEffect(
@@ -535,11 +535,10 @@ export const cliCommandsOps = {
   runStatefulDriftLoaded: (
     rawInput: S.Json,
     kv: string | undefined,
-    gf: (err: Sh.GateError) => E.Effect<CliResult, Sh.ProofseamCliError>,
-    cwd?: string
+    gf: (err: Sh.GateError) => E.Effect<CliResult, Sh.ProofseamCliError>
   ) =>
     E.gen(function* () {
-      const v = yield* statefulDriftIn({ input: rawInput, cwd });
+      const v = yield* statefulDrift(rawInput);
       if (kv === undefined)
         return yield* finishGate(
           makeGateRep("stateful-drift", v.verdict === "PASS_SEALED", v)

@@ -61,6 +61,8 @@ const sameSpecPath = (reported: string, requested: string): boolean => {
   return R.isSuccess(resolved) && resolved.success;
 };
 
+const SPOCK_INVARIANT_EXIT_CODE = 12;
+
 export const parseSpockDriftOutput = (input: {
   readonly stdout: string;
   readonly stderr: string;
@@ -111,6 +113,10 @@ export const parseSpockDriftOutput = (input: {
     return R.succeed({ status: "ok", steps: -1 });
   }
   if (report.outcome.kind === "invariant") {
+    if (input.exitCode !== SPOCK_INVARIANT_EXIT_CODE || report.passed)
+      return failSpock(
+        `spock reported invariant violation with passed=${String(report.passed)} exit=${String(input.exitCode)}`
+      );
     if (report.trace.length < 1)
       return failSpock("spock reported invariant violation with empty trace");
     return R.succeed({ status: "invariant", steps: report.trace.length - 1 });
@@ -124,18 +130,14 @@ export const parseSpockDriftOutput = (input: {
 
 export const runSpockDriftCheck = (input: {
   readonly spec: string;
-  readonly cwd?: string | undefined;
   readonly timeoutSeconds?: number | undefined;
   readonly env?: Readonly<Record<string, string | undefined>> | undefined;
-  readonly allowAmbientPeer?: boolean | undefined;
 }): E.Effect<SpockDriftOutcome, Sh.ProofseamCliError, ChildProcessSpawner> =>
   E.gen(function* () {
     const resolved = yield* E.try({
       try: () =>
         Runtime.resolveSpockBinary({
-          cwd: input.cwd,
           env: input.env,
-          allowAmbientPeer: input.allowAmbientPeer,
         }),
       catch: (cause) => Runtime.failure("spock-cli")(cause),
     });

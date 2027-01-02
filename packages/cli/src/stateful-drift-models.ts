@@ -124,8 +124,7 @@ const solve = E.fnUntraced(function* (
   count: number,
   ex: S.Json,
   timeoutMs: number,
-  spec: string = "",
-  cwd?: string
+  spec: string = ""
 ) {
   const decls = A.join(
     A.makeBy(count, (i) => `(declare-const x${i} Int)`),
@@ -144,7 +143,6 @@ const solve = E.fnUntraced(function* (
   if (spec !== "") {
     const result = yield* runSpockDriftCheck({
       spec,
-      cwd,
       timeoutSeconds: 4,
     }).pipe(E.mapError(fail));
     if ((values?.[0] ?? -1) !== result.steps)
@@ -248,8 +246,7 @@ const runMig = E.fnUntraced(function* (runZ3: RunZ3Fn, m: typeof Mig.Type) {
 
 const runAgg = E.fnUntraced(function* (
   runZ3: RunZ3Fn,
-  m: typeof W.Aggregate.Type,
-  cwd?: string
+  m: typeof W.Aggregate.Type
 ) {
   const { initial, depth, head, base } = m;
   const edges = head.transitions;
@@ -280,8 +277,7 @@ const runAgg = E.fnUntraced(function* (
     depth + 2,
     hit ?? initial,
     timeoutMs,
-    file,
-    cwd
+    file
   );
   let exp = -1;
   if (hit && hit.property !== "invariant-domain")

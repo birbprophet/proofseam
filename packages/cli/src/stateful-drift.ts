@@ -435,10 +435,10 @@ const specDigestPayload = (
   };
 };
 
-const evalOne = E.fnUntraced(function* (m: typeof Input.Type, cwd?: string) {
+const evalOne = E.fnUntraced(function* (m: typeof Input.Type) {
   let hit: C.WitnessEnvelope | undefined;
   let rung: (typeof C.ASSURANCE_RUNGS)[number] = "SMT-Bounded";
-  if (m.kind === "aggregate") hit = yield* driftModelOps.runAgg(runZ3, m, cwd);
+  if (m.kind === "aggregate") hit = yield* driftModelOps.runAgg(runZ3, m);
   else if (m.kind === "migration") hit = yield* driftModelOps.runMig(runZ3, m);
   else if (m.kind === "keyed-isolation") {
     hit = W.checkKeyedIsolation(m);
@@ -482,7 +482,7 @@ const evalOne = E.fnUntraced(function* (m: typeof Input.Type, cwd?: string) {
       });
 });
 
-const evalAll = E.fnUntraced(function* (raw: unknown, cwd?: string) {
+const evalAll = E.fnUntraced(function* (raw: unknown) {
   if (hasTopProtoKey(raw))
     return yield* err("config", "prototype-polluting key in input");
   const ctrl =
@@ -493,9 +493,9 @@ const evalAll = E.fnUntraced(function* (raw: unknown, cwd?: string) {
     isRec(raw) ? D.remove(raw, "negativeControl") : raw,
     STRICT
   );
-  if (ctrl === undefined) return yield* evalOne(m, cwd);
+  if (ctrl === undefined) return yield* evalOne(m);
   const target = yield* negCtrl(m, ctrl);
-  const cv = yield* evalOne(target, cwd);
+  const cv = yield* evalOne(target);
   if (cv.verdict === "PASS_SEALED")
     return yield* mkV({
       verdict: "VACUOUS_CHECK",
@@ -526,14 +526,11 @@ const evalAll = E.fnUntraced(function* (raw: unknown, cwd?: string) {
         `invalid negativeControl for ${m.seamId}: expected latched-projection-drift or unlatched-without-reset, got ${prop ?? cv.verdict}`
       );
   }
-  return yield* evalOne(m, cwd);
+  return yield* evalOne(m);
 });
 
-export const statefulDriftIn = (opts: {
-  readonly input: unknown;
-  readonly cwd?: string | undefined;
-}) =>
-  E.scoped(evalAll(opts.input, opts.cwd)).pipe(
+export const statefulDrift = (input: unknown) =>
+  E.scoped(evalAll(input)).pipe(
     E.catchCause((c) =>
       E.succeed(
         C.decideGate({
@@ -544,5 +541,3 @@ export const statefulDriftIn = (opts: {
       )
     )
   );
-
-export const statefulDrift = (input: unknown) => statefulDriftIn({ input });
