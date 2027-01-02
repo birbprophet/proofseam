@@ -1,0 +1,310 @@
+{
+  "mbt": {
+    "packages/core/src/realize/aeneas-strict-contract.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/rust-crate-collect-support.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/realize/rust-ir.ts",
+        "packages/core/src/realize/rust-crate-lean-scripts.ts",
+        "packages/core/src/realize/rust-crate-lean.ts",
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/trace-distance.ts",
+        "packages/core/src/realize/trace-declared.ts",
+        "packages/core/src/realize/lean-root-audit.ts",
+        "packages/core/src/realize/lean-root-audit/axioms.ts",
+        "packages/core/src/realize/lean-root-audit/proc.ts",
+        "packages/core/src/realize/lean-root-audit/scan.ts",
+        "packages/core/src/realize/lean-root-audit/types.ts",
+        "packages/core/src/realize/lean-rust-diff.ts",
+        "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+        "packages/core/src/realize/lean-rust-diff/protocol.ts",
+        "packages/core/src/realize/lean-rust-diff/types.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/rust-crate-collect-support.ts",
+          "find": "return allowed.has(\"Aeneas\") && S.startsWith(\"Aeneas.\")(mod);",
+          "replace": "return S.startsWith(\"Aeneas.\")(mod);",
+          "killedBy": "Aeneas submodule imports and pinned verifier leanDeps fail closed on soundness violations"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "(v.leanDeps === undefined) === (v.leanPaths === undefined)",
+          "replace": "true",
+          "killedBy": "Aeneas submodule imports and pinned verifier leanDeps fail closed on soundness violations"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "!RESERVED_LEAN_DEP_ROOTS.has(s)",
+          "replace": "true",
+          "killedBy": "Aeneas submodule imports and pinned verifier leanDeps fail closed on soundness violations"
+        },
+        {
+          "file": "packages/core/src/realize/rust-ir.ts",
+          "find": "sig.roundingTolerance !== undefined &&\n    intOf(sig.returnType) === undefined",
+          "replace": "false",
+          "killedBy": "bounded ±1-unit rounding tolerance validates scalar integer seams and fails closed on drift"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "if (mode === \"abs\" && (f.type === \"u64\" || f.type === \"i64\"))\n    return Number.isSafeInteger(f.epsilon);",
+          "replace": "if (mode === \"abs\" && (f.type === \"u64\" || f.type === \"i64\"))\n    return true;",
+          "killedBy": "bounded ±1-unit rounding tolerance validates scalar integer seams and fails closed on drift"
+        },
+        {
+          "file": "packages/core/src/realize/trace-distance.ts",
+          "find": "delta <= BigInt(epsilon)",
+          "replace": "delta <= BigInt(epsilon) + 1n",
+          "killedBy": "bounded ±1-unit rounding tolerance validates scalar integer seams and fails closed on drift"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
+          "find": "return R.succeed([\"--wfail\", \"build\", ...targets]);",
+          "replace": "return R.succeed([\"build\", ...targets]);",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
+          "find": "if (/\\bwarning:/iu.test(combined))",
+          "replace": "if (false && /\\bwarning:/iu.test(combined))",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
+          "find": "if (isForbiddenCrateAxiom(ax))",
+          "replace": "if (false && isForbiddenCrateAxiom(ax))",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
+          "find": "if (!allowed.has(ax))",
+          "replace": "if (false && !allowed.has(ax))",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/scan.ts",
+          "find": "if (st.isSymbolicLink())\n        return {\n          code: \"symlink-rejected\",",
+          "replace": "if (false && st.isSymbolicLink())\n        return {\n          code: \"symlink-rejected\",",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/scan.ts",
+          "find": "if (scannedFiles === 0 || localModulesSet.size === 0)",
+          "replace": "if (false && (scannedFiles === 0 || localModulesSet.size === 0))",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
+          "find": "if (!localSet.has(definingMod))",
+          "replace": "if (false && !localSet.has(definingMod))",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
+          "find": "if (kind === \"non-theorem\")",
+          "replace": "if (false && kind === \"non-theorem\")",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+          "find": "(leanIsDec && BigInt(leanValue) > max) ||\n    (rustIsDec && BigInt(rustValue) > max)",
+          "replace": "false",
+          "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+          "find": "const bothInRange = leanInRange && rustInRange;",
+          "replace": "const bothInRange = leanInRange;",
+          "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+          "find": "const exactMatch = bothInRange && leanValue === rustValue;",
+          "replace": "const exactMatch = leanValue === rustValue;",
+          "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/lean-rust-diff/protocol.ts",
+          "find": "if (executables.length !== 1)",
+          "replace": "if (executables.length === 0)",
+          "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (Str.trim(i.audited.stderr) !== \"\")\n    return `Kernel vector audit emitted stderr output: ${Str.trim(i.audited.stderr)}`;",
+          "replace": "if (false && Str.trim(i.audited.stderr) !== \"\")\n    return `Kernel vector audit emitted stderr output: ${Str.trim(i.audited.stderr)}`;",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        },
+        {
+          "file": "packages/core/src/realize/rust-crate-lean.ts",
+          "find": "if (/\\bwarning:/iu.test(i.audited.stdout))\n    return \"Kernel vector audit emitted a warning\";",
+          "replace": "if (false && /\\bwarning:/iu.test(i.audited.stdout))\n    return \"Kernel vector audit emitted a warning\";",
+          "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
+        }
+      ]
+    },
+    "packages/core/src/realize/aeneas-differential.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/lean-root-audit.ts",
+        "packages/core/src/realize/lean-root-audit/axioms.ts",
+        "packages/core/src/realize/lean-root-audit/proc.ts",
+        "packages/core/src/realize/lean-root-audit/scan.ts",
+        "packages/core/src/realize/lean-root-audit/types.ts",
+        "packages/core/src/realize/lean-rust-diff.ts",
+        "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+        "packages/core/src/realize/lean-rust-diff/protocol.ts",
+        "packages/core/src/realize/lean-rust-diff/types.ts",
+        "rust/proofseam-core/examples/arith_eval.rs",
+        "rust/proofseam-core/src/lib.rs",
+        "lean/proofseam/arith.lean",
+        "lean/lean-toolchain"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "Some(a.saturating_mul(b).min(max))",
+          "replace": "Some(a.wrapping_mul(b).min(max))",
+          "killedBy": "executes native Lean 4 <-> Rust differential arithmetic and catches Nat vs saturating u64 overflow divergence"
+        },
+        {
+          "file": "rust/proofseam-core/examples/arith_eval.rs",
+          "find": "Some(a.saturating_sub(b).min(max))",
+          "replace": "Some(a.wrapping_sub(b).min(max))",
+          "killedBy": "executes native Lean 4 <-> Rust differential arithmetic and catches Nat vs saturating u64 overflow divergence"
+        },
+        {
+          "file": "rust/proofseam-core/src/lib.rs",
+          "find": "let rounded = product.checked_add(half)?.checked_div(scale)?;",
+          "replace": "let rounded = product.checked_div(scale)?;",
+          "killedBy": "verifies 4-way Rust <-> Lean <-> WASM <-> TypeScript ±1-unit fixed-point tolerance seam"
+        },
+        {
+          "file": "lean/proofseam/arith.lean",
+          "find": "def bpsScale : Nat := 10000",
+          "replace": "def bpsScale : Nat := 10001",
+          "killedBy": "executes native Lean 4 <-> Rust differential arithmetic and catches Nat vs saturating u64 overflow divergence"
+        }
+      ]
+    },
+    "packages/cli/src/aeneas-config-check.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check-support.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/core/src/contract/text.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check-support.ts",
+          "find": "leanPaths: A.map(cfg.verifier.leanPaths, (p) => path.resolve(cwd, p)),",
+          "replace": "leanPaths: [],",
+          "killedBy": "cli verifierDepConfig resolves pinned Aeneas leanPaths, leanDeps, and maxTcbLoc deterministically"
+        },
+        {
+          "file": "packages/cli/src/cli-check-support.ts",
+          "find": ": { leanDeps: cfg.verifier.leanDeps }),",
+          "replace": ": { leanDeps: [] }),",
+          "killedBy": "cli verifierDepConfig resolves pinned Aeneas leanPaths, leanDeps, and maxTcbLoc deterministically"
+        }
+      ]
+    },
+    "packages/core/src/realize/lake-lock.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/lake-lock.ts",
+        "packages/core/src/realize/lean-root-audit.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "if (raw.length === 0 || raw.length > MAX_LOCK_FILE_BYTES)",
+          "replace": "if (raw.length === 0)",
+          "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID)\n    return R.fail(\"Lake lock record pid out of range\");",
+          "replace": "if (!Number.isSafeInteger(pid) || pid < 0)\n    return R.fail(\"Lake lock record pid out of range\");",
+          "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  Number.isSafeInteger(value) && value >= min",
+          "replace": "  Number.isSafeInteger(value)",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  if (rawStat.success.isSymbolicLink())",
+          "replace": "  if (false && rawStat.success.isSymbolicLink())",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "    if (existingLake.isSymbolicLink())",
+          "replace": "    if (false && existingLake.isSymbolicLink())",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "    if (!existingLake.isDirectory())",
+          "replace": "    if (false && !existingLake.isDirectory())",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  if (result.status === FLOCK_CONTENDED_EXIT) return { kind: \"busy\" };",
+          "replace": "  if (result.status === FLOCK_CONTENDED_EXIT) return { kind: \"acquired\" };",
+          "killedBy": "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "    if (locked.success === \"busy\") return { kind: \"busy\" };",
+          "replace": "    if (false && locked.success === \"busy\") return { kind: \"busy\" };",
+          "killedBy": "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  closeFdQuietly(handle.fd);",
+          "replace": "  void handle.fd;",
+          "killedBy": "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "      if (afterSleep >= cfg.timeoutMs)\n        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);",
+          "replace": "      if (false && afterSleep >= cfg.timeoutMs)\n        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);",
+          "killedBy": "rejects expired deadlines before retrying after sleep even when the lock becomes free"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "GIT_OPTIONAL_LOCKS: \"0\",",
+          "replace": "GIT_OPTIONAL_LOCKS: \"1\",",
+          "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "find": "      ...LAKE_GIT_ENV,\n",
+          "replace": "",
+          "killedBy": "auditLeanProofRoot serializes concurrent Lake runs on one proof root with GIT_OPTIONAL_LOCKS=0 and fails closed on lock errors"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "find": "lockErr.code === \"symlink-rejected\"",
+          "replace": "false",
+          "killedBy": "auditLeanProofRoot serializes concurrent Lake runs on one proof root with GIT_OPTIONAL_LOCKS=0 and fails closed on lock errors"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "find": "lockErr.code === \"lock-timeout\"",
+          "replace": "false",
+          "killedBy": "auditLeanProofRoot serializes concurrent Lake runs on one proof root with GIT_OPTIONAL_LOCKS=0 and fails closed on lock errors"
+        }
+      ]
+    }
+  }
+}

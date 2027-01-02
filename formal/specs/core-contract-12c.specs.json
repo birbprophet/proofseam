@@ -1,0 +1,99 @@
+{
+  "mbt": {
+    "packages/core/src/contract/seam-runner.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/seam-runner.ts",
+        "packages/core/src/contract/seam-runner/schema.ts",
+        "packages/core/src/contract/seam-runner/graph-ts.ts",
+        "packages/core/src/contract/seam-runner/graph-lang.ts",
+        "packages/core/src/contract/seam-runner/graph-lean.ts",
+        "packages/core/src/contract/seam-runner/graph-rust.ts",
+        "packages/core/src/contract/seam-runner/scope.ts",
+        "packages/core/src/contract/seam-runner/scope-graph.ts",
+        "packages/core/src/contract/seam-runner/cache-contract.ts",
+        "packages/core/src/contract/index-seams.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/seam-runner/scope.ts",
+          "find": "if (\n          baseClosure === undefined ||\n          baseClosure.digest !== resolved.symbolDigest\n        ) {",
+          "replace": "if (true) {",
+          "killedBy": "survives TS, Lean, and Rust file splits without over-selecting unrelated seams across exhaustive edit matrices"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/graph-ts.ts",
+          "find": "    if (t === \"ImportExpression\" || t === \"Import\")\n      return \"dynamic import() is not statically analyzable\";",
+          "replace": "    if (false)\n      return \"dynamic import() is not statically analyzable\";",
+          "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/graph-ts.ts",
+          "find": "        if (callee.type === \"Identifier\" && callee[\"name\"] === \"require\")\n          return \"dynamic require() is not statically analyzable\";",
+          "replace": "        if (false)\n          return \"dynamic require() is not statically analyzable\";",
+          "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/scope-graph.ts",
+          "find": "  if (starMatches.length > 1) {",
+          "replace": "  if (false) {",
+          "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/scope-graph.ts",
+          "find": "    return Result.fail({\n      code: \"reexport-cycle\",\n      seamId,\n      file,\n      symbol,\n      message: `Re-export cycle while resolving ${symbol} from ${file}`,\n    });",
+          "replace": "    return Result.fail({\n      code: \"unresolved-symbol-anchor\",\n      seamId,\n      file,\n      symbol,\n      message: `Re-export cycle while resolving ${symbol} from ${file}`,\n    });",
+          "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/cache-contract.ts",
+          "find": "    if (!hasPrefix(bytes, WASM_MAGIC)) {",
+          "replace": "    if (false) {",
+          "killedBy": "keys content-addressed seam caches by full input digest and validates artifact headers and cache manifests fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/cache-contract.ts",
+          "find": "    if (!hasPrefix(bytes, OLEAN_MAGIC)) {",
+          "replace": "    if (false) {",
+          "killedBy": "keys content-addressed seam caches by full input digest and validates artifact headers and cache manifests fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/cache-contract.ts",
+          "find": "  if (entry.manifestDigest !== expectedManifest) {",
+          "replace": "  if (false) {",
+          "killedBy": "keys content-addressed seam caches by full input digest and validates artifact headers and cache manifests fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/cache-contract.ts",
+          "find": "  if (a.length !== b.length || !timingSafeEqual(a, b))\n    return Result.fail(\"Cached artifact entry HMAC mismatch\");",
+          "replace": "  if (false)\n    return Result.fail(\"Cached artifact entry HMAC mismatch\");",
+          "killedBy": "keys content-addressed seam caches by full input digest and validates artifact headers and cache manifests fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/scope.ts",
+          "find": "    const trans = sortStrings([\n      ...Arr.flatMap(anchors, (a) => a.closureFiles),\n      ...(seam?.extraFiles ?? []),\n      ...(seam?.cache?.extraInputs ?? []),\n      ...(manifest.globalInvalidators ?? []),\n    ]);",
+          "replace": "    const trans = sortStrings([\n      ...Arr.flatMap(anchors, (a) => a.closureFiles),\n      ...(seam?.extraFiles ?? []),\n    ]);",
+          "killedBy": "survives TS, Lean, and Rust file splits without over-selecting unrelated seams across exhaustive edit matrices"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/scope.ts",
+          "find": "    const extraTracked = sortStrings([\n      ...(seam.extraFiles ?? []),\n      ...(seam.cache?.extraInputs ?? []),\n    ]);",
+          "replace": "    const extraTracked = sortStrings([\n      ...(seam.extraFiles ?? []),\n    ]);",
+          "killedBy": "survives TS, Lean, and Rust file splits without over-selecting unrelated seams across exhaustive edit matrices"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/graph-lean.ts",
+          "find": "      while (k < toks.length && toks[k]?.line === importLine) {",
+          "replace": "      if (k < toks.length && toks[k]?.line === importLine) {",
+          "killedBy": "survives TS, Lean, and Rust file splits without over-selecting unrelated seams across exhaustive edit matrices"
+        },
+        {
+          "file": "packages/core/src/contract/seam-runner/cache-contract.ts",
+          "find": "      [...input.flags],\n      [...input.argv],",
+          "replace": "      [...input.flags, ...input.argv],",
+          "killedBy": "keys content-addressed seam caches by full input digest and validates artifact headers and cache manifests fail-closed"
+        }
+      ]
+    }
+  }
+}

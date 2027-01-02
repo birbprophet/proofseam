@@ -1,0 +1,263 @@
+{
+  "mbt": {
+    "packages/core/src/contract/workflow-pins.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/workflow-pins.ts",
+        "packages/core/src/contract/lock-author.ts",
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/contract/condition-expression.ts",
+        "packages/core/src/contract/contract-lock/manifest-schema.ts",
+        "packages/core/src/contract/contract-lock/evaluate.ts",
+        "packages/core/src/contract/contract-lock/manifest-diff.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "actual.continueOnError !== pin?.continueOnError",
+          "replace": "false",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "(actual.if !== pin?.if && !input.delegated)",
+          "replace": "false",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "(conditionRefused(actual.if) ||",
+          "replace": "(false ||",
+          "killedBy": "conditions and continue-on-error pass only when the lock spells them out"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "ignored === undefined || ignored === false",
+          "replace": "ignored !== true",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "input.lockedJobs.length > 0 &&",
+          "replace": "false &&",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (digestTriggers(doc) !== pins.triggersDigest)",
+          "replace": "if (false)",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (digestContext(doc) !== pins.contextDigest)",
+          "replace": "if (false)",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "digestJob(job) === pin.digest",
+          "replace": "true",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "digestStep(step) !== pin.digest",
+          "replace": "false",
+          "killedBy": "conditions and continue-on-error pass only when the lock spells them out"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "queue.push(need);",
+          "replace": "continue;",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (shell !== undefined && !known)",
+          "replace": "if (false)",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "byDefault(job) ?? byDefault(doc)",
+          "replace": "byDefault(doc)",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "byDefault(job) ?? byDefault(doc)",
+          "replace": "byDefault(job)",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "else if (expected !== digest)",
+          "replace": "else if (false)",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (expected === undefined)\n",
+          "replace": "if (false)\n",
+          "killedBy": "an unpinned lock refuses skipped, ignored, neutralized, and untriggered gates"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "for (const { path } of local.missing)",
+          "replace": "for (const { path } of [] as ReadonlyArray<LocalUse>)",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "for (const ref of local.refused)",
+          "replace": "for (const ref of [] as ReadonlyArray<string>)",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!Arr.some(local.actions, (action) => action.path === path))",
+          "replace": "if (false)",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "input.isPinnedRemote?.(uses) === false",
+          "replace": "false",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "queue.push({ doc: parsed.success, from: definition });",
+          "replace": "",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "Arr.filter(Rec.keys(files), Str.startsWith(`${use.path}/`))",
+          "replace": "[definition]",
+          "killedBy": "a pinned lock refuses every change to triggers, jobs, steps, and local actions"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (head === undefined) return [\"pins\"];",
+          "replace": "if (head === undefined) return [];",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "base.triggersDigest === head.triggersDigest",
+          "replace": "true",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "base.contextDigest === head.contextDigest",
+          "replace": "true",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...same(base.jobs, head.jobs),",
+          "replace": "",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...same(base.steps, head.steps),",
+          "replace": "",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "...added(base.steps, head.steps, stepPinKey),",
+          "replace": "",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "same(base.localActions, head.localActions)",
+          "replace": "same(base.localActions, base.localActions)",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.jobs, (j) => j.job))",
+          "replace": "if (false)",
+          "killedBy": "pins are sorted, unique, and select a step"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.steps, stepPinKey))",
+          "replace": "if (false)",
+          "killedBy": "pins are sorted, unique, and select a step"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "if (!keysSorted(p.localActions, (l) => l.path))",
+          "replace": "if (false)",
+          "killedBy": "pins are sorted, unique, and select a step"
+        },
+        {
+          "file": "packages/core/src/contract/workflow-pins.ts",
+          "find": "\"workflow step pin requires stepName, runIncludes, or usesPrefix\"",
+          "replace": "true",
+          "killedBy": "pins are sorted, unique, and select a step"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "...(w.pins === undefined ? [] : [canonicalPins(w.pins)]),",
+          "replace": "",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
+          "find": "sourcePath !== undefined && !present.has(sourcePath)",
+          "replace": "false",
+          "killedBy": "a locked or observed source file must be among the files found on disk"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
+          "find": "[...manifest.invariants, ...observed]",
+          "replace": "[...observed]",
+          "killedBy": "a locked or observed source file must be among the files found on disk"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
+          "find": "[...manifest.invariants, ...observed]",
+          "replace": "[...manifest.invariants]",
+          "killedBy": "a locked or observed source file must be among the files found on disk"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
+          "find": "if (rule.pins === undefined) unpinnedBase.set(rule.id, rule);",
+          "replace": "continue;",
+          "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
+          "replace": "i.sourcePath === rule.path",
+          "killedBy": "an invariant stands in for a condition pin only on its own job or step, and never for a dead one"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
+          "replace": "i.category === \"workflow\"",
+          "killedBy": "an invariant stands in for a condition pin only on its own job or step, and never for a dead one"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
+          "find": "if (delegatedBefore.has(id) || !Arr.contains(lockedBefore, job)) continue;",
+          "replace": "continue;",
+          "killedBy": "an invariant stands in for a condition pin only on its own job or step, and never for a dead one"
+        },
+        {
+          "file": "packages/core/src/contract/lock-author.ts",
+          "find": "ignored.length > 0 && source.allowContinueOnError !== true",
+          "replace": "false",
+          "killedBy": "conditions and continue-on-error pass only when the lock spells them out"
+        }
+      ]
+    }
+  }
+}
