@@ -228,6 +228,18 @@ export const testParseBuildArgsAndFlags = () =>
       ["--reuse-instrumented=/tmp/a", "--reuse-instrumented=/tmp/b"],
       ["--reuse-instrumented=/tmp/a\n/tmp/b"],
       ["--target-cpu", "invalid-cpu"],
+      ["--target-cpu", "--reuse-instrumented"],
+      ["--rustflags", "--reuse-instrumented"],
+      ["--rustflags", "--reuse-instrumented=/tmp/instr-bin"],
+      ["--rustflags", "--corpus", "/tmp/c.ndjson"],
+      ["--rustflags", "--rustflags", "-C opt-level=3"],
+      ["--rustflags", "--"],
+      ["--corpus", "--reuse-instrumented"],
+      ["--repo", "--out-dir", "/tmp/out"],
+      ["--out-dir", "--reuse-instrumented"],
+      ["--init", "--std", "/tmp/s.ndjson"],
+      ["--std", "--reuse-instrumented"],
+      ["--allow-axiom", "--strict-axioms"],
       ["--unknown-flag"],
       ["a.ndjson", "b.ndjson", "c.ndjson"],
     ];
@@ -503,6 +515,17 @@ export const testBuildFlagsAndReuseCli = (script: string) =>
               init,
             ],
             snippet: "cannot combine --corpus",
+          },
+          {
+            args: [
+              "--out-dir",
+              outBase,
+              "--rustflags",
+              "--reuse-instrumented",
+              "--corpus",
+              customOne,
+            ],
+            snippet: "requires a value before option --reuse-instrumented",
           },
         ];
         for (const item of failCases) {

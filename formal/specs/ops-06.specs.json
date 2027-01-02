@@ -589,6 +589,12 @@
         },
         {
           "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (isBuildCliOption(val.value)) {\n    return {\n      ok: false,\n      error: `${flag} requires a value before option ${val.value}`,\n    };\n  }",
+          "replace": "  if (false && isBuildCliOption(val.value)) {\n    return {\n      ok: false,\n      error: `${flag} requires a value before option ${val.value}`,\n    };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
           "find": "    corpora.length > 0 &&\n    (initPath !== \"\" || stdPath !== \"\" || positional.length > 0)",
           "replace": "    false &&\n    corpora.length > 0 &&\n    (initPath !== \"\" || stdPath !== \"\" || positional.length > 0)",
           "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
@@ -609,6 +615,12 @@
           "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
           "find": "const LLVM_TOOLS_INSTALL_CMD = \"rustup component add llvm-tools\";",
           "replace": "const LLVM_TOOLS_INSTALL_CMD = \"install llvm\";",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "  if (!matchesExpectedLlvmVersion(version, expectedLlvm)) {",
+          "replace": "  if (!Str.includes(`LLVM version ${expectedLlvm}`)(version)) {",
           "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
         },
         {

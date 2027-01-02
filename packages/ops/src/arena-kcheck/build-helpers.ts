@@ -29,6 +29,25 @@ const formatMissingLlvmToolsError = (
   return detail === "" ? base : `${base}\n${detail}`;
 };
 
+const LLVM_VERSION_LINE_PATTERN = /\bLLVM version[ \t]+([^\s]+)/u;
+
+const matchesExpectedLlvmVersion = (
+  versionOutput: string,
+  expectedLlvm: string
+): boolean => {
+  const expected = Str.trim(expectedLlvm);
+  if (expected === "") return false;
+  for (const line of Str.split("\n")(versionOutput)) {
+    const match = LLVM_VERSION_LINE_PATTERN.exec(line);
+    if (match === null) continue;
+    const found = match[1] ?? "";
+    if (found === expected || Str.startsWith(`${expected}-rust-`)(found)) {
+      return true;
+    }
+  }
+  return false;
+};
+
 const resolveProfdata = (
   host: string,
   expectedLlvm: string,
@@ -86,7 +105,7 @@ const resolveProfdata = (
     );
   }
   const version = Str.trim(versionRes.stdout);
-  if (!Str.includes(`LLVM version ${expectedLlvm}`)(version)) {
+  if (!matchesExpectedLlvmVersion(version, expectedLlvm)) {
     if (missingSysrootProfdata !== "") {
       return runtimeOps.fail(
         formatMissingLlvmToolsError(
@@ -384,6 +403,7 @@ const runArena = (args: ReadonlyArray<string>): void => {
 
 export const buildHelperOps = {
   formatMissingLlvmToolsError,
+  matchesExpectedLlvmVersion,
   pgoCodegenFlags,
   instrumentedBinaryPath,
   resolveProfdata,

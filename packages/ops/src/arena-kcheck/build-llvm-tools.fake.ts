@@ -8,6 +8,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
+import { buildHelperOps } from "./build-helpers.ts";
 import { arenaSupportOps } from "./support.fake.ts";
 
 const GNU_HOST = "x86_64-unknown-linux-gnu";
@@ -39,8 +40,61 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
     ),
     (dir) =>
       Effect.sync(() => {
+        assert.isTrue(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM version 20.1.8",
+            "20.1.8"
+          )
+        );
+        assert.isTrue(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM (http://llvm.org/):\n  LLVM version 20.1.8-rust-1.88.0-stable\n  Optimized build.",
+            "20.1.8"
+          )
+        );
+        assert.isTrue(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "Ubuntu LLVM version 20.1.8",
+            "20.1.8"
+          )
+        );
+        assert.isFalse(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM version 20.1.80",
+            "20.1.8"
+          )
+        );
+        assert.isFalse(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM version 20.1.80-rust-1.88.0-stable",
+            "20.1.8"
+          )
+        );
+        assert.isFalse(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM version 20.1.8.1",
+            "20.1.8"
+          )
+        );
+        assert.isFalse(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM version 20.1.8-rc1",
+            "20.1.8"
+          )
+        );
+        assert.isFalse(
+          buildHelperOps.matchesExpectedLlvmVersion(
+            "LLVM version 120.1.8",
+            "20.1.8"
+          )
+        );
+        assert.isFalse(
+          buildHelperOps.matchesExpectedLlvmVersion("LLVM version 20.1.8", "")
+        );
+
         const emptySysroot = path.join(dir, "sysroot-empty");
         const fullSysroot = path.join(dir, "sysroot-full");
+        const rustupSysroot = path.join(dir, "sysroot-rustup");
         fs.mkdirSync(emptySysroot, { recursive: true });
         const sysrootBinDir = path.join(
           fullSysroot,
@@ -55,6 +109,19 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
           "llvm-profdata",
           'if [ "$1" = "--version" ]; then echo "LLVM version 1.2.3"; else echo merged > "$3"; fi'
         );
+        const rustupBinDir = path.join(
+          rustupSysroot,
+          "lib",
+          "rustlib",
+          GNU_HOST,
+          "bin"
+        );
+        fs.mkdirSync(rustupBinDir, { recursive: true });
+        const rustupProfdata = arenaSupportOps.makeStub(
+          rustupBinDir,
+          "llvm-profdata",
+          'if [ "$1" = "--version" ]; then printf "LLVM (http://llvm.org/):\\n  LLVM version 20.1.8-rust-1.88.0-stable\\n  Optimized build.\\n"; else echo merged > "$3"; fi'
+        );
 
         const init = path.join(dir, "init.ndjson");
         const std = path.join(dir, "std.ndjson");
@@ -64,7 +131,8 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
         const makeEnvStubs = (
           name: string,
           sysroot: string,
-          badPathProfdata: boolean
+          rustcLlvm: string,
+          pathProfdataVersion?: string
         ) => {
           const stubs = path.join(dir, name);
           fs.mkdirSync(stubs, { recursive: true });
@@ -82,7 +150,7 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
                 'if [ "$1" = "--print" ] && [ "$2" = "sysroot" ]; then',
                 `  printf "%s\\n" "${sysroot}"`,
                 "else",
-                `  printf "host: ${GNU_HOST}\\nLLVM version: 1.2.3\\n"`,
+                `  printf "host: ${GNU_HOST}\\nLLVM version: ${rustcLlvm}\\n"`,
                 "fi",
               ],
               "\n"
@@ -100,11 +168,11 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
               "\n"
             )
           );
-          if (badPathProfdata) {
+          if (pathProfdataVersion !== undefined) {
             arenaSupportOps.makeStub(
               stubs,
               "llvm-profdata",
-              'echo "LLVM version 9.9.9"'
+              `echo "${pathProfdataVersion}"`
             );
           }
           return { stubs, cargoLog };
@@ -124,7 +192,7 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
             }
           );
 
-        const missingCase = makeEnvStubs("missing", emptySysroot, false);
+        const missingCase = makeEnvStubs("missing", emptySysroot, "1.2.3");
         const missingRes = runWithPath(
           missingCase.stubs,
           path.join(dir, "out-missing")
@@ -153,7 +221,12 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
         );
         assert.isFalse(fs.existsSync(missingCase.cargoLog));
 
-        const mismatchCase = makeEnvStubs("mismatch", emptySysroot, true);
+        const mismatchCase = makeEnvStubs(
+          "mismatch",
+          emptySysroot,
+          "1.2.3",
+          "LLVM version 9.9.9"
+        );
         const mismatchRes = runWithPath(
           mismatchCase.stubs,
           path.join(dir, "out-mismatch")
@@ -173,12 +246,56 @@ export const testBuildMissingLlvmToolsCli = (script: string) =>
         );
         assert.isFalse(fs.existsSync(mismatchCase.cargoLog));
 
-        const okCase = makeEnvStubs("ok", fullSysroot, false);
+        const prefixCollisionCase = makeEnvStubs(
+          "prefix-collision",
+          emptySysroot,
+          "20.1.8",
+          "LLVM version 20.1.80"
+        );
+        const prefixCollisionRes = runWithPath(
+          prefixCollisionCase.stubs,
+          path.join(dir, "out-prefix-collision")
+        );
+        assert.notStrictEqual(prefixCollisionRes.status, 0);
+        assert.isTrue(
+          Str.includes("llvm-tools")(prefixCollisionRes.stderr),
+          prefixCollisionRes.stderr
+        );
+        assert.isTrue(
+          Str.includes("rustup component add llvm-tools")(
+            prefixCollisionRes.stderr
+          ),
+          prefixCollisionRes.stderr
+        );
+        assert.isTrue(
+          Str.includes("LLVM version 20.1.8")(prefixCollisionRes.stderr),
+          prefixCollisionRes.stderr
+        );
+        assert.isTrue(
+          Str.includes("20.1.80")(prefixCollisionRes.stderr),
+          prefixCollisionRes.stderr
+        );
+        assert.isFalse(fs.existsSync(prefixCollisionCase.cargoLog));
+
+        const okCase = makeEnvStubs("ok", fullSysroot, "1.2.3");
         const okOut = path.join(dir, "out-ok");
         const okRes = runWithPath(okCase.stubs, okOut);
         assert.strictEqual(okRes.status, 0, okRes.stdout + okRes.stderr);
         const okInfo = readLines(path.join(okOut, "build-info.txt"));
         assert.isTrue(okInfo.includes(`llvm_profdata=${sysrootProfdata}`));
+
+        const rustupOkCase = makeEnvStubs("rustup-ok", rustupSysroot, "20.1.8");
+        const rustupOkOut = path.join(dir, "out-rustup-ok");
+        const rustupOkRes = runWithPath(rustupOkCase.stubs, rustupOkOut);
+        assert.strictEqual(
+          rustupOkRes.status,
+          0,
+          rustupOkRes.stdout + rustupOkRes.stderr
+        );
+        const rustupOkInfo = readLines(
+          path.join(rustupOkOut, "build-info.txt")
+        );
+        assert.isTrue(rustupOkInfo.includes(`llvm_profdata=${rustupProfdata}`));
       }),
     (dir) =>
       Effect.sync(() => {

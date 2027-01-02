@@ -61,6 +61,56 @@ const validateCorpusValue = (
   return { ok: true, value: raw };
 };
 
+const BUILD_CLI_OPTIONS = new Set<string>([
+  "-h",
+  "--help",
+  "--",
+  "--repo",
+  "--out-dir",
+  "--init",
+  "--std",
+  "--corpus",
+  "--rustflags",
+  "--reuse-instrumented",
+  "--target-cpu",
+  "--parallel-train",
+  "--serial-train",
+  "--allow-axiom",
+  "--strict-axioms",
+]);
+
+const BUILD_CLI_OPTION_PREFIXES: ReadonlyArray<string> = [
+  "--corpus=",
+  "--rustflags=",
+  "--reuse-instrumented=",
+];
+
+const isBuildCliOption = (raw: string): boolean => {
+  const trimmed = Str.trim(raw);
+  if (BUILD_CLI_OPTIONS.has(trimmed)) return true;
+  return Arr.some(BUILD_CLI_OPTION_PREFIXES, (prefix) =>
+    Str.startsWith(prefix)(trimmed)
+  );
+};
+
+const readBuildArgValue = (
+  args: ReadonlyArray<string>,
+  index: number,
+  flag: string
+):
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly error: string } => {
+  const val = runtimeOps.readArgValue(args, index, flag);
+  if (!val.ok) return val;
+  if (isBuildCliOption(val.value)) {
+    return {
+      ok: false,
+      error: `${flag} requires a value before option ${val.value}`,
+    };
+  }
+  return val;
+};
+
 export const parseBuildArgs = (
   args: ReadonlyArray<string>
 ): ParseResult<BuildCliOptions> => {
@@ -90,27 +140,27 @@ export const parseBuildArgs = (
       break;
     }
     if (arg === "--repo") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       repoFlag = val.value;
       i += 1;
     } else if (arg === "--out-dir") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       outDirFlag = val.value;
       i += 1;
     } else if (arg === "--init") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       initPath = val.value;
       i += 1;
     } else if (arg === "--std") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       stdPath = val.value;
       i += 1;
     } else if (arg === "--corpus") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       const checked = validateCorpusValue(val.value);
       if (!checked.ok) return checked;
@@ -121,7 +171,7 @@ export const parseBuildArgs = (
       if (!checked.ok) return checked;
       corpora.push(checked.value);
     } else if (arg === "--rustflags") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       const checked = validateRustflagsFragment(val.value);
       if (!checked.ok) return checked;
@@ -152,7 +202,7 @@ export const parseBuildArgs = (
       reuseInstrumented = true;
       reuseInstrumentedPath = rawPath;
     } else if (arg === "--target-cpu") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       const parsedCpu = parseTargetCpuResult(val.value);
       if (!parsedCpu.ok) return parsedCpu;
@@ -163,7 +213,7 @@ export const parseBuildArgs = (
     } else if (arg === "--serial-train") {
       parallelTrain = false;
     } else if (arg === "--allow-axiom") {
-      const val = runtimeOps.readArgValue(args, i, arg);
+      const val = readBuildArgValue(args, i, arg);
       if (!val.ok) return val;
       trainArgs.push("--allow-axiom", val.value);
       i += 1;
