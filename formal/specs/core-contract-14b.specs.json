@@ -1,0 +1,292 @@
+{
+  "mbt": {
+    "packages/core/src/contract/targeted-mutation.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/contract/targeted-mutation.ts",
+        "packages/core/src/contract/fault-strength-diff.ts",
+        "packages/core/src/realize/trace-negative-control.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) out.add(key);",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"__proto__\") out.add(key);",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (duplicateMutantIds.has(entry.id)) continue;",
+          "replace": "if (false && duplicateMutantIds.has(entry.id)) continue;",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (input.mutants.length === 0) {",
+          "replace": "if (input.mutants.length < 0) {",
+          "killedBy": "preserves order invariance, rejects prototype pollution, excess keys, duplicate IDs, and malformed attribution"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const found = findJsTargets(programNode, symbol);\n  if (found.matches.length === 0)\n    return makeFailedApply(\n      entry,\n      lang,\n      found.nonFunctionHits > 0 ? \"target-not-function\" : \"target-missing\",",
+          "replace": "  const found = findJsTargets(programNode, symbol);\n  if (found.matches.length === 0)\n    return makeFailedApply(\n      entry,\n      lang,\n      \"target-missing\",",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (found.matches.length > 1)\n      return makeFailedApply(\n        entry,\n        lang,\n        \"target-ambiguous\",",
+          "replace": "if (found.matches.length > 10)\n      return makeFailedApply(\n        entry,\n        lang,\n        \"target-ambiguous\",",
+          "killedBy": "supports comment/string-aware Rust mutations and preserves suffixes"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (edits.length > 1)\n      return Result.fail([",
+          "replace": "if (edits.length > 10)\n      return Result.fail([",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (occurrence >= edits.length)\n    return Result.fail([",
+          "replace": "if (occurrence > edits.length + 10)\n    return Result.fail([",
+          "killedBy": "fails closed on missing, ambiguous, non-function, out-of-range, noop, and syntax-breaking targets"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
+          "replace": "if (false && numericsMatch(fromNorm, toNorm))\n        return makeFailedApply(",
+          "killedBy": "supports comment/string-aware Rust mutations and preserves suffixes"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (a.kind === \"bigint\" || b.kind === \"bigint\")\n    return a.kind === b.kind && a.intValue === b.intValue;",
+          "replace": "if (a.kind === \"bigint\" || b.kind === \"bigint\")\n    return a.intValue === b.intValue;",
+          "killedBy": "applies mutateFnBody, flipGuard, replaceNumericLiteral, and findReplace across TS formatting refactors"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (observation.timedOut === true) {",
+          "replace": "  if (false && observation.timedOut === true) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (observation.exitCode === 0) {",
+          "replace": "  if (false && observation.exitCode === 0) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  if (invOk && errOk) {",
+          "replace": "  if (invOk || errOk) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "if (distinctInvs.length >= 2) {",
+          "replace": "if (distinctInvs.length >= 10) {",
+          "killedBy": "enforces distinct-kill attribution with exact matching, MASKED_KILL, WRONG_KILL, and generic-shared-crash"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "      if (probe.errors.length > 0 || probeBody.length !== 1)",
+          "replace": "      if (probe.errors.length > 10 || probeBody.length !== 10)",
+          "killedBy": "applies mutateFnBody, flipGuard, replaceNumericLiteral, and findReplace across TS formatting refactors"
+        },
+        {
+          "file": "packages/core/src/contract/fault-strength-diff.ts",
+          "find": "    base.fault.expectedInvariantId !== undefined &&\n    head.fault.expectedInvariantId !== base.fault.expectedInvariantId",
+          "replace": "    false",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/realize/trace-negative-control.ts",
+          "find": "  if (hasExpectedInvariantId && !isAttributionToken(rawInv)) return undefined;",
+          "replace": "  if (false) return undefined;",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/realize/trace-negative-control.ts",
+          "find": "    if (!invMatched) return false;",
+          "replace": "    if (false && !invMatched) return false;",
+          "killedBy": "wires optional expectedInvariantId and expectedErrorCode into PlantedFault and trace negative controls"
+        },
+        {
+          "file": "packages/core/src/contract/targeted-mutation.ts",
+          "find": "  const out: SeamRec = {};\n  const keys = Arr.sort(Rec.keys(value), Order.String);",
+          "replace": "  const out: SeamRec = {};\n  const keys = Rec.keys(value);",
+          "killedBy": "enforces R2 soundness regressions across crash attribution, scoping, precedence, radices, roles, Rust syntax, and permutation invariance"
+        }
+      ]
+    },
+    "packages/core/src/contract/proofseam-config-declared.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "const isStrictConfinedPath = (p: string): boolean =>\n  isConfinedPath(p) &&\n  !hasControlChars(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "replace": "const isStrictConfinedPath = (p: string): boolean =>\n  isConfinedPath(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "  !hasControlChars(p) &&\n  !Arr.some(Str.split(\"/\")(p), (s) => s === \"\" || s === \".\" || s === \"..\");",
+          "replace": "  !hasControlChars(p);",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.negativeControlEntry !== undefined &&\n      d.negativeControlTrace === undefined &&\n      d.negativeControlCmd === undefined\n    )\n      return \"negativeControlEntry requires negativeControlTrace or negativeControlCmd\";",
+          "replace": "    if (false)\n      return \"negativeControlEntry requires negativeControlTrace or negativeControlCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(gs, configuredGateKey)) ||\n          \"duplicate gate declaration\"",
+          "replace": "          true || \"duplicate gate declaration\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(ls, (l) => l.manifest)) ||\n          \"duplicate contract lock manifest\"",
+          "replace": "          true || \"duplicate contract lock manifest\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if ((d.refTrace === undefined) === (d.refCmd === undefined))\n      return \"traceChecks.diffs entry needs exactly one of refTrace or refCmd\";",
+          "replace": "    if (false)\n      return \"traceChecks.diffs entry needs exactly one of refTrace or refCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if ((d.portTrace === undefined) === (d.portCmd === undefined))\n      return \"traceChecks.diffs entry needs exactly one of portTrace or portCmd\";",
+          "replace": "    if (false)\n      return \"traceChecks.diffs entry needs exactly one of portTrace or portCmd\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.float32 === true &&\n      (d.tolerance === undefined || !Str.startsWith(\"ulp:\")(d.tolerance))\n    )\n      return \"float32 requires a ulp tolerance\";",
+          "replace": "    if (false)\n      return \"float32 requires a ulp tolerance\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.minTicks !== undefined &&\n      d.maxTicks !== undefined &&\n      d.minTicks > d.maxTicks\n    )\n      return \"minTicks must be <= maxTicks\";",
+          "replace": "    if (false)\n      return \"minTicks must be <= maxTicks\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "    if (\n      d.outReceipt !== undefined &&\n      d.outVector !== undefined &&\n      d.outReceipt === d.outVector\n    )\n      return \"outReceipt and outVector must differ\";",
+          "replace": "    if (false)\n      return \"outReceipt and outVector must differ\";",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      F((rs) => isUnique(rs) || \"duplicate trace audit receipt path\")",
+          "replace": "      F(() => true || \"duplicate trace audit receipt path\")",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "      t.diffs !== undefined ||\n      t.audits !== undefined ||\n      \"traceChecks must declare diffs or audits\"",
+          "replace": "      true || \"traceChecks must declare diffs or audits\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(ds, (d) => d.seam)) ||\n          \"duplicate traceChecks.diffs seam\"",
+          "replace": "          true || \"duplicate traceChecks.diffs seam\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "          isUnique(Arr.map(as, (a) => a.manifest)) ||\n          \"duplicate traceChecks.audits manifest\"",
+          "replace": "          true || \"duplicate traceChecks.audits manifest\"",
+          "killedBy": "decodes ProofseamConfig gates, contractLocks, and traceChecks strictly and fail-closed"
+        }
+      ]
+    },
+    "packages/core/src/contract/policy-sensitivity.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/policy-sensitivity.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (canonicalJson(w.baseValue) === canonicalJson(w.perturbedValue))",
+          "replace": "if (false)",
+          "killedBy": "PolicySensitivity detector MBT oracle accepts sensitive suites and preserves canonical digests across input orderings"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "return \"reportDigest does not match report body\";",
+          "replace": "return undefined;",
+          "killedBy": "PolicySensitivity detector MBT oracle accepts sensitive suites and preserves canonical digests across input orderings"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "      deadFields.push(field);\n",
+          "replace": "",
+          "killedBy": "PolicySensitivity detector MBT oracle accepts sensitive suites and preserves canonical digests across input orderings"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (FORBIDDEN_POLICY_KEYS.has(key) || !declaredSet.has(key)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (!Rec.has(raw, field)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (!declaredSet.has(field)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (seenIds.has(idRaw)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (seen.has(item)) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (changedFields.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (changedFields.length > 1 || changedFields[0] !== field) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on undeclared, shadow, missing, confounded, noop, duplicate, and empty suites"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "if (policyMutated || inputMutated) {",
+          "replace": "if (false) {",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/policy-sensitivity.ts",
+          "find": "base1.canonicalVerdict !== base2.canonicalVerdict ||\n      pert1.canonicalVerdict !== pert2.canonicalVerdict",
+          "replace": "false",
+          "killedBy": "PolicySensitivity detector MBT oracle fails closed on nondeterminism, throws, mutations, invalid verdicts, and malformed inputs"
+        }
+      ]
+    }
+  }
+}
