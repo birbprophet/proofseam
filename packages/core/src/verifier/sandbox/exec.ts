@@ -16,6 +16,7 @@ import * as P from "node:path";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import { ChildProcess } from "effect/process";
+import type * as CPS from "effect/process/ChildProcessSpawner";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as Str from "effect/String";
@@ -320,12 +321,44 @@ export const execRaw = ({
     })
   );
 
-export const execP = (input: Parameters<typeof execRaw>[0]) =>
-  Effect.flatMap(execRaw(input), ({ out, err, status }) =>
-    status._tag === "Exited" && Number(status.code) === 0
-      ? Effect.succeed({ out, err })
-      : Effect.fail(Str.trim(`${out}\n${err}`) || status._tag)
-  );
+const SILENT_CRASH_SIGNALS = new Set<string>([
+  "SIGILL",
+  "SIGABRT",
+  "SIGBUS",
+  "SIGFPE",
+  "SIGSEGV",
+]);
+const SILENT_CRASH_EXIT_CODES = new Set<number>([132, 134, 135, 136, 139]);
+export const CHECKER_CRASH_MAX_RETRIES = 3;
+
+const formatExitStatus = (status: CPS.ExitStatus): string =>
+  status._tag === "Signaled"
+    ? `Signaled (${status.signal})`
+    : `Exited (code ${String(Number(status.code))})`;
+
+const isSilentCrashStatus = (status: CPS.ExitStatus): boolean =>
+  status._tag === "Signaled"
+    ? SILENT_CRASH_SIGNALS.has(status.signal)
+    : SILENT_CRASH_EXIT_CODES.has(Number(status.code));
+
+export const execP = (
+  input: Parameters<typeof execRaw>[0] & {
+    readonly retrySilentCrash?: number | undefined;
+  }
+) =>
+  Effect.gen(function* () {
+    const raw = input.retrySilentCrash ?? 0;
+    const retries = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+    for (let attempt = 0; ; attempt += 1) {
+      const { out, err, status } = yield* execRaw(input);
+      if (status._tag === "Exited" && Number(status.code) === 0)
+        return { out, err };
+      const text: string = Str.trim(`${out}\n${err}`);
+      if (text !== "") return yield* Effect.fail(text);
+      if (attempt < retries && isSilentCrashStatus(status)) continue;
+      return yield* Effect.fail(formatExitStatus(status));
+    }
+  });
 
 export interface ExecutableIdentity {
   readonly path: string;

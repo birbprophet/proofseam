@@ -246,7 +246,11 @@ export interface LeanAuditStage {
     label: string,
     command: string,
     args: ReadonlyArray<string>,
-    opts?: { readonly rw?: boolean; readonly drv?: string }
+    opts?: {
+      readonly rw?: boolean;
+      readonly drv?: string;
+      readonly retrySilentCrash?: number;
+    }
   ) => Effect.Effect<
     { readonly out: string; readonly err: string },
     VerifierError
@@ -254,7 +258,7 @@ export interface LeanAuditStage {
 }
 export type SetMap = Map<string, Set<string>>;
 export type ProcO = { cwd?: string; env: EnvMap };
-export type StepO = { rw?: boolean; drv?: string };
+export type StepO = { rw?: boolean; drv?: string; retrySilentCrash?: number };
 export interface RawDef {
   readonly moduleName: string;
   readonly kind: "def" | "abbrev" | "instance";

@@ -1,6 +1,7 @@
 export * from "./sandbox/driver-cache.ts";
 export {
   buildSandboxInvocation,
+  CHECKER_CRASH_MAX_RETRIES,
   execP,
   execRaw,
   mkSbEnv,
