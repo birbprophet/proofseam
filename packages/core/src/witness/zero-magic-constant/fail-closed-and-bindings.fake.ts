@@ -1,15 +1,17 @@
-import { assert, it } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
+import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { makeBaselineManifest } from "../../contract/text.ts";
+import * as C from "../../contract/zero-magic-constant.ts";
 import { exhaustive } from "../../exhaustive.fake.ts";
 import * as W from "../zero-magic-constant.ts";
 import { assertValidVerdict, RS_FILE } from "../zero-magic-harness.fake.ts";
 import {
   codesOf,
+  it,
   prepareRust,
   TIMEOUT,
   TS_FILE,
@@ -204,7 +206,7 @@ export const registerFailClosedAndBindingTests = () => {
               assert.notInclude(codes, "PROOFSEAM_MAGIC_CONSTANT");
               assert.isTrue(
                 Result.isFailure(
-                  C.makeBaselineManifest([
+                  makeBaselineManifest([
                     { file: filename, codes: ["PROOFSEAM_ANALYZER_REFUSAL"] },
                   ])
                 )
