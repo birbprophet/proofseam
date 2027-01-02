@@ -237,6 +237,22 @@ adapter_files = ["src/order-adapter.ts"]
             expectedCode: "unguarded-resource-read",
           },
           {
+            id: "optional-call-arg-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "optional-computed-key-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "do-while-post-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "top-level-unguarded-with-helper",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
             id: "missing-guard-write",
             expectedCode: "unguarded-resource-write",
           },
@@ -323,6 +339,36 @@ adapter_files = ["src/order-adapter.ts"]
   ctx?.auth?.assertTenant(tenantId);
   return db.query("orders", tenantId);
 }
+`;
+              }
+              if (c.id === "optional-call-arg-guard") {
+                read = `export function listOrders(tenantId: string, ctx: { run: (v: unknown) => unknown } | undefined, db: { query: (t: string, k: string) => unknown }) {
+  ctx?.run(assertTenant(tenantId));
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "optional-computed-key-guard") {
+                read = `export function listOrders(tenantId: string, ctx: Record<string, unknown> | undefined, db: { query: (t: string, k: string) => unknown }) {
+  void ctx?.[assertTenant(tenantId)];
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "do-while-post-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  do {
+    db.query("orders", tenantId);
+  } while (assertTenant(tenantId));
+}
+`;
+              }
+              if (c.id === "top-level-unguarded-with-helper") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  assertTenant(tenantId);
+  return db.query("orders", tenantId);
+}
+db.query("orders", tenantId);
 `;
               }
               if (c.id === "conditional-guard") {

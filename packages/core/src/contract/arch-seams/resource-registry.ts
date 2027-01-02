@@ -228,6 +228,7 @@ const analyzeUnit = (
   scopeKey: string,
   guardSymbols: ReadonlyArray<string>
 ): UnitFacts => {
+  const isModuleUnit = root["type"] === "Program";
   let touchesResource = false;
   let hasScopeKey = false;
   let hasErasureOp = false;
@@ -272,6 +273,13 @@ const analyzeUnit = (
     }
     if (typeof t === "string" && Str.startsWith("TS")(t)) return activeGuards;
     if (isFunctionNode(node)) {
+      if (
+        (t === "ObjectMethod" || t === "ClassMethod") &&
+        node["computed"] === true
+      ) {
+        inspectExpr(node["key"], activeGuards);
+      }
+      if (isModuleUnit) return activeGuards;
       const innerInit: ReadonlySet<string> =
         t === "FunctionDeclaration" ? new Set<string>() : activeGuards;
       if (isRec(node["body"])) {
@@ -328,7 +336,25 @@ const analyzeUnit = (
         ? afterLeft
         : afterRight;
     }
-    if (t === "MemberExpression" || t === "OptionalMemberExpression") {
+    if (
+      t === "OptionalMemberExpression" ||
+      (t === "MemberExpression" && node["optional"] === true)
+    ) {
+      inspectExpr(node["object"], activeGuards);
+      if (node["computed"] === true) {
+        inspectExpr(node["property"], activeGuards);
+      } else if (
+        isRec(node["property"]) &&
+        node["property"]["type"] === "Identifier" &&
+        typeof node["property"]["name"] === "string"
+      ) {
+        const propName = node["property"]["name"];
+        if (propName === resourceName) recordResourceTouch(activeGuards);
+        if (propName === scopeKey) hasScopeKey = true;
+      }
+      return activeGuards;
+    }
+    if (t === "MemberExpression") {
       const afterObj = inspectExpr(node["object"], activeGuards);
       if (node["computed"] === true) {
         return inspectExpr(node["property"], afterObj);
@@ -351,6 +377,19 @@ const analyzeUnit = (
     }
     if (t === "ChainExpression") {
       inspectExpr(node["expression"], activeGuards);
+      return activeGuards;
+    }
+    if (
+      t === "OptionalCallExpression" ||
+      (t === "CallExpression" && node["optional"] === true)
+    ) {
+      inspectExpr(node["callee"], activeGuards);
+      const args: unknown = node["arguments"];
+      if (Arr.isArray(args)) {
+        for (const arg of args) {
+          inspectExpr(arg, activeGuards);
+        }
+      }
       return activeGuards;
     }
     if (t === "CallExpression") {
@@ -457,10 +496,19 @@ const analyzeUnit = (
       }
       return afterDisc;
     }
+    if (t === "ImportDeclaration" || t === "ExportAllDeclaration") {
+      return activeGuards;
+    }
+    if (t === "DoWhileStatement") {
+      const afterBody = inspectStmt(node["body"], activeGuards);
+      if (node["test"] !== undefined && node["test"] !== null) {
+        inspectExpr(node["test"], afterBody);
+      }
+      return activeGuards;
+    }
     if (
       t === "ForStatement" ||
       t === "WhileStatement" ||
-      t === "DoWhileStatement" ||
       t === "ForInStatement" ||
       t === "ForOfStatement"
     ) {
@@ -525,8 +573,10 @@ const evaluateResourceAccessFile = (input: {
   if (!isRec(rawProgram))
     return `Unable to inspect AST program for ${input.file}`;
   const units = collectFunctionUnits(rawProgram);
-  const targets: ReadonlyArray<FunctionUnit> =
-    units.length > 0 ? units : [{ label: "<module>", node: rawProgram }];
+  const targets: ReadonlyArray<FunctionUnit> = [
+    { label: "<module>", node: rawProgram },
+    ...units,
+  ];
   const guardSymbols = input.resource.guard_symbols ?? [];
   let touchedCount = 0;
   let guardedErasureFound = false;
