@@ -21,7 +21,7 @@ export const DEFAULT_TIMEOUT_MS = 120_000;
 export const DEFAULT_DIFF_PERIOD = 1_000_000;
 export const DEFAULT_DIFF_EVENT = "instructions:u";
 export const DEFAULT_DIFF_TOP = 30;
-export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 60_000;
+export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 300_000;
 export const MAX_LIMITS_JOBS = 64;
 
 export type TargetCpu = "portable" | "x86-64-v3" | "native";

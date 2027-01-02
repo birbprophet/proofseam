@@ -95,6 +95,7 @@ export const checkStreamingAndSignals = async ({
   assert.isTrue(
     Str.includes("02-gated.ndjson\tmax-steps\t1\t1\t0\tSAME")(streamOut)
   );
+  assert.isTrue(Str.includes("file_timeout_ms=none")(streamOut));
   assert.isTrue(Str.includes("checked=2")(streamOut));
 
   const readyA = path.join(dir, "ready-a");
@@ -324,6 +325,61 @@ export const checkStreamingAndSignals = async ({
       sampleRes.stdout
     )
   );
+  assert.isTrue(Str.includes("file_timeout_ms=300000")(sampleRes.stdout));
+
+  const sampleRaisedRes = spawnSync(
+    "bun",
+    [
+      "run",
+      script,
+      "limits",
+      "--ref",
+      streamBin,
+      "--bin",
+      streamBin,
+      "--corpus-dir",
+      corpusDir,
+      "--sample",
+      "1",
+      "--flags",
+      "steps",
+      "--max-cap",
+      "8",
+      "--timeout-ms",
+      "450000",
+    ],
+    { encoding: "utf8" }
+  );
+  assert.strictEqual(sampleRaisedRes.status, 0, sampleRaisedRes.stderr);
+  assert.isTrue(Str.includes("file_timeout_ms=450000")(sampleRaisedRes.stdout));
+
+  const sampleOverrideRes = spawnSync(
+    "bun",
+    [
+      "run",
+      script,
+      "limits",
+      "--ref",
+      streamBin,
+      "--bin",
+      streamBin,
+      "--corpus-dir",
+      corpusDir,
+      "--sample",
+      "1",
+      "--flags",
+      "steps",
+      "--max-cap",
+      "8",
+      "--timeout-ms",
+      "450000",
+      "--file-timeout-ms",
+      "1500",
+    ],
+    { encoding: "utf8" }
+  );
+  assert.strictEqual(sampleOverrideRes.status, 0, sampleOverrideRes.stderr);
+  assert.isTrue(Str.includes("file_timeout_ms=1500")(sampleOverrideRes.stdout));
 
   for (const sig of ["SIGTERM", "SIGINT"] as const) {
     const sigPidFile = path.join(dir, `sig-${sig}.pids`);

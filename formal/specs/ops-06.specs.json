@@ -565,8 +565,11 @@
     "packages/ops/src/arena-kcheck.mbt.test.ts": {
       "covers": [
         "packages/ops/src/arena-kcheck/args-build.ts",
+        "packages/ops/src/arena-kcheck/args-limits.ts",
         "packages/ops/src/arena-kcheck/build-helpers.ts",
-        "packages/ops/src/arena-kcheck/cmd-build.ts"
+        "packages/ops/src/arena-kcheck/cmd-build.ts",
+        "packages/ops/src/arena-kcheck/cmd-limits.ts",
+        "packages/ops/src/arena-kcheck/types.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [
@@ -659,6 +662,54 @@
           "find": "      if (files.length === 0) {\n        return runtimeOps.fail(\n          `no non-empty ${task.label} profile data generated`\n        );\n      }",
           "replace": "      if (false && files.length === 0) {\n        return runtimeOps.fail(\n          `no non-empty ${task.label} profile data generated`\n        );\n      }",
           "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/types.ts",
+          "find": "export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 300_000;",
+          "replace": "export const DEFAULT_SAMPLE_FILE_TIMEOUT_MS = 60_000;",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  if (options.fileTimeoutMs !== undefined) {\n    return options.fileTimeoutMs;\n  }",
+          "replace": "  if (false && options.fileTimeoutMs !== undefined) {\n    return options.fileTimeoutMs;\n  }",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  if (options.sample === undefined) {\n    return undefined;\n  }",
+          "replace": "  if (false && options.sample === undefined) {\n    return undefined;\n  }",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  return Math.max(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, options.timeoutMs);",
+          "replace": "  return DEFAULT_SAMPLE_FILE_TIMEOUT_MS;",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-limits.ts",
+          "find": "  return Math.max(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, options.timeoutMs);",
+          "replace": "  return options.timeoutMs;",
+          "killedBy": "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-limits.ts",
+          "find": "    const effectiveFileTimeoutMs = resolveLimitsFileTimeoutMs({\n      fileTimeoutMs: opts.fileTimeoutMs,\n      sample: opts.sample,\n      timeoutMs: opts.timeoutMs,\n    });",
+          "replace": "    const effectiveFileTimeoutMs = opts.fileTimeoutMs;",
+          "killedBy": "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-limits.ts",
+          "find": "      timeoutMs: opts.timeoutMs,",
+          "replace": "      timeoutMs: 1,",
+          "killedBy": "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-limits.ts",
+          "find": "      fileTimeoutMs: opts.fileTimeoutMs,",
+          "replace": "      fileTimeoutMs: undefined,",
+          "killedBy": "limits CLI streams rows live, runs --jobs in parallel, enforces timeouts/budgets fail-closed, and kills children on SIGTERM/SIGINT"
         }
       ]
     }

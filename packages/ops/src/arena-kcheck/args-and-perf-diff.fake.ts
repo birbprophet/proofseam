@@ -10,229 +10,274 @@ import {
   DEFAULT_LIMIT_CAPS,
   DEFAULT_LIMIT_FLAGS,
   DEFAULT_SAMPLE_FILE_TIMEOUT_MS,
+  DEFAULT_TIMEOUT_MS,
   diffPerfSamples,
   MAX_LIMITS_JOBS,
   normalizeRustSymbol,
   parseDiffArgs,
   parseLimitsArgs,
   parsePerfReport,
+  resolveLimitsFileTimeoutMs,
 } from "../arena-kcheck.ts";
 
-export const testParseDiffAndLimitsArgs = (): void => {
-  const diffHelp = parseDiffArgs(["--help"]);
-  assert.isTrue(diffHelp.ok && diffHelp.help);
+export const testParseDiffAndLimitsArgs = () =>
+  Effect.gen(function* () {
+    const diffHelp = parseDiffArgs(["--help"]);
+    assert.isTrue(diffHelp.ok && diffHelp.help);
 
-  const diffMin = parseDiffArgs(["--ref", "/bin/ref"]);
-  assert.isTrue(diffMin.ok && !diffMin.help);
-  if (diffMin.ok && !diffMin.help) {
-    assert.strictEqual(diffMin.value.refBin, "/bin/ref");
-    assert.strictEqual(diffMin.value.period, DEFAULT_DIFF_PERIOD);
-    assert.strictEqual(DEFAULT_DIFF_PERIOD, 1_000_000);
-    assert.strictEqual(diffMin.value.event, DEFAULT_DIFF_EVENT);
-    assert.strictEqual(DEFAULT_DIFF_EVENT, "instructions:u");
-    assert.strictEqual(diffMin.value.top, DEFAULT_DIFF_TOP);
-    assert.strictEqual(DEFAULT_DIFF_TOP, 30);
-    assert.strictEqual(diffMin.value.jobs, "1");
-  }
+    const diffMin = parseDiffArgs(["--ref", "/bin/ref"]);
+    assert.isTrue(diffMin.ok && !diffMin.help);
+    if (diffMin.ok && !diffMin.help) {
+      assert.strictEqual(diffMin.value.refBin, "/bin/ref");
+      assert.strictEqual(diffMin.value.period, DEFAULT_DIFF_PERIOD);
+      assert.strictEqual(DEFAULT_DIFF_PERIOD, 1_000_000);
+      assert.strictEqual(diffMin.value.event, DEFAULT_DIFF_EVENT);
+      assert.strictEqual(DEFAULT_DIFF_EVENT, "instructions:u");
+      assert.strictEqual(diffMin.value.top, DEFAULT_DIFF_TOP);
+      assert.strictEqual(DEFAULT_DIFF_TOP, 30);
+      assert.strictEqual(diffMin.value.jobs, "1");
+    }
 
-  const diffFull = parseDiffArgs([
-    "--ref",
-    "/bin/ref",
-    "--bin",
-    "/bin/cand",
-    "--corpus",
-    "init",
-    "--period",
-    "500000",
-    "--event",
-    "cycles:u",
-    "--top",
-    "15",
-    "--jobs",
-    "2",
-    "--input",
-    "custom=/tmp/c.ndjson",
-    "--allow-axiom",
-    "Classical.choice",
-    "--strict-axioms",
-    "--parse-only",
-    "--extra-arg",
-    "--foo",
-    "--",
-    "--max-steps",
-    "999",
-  ]);
-  assert.isTrue(diffFull.ok && !diffFull.help);
-  if (diffFull.ok && !diffFull.help) {
-    assert.strictEqual(diffFull.value.corpus, "init");
-    assert.strictEqual(diffFull.value.period, 500_000);
-    assert.strictEqual(diffFull.value.event, "cycles:u");
-    assert.strictEqual(diffFull.value.top, 15);
-    assert.strictEqual(diffFull.value.jobs, "2");
-    assert.deepStrictEqual(diffFull.value.explicitInputs, [
-      { name: "custom", path: "/tmp/c.ndjson" },
-    ]);
-    assert.deepStrictEqual(diffFull.value.extraArgs, [
+    const diffFull = parseDiffArgs([
+      "--ref",
+      "/bin/ref",
+      "--bin",
+      "/bin/cand",
+      "--corpus",
+      "init",
+      "--period",
+      "500000",
+      "--event",
+      "cycles:u",
+      "--top",
+      "15",
+      "--jobs",
+      "2",
+      "--input",
+      "custom=/tmp/c.ndjson",
       "--allow-axiom",
       "Classical.choice",
       "--strict-axioms",
       "--parse-only",
+      "--extra-arg",
       "--foo",
+      "--",
       "--max-steps",
       "999",
     ]);
-  }
+    assert.isTrue(diffFull.ok && !diffFull.help);
+    if (diffFull.ok && !diffFull.help) {
+      assert.strictEqual(diffFull.value.corpus, "init");
+      assert.strictEqual(diffFull.value.period, 500_000);
+      assert.strictEqual(diffFull.value.event, "cycles:u");
+      assert.strictEqual(diffFull.value.top, 15);
+      assert.strictEqual(diffFull.value.jobs, "2");
+      assert.deepStrictEqual(diffFull.value.explicitInputs, [
+        { name: "custom", path: "/tmp/c.ndjson" },
+      ]);
+      assert.deepStrictEqual(diffFull.value.extraArgs, [
+        "--allow-axiom",
+        "Classical.choice",
+        "--strict-axioms",
+        "--parse-only",
+        "--foo",
+        "--max-steps",
+        "999",
+      ]);
+    }
 
-  const badDiffCases: ReadonlyArray<ReadonlyArray<string>> = [
-    [],
-    ["--bin", "/bin/cand"],
-    ["--ref"],
-    ["--ref", "/bin/ref", "-F", "99"],
-    ["--ref", "/bin/ref", "--freq", "99"],
-    ["--ref", "/bin/ref", "--period", "0"],
-    ["--ref", "/bin/ref", "--period", "-5"],
-    ["--ref", "/bin/ref", "--period", "abc"],
-    ["--ref", "/bin/ref", "--period", "99999999999999999999"],
-    ["--ref", "/bin/ref", "--event", "   "],
-    ["--ref", "/bin/ref", "--top", "0"],
-    ["--ref", "/bin/ref", "--jobs", "0"],
-    ["--ref", "/bin/ref", "--input", "missing-equals"],
-    ["--ref", "/bin/ref", "--input", "=only-path"],
-    ["--ref", "/bin/ref", "--input", "only-name="],
-    ["--ref", "/bin/ref", "--unknown"],
-  ];
-  for (const argv of badDiffCases) {
-    const res = parseDiffArgs(argv);
-    assert.isFalse(
-      res.ok,
-      `expected diff args to fail: ${Arr.join(argv, " ")}`
-    );
-  }
+    const badDiffCases: ReadonlyArray<ReadonlyArray<string>> = [
+      [],
+      ["--bin", "/bin/cand"],
+      ["--ref"],
+      ["--ref", "/bin/ref", "-F", "99"],
+      ["--ref", "/bin/ref", "--freq", "99"],
+      ["--ref", "/bin/ref", "--period", "0"],
+      ["--ref", "/bin/ref", "--period", "-5"],
+      ["--ref", "/bin/ref", "--period", "abc"],
+      ["--ref", "/bin/ref", "--period", "99999999999999999999"],
+      ["--ref", "/bin/ref", "--event", "   "],
+      ["--ref", "/bin/ref", "--top", "0"],
+      ["--ref", "/bin/ref", "--jobs", "0"],
+      ["--ref", "/bin/ref", "--input", "missing-equals"],
+      ["--ref", "/bin/ref", "--input", "=only-path"],
+      ["--ref", "/bin/ref", "--input", "only-name="],
+      ["--ref", "/bin/ref", "--unknown"],
+    ];
+    for (const argv of badDiffCases) {
+      const res = parseDiffArgs(argv);
+      assert.isFalse(
+        res.ok,
+        `expected diff args to fail: ${Arr.join(argv, " ")}`
+      );
+    }
 
-  const limHelp = parseLimitsArgs(["-h"]);
-  assert.isTrue(limHelp.ok && limHelp.help);
+    const limHelp = parseLimitsArgs(["-h"]);
+    assert.isTrue(limHelp.ok && limHelp.help);
 
-  const limMin = parseLimitsArgs(["--ref", "/bin/ref"]);
-  assert.isTrue(limMin.ok && !limMin.help);
-  if (limMin.ok && !limMin.help) {
-    assert.deepStrictEqual(limMin.value.flags, DEFAULT_LIMIT_FLAGS);
-    assert.deepStrictEqual(DEFAULT_LIMIT_FLAGS, [
-      "max-steps",
-      "max-depth",
-      "max-nodes",
-    ]);
-    assert.isTrue(limMin.value.failOnRegression);
-    assert.isUndefined(limMin.value.sample);
-    assert.isUndefined(limMin.value.maxCap);
-    assert.isUndefined(limMin.value.fileTimeoutMs);
-    assert.strictEqual(limMin.value.jobs, "1");
-  }
+    const limMin = parseLimitsArgs(["--ref", "/bin/ref"]);
+    assert.isTrue(limMin.ok && !limMin.help);
+    if (limMin.ok && !limMin.help) {
+      assert.deepStrictEqual(limMin.value.flags, DEFAULT_LIMIT_FLAGS);
+      assert.deepStrictEqual(DEFAULT_LIMIT_FLAGS, [
+        "max-steps",
+        "max-depth",
+        "max-nodes",
+      ]);
+      assert.isTrue(limMin.value.failOnRegression);
+      assert.isUndefined(limMin.value.sample);
+      assert.isUndefined(limMin.value.maxCap);
+      assert.isUndefined(limMin.value.fileTimeoutMs);
+      assert.strictEqual(limMin.value.jobs, "1");
+    }
 
-  const limFull = parseLimitsArgs([
-    "--ref",
-    "/bin/ref",
-    "--bin",
-    "/bin/cand",
-    "--files",
-    "a.ndjson",
-    "b.ndjson,c.ndjson",
-    "--sample",
-    "2",
-    "--flags",
-    "steps,max-depth,steps",
-    "--flags",
-    "nodes",
-    "--max-cap",
-    "4096",
-    "--timeout-ms",
-    "5000",
-    "--file-timeout-ms",
-    "15000",
-    "--jobs",
-    "4",
-    "--no-fail-on-regression",
-  ]);
-  assert.isTrue(limFull.ok && !limFull.help);
-  if (limFull.ok && !limFull.help) {
-    assert.deepStrictEqual(limFull.value.files, [
+    const limFull = parseLimitsArgs([
+      "--ref",
+      "/bin/ref",
+      "--bin",
+      "/bin/cand",
+      "--files",
       "a.ndjson",
-      "b.ndjson",
-      "c.ndjson",
+      "b.ndjson,c.ndjson",
+      "--sample",
+      "2",
+      "--flags",
+      "steps,max-depth,steps",
+      "--flags",
+      "nodes",
+      "--max-cap",
+      "4096",
+      "--timeout-ms",
+      "5000",
+      "--file-timeout-ms",
+      "15000",
+      "--jobs",
+      "4",
+      "--no-fail-on-regression",
     ]);
-    assert.strictEqual(limFull.value.sample, 2);
-    assert.deepStrictEqual(limFull.value.flags, [
-      "max-steps",
-      "max-depth",
-      "max-nodes",
+    assert.isTrue(limFull.ok && !limFull.help);
+    if (limFull.ok && !limFull.help) {
+      assert.deepStrictEqual(limFull.value.files, [
+        "a.ndjson",
+        "b.ndjson",
+        "c.ndjson",
+      ]);
+      assert.strictEqual(limFull.value.sample, 2);
+      assert.deepStrictEqual(limFull.value.flags, [
+        "max-steps",
+        "max-depth",
+        "max-nodes",
+      ]);
+      assert.strictEqual(limFull.value.maxCap, 4096);
+      assert.strictEqual(limFull.value.timeoutMs, 5000);
+      assert.strictEqual(limFull.value.fileTimeoutMs, 15000);
+      assert.strictEqual(limFull.value.jobs, "4");
+      assert.isFalse(limFull.value.failOnRegression);
+    }
+
+    const limMaxJobs = parseLimitsArgs([
+      "--ref",
+      "/bin/ref",
+      "--jobs",
+      String(MAX_LIMITS_JOBS),
     ]);
-    assert.strictEqual(limFull.value.maxCap, 4096);
-    assert.strictEqual(limFull.value.timeoutMs, 5000);
-    assert.strictEqual(limFull.value.fileTimeoutMs, 15000);
-    assert.strictEqual(limFull.value.jobs, "4");
-    assert.isFalse(limFull.value.failOnRegression);
-  }
+    assert.isTrue(limMaxJobs.ok && !limMaxJobs.help);
+    assert.strictEqual(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, 300_000);
+    assert.isAtLeast(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS);
+    assert.strictEqual(MAX_LIMITS_JOBS, 64);
 
-  const limMaxJobs = parseLimitsArgs([
-    "--ref",
-    "/bin/ref",
-    "--jobs",
-    String(MAX_LIMITS_JOBS),
-  ]);
-  assert.isTrue(limMaxJobs.ok && !limMaxJobs.help);
-  assert.strictEqual(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, 60_000);
-  assert.strictEqual(MAX_LIMITS_JOBS, 64);
+    const limReEnable = parseLimitsArgs([
+      "--ref",
+      "/bin/ref",
+      "--no-fail-on-regression",
+      "--fail-on-regression",
+    ]);
+    assert.isTrue(limReEnable.ok && !limReEnable.help);
+    if (limReEnable.ok && !limReEnable.help) {
+      assert.isTrue(limReEnable.value.failOnRegression);
+    }
 
-  const limReEnable = parseLimitsArgs([
-    "--ref",
-    "/bin/ref",
-    "--no-fail-on-regression",
-    "--fail-on-regression",
-  ]);
-  assert.isTrue(limReEnable.ok && !limReEnable.help);
-  if (limReEnable.ok && !limReEnable.help) {
-    assert.isTrue(limReEnable.value.failOnRegression);
-  }
+    const badLimitsCases: ReadonlyArray<ReadonlyArray<string>> = [
+      [],
+      ["--ref"],
+      ["--ref", "/bin/ref", "--files"],
+      ["--ref", "/bin/ref", "--flags", ""],
+      ["--ref", "/bin/ref", "--flags", "bogus"],
+      ["--ref", "/bin/ref", "--sample", "0"],
+      ["--ref", "/bin/ref", "--max-cap", "0"],
+      ["--ref", "/bin/ref", "--max-cap", "99999999999999999999"],
+      ["--ref", "/bin/ref", "--timeout-ms", "0"],
+      ["--ref", "/bin/ref", "--file-timeout-ms", "0"],
+      ["--ref", "/bin/ref", "--file-timeout-ms", "-10"],
+      ["--ref", "/bin/ref", "--file-timeout-ms", "abc"],
+      ["--ref", "/bin/ref", "--file-timeout-ms", "99999999999999999999"],
+      ["--ref", "/bin/ref", "--jobs", "0"],
+      ["--ref", "/bin/ref", "--jobs", "-1"],
+      ["--ref", "/bin/ref", "--jobs", "1.5"],
+      ["--ref", "/bin/ref", "--jobs", "abc"],
+      ["--ref", "/bin/ref", "--jobs", String(MAX_LIMITS_JOBS + 1)],
+      ["--ref", "/bin/ref", "--jobs", "999999"],
+      ["--ref", "/bin/ref", "--extra-arg", "-j"],
+      ["--ref", "/bin/ref", "--extra-arg", "-j8"],
+      ["--ref", "/bin/ref", "--extra-arg", "-j=8"],
+      ["--ref", "/bin/ref", "--extra-arg", "--jobs"],
+      ["--ref", "/bin/ref", "--extra-arg", "--jobs=8"],
+      ["--ref", "/bin/ref", "--unknown"],
+    ];
+    for (const argv of badLimitsCases) {
+      const res = parseLimitsArgs(argv);
+      assert.isFalse(
+        res.ok,
+        `expected limits args to fail: ${Arr.join(argv, " ")}`
+      );
+    }
 
-  const badLimitsCases: ReadonlyArray<ReadonlyArray<string>> = [
-    [],
-    ["--ref"],
-    ["--ref", "/bin/ref", "--files"],
-    ["--ref", "/bin/ref", "--flags", ""],
-    ["--ref", "/bin/ref", "--flags", "bogus"],
-    ["--ref", "/bin/ref", "--sample", "0"],
-    ["--ref", "/bin/ref", "--max-cap", "0"],
-    ["--ref", "/bin/ref", "--max-cap", "99999999999999999999"],
-    ["--ref", "/bin/ref", "--timeout-ms", "0"],
-    ["--ref", "/bin/ref", "--file-timeout-ms", "0"],
-    ["--ref", "/bin/ref", "--file-timeout-ms", "-10"],
-    ["--ref", "/bin/ref", "--file-timeout-ms", "abc"],
-    ["--ref", "/bin/ref", "--file-timeout-ms", "99999999999999999999"],
-    ["--ref", "/bin/ref", "--jobs", "0"],
-    ["--ref", "/bin/ref", "--jobs", "-1"],
-    ["--ref", "/bin/ref", "--jobs", "1.5"],
-    ["--ref", "/bin/ref", "--jobs", "abc"],
-    ["--ref", "/bin/ref", "--jobs", String(MAX_LIMITS_JOBS + 1)],
-    ["--ref", "/bin/ref", "--jobs", "999999"],
-    ["--ref", "/bin/ref", "--extra-arg", "-j"],
-    ["--ref", "/bin/ref", "--extra-arg", "-j8"],
-    ["--ref", "/bin/ref", "--extra-arg", "-j=8"],
-    ["--ref", "/bin/ref", "--extra-arg", "--jobs"],
-    ["--ref", "/bin/ref", "--extra-arg", "--jobs=8"],
-    ["--ref", "/bin/ref", "--unknown"],
-  ];
-  for (const argv of badLimitsCases) {
-    const res = parseLimitsArgs(argv);
-    assert.isFalse(
-      res.ok,
-      `expected limits args to fail: ${Arr.join(argv, " ")}`
+    for (const flag of DEFAULT_LIMIT_FLAGS) {
+      assert.isTrue(Number.isSafeInteger(DEFAULT_LIMIT_CAPS[flag]));
+      assert.isTrue(DEFAULT_LIMIT_CAPS[flag] >= 1);
+    }
+
+    const timeoutVerdict = yield* exhaustive({
+      axes: {
+        fileTimeoutMs: [undefined, 500, 60_000, 300_000, 600_000] as const,
+        sample: [undefined, 1, 110] as const,
+        timeoutMs: [
+          400,
+          60_000,
+          DEFAULT_TIMEOUT_MS,
+          DEFAULT_SAMPLE_FILE_TIMEOUT_MS,
+          450_000,
+        ] as const,
+      },
+      prop: ({ fileTimeoutMs, sample, timeoutMs }) =>
+        Effect.sync(() => {
+          const effective = resolveLimitsFileTimeoutMs({
+            fileTimeoutMs,
+            sample,
+            timeoutMs,
+          });
+          if (fileTimeoutMs !== undefined) {
+            assert.strictEqual(effective, fileTimeoutMs);
+          } else if (sample === undefined) {
+            assert.isUndefined(effective);
+          } else {
+            assert.strictEqual(
+              effective,
+              Math.max(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, timeoutMs)
+            );
+            assert.isDefined(effective);
+            assert.isTrue(effective >= DEFAULT_SAMPLE_FILE_TIMEOUT_MS);
+            assert.isTrue(effective >= timeoutMs);
+            assert.isTrue(effective >= DEFAULT_TIMEOUT_MS);
+          }
+        }),
+    });
+    assert.strictEqual(
+      timeoutVerdict._tag,
+      "Passed",
+      JSON.stringify(timeoutVerdict)
     );
-  }
-
-  for (const flag of DEFAULT_LIMIT_FLAGS) {
-    assert.isTrue(Number.isSafeInteger(DEFAULT_LIMIT_CAPS[flag]));
-    assert.isTrue(DEFAULT_LIMIT_CAPS[flag] >= 1);
-  }
-};
+  });
 
 export const testNormalizeAndDiffPerfSamples = () =>
   Effect.gen(function* () {
