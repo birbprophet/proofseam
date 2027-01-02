@@ -129,7 +129,10 @@ export const registerSwapAndMountTests = () => {
                   LATE_SWAPS[swap](tool, TAMPERED)
                 );
                 assertRan(launched, "ORIGINAL", label);
-                assert.strictEqual(fs.readFileSync(tool, "utf8"), TAMPERED);
+                assert.deepStrictEqual(
+                  fs.readFileSync(tool),
+                  Buffer.from(TAMPERED)
+                );
                 completed.add(label);
               })
             ),

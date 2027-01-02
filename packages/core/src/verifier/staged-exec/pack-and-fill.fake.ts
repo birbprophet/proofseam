@@ -272,7 +272,10 @@ export const registerPackAndFillTests = () => {
                   assert.strictEqual(Result.isSuccess(out), !clash);
                   assert.strictEqual(fs.existsSync(done), !clash);
                   if (clash) {
-                    assert.strictEqual(fs.readFileSync(last, "utf8"), "mine");
+                    assert.deepStrictEqual(
+                      fs.readFileSync(last),
+                      Buffer.from("mine")
+                    );
                     completedClash.add(key);
                   } else {
                     assert.sameMembers(
