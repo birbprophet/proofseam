@@ -102,14 +102,23 @@ it.live(
         "gates",
         "contractLocks",
         "traceChecks",
+        "coverage",
       ],
       (key) => {
-        for (const input of [`${key}=1\n`, `[${key}]\n`]) {
-          const r = readTraceDeclarations(source() + input);
+        for (const input of [
+          source() + `${key}=1\n`,
+          source() + `[${key}]\n`,
+          `[${key}]\n`,
+        ]) {
+          const r = readTraceDeclarations(input);
           assert.isTrue(R.isFailure(r));
           if (R.isFailure(r)) {
             assert.strictEqual(r.failure.code, "setting");
-            assert.include(r.failure.reason, "proofseam.json");
+            assert.strictEqual(r.failure.field, key);
+            assert.strictEqual(
+              r.failure.reason,
+              `${key} belongs in proofseam.json`
+            );
           }
         }
         for (const [assignment, code] of [

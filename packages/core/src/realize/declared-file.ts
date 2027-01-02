@@ -51,6 +51,7 @@ const settings = new Set([
   "gates",
   "contractLocks",
   "traceChecks",
+  "coverage",
 ]);
 interface NumberToken {
   readonly path: ReadonlyArray<string | number>;

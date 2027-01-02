@@ -61,11 +61,6 @@ export const inspectConfigPairTexts = (input: {
   let archSeams: ReadonlyArray<string> = [];
   if (R.isFailure(parsedToml)) {
     const err = parsedToml.failure;
-    if (err.code === "section" && err.field === "coverage")
-      return R.fail({
-        code: "config",
-        message: "coverage belongs in proofseam.json",
-      });
     const noDecls =
       err.code === "section" &&
       (err.reason === "missing [[trace-diff]]" ||
