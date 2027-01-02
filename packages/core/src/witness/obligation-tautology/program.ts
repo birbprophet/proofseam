@@ -105,6 +105,7 @@ export const runProgram = ({
   let active = 0;
   let quiet = 0;
   let inlined = 0;
+  let evalDepth = 0;
   let special = false;
   let live = 0;
   let flagged = 0;
@@ -259,6 +260,12 @@ export const runProgram = ({
     },
     set inlined(next) {
       inlined = next;
+    },
+    get evalDepth() {
+      return evalDepth;
+    },
+    set evalDepth(next) {
+      evalDepth = next;
     },
     get special() {
       return special;

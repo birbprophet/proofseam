@@ -11,6 +11,7 @@ import {
   TS_JS_WALKER_PRESET,
   walkAst,
 } from "./ast-walker.ts";
+import { assertParseDelimiterDepth } from "./js-parse-depth.ts";
 
 interface JsParseError {
   readonly message: string;
@@ -246,6 +247,7 @@ const parseJsInternal = (
   const logicalFilename = originFilename ?? filename;
   let result: JsParseResult;
   try {
+    assertParseDelimiterDepth(source);
     const parsed = parse(source, optionsFor(filename));
     result = makeParseResult(
       A.map(parsed.errors, toParseError),
@@ -525,6 +527,7 @@ export const classifyTsProfile: {
       );
     let parsed;
     try {
+      assertParseDelimiterDepth(source);
       parsed = parse(source, optionsFor(filePath));
     } catch (error) {
       report(

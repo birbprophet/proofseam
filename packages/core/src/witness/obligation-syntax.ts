@@ -92,7 +92,7 @@ export {
   usesReceiver,
 };
 
-const { collectMutations, someNode } = syntaxCoreOps;
+const { checkDepth, collectMutations, someNode } = syntaxCoreOps;
 
 export const findUnhandledObligationNodes = (
   program: AstNode
@@ -201,7 +201,8 @@ export const comparesValues = (n: unknown): boolean => {
   );
 };
 
-const isDetached = (n: unknown): boolean => {
+const isDetached = (n: unknown, depth = 0): boolean => {
+  checkDepth(depth);
   const x = unwrap(n);
   if (!isNode(x)) return true;
   switch (typeOf(x)) {
@@ -218,9 +219,14 @@ const isDetached = (n: unknown): boolean => {
     case "Identifier":
       return textOf(x, "name") === "undefined";
     case "ConditionalExpression":
-      return isDetached(x["consequent"]) && isDetached(x["alternate"]);
+      return (
+        isDetached(x["consequent"], depth + 1) &&
+        isDetached(x["alternate"], depth + 1)
+      );
     case "LogicalExpression":
-      return isDetached(x["left"]) && isDetached(x["right"]);
+      return (
+        isDetached(x["left"], depth + 1) && isDetached(x["right"], depth + 1)
+      );
     default:
       return false;
   }
@@ -280,7 +286,8 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
     else if (name === "fc") s.fc = true;
     if (FC_MEMBERS.has(name)) s.fcMember = true;
   };
-  const walk = (root: unknown, skipIdent: boolean): void => {
+  const walk = (root: unknown, skipIdent: boolean, depth = 0): void => {
+    checkDepth(depth);
     if (done() || !isNode(root)) return;
     const result = walkAst({
       adapter: OBLIGATION_RUNTIME_ADAPTER,
@@ -299,8 +306,8 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
               if (key === "gen") s.genSlot = true;
               else s.propSlot = true;
             }
-            walk(left["object"], false);
-            walk(node["right"], false);
+            walk(left["object"], false, depth + 1);
+            walk(node["right"], false, depth + 1);
             return "stop";
           }
           return "continue";
@@ -327,11 +334,11 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
         },
         MemberExpression: (node): AstWalkControl => {
           if (done()) return "stop";
-          walk(node["object"], false);
+          walk(node["object"], false, depth + 1);
           if (node["computed"] === true) {
             s.fcComputed = true;
-            walk(node["property"], false);
-          } else walk(node["property"], true);
+            walk(node["property"], false, depth + 1);
+          } else walk(node["property"], true, depth + 1);
           return "stop";
         },
         Property: (node): AstWalkControl => {
@@ -344,9 +351,9 @@ export const hasObligationTrigger = (program: AstNode): boolean => {
           }
           if (node["computed"] === true) {
             s.fcComputed = true;
-            walk(node["key"], false);
+            walk(node["key"], false, depth + 1);
           }
-          walk(node["value"], false);
+          walk(node["value"], false, depth + 1);
           return "stop";
         },
         TemplateElement: (node): AstWalkControl => {

@@ -135,6 +135,7 @@ const MATCHERS: ReadonlyMap<string, AssertKind> = new Map([
   ["toBeFalsy", "falsy"],
   ["toBeUndefined", "undefined"],
 ]);
+const MAX_EVAL_DEPTH = 1_024;
 const MAX_INLINE = 6;
 const MAX_SETUP_INLINE = 1;
 const MAX_SETUP_TAPE_INLINE = 4;
@@ -285,6 +286,7 @@ export interface Runtime {
   active: number;
   quiet: number;
   inlined: number;
+  evalDepth: number;
   special: boolean;
   live: number;
   flagged: number;
@@ -493,6 +495,7 @@ export const sharedConst = {
   GUARDS,
   MATCHERS,
   MAX_ELEMENTS,
+  MAX_EVAL_DEPTH,
   MAX_INLINE,
   MAX_ROUNDS,
   MAX_SETUP_INLINE,

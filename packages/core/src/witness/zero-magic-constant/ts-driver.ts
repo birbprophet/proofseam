@@ -4,6 +4,7 @@ import type * as C from "../../contract/index.ts";
 import {
   asJsNode,
   JS_TYPE_ONLY,
+  jsChildren,
   jsPatternParts,
   jsTypeKeysWithin,
 } from "../ast-walker.ts";
@@ -16,6 +17,22 @@ import * as TI from "./ts-inspect.ts";
 const { listProp, strProp, tsNumericRaw } = S.zmcSharedOps;
 const TEO = TE.tsEngineOps;
 const TIO = TI.tsInspectOps;
+
+const MAX_TS_AST_DEPTH = 1_024;
+
+const assertTsAstDepth = (root: S.AstNode): void => {
+  const stack: Array<readonly [S.AstNode, number]> = [[root, 0]];
+  const seen = new Set<S.AstNode>();
+  while (stack.length > 0) {
+    const top = stack.pop();
+    if (top === undefined) break;
+    const [node, depth] = top;
+    if (depth > MAX_TS_AST_DEPTH) throw new Error("Maximum AST depth exceeded");
+    if (seen.has(node)) continue;
+    seen.add(node);
+    for (const child of jsChildren(node)) stack.push([child, depth + 1]);
+  }
+};
 
 const runTsDriver = (
   input: TE.TsEngineInput,
@@ -523,10 +540,11 @@ const runTsDriver = (
     });
   }
 
+  const root = asJsNode({ ...program });
+  assertTsAstDepth(root);
   tc.bindImports(program.body);
   scopes.push();
   inspectStatements(program.body, undefined);
-  const root = asJsNode({ ...program });
   hooks.au(root, TEO.tsAuditHandlers(language, tc.emit, tc.textOf));
   return findings;
 };

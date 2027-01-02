@@ -16,7 +16,7 @@ import {
   sharedOps,
 } from "./shared.ts";
 
-const { MAX_ROUNDS } = sharedConst;
+const { MAX_EVAL_DEPTH, MAX_ROUNDS } = sharedConst;
 const { adopt, importedApi } = sharedOps;
 const NOTHING: Effects = { cells: new V.Marks(), roams: false };
 
@@ -382,7 +382,16 @@ const create = (rt: Runtime) => {
     });
   const exec = (st: State, env: Env, raw: unknown): void => {
     if (!X.isNode(raw)) return;
-    const n = raw;
+    if (rt.evalDepth >= MAX_EVAL_DEPTH)
+      throw new Error("Maximum AST depth exceeded");
+    rt.evalDepth += 1;
+    try {
+      execNode(st, env, raw);
+    } finally {
+      rt.evalDepth -= 1;
+    }
+  };
+  const execNode = (st: State, env: Env, n: AstNode): void => {
     switch (X.typeOf(n)) {
       case "ExpressionStatement":
         evaluate(st, env, n["expression"]);
