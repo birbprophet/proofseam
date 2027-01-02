@@ -83,7 +83,7 @@ pub(super) mod refusal {
         LEFT.with(|left| left.take().is_some())
     }
 
-    pub(super) fn due() -> bool {
+    pub(in crate::nbe) fn due() -> bool {
         LEFT.with(|left| {
             let now = left.get();
             left.set(now.and_then(|count| count.checked_sub(1)));
@@ -557,9 +557,14 @@ impl<'a> Meta<'a> {
         if let Some(id) = self.lists.find(levels) {
             return Ok(id);
         }
+        let mut list = Vec::new();
+        list.try_reserve_exact(levels.len())
+            .map_err(|_| Fail::Nodes)?;
+        list.extend_from_slice(levels);
+        self.lists.ready().ok_or(Fail::Nodes)?;
         self.charge(levels.len().saturating_mul(4).saturating_add(24))?;
         let id = admit(self.lists.len(), self.max_nodes)?;
-        self.lists.add(id, levels.to_vec());
+        self.lists.add(id, list).ok_or(Fail::Nodes)?;
         Ok(id)
     }
 
@@ -584,6 +589,7 @@ impl<'a> Meta<'a> {
         if let Some(id) = self.sets.find(&set) {
             return Ok(id);
         }
+        self.sets.ready().ok_or(Fail::Nodes)?;
         let bytes = set.len().saturating_mul(4).saturating_add(24);
         if let Some(source) = self.source
             && !source.prefixes.is_empty()
@@ -600,7 +606,7 @@ impl<'a> Meta<'a> {
         if id > PARAMS_MAX {
             return Err(Fail::Nodes.into());
         }
-        self.sets.add(id, set);
+        self.sets.add(id, set).ok_or(Fail::Nodes)?;
         Ok(id)
     }
 
@@ -1094,9 +1100,10 @@ impl<'a> Terms<'a> {
         made.term.share();
         let id = admit(self.scratch.len(), self.max_scratch)?;
         spare(&mut self.levels, 1).ok_or(Fail::Nodes)?;
+        self.known_scratch.ready().ok_or(Fail::Nodes)?;
         self.scratch.push(&made).ok_or(Fail::Nodes)?;
         self.levels.push(made.level);
-        self.known_scratch.add(hash, id);
+        self.known_scratch.add(hash, id).ok_or(Fail::Nodes)?;
         Ok(TermId(id | SCRATCH))
     }
 
@@ -1129,14 +1136,16 @@ impl<'a> Terms<'a> {
         {
             return Ok(id | SCRATCH);
         }
+        spare(&mut self.fresh_nats, 1).ok_or(Fail::Nodes)?;
+        self.known_fresh_nats.ready().ok_or(Fail::Nodes)?;
         let bytes = value.as_limbs().len().saturating_mul(8);
         self.fresh_payload = self.fresh_payload.saturating_add(bytes);
         if self.fresh_payload > self.meta.max_payload {
             return Err(Fail::Nodes.into());
         }
         let id = admit(self.fresh_nats.len(), self.max_scratch)?;
+        self.known_fresh_nats.add(hash, id).ok_or(Fail::Nodes)?;
         self.fresh_nats.push(value);
-        self.known_fresh_nats.add(hash, id);
         Ok(id | SCRATCH)
     }
 }

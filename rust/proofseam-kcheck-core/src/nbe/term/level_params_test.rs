@@ -79,7 +79,7 @@ impl OwnRef {
         }
         self.charge(levels.len().saturating_mul(4).saturating_add(24))?;
         let id = super::admit(self.lists.len(), self.max_nodes)?;
-        self.lists.add(id, levels.to_vec());
+        assert!(self.lists.add(id, levels.to_vec()).is_some());
         Ok(id)
     }
 
@@ -92,7 +92,7 @@ impl OwnRef {
         if id > PARAMS_MAX {
             return Err(Fail::Nodes.into());
         }
-        self.sets.add(id, set);
+        assert!(self.sets.add(id, set).is_some());
         Ok(id)
     }
 

@@ -370,10 +370,12 @@ impl Source {
         if let Some(id) = self.find_nat(hash, &value) {
             return Ok(id);
         }
+        spare(&mut self.nats, 1).ok_or(Fail::Nodes)?;
+        self.known_nats.ready().ok_or(Fail::Nodes)?;
         self.meta.charge(value.as_limbs().len().saturating_mul(8))?;
         let id = self.admit(self.nats.len())?;
+        self.known_nats.add(hash, id).ok_or(Fail::Nodes)?;
         self.nats.push(value);
-        self.known_nats.add(hash, id);
         Ok(id)
     }
 
@@ -385,10 +387,16 @@ impl Source {
         }) {
             return Ok(id);
         }
+        let mut text = String::new();
+        text.try_reserve_exact(value.len())
+            .map_err(|_| Fail::Nodes)?;
+        text.push_str(value);
+        spare(&mut self.strings, 1).ok_or(Fail::Nodes)?;
+        self.known_strings.ready().ok_or(Fail::Nodes)?;
         self.meta.charge(value.len())?;
         let id = self.admit(self.strings.len())?;
-        self.strings.push(String::from(value));
-        self.known_strings.add(hash, id);
+        self.known_strings.add(hash, id).ok_or(Fail::Nodes)?;
+        self.strings.push(text);
         Ok(id)
     }
 

@@ -3,14 +3,16 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::super::super::fail::Fail;
 use super::super::super::source::{Binding, Records, Source};
 use super::super::super::table::{Kept, index};
-use super::super::super::term::{Node, Term, TermId, refusal};
+use super::super::super::term::{Node, Spare, Term, TermId, Terms, refusal};
 use super::super::FAR;
 use super::super::copies_test::spread_test::{Free, free_of};
 use super::super::copies_test::{ReferenceCopies, next_rand, renaming};
-use crate::expr::{ExportId, ExportNode};
-use crate::level::{LevelArena, NameId};
+use crate::expr::{ExportId, ExportNode, Literal};
+use crate::level::{LevelArena, LevelId, NameId};
+use crate::nat::Nat;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Step {
@@ -19,6 +21,9 @@ pub(super) enum Step {
     Var(u32),
     Let(u32, u32, u32),
     Proj(u32, u32, u32),
+    Nat(u64),
+    Text(u32),
+    Const(u32),
 }
 
 struct One(Option<Step>);
@@ -165,6 +170,24 @@ fn add(source: &mut Source, levels: &LevelArena, step: Step) -> bool {
             let node = ExportNode::Proj(NameId(name), idx, id(value));
             source.push_export(levels, node).is_some()
         }
+        Step::Nat(value) => source
+            .intern_nat(Nat::from(value))
+            .and_then(|nat| source.push_export(levels, ExportNode::Lit(nat)))
+            .is_some(),
+        Step::Text(seed) => source
+            .intern_text(&format!("text {seed}"))
+            .and_then(|text| source.push_export(levels, ExportNode::Lit(Literal::Str(text))))
+            .is_some(),
+        Step::Const(picks) => {
+            let args: Vec<LevelId> = (1..8)
+                .filter(|&at| picks.wrapping_shr(at) & 1 != 0)
+                .map(LevelId)
+                .collect();
+            source
+                .intern_levels(&args)
+                .and_then(|args| source.push_export(levels, ExportNode::Const(NameId(1), args)))
+                .is_some()
+        }
     }
 }
 
@@ -183,8 +206,16 @@ pub(super) fn built(steps: &[Step], fused: bool) -> Source {
     source
 }
 
+fn named_levels() -> LevelArena {
+    let mut levels = LevelArena::new();
+    for name in 1..8 {
+        assert!(levels.param(NameId(name)).is_some());
+    }
+    levels
+}
+
 fn loaded(steps: &[Step], fused: bool, outlined: bool, refused: Option<u32>) -> (String, bool) {
-    let (levels, mut source) = (LevelArena::new(), Source::new(1 << 20));
+    let (levels, mut source) = (named_levels(), Source::new(1 << 20));
     if !outlined {
         source.forgo_outlines();
     }
@@ -238,6 +269,11 @@ fn a_refused_reservation_fails_one_load_step_and_changes_nothing() {
             } else {
                 Step::Pair(a, b)
             });
+        }
+        for at in 0..150 {
+            steps.push(Step::Nat(u64::from(at)));
+            steps.push(Step::Text(at));
+            steps.push(Step::Const(next_rand(&mut state, 256)));
         }
         for (fused, outlined) in [(false, true), (true, true), (true, false)] {
             let (whole, _) = loaded(&steps, fused, outlined, None);
@@ -398,4 +434,74 @@ fn an_origin_mask_lists_exactly_the_variables_a_far_term_uses() {
         }
     }
     assert!(listed > 1_000 && wide > 100, "{listed} {wide}");
+}
+
+fn scratched(source: &Source, levels: &LevelArena, refused: Option<u32>) -> (String, bool) {
+    let mut terms = Terms::new(source, 1 << 20, true, Spare::default());
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut made: Vec<TermId> = (0..source.base_len().min(40))
+        .filter_map(|at| u32::try_from(at).ok().map(TermId))
+        .collect();
+    if let Some(after) = refused {
+        refusal::arm(after);
+    }
+    let mut failures = 0_u32;
+    for round in 0..900_u32 {
+        let bound = made.len();
+        let mut pick = || made.get(index(next_rand(&mut state, bound))).copied();
+        let (Some(a), Some(b)) = (pick(), pick()) else {
+            continue;
+        };
+        let mut build = || match round % 5 {
+            0 => terms.app(a, b),
+            1 => terms.make(levels, Node::lam(a, b)),
+            2 => {
+                let nat = terms.nat(Nat::from(u64::from(round)))?;
+                terms.make(levels, Node::Nat(nat))
+            }
+            3 => {
+                let args: Vec<LevelId> = (1..8)
+                    .filter(|&at| round.wrapping_shr(at) & 1 != 0)
+                    .map(LevelId)
+                    .collect();
+                let args = terms.level_list(&args)?;
+                let name = NameId(round);
+                terms.make(levels, Node::Const { name, levels: args })
+            }
+            _ => terms.make(levels, Node::BVar(round)),
+        };
+        let first = build();
+        let found = if let Err(code) = first {
+            assert_eq!(code.fail(0), Fail::Nodes, "{refused:?} {round}");
+            failures = failures.saturating_add(1);
+            build()
+        } else {
+            first
+        };
+        let id = found.map_err(|code| code.fail(0));
+        assert!(id.is_ok(), "{refused:?} {round} {id:?}");
+        made.extend(id);
+    }
+    assert!(failures <= 1, "{refused:?}: {failures}");
+    let armed = refusal::disarm();
+    assert_eq!(failures == 1, refused.is_some() && !armed, "{refused:?}");
+    (format!("{made:?} {terms:?}"), failures == 1)
+}
+
+#[test]
+fn a_refused_reservation_fails_one_scratch_term_and_changes_nothing() {
+    let levels = named_levels();
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    let source = built(&script(&mut state, 200, 60), true);
+    let (whole, _) = scratched(&source, &levels, None);
+    let mut after = 0;
+    loop {
+        let (found, refused) = scratched(&source, &levels, Some(after));
+        assert!(found == whole, "{after}");
+        if !refused {
+            break;
+        }
+        after = after.saturating_add(1);
+    }
+    assert!(after > 20, "{after}");
 }

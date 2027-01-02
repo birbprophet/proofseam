@@ -28,7 +28,7 @@ fn interner_generation_wraparound_matches_model() {
             if got.is_none() {
                 let id = u32::try_from(keys.len()).unwrap_or(u32::MAX);
                 keys.push(key);
-                intern.add(hash, id);
+                assert!(intern.add(hash, id).is_some());
                 model.insert(key, id);
             }
         }
