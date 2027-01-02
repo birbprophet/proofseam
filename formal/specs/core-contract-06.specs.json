@@ -442,7 +442,9 @@
         "packages/core/src/contract/receipt/evidence.ts",
         "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/text.ts",
-        "packages/core/src/verifier/statement-immutability.ts"
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/statement-immutability/compare-module.ts",
+        "packages/core/src/verifier/statement-immutability/compare-additive.ts"
       ],
       "breaks": [
         {
@@ -572,27 +574,27 @@
           "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "      for (const message of C.policyWeakenings({\n        base: base.policy,\n        head: head.policy,\n      })) {",
-          "replace": "      for (const message of C.policyWeakenings({\n        base: base.policy,\n        head: base.policy,\n      })) {",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
+          "find": "    for (const message of C.policyWeakenings({\n      base: base.policy,\n      head: head.policy,\n    })) {",
+          "replace": "    for (const message of C.policyWeakenings({\n      base: base.policy,\n      head: base.policy,\n    })) {",
           "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
           "find": "Arr.every(weakenings, (found) => found.length > 0)",
           "replace": "false",
           "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
           "find": "(base) => head.deBruijnBudgetLoc <= base.deBruijnBudgetLoc",
           "replace": "() => true",
           "killedBy": "admits an added module only when one base module alone permits its whole policy"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "      const weakenings = Arr.map(\n        affording.length === 0 ? baseReceipts : affording,\n        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n      );",
-          "replace": "      const found = Arr.map(\n        affording.length === 0 ? baseReceipts : affording,\n        (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n      );\n      const weakenings = [Arr.filter(found[0] ?? [], (m) => Arr.every(found, (xs) => xs.includes(m)))];",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
+          "find": "    const weakenings = Arr.map(\n      affording.length === 0 ? baseReceipts : affording,\n      (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n    );",
+          "replace": "    const found = Arr.map(\n      affording.length === 0 ? baseReceipts : affording,\n      (base) => C.policyWeakenings({ base: base.policy, head: head.policy })\n    );\n    const weakenings = [Arr.filter(found[0] ?? [], (m) => Arr.every(found, (xs) => xs.includes(m)))];",
           "killedBy": "admits an added module only when one base module alone permits its whole policy"
         }
       ]

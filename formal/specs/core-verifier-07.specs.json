@@ -16,107 +16,108 @@
         "packages/core/src/contract/receipt/signing.ts",
         "packages/core/src/contract/receipt/evidence.ts",
         "packages/core/src/contract/receipt/gate.ts",
-        "packages/core/src/verifier/statement-immutability/helpers.ts"
+        "packages/core/src/verifier/statement-immutability/compare-module.ts",
+        "packages/core/src/verifier/statement-immutability/normalize.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "compareAxiomTypes({ base, head, baseReport, headReport, violations });",
           "replace": "",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "        expectedAxioms: report.expectedAxioms,\n",
           "replace": "",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "checkAxiomRows({ report, side, seen: seenThms, violations });",
           "replace": "",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "const seen = new Set(input.seen);",
           "replace": "const seen = new Set<string>();",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "      !seen.has(name) &&\n      Result.isSuccess(closure) &&",
           "replace": "      Result.isSuccess(closure) &&",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "      C.canonicalJson(Arr.map(closure.success, (d) => d.name)) ===\n        C.canonicalJson([...axiom.closureNames]) &&\n",
           "replace": "",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "      axiom.statementHash ===\n        computeStatementHash({ name, levelParams, rawType }) &&\n",
           "replace": "",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "(evidence) => evidence.axioms\n",
           "replace": "() => []\n",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "(name) => !KERNEL_AXIOMS.has(name)",
           "replace": "() => true",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (!kept.has(name)) continue;",
           "replace": "",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (base.specHash !== head.specHash) {\n        refuse(",
           "replace": "if (false) {\n        refuse(",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (base.specHash !== head.specHash) {\n        refuse(",
           "replace": "if (true) {\n        refuse(",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (before === undefined || after === undefined) {\n",
           "replace": "if (before === undefined && after === undefined) {\n",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "before.row.statementHash !== after.row.statementHash ||\n",
           "replace": "",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "before.row.statementHash !== after.row.statementHash ||\n      before.row.elaboratedType !== after.row.elaboratedType",
           "replace": "before.row.statementHash !== after.row.statementHash",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "      was.success !== now.success\n    ) {\n      refuse(",
           "replace": "      false\n    ) {\n      refuse(",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "(axiom) => axiom.name === name",
           "replace": "() => true",
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
