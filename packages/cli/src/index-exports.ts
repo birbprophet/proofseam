@@ -140,3 +140,32 @@ export {
   WatchMsg,
   WatchSnapshot,
 } from "./tui.ts";
+export {
+  type ArtifactCacheError,
+  type ArtifactCacheLookupResult,
+  type ArtifactCacheStoreResult,
+  DEFAULT_ARTIFACT_CACHE_DIR,
+  lookupAndRestoreSeamArtifacts,
+  storeSeamArtifacts,
+} from "./seam-artifact-cache.ts";
+export {
+  type BuildPreconditionsCheckOutput,
+  checkBuildPreconditions,
+  type PreconditionTarget,
+} from "./seam-preconditions.ts";
+export {
+  DEFAULT_SEAM_MANIFEST_FILE,
+  encodeSeamRunnerReport,
+  executeSeamRun,
+  renderSeamRunnerText,
+  runSeamRunner,
+  type RunSeamRunnerInput,
+  SEAM_RUN_USAGE,
+} from "./seam-runner.ts";
+export {
+  collectWorkspaceSourceMap,
+  readConfinedRawBytes,
+  runSeamCommandWithCap,
+  type SeamCommandExecution,
+  type SeamCommandExecutor,
+} from "./seam-runner-exec.ts";

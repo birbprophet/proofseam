@@ -598,6 +598,83 @@
           "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
         }
       ]
+    },
+    "packages/cli/src/seam-runner.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/seam-artifact-cache.ts",
+        "packages/cli/src/seam-preconditions.ts",
+        "packages/cli/src/seam-runner.ts",
+        "packages/cli/src/seam-runner-exec.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index-helpers.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/index-exports.ts",
+        "packages/cli/src/cli-commands-support.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/cli/src/seam-artifact-cache.ts",
+          "find": "    if (bytes.byteLength !== art.sizeBytes) {",
+          "replace": "    if (false) {",
+          "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
+        },
+        {
+          "file": "packages/cli/src/seam-artifact-cache.ts",
+          "find": "    if (actualHash !== art.sha256) {",
+          "replace": "    if (false) {",
+          "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
+        },
+        {
+          "file": "packages/cli/src/seam-runner.ts",
+          "find": "        if (lookup.success._tag === \"Corrupted\") {",
+          "replace": "        if (false && lookup.success._tag === \"Corrupted\") {",
+          "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
+        },
+        {
+          "file": "packages/cli/src/seam-preconditions.ts",
+          "find": "  if (requireExec && (mode & 0o111) === 0) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
+        },
+        {
+          "file": "packages/cli/src/seam-preconditions.ts",
+          "find": "  if (p.sha256 !== undefined && actualSha256 !== p.sha256) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
+        },
+        {
+          "file": "packages/cli/src/seam-runner.ts",
+          "find": "  if (!preCheck.ok) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
+        },
+        {
+          "file": "packages/cli/src/seam-runner.ts",
+          "find": "          if (execRes.timedOut) {",
+          "replace": "          if (false) {",
+          "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
+        },
+        {
+          "file": "packages/cli/src/seam-runner.ts",
+          "find": "  const totalBudgetExceeded =\n    totalElapsedMs > totalWallClockCapMs ||\n    A.some(outcomes, (o) => o.status === \"budget-exceeded\");",
+          "replace": "  const totalBudgetExceeded = false;",
+          "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
+        },
+        {
+          "file": "packages/cli/src/index-helpers.ts",
+          "find": "  [\"seam-run\", SEAM_RUN_USAGE],\n",
+          "replace": "",
+          "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
+        },
+        {
+          "file": "packages/cli/src/seam-runner.ts",
+          "find": "        flags: seam.cache?.flags ?? [],\n        argv: seam.command ?? [],",
+          "replace": "        flags: [...(seam.cache?.flags ?? []), ...(seam.command ?? [])],\n        argv: [],",
+          "killedBy": "hashes global invalidators fail-closed, selects cache.extraInputs with dependents, tracks Lean multi-module imports, and separates flags from argv"
+        }
+      ]
     }
   }
 }

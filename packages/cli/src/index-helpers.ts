@@ -17,6 +17,7 @@ import * as Env from "./env.ts";
 import * as Kv from "./known-violations.ts";
 import * as Lk from "./lock-command.ts";
 import { runProfile } from "./profile.ts";
+import { executeSeamRun, SEAM_RUN_USAGE } from "./seam-runner.ts";
 import * as Sz from "./strict-zero.ts";
 import * as Tui from "./tui.ts";
 import { VERIFY_DEPS_USAGE, verifyDepFlags } from "./verify-deps.ts";
@@ -39,6 +40,7 @@ export const SUB_USAGES = new Map([
   ["gate", Sh.GATE_USAGE],
   ["lock", Sh.LOCK_USAGE],
   ["cache", CACHE_USAGE],
+  ["seam-run", SEAM_RUN_USAGE],
   ["env", Env.ENV_USAGE],
   ["mcp", Sh.MCP_USAGE],
 ]);
@@ -162,6 +164,23 @@ const buildSimpleSubcommands = (input: {
         json: boolF("json"),
       },
       (c) => executeCache(c).pipe(E.tap(tap(st)))
+    ),
+    Command.make(
+      "seam-run",
+      {
+        manifest: optS("manifest"),
+        cwd: optS("cwd"),
+        baseDir: optS("base-dir"),
+        changed: Flag.String("changed").pipe(Flag.atLeast(0)),
+        cacheDir: optS("cache-dir"),
+        jobs: optS("jobs"),
+        seamTimeoutMs: optS("seam-timeout-ms"),
+        totalTimeoutMs: optS("total-timeout-ms"),
+        full: boolF("full"),
+        noCache: boolF("no-cache"),
+        json: boolF("json"),
+      },
+      (c) => executeSeamRun(c).pipe(E.tap(tap(st)))
     ),
   ];
 };

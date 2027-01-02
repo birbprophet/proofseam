@@ -50,6 +50,7 @@ export interface CliResult {
   readonly coverage?: W.CoverageReport | undefined;
   readonly gate?: Sh.GateReport | undefined;
   readonly cache?: CacheReport | undefined;
+  readonly seamRun?: C.SeamRunnerReport | undefined;
 }
 
 const runDec = <X, Y>(
