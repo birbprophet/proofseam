@@ -136,6 +136,7 @@
         "packages/ops/src/select-shards-lib/cli.ts",
         "specs.json",
         "packages/ops/src/select-shards-lib/specs.ts",
+        "packages/ops/src/select-shards-lib/packing.ts",
         "packages/ops/src/select-shards-lib/runtime-and-packing.ts"
       ],
       "timeoutSeconds": 120,
@@ -243,7 +244,7 @@
           "killedBy": "routes every config, manifest, workflow, glob, Rust, Lean, web, and unsafe path fail-closed"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "file": "packages/ops/src/select-shards-lib/packing.ts",
           "find": "workers: new Array<number>(0, 0, 0),",
           "replace": "workers: new Array<number>(0, 0),",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
@@ -297,7 +298,7 @@
           "killedBy": "selects every break of a split family when its original, split, or helper file changes"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "file": "packages/ops/src/select-shards-lib/packing.ts",
           "find": "path.replace(SPLIT_SUFFIX, \"\")",
           "replace": "path",
           "killedBy": "selects every break of a split family when its original, split, or helper file changes"
@@ -315,19 +316,19 @@
           "killedBy": "partitions every scoped and full formal slot across contiguous shards"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "file": "packages/ops/src/select-shards-lib/packing.ts",
           "find": "const lightest = bins.reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
           "replace": "const lightest = (count === MAX_FORMAL_SHARDS && bins[0]?.seconds ? bins.slice(1) : bins).reduce((best, bin) =>\n      nextStart(bin.workers) < nextStart(best.workers) ||",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "file": "packages/ops/src/select-shards-lib/packing.ts",
           "find": "Math.ceil(work / targetSeconds)",
           "replace": "Math.floor(work / targetSeconds)",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
+          "file": "packages/ops/src/select-shards-lib/packing.ts",
           "find": "const limit = maxShards === undefined ? desired : bounded;",
           "replace": "const limit = work > 8500 ? 26 : maxShards === undefined ? desired : bounded;",
           "killedBy": "packs every generated manifest into balanced shards that run each slot once"
@@ -366,6 +367,7 @@
         "packages/ops/src/select-shards-lib/cli.ts",
         "specs.json",
         "packages/ops/src/select-shards-lib/imports.ts",
+        "packages/ops/src/select-shards-lib/imports-parse.ts",
         "packages/ops/src/select-shards-lib/specs.ts"
       ],
       "breaks": [
@@ -418,7 +420,7 @@
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
           "replace": "const masked = code;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
@@ -430,49 +432,49 @@
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "new Set(moduleRequests.map(({ specifier }) => specifier));",
           "replace": "new Set(moduleRequests.slice(1).map(({ specifier }) => specifier));",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));",
           "replace": "if (!parsesAsModule(masked) && !/\\/\\s*\\[/u.test(code.slice(0, index)))\n      found.add(callSpecifier(code, open));",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "literal === \"\" || !/[),]/u.test(next)",
           "replace": "literal === \"\"",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "  /\\/\\*[\\s\\S]*?\\*\\//uy,",
           "replace": "  /\\/\\*[\\s\\S]*\\*\\//uy,",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "  return request.specifier;\n",
           "replace": "  return quoted.slice(1, -1);\n",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "if (erased !== undefined) found.add(erased);",
           "replace": "if (erased !== undefined) continue;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "if (token === \"\") throw new Error(`unsupported type import at ${start}`);",
           "replace": "if (token === \"\") return undefined;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "/[{*]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
           "replace": "/[{]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
@@ -496,7 +498,7 @@
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "if (word === \"require\" && code.startsWith(\"?.\", open))",
           "replace": "if (word === \"require\" && code.startsWith(\"?.\", open)) continue;\n    if (false)",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
@@ -508,7 +510,7 @@
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "      throw new Error(`unsupported escaped name at ${index}`);",
           "replace": "      continue;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
@@ -538,7 +540,7 @@
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "[\\w.+-]+)*$/u;",
           "replace": "[^\\\\?#%]*)*$/u;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
@@ -562,13 +564,13 @@
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "(?!.*\\.(?:test|fake)\\.)/u;",
           "replace": "/u;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "(?!ops\\/)",
           "replace": "",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"
@@ -587,7 +589,8 @@
         "packages/ops/src/select-shards-lib/routing.ts",
         "packages/ops/src/select-shards-lib/matrix.ts",
         "packages/ops/src/select-shards-lib/cli.ts",
-        "packages/ops/src/select-shards-lib/imports.ts"
+        "packages/ops/src/select-shards-lib/imports.ts",
+        "packages/ops/src/select-shards-lib/imports-parse.ts"
       ],
       "breaks": [
         {
@@ -609,7 +612,7 @@
           "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
         },
         {
-          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
           "replace": "const code = stripTypeScriptTypes(source);",
           "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
