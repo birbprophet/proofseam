@@ -40,6 +40,7 @@ const checkOpsScopingAndDogfoodArgs = ({
       "rust/proofseam-kcheck-core/src/nbe/infer.rs",
       "rust/proofseam-kcheck-core/src/nbe/model/text.tape",
       "rust/.cargo/config.toml",
+      "rust/.cargo/release.toml",
     ]) {
       const plan = selectPlan({ files: [input], triggers, context: ctx });
       assert.include(plan.coreFiles ?? [], replaySuite, input);
