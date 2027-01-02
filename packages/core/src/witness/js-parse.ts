@@ -1,12 +1,14 @@
 import { parse, type ParserOptions, type ParserPlugin } from "@babel/parser";
 import * as A from "effect/Array";
 import { dual } from "effect/Function";
+import * as Rec from "effect/Record";
 import * as Str from "effect/String";
 
 import { OutsideProfileDiagnostic } from "../contract/index.ts";
 import {
   asJsNode,
   classifyWithPreset,
+  JS_AST_METADATA_KEYS,
   type JsNode,
   TS_JS_WALKER_PRESET,
   walkAst,
@@ -234,6 +236,34 @@ const makeParseResult = (
   });
 };
 
+const MAX_PARSE_NESTING_DEPTH = 1_024;
+
+const assertParseNestingDepth = (root: JsProgram): void => {
+  const stack: Array<readonly [JsNode, number]> = [[asJsNode(root), 0]];
+  while (stack.length > 0) {
+    const top = stack.pop();
+    if (top === undefined) break;
+    const [node, depth] = top;
+    if (depth > MAX_PARSE_NESTING_DEPTH)
+      throw new Error("Maximum syntax nesting depth exceeded");
+    const isLeftChain =
+      node["type"] === "BinaryExpression" ||
+      node["type"] === "LogicalExpression";
+    for (const key of Rec.keys(node)) {
+      if (JS_AST_METADATA_KEYS.has(key)) continue;
+      const val = node[key];
+      const nextDepth = isLeftChain && key === "left" ? depth : depth + 1;
+      if (A.isArray(val)) {
+        for (const item of val)
+          if (isRec(item) && typeof item["type"] === "string")
+            stack.push([item, nextDepth]);
+      } else if (isRec(val) && typeof val["type"] === "string") {
+        stack.push([val, nextDepth]);
+      }
+    }
+  }
+};
+
 const parseJsInternal = (
   input: {
     readonly filename: string;
@@ -247,6 +277,7 @@ const parseJsInternal = (
   let result: JsParseResult;
   try {
     const parsed = parse(source, optionsFor(filename));
+    assertParseNestingDepth(parsed.program);
     result = makeParseResult(
       A.map(parsed.errors, toParseError),
       parsed.program,
@@ -526,6 +557,7 @@ export const classifyTsProfile: {
     let parsed;
     try {
       parsed = parse(source, optionsFor(filePath));
+      assertParseNestingDepth(parsed.program);
     } catch (error) {
       report(
         isRec(error) ? error["loc"] : undefined,

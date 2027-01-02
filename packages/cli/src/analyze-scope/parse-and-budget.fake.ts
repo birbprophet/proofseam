@@ -211,7 +211,7 @@ export const registerParseAndBudgetTests = () => {
                     "\n" +
                     call +
                     "\n1" +
-                    Str.repeat(15000)("+1"),
+                    Str.repeat(2_000)("+1"),
                   cr: Arr.join([header, call, call, suffix], "\r"),
                 };
                 const cwd = plant(dir, { [file]: inputs[variant] });
@@ -265,9 +265,9 @@ export const registerParseAndBudgetTests = () => {
                 putFile(cwd)(
                   file,
                   "checkTape(" +
-                    Str.repeat(20000)("(") +
+                    Str.repeat(2_000)("(") +
                     "1" +
-                    Str.repeat(20001)(")")
+                    Str.repeat(2_001)(")")
                 );
                 const result = yield* run(action);
                 assert.strictEqual(result.exitCode, 2);

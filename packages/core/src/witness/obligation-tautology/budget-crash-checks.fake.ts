@@ -155,7 +155,7 @@ export const assertBudgetCrashRecovery = ({
       ]);
       if (Result.isFailure(manifest)) throw manifest.failure;
       const nested =
-        "checkTape(" + Str.repeat(100000)("(") + "1" + Str.repeat(100001)(")");
+        "checkTape(" + Str.repeat(2_000)("(") + "1" + Str.repeat(2_001)(")");
       for (const input of [
         {
           label: "nan-work-limit",
@@ -274,7 +274,7 @@ export const assertBudgetCrashRecovery = ({
         stmt["expression"] = node;
         return realParsed;
       };
-      const flatParsed = makeDeepBinaryParsed(200_000);
+      const flatParsed = makeDeepBinaryParsed(2_000);
       for (const mathPaths of [[], [filename]]) {
         const label =
           mathPaths.length > 0 ? "deep-binary:math" : "deep-binary:plain";

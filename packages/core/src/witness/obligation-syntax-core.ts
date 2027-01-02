@@ -234,13 +234,24 @@ export const perNode = <T>(ask: (n: AstNode) => T): ((n: AstNode) => T) => {
   };
 };
 
+const MAX_AST_DEPTH = 1_024;
+const checkDepth = (depth: number): void => {
+  if (depth > MAX_AST_DEPTH) throw new Error("Maximum AST depth exceeded");
+};
+
 const someNode = (
   n: AstNode,
   test: (x: AstNode) => boolean,
-  descend: (x: AstNode) => boolean = () => true
-): boolean =>
-  test(n) ||
-  (descend(n) && A.some(childrenOf(n), (c) => someNode(c, test, descend)));
+  descend: (x: AstNode) => boolean = () => true,
+  depth = 0
+): boolean => {
+  checkDepth(depth);
+  return (
+    test(n) ||
+    (descend(n) &&
+      A.some(childrenOf(n), (c) => someNode(c, test, descend, depth + 1)))
+  );
+};
 
 export const breaksOut = (n: AstNode): boolean =>
   someNode(
@@ -335,7 +346,8 @@ export const patternMembers = (pattern: unknown): ReadonlyArray<AstNode> => {
 
 export const localNames = perNode((fn): ReadonlySet<string> => {
   const out = new Set<string>();
-  const visit = (n: AstNode): void => {
+  const visit = (n: AstNode, depth: number): void => {
+    checkDepth(depth);
     const type = typeOf(n);
     const declares =
       type === "VariableDeclarator" || type === "FunctionDeclaration";
@@ -345,9 +357,9 @@ export const localNames = perNode((fn): ReadonlySet<string> => {
     if (isFunction(n))
       for (const p of nodesOf(n, "params"))
         for (const name of patternNames(p)) out.add(name);
-    for (const c of childrenOf(n)) visit(c);
+    for (const c of childrenOf(n)) visit(c, depth + 1);
   };
-  for (const c of childrenOf(fn)) visit(c);
+  for (const c of childrenOf(fn)) visit(c, 1);
   for (const p of nodesOf(fn, "params"))
     for (const name of patternNames(p)) out.add(name);
   return out;
@@ -363,13 +375,14 @@ export const mentions = (input: {
     return type === "Literal" && input.names.has(textOf(x, "value"));
   });
 
-const bareNames = (n: unknown): ReadonlyArray<string> => {
+const bareNames = (n: unknown, depth = 0): ReadonlyArray<string> => {
+  checkDepth(depth);
   const x = unwrap(n);
   if (!isNode(x) || isFunction(x)) return [];
   const type = typeOf(x);
   if (type === "Identifier") return [textOf(x, "name")];
   if (type === "MemberExpression" || type === "CallExpression") return [];
-  return A.flatMap(childrenOf(x), bareNames);
+  return A.flatMap(childrenOf(x), (c) => bareNames(c, depth + 1));
 };
 
 const isPrimitiveLiteral = (n: unknown): boolean => {
@@ -507,7 +520,11 @@ const collectMutations = (
           if (isNode(d) && isNode(d["init"]))
             put(writes, patternNames(d["id"]), site);
       } else if (type === "CallExpression" || type === "NewExpression") {
-        put(bare, A.flatMap(nodesOf(n, "arguments"), bareNames), site);
+        put(
+          bare,
+          A.flatMap(nodesOf(n, "arguments"), (arg) => bareNames(arg)),
+          site
+        );
         const callee = unwrap(n["callee"]);
         if (isNode(callee) && typeOf(callee) === "MemberExpression") {
           put(bare, bareNames(callee["object"]), site);
@@ -546,13 +563,14 @@ const collectMutations = (
 
 export const hoistedVars = perNode((body): ReadonlyArray<string> => {
   const out: Array<string> = [];
-  const visit = (n: AstNode): void => {
+  const visit = (n: AstNode, depth: number): void => {
+    checkDepth(depth);
     if (typeOf(n) === "VariableDeclaration" && n["kind"] === "var")
       for (const d of nodesOf(n, "declarations"))
         if (isNode(d)) out.push(...patternNames(d["id"]));
-    if (!isFunction(n)) for (const c of childrenOf(n)) visit(c);
+    if (!isFunction(n)) for (const c of childrenOf(n)) visit(c, depth + 1);
   };
-  for (const c of childrenOf(body)) visit(c);
+  for (const c of childrenOf(body)) visit(c, 1);
   return out;
 });
 
@@ -588,6 +606,7 @@ export const declaredNames = (
   });
 
 export const syntaxCoreOps = {
+  checkDepth,
   collectMutations,
   someNode,
 };

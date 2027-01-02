@@ -9,8 +9,9 @@ import {
   type State,
   type Val,
 } from "../obligation-values.ts";
-import { type Env, type Runtime, sharedOps } from "./shared.ts";
+import { type Env, type Runtime, sharedConst, sharedOps } from "./shared.ts";
 
+const { MAX_EVAL_DEPTH } = sharedConst;
 const { adopt, lookup } = sharedOps;
 
 const create = (rt: Runtime) => {
@@ -194,6 +195,16 @@ const create = (rt: Runtime) => {
   const evaluate = (st: State, env: Env, expression: unknown): Val => {
     const n = X.unwrap(expression);
     if (!X.isNode(n)) return undef;
+    if (rt.evalDepth >= MAX_EVAL_DEPTH)
+      throw new Error("Maximum AST depth exceeded");
+    rt.evalDepth += 1;
+    try {
+      return evaluateAndRecord(st, env, n);
+    } finally {
+      rt.evalDepth -= 1;
+    }
+  };
+  const evaluateAndRecord = (st: State, env: Env, n: AstNode): Val => {
     const raw = evaluateNode(st, env, n);
     const folded =
       operands.has(n) && raw.tag === "lit" && typeof raw.value === "boolean";
