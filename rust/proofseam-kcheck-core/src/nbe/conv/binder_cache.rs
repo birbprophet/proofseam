@@ -832,7 +832,7 @@ fn probe(
     if large && lv == rv {
         return Some(true);
     }
-    if let Some(known) = ctx.conv.get(key(lv, rv)) {
+    if let Some(known) = ctx.conv.find(key(lv, rv)) {
         hit(Event::ConvCached);
         return Some(known != 0);
     }

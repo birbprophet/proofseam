@@ -9,10 +9,12 @@ use super::state::{Core, Mode, STRIDE_BITS, Side};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
 use super::term::{Node, Term, TermId};
-use super::value::{Cell, SHORT_APP, Scope, Shape, Val};
+use super::value::{Cell, FLAT_APP_LIMIT, SHORT_APP, Scope, Shape, Val};
 use crate::level::{LevelId, NameId};
 
 const _: () = assert!(SHORT_APP < 1 << STRIDE_BITS);
+const BROAD_APP: usize = 24;
+const _: () = assert!(BROAD_APP <= FLAT_APP_LIMIT);
 
 impl Core<'_> {
     #[inline]
@@ -243,6 +245,11 @@ impl Core<'_> {
         self.eval_spine(f, x, scope, false)
     }
 
+    #[inline]
+    const fn opens(&self, head: &Term) -> bool {
+        !head.closed() || self.hurried()
+    }
+
     #[inline(never)]
     fn eval_spine(&mut self, f: TermId, x: TermId, scope: &Scope, charge: bool) -> Res<Val> {
         if !self.heap.current(scope) {
@@ -253,13 +260,13 @@ impl Core<'_> {
             return self.outside_spine(f, x, scope, charge);
         };
         if let Node::App(f2, x2) = head_info.node
-            && !head_info.closed()
+            && self.opens(head_info)
         {
             let Some(f2_info) = terms.get(index(f2.0)) else {
                 return self.wide_outside(f2, x2, x, scope, charge);
             };
             if let Node::App(_, _) = f2_info.node
-                && !f2_info.closed()
+                && self.opens(f2_info)
             {
                 return self.wide_spine(f, x, scope, charge);
             }
@@ -456,7 +463,7 @@ impl Core<'_> {
                 return (0, 0);
             };
             match info.node {
-                Node::App(f, _) if !info.closed() => {
+                Node::App(f, _) if self.opens(info) => {
                     count = count.wrapping_add(1);
                     head = f;
                 }
@@ -483,7 +490,7 @@ impl Core<'_> {
             count = count.wrapping_add(1);
             match terms.get(index(head.0)) {
                 Some(info) => match info.node {
-                    Node::App(f, x) if !info.closed() => (head, last) = (f, x),
+                    Node::App(f, x) if self.opens(info) => (head, last) = (f, x),
                     _ => break Some(info),
                 },
                 None => break None,
@@ -491,7 +498,9 @@ impl Core<'_> {
         };
         let result = match info {
             Some(info) => self.short_spine((head, info), &spine, count, scope),
-            None => self.over_spine(f, x, scope),
+            None => self
+                .broad_spine(f, x, scope)
+                .unwrap_or_else(|| self.over_spine(f, x, scope)),
         };
         self.leave();
         result
@@ -536,6 +545,50 @@ impl Core<'_> {
     }
 
     #[inline(never)]
+    fn broad_spine(&mut self, f: TermId, x: TermId, scope: &Scope) -> Option<Res<Val>> {
+        let terms = self.heap.terms.base();
+        let mut spine = [TermId(0); BROAD_APP];
+        let mut count = 0_usize;
+        let (mut head, mut last) = (f, x);
+        let found = loop {
+            let Some(slot) = spine.get_mut(count) else {
+                break None;
+            };
+            *slot = last;
+            count = count.wrapping_add(1);
+            match terms.get(index(head.0)) {
+                Some(info) => match info.node {
+                    Node::App(f, x) if self.opens(info) => (head, last) = (f, x),
+                    Node::Const { name, .. } => break Some((info, name)),
+                    _ => break None,
+                },
+                None => break None,
+            }
+        };
+        let (info, name) = found?;
+        let pmask = self.pmask(name);
+        let mut args = [Val::NONE; BROAD_APP];
+        let result = (|| {
+            let own = args.get_mut(..count).ok_or(Fail::Invalid)?;
+            for (seen, (slot, &term)) in own.iter_mut().zip(&spine).enumerate() {
+                if seen > SHORT_APP {
+                    self.stride(seen)?;
+                }
+                let at = count.wrapping_sub(seen).wrapping_sub(1);
+                *slot = if pmask != 0 && bit_set(pmask, at) {
+                    self.heap.erased()?
+                } else {
+                    self.eval_live(term, scope, terms)?
+                };
+            }
+            self.stride(count)?;
+            let value = self.closed_value(head, info, scope)?;
+            self.heap.apply(value, own)
+        })();
+        Some(result)
+    }
+
+    #[inline(never)]
     fn over_spine(&mut self, f: TermId, x: TermId, scope: &Scope) -> Res<Val> {
         let (pmask, total) = self.spine_pmask(f, 1);
         let terms = self.heap.terms.base();
@@ -556,7 +609,7 @@ impl Core<'_> {
             };
             *slot = arg;
             count = count.wrapping_add(1);
-            let open = terms.get(index(head.0)).filter(|info| !info.closed());
+            let open = terms.get(index(head.0)).filter(|info| self.opens(info));
             let Some(Node::App(f, x)) = open.map(|info| info.node) else {
                 let own = args.get(..count).unwrap_or_default();
                 return self.long_spine(own, None, head, scope);
@@ -677,7 +730,7 @@ impl Core<'_> {
             self.stride(seen)?;
             let info = *self.heap.terms.get(head);
             match info.node {
-                Node::App(f, x) if !info.closed() => {
+                Node::App(f, x) if self.opens(&info) => {
                     let arg = if pmask != 0
                         && let Some(param_idx) = total.checked_sub(seen.wrapping_add(1))
                         && bit_set(pmask, param_idx)
