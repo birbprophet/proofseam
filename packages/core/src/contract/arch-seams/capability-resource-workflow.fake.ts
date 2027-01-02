@@ -249,7 +249,71 @@ adapter_files = ["src/order-adapter.ts"]
             expectedCode: "unguarded-resource-read",
           },
           {
+            id: "do-while-continue-bypass",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "var-destructure-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "var-destructure-default-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "for-of-destructure-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "for-of-destructure-default-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "assign-destructure-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "assign-destructure-default-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "catch-destructure-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "catch-destructure-default-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "param-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "param-default-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "arrow-param-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "method-param-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "closure-param-default-read",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "closure-param-default-guard",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
             id: "top-level-unguarded-with-helper",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "switch-case-test-fallthrough-guard",
             expectedCode: "unguarded-resource-read",
           },
           {
@@ -363,12 +427,160 @@ adapter_files = ["src/order-adapter.ts"]
 }
 `;
               }
+              if (c.id === "do-while-continue-bypass") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, skip: boolean) {
+  do {
+    if (skip) continue;
+    assertTenant(tenantId);
+  } while (db.query("orders", tenantId));
+}
+`;
+              }
+              if (c.id === "var-destructure-default-read") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, input: { x?: unknown }) {
+  const { x = db.query("orders", tenantId) } = input;
+  assertTenant(tenantId);
+  return [x, db.query("orders", tenantId)];
+}
+`;
+              }
+              if (c.id === "var-destructure-default-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, input: { x?: unknown }) {
+  const { x = assertTenant(tenantId) } = input;
+  void x;
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "for-of-destructure-default-read") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, items: ReadonlyArray<{ x?: unknown }>) {
+  for (const { x = db.query("orders", tenantId) } of items) {
+    assertTenant(tenantId);
+    void [x, db.query("orders", tenantId)];
+  }
+}
+`;
+              }
+              if (c.id === "for-of-destructure-default-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, items: ReadonlyArray<{ x?: unknown }>) {
+  for (const { x = assertTenant(tenantId) } of items) {
+    void x;
+    db.query("orders", tenantId);
+  }
+}
+`;
+              }
+              if (c.id === "assign-destructure-default-read") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, input: { x?: unknown }) {
+  let x: unknown;
+  ({ x = db.query("orders", tenantId) } = input);
+  assertTenant(tenantId);
+  return [x, db.query("orders", tenantId)];
+}
+`;
+              }
+              if (c.id === "assign-destructure-default-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, input: { x?: unknown }) {
+  let x: unknown;
+  ({ x = assertTenant(tenantId) } = input);
+  void x;
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "catch-destructure-default-read") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, run: () => void) {
+  try {
+    run();
+  } catch ({ msg = db.query("orders", tenantId) }: any) {
+    assertTenant(tenantId);
+    return [msg, db.query("orders", tenantId)];
+  }
+  return undefined;
+}
+`;
+              }
+              if (c.id === "catch-destructure-default-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, run: () => void) {
+  try {
+    run();
+  } catch ({ msg = assertTenant(tenantId) }: any) {
+    void msg;
+    return db.query("orders", tenantId);
+  }
+  return undefined;
+}
+`;
+              }
+              if (c.id === "param-default-read") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, x = db.query("orders", tenantId)) {
+  assertTenant(tenantId);
+  return [x, db.query("orders", tenantId)];
+}
+`;
+              }
+              if (c.id === "param-default-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, x = assertTenant(tenantId)) {
+  void x;
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "arrow-param-default-read") {
+                read = `export const listOrders = (tenantId: string, db: { query: (t: string, k: string) => unknown }, x = db.query("orders", tenantId)) => {
+  assertTenant(tenantId);
+  return [x, db.query("orders", tenantId)];
+};
+`;
+              }
+              if (c.id === "method-param-default-read") {
+                read = `export class OrdersRepo {
+  listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, x = db.query("orders", tenantId)) {
+    assertTenant(tenantId);
+    return [x, db.query("orders", tenantId)];
+  }
+}
+`;
+              }
+              if (c.id === "closure-param-default-read") {
+                read = `export function outer(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  const read = (x = db.query("orders", tenantId)) => {
+    assertTenant(tenantId);
+    return [x, db.query("orders", tenantId)];
+  };
+  assertTenant(tenantId);
+  return read();
+}
+`;
+              }
+              if (c.id === "closure-param-default-guard") {
+                read = `export function outer(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  const read = (x = assertTenant(tenantId)) => {
+    void x;
+    return db.query("orders", tenantId);
+  };
+  return read(1);
+}
+`;
+              }
               if (c.id === "top-level-unguarded-with-helper") {
                 read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
   assertTenant(tenantId);
   return db.query("orders", tenantId);
 }
 db.query("orders", tenantId);
+`;
+              }
+              if (c.id === "switch-case-test-fallthrough-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, tag: unknown) {
+  switch (tag) {
+    case 0:
+    case assertTenant(tenantId):
+      return db.query("orders", tenantId);
+    default:
+      return undefined;
+  }
+}
 `;
               }
               if (c.id === "conditional-guard") {

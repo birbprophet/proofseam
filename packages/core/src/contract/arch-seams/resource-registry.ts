@@ -59,7 +59,8 @@ const isFunctionNode = (node: unknown): node is SeamRec =>
     node["type"] === "FunctionExpression" ||
     node["type"] === "ArrowFunctionExpression" ||
     node["type"] === "ObjectMethod" ||
-    node["type"] === "ClassMethod");
+    node["type"] === "ClassMethod" ||
+    node["type"] === "ClassPrivateMethod");
 
 const functionLabelOf = (
   node: SeamRec,
@@ -69,6 +70,14 @@ const functionLabelOf = (
     return node["id"]["name"];
   if (isRec(node["key"]) && typeof node["key"]["name"] === "string")
     return node["key"]["name"];
+  if (
+    isRec(node["key"]) &&
+    node["key"]["type"] === "PrivateName" &&
+    isRec(node["key"]["id"]) &&
+    typeof node["key"]["id"]["name"] === "string"
+  ) {
+    return `#${node["key"]["id"]["name"]}`;
+  }
   return enclosingName ?? "<anonymous>";
 };
 
@@ -83,6 +92,12 @@ const collectFunctionUnits = (
     }
     if (!isRec(node)) return;
     if (isFunctionNode(node)) {
+      if (
+        (node["type"] === "ObjectMethod" || node["type"] === "ClassMethod") &&
+        node["computed"] === true
+      ) {
+        walk(node["key"], enclosingName);
+      }
       units.push({ label: functionLabelOf(node, enclosingName), node });
       return;
     }
@@ -243,6 +258,112 @@ const analyzeUnit = (
     }
   };
 
+  const isPatternNode = (node: unknown): boolean => {
+    if (!isRec(node)) return false;
+    const t = node["type"];
+    if (t === "ObjectPattern" || t === "ArrayPattern") return true;
+    if (
+      t === "TSAsExpression" ||
+      t === "TSTypeAssertion" ||
+      t === "TSNonNullExpression" ||
+      t === "TSSatisfiesExpression" ||
+      t === "ParenthesizedExpression"
+    ) {
+      return isPatternNode(node["expression"]);
+    }
+    return false;
+  };
+
+  const inspectPattern = (
+    node: unknown,
+    activeGuards: ReadonlySet<string>,
+    isAssignTarget: boolean
+  ): void => {
+    if (!isRec(node)) return;
+    const t = node["type"];
+    if (
+      t === "TSAsExpression" ||
+      t === "TSTypeAssertion" ||
+      t === "TSNonNullExpression" ||
+      t === "TSSatisfiesExpression" ||
+      t === "ParenthesizedExpression"
+    ) {
+      inspectPattern(node["expression"], activeGuards, isAssignTarget);
+      return;
+    }
+    if (t === "TSParameterProperty") {
+      inspectPattern(node["parameter"], activeGuards, false);
+      return;
+    }
+    if (typeof t === "string" && Str.startsWith("TS")(t)) return;
+    if (t === "Identifier") {
+      if (isAssignTarget) inspectExpr(node, activeGuards);
+      return;
+    }
+    if (t === "AssignmentPattern") {
+      inspectExpr(node["right"], activeGuards);
+      inspectPattern(node["left"], activeGuards, isAssignTarget);
+      return;
+    }
+    if (t === "RestElement") {
+      inspectPattern(node["argument"], activeGuards, isAssignTarget);
+      return;
+    }
+    if (t === "ArrayPattern" && Arr.isArray(node["elements"])) {
+      for (const elem of node["elements"]) {
+        if (elem !== undefined && elem !== null) {
+          inspectPattern(elem, activeGuards, isAssignTarget);
+        }
+      }
+      return;
+    }
+    if (t === "ObjectPattern" && Arr.isArray(node["properties"])) {
+      for (const prop of node["properties"]) {
+        if (!isRec(prop)) continue;
+        if (prop["type"] === "RestElement") {
+          inspectPattern(prop["argument"], activeGuards, isAssignTarget);
+          continue;
+        }
+        if (prop["type"] === "ObjectProperty") {
+          if (prop["computed"] === true) {
+            inspectExpr(prop["key"], activeGuards);
+          } else if (
+            isRec(prop["key"]) &&
+            prop["key"]["type"] === "Identifier" &&
+            typeof prop["key"]["name"] === "string"
+          ) {
+            if (prop["key"]["name"] === resourceName) {
+              recordResourceTouch(activeGuards);
+            }
+          } else {
+            const lit = staticString(prop["key"]);
+            if (lit !== undefined) {
+              if (lit === resourceName || resourceWordRe.test(lit)) {
+                recordResourceTouch(activeGuards);
+              }
+              if (ERASURE_SQL_RE.test(lit)) {
+                hasErasureOp = true;
+              }
+            }
+          }
+          inspectPattern(prop["value"], activeGuards, isAssignTarget);
+        }
+      }
+      return;
+    }
+    inspectExpr(node, activeGuards);
+  };
+
+  const inspectParams = (
+    params: unknown,
+    activeGuards: ReadonlySet<string>
+  ): void => {
+    if (!Arr.isArray(params)) return;
+    for (const param of params) {
+      inspectPattern(param, activeGuards, false);
+    }
+  };
+
   const inspectList = (
     items: ReadonlyArray<unknown>,
     activeGuards: ReadonlySet<string>,
@@ -271,6 +392,16 @@ const analyzeUnit = (
     ) {
       return inspectExpr(node["expression"], activeGuards);
     }
+    if (
+      t === "AssignmentPattern" ||
+      t === "ObjectPattern" ||
+      t === "ArrayPattern" ||
+      t === "RestElement" ||
+      t === "TSParameterProperty"
+    ) {
+      inspectPattern(node, activeGuards, false);
+      return activeGuards;
+    }
     if (typeof t === "string" && Str.startsWith("TS")(t)) return activeGuards;
     if (isFunctionNode(node)) {
       if (
@@ -282,6 +413,7 @@ const analyzeUnit = (
       if (isModuleUnit) return activeGuards;
       const innerInit: ReadonlySet<string> =
         t === "FunctionDeclaration" ? new Set<string>() : activeGuards;
+      inspectParams(node["params"], innerInit);
       if (isRec(node["body"])) {
         if (node["body"]["type"] === "BlockStatement") {
           inspectStmt(node["body"], innerInit);
@@ -329,6 +461,11 @@ const analyzeUnit = (
       return intersectGuards(afterCons, afterAlt);
     }
     if (t === "AssignmentExpression") {
+      if (isPatternNode(node["left"])) {
+        const afterRight = inspectExpr(node["right"], activeGuards);
+        inspectPattern(node["left"], afterRight, true);
+        return afterRight;
+      }
       const afterLeft = inspectExpr(node["left"], activeGuards);
       const afterRight = inspectExpr(node["right"], afterLeft);
       const op = node["operator"];
@@ -447,12 +584,12 @@ const analyzeUnit = (
     if (t === "VariableDeclaration" && Arr.isArray(node["declarations"])) {
       let cur = activeGuards;
       for (const decl of node["declarations"]) {
-        if (
-          isRec(decl) &&
-          decl["init"] !== undefined &&
-          decl["init"] !== null
-        ) {
+        if (!isRec(decl)) continue;
+        if (decl["init"] !== undefined && decl["init"] !== null) {
           cur = inspectExpr(decl["init"], cur);
+        }
+        if (decl["id"] !== undefined && decl["id"] !== null) {
+          inspectPattern(decl["id"], cur, false);
         }
       }
       return cur;
@@ -473,6 +610,12 @@ const analyzeUnit = (
     if (t === "TryStatement") {
       inspectStmt(node["block"], activeGuards);
       if (isRec(node["handler"])) {
+        if (
+          node["handler"]["param"] !== undefined &&
+          node["handler"]["param"] !== null
+        ) {
+          inspectPattern(node["handler"]["param"], activeGuards, false);
+        }
         inspectStmt(node["handler"]["body"], activeGuards);
       }
       if (node["finalizer"] !== undefined && node["finalizer"] !== null) {
@@ -485,12 +628,11 @@ const analyzeUnit = (
       if (Arr.isArray(node["cases"])) {
         for (const c of node["cases"]) {
           if (!isRec(c)) continue;
-          const afterCaseTest =
-            c["test"] !== undefined && c["test"] !== null
-              ? inspectExpr(c["test"], afterDisc)
-              : afterDisc;
+          if (c["test"] !== undefined && c["test"] !== null) {
+            inspectExpr(c["test"], afterDisc);
+          }
           if (Arr.isArray(c["consequent"])) {
-            inspectList(c["consequent"], afterCaseTest, true);
+            inspectList(c["consequent"], afterDisc, true);
           }
         }
       }
@@ -500,9 +642,9 @@ const analyzeUnit = (
       return activeGuards;
     }
     if (t === "DoWhileStatement") {
-      const afterBody = inspectStmt(node["body"], activeGuards);
+      inspectStmt(node["body"], activeGuards);
       if (node["test"] !== undefined && node["test"] !== null) {
-        inspectExpr(node["test"], afterBody);
+        inspectExpr(node["test"], activeGuards);
       }
       return activeGuards;
     }
@@ -521,6 +663,16 @@ const analyzeUnit = (
       }
       if (node["right"] !== undefined && node["right"] !== null) {
         cur = inspectExpr(node["right"], cur);
+      }
+      if (node["left"] !== undefined && node["left"] !== null) {
+        if (
+          isRec(node["left"]) &&
+          node["left"]["type"] === "VariableDeclaration"
+        ) {
+          inspectStmt(node["left"], cur);
+        } else {
+          inspectPattern(node["left"], cur, true);
+        }
       }
       if (node["test"] !== undefined && node["test"] !== null) {
         cur = inspectExpr(node["test"], cur);
@@ -545,11 +697,14 @@ const analyzeUnit = (
   const emptyGuards = new Set<string>();
   if (root["type"] === "Program" && Arr.isArray(root["body"])) {
     inspectList(root["body"], emptyGuards, true);
-  } else if (isRec(root["body"])) {
-    if (root["body"]["type"] === "BlockStatement") {
-      inspectStmt(root["body"], emptyGuards);
-    } else {
-      inspectExpr(root["body"], emptyGuards);
+  } else {
+    inspectParams(root["params"], emptyGuards);
+    if (isRec(root["body"])) {
+      if (root["body"]["type"] === "BlockStatement") {
+        inspectStmt(root["body"], emptyGuards);
+      } else {
+        inspectExpr(root["body"], emptyGuards);
+      }
     }
   }
   const missingGuards = Arr.filter(guardSymbols, (sym) => missingSet.has(sym));

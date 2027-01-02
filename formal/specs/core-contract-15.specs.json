@@ -453,8 +453,56 @@
         },
         {
           "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
-          "find": "if (t === \"DoWhileStatement\") {\n      const afterBody = inspectStmt(node[\"body\"], activeGuards);\n      if (node[\"test\"] !== undefined && node[\"test\"] !== null) {\n        inspectExpr(node[\"test\"], afterBody);\n      }\n      return activeGuards;\n    }",
+          "find": "if (t === \"DoWhileStatement\") {\n      inspectStmt(node[\"body\"], activeGuards);\n      if (node[\"test\"] !== undefined && node[\"test\"] !== null) {\n        inspectExpr(node[\"test\"], activeGuards);\n      }\n      return activeGuards;\n    }",
           "replace": "if (t === \"DoWhileStatement\") {\n      let cur = activeGuards;\n      if (node[\"test\"] !== undefined && node[\"test\"] !== null) {\n        cur = inspectExpr(node[\"test\"], cur);\n      }\n      inspectStmt(node[\"body\"], cur);\n      return cur;\n    }",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (t === \"DoWhileStatement\") {\n      inspectStmt(node[\"body\"], activeGuards);\n      if (node[\"test\"] !== undefined && node[\"test\"] !== null) {\n        inspectExpr(node[\"test\"], activeGuards);\n      }\n      return activeGuards;\n    }",
+          "replace": "if (t === \"DoWhileStatement\") {\n      const afterBody = inspectStmt(node[\"body\"], activeGuards);\n      if (node[\"test\"] !== undefined && node[\"test\"] !== null) {\n        inspectExpr(node[\"test\"], afterBody);\n      }\n      return activeGuards;\n    }",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (c[\"test\"] !== undefined && c[\"test\"] !== null) {\n            inspectExpr(c[\"test\"], afterDisc);\n          }\n          if (Arr.isArray(c[\"consequent\"])) {\n            inspectList(c[\"consequent\"], afterDisc, true);\n          }",
+          "replace": "const afterCaseTest =\n            c[\"test\"] !== undefined && c[\"test\"] !== null\n              ? inspectExpr(c[\"test\"], afterDisc)\n              : afterDisc;\n          if (Arr.isArray(c[\"consequent\"])) {\n            inspectList(c[\"consequent\"], afterCaseTest, true);\n          }",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (decl[\"id\"] !== undefined && decl[\"id\"] !== null) {\n          inspectPattern(decl[\"id\"], cur, false);\n        }",
+          "replace": "if (false && decl[\"id\"] !== undefined && decl[\"id\"] !== null) {\n          inspectPattern(decl[\"id\"], cur, false);\n        }",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (node[\"left\"] !== undefined && node[\"left\"] !== null) {",
+          "replace": "if (false && node[\"left\"] !== undefined && node[\"left\"] !== null) {",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (\n          node[\"handler\"][\"param\"] !== undefined &&\n          node[\"handler\"][\"param\"] !== null\n        ) {\n          inspectPattern(node[\"handler\"][\"param\"], activeGuards, false);\n        }",
+          "replace": "if (false) {\n          inspectPattern(node[\"handler\"][\"param\"], activeGuards, false);\n        }",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (t === \"AssignmentPattern\") {\n      inspectExpr(node[\"right\"], activeGuards);\n      inspectPattern(node[\"left\"], activeGuards, isAssignTarget);\n      return;\n    }",
+          "replace": "if (t === \"AssignmentPattern\") {\n      inspectPattern(node[\"left\"], activeGuards, isAssignTarget);\n      return;\n    }",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "inspectParams(root[\"params\"], emptyGuards);",
+          "replace": "void emptyGuards;",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "inspectParams(node[\"params\"], innerInit);",
+          "replace": "void innerInit;",
           "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
         },
         {
