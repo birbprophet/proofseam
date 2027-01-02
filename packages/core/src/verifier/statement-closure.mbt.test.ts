@@ -106,6 +106,7 @@ it.live(
                 Effect.result
               )
             );
+          let tamperedSpawns = 0;
           const tamperedRun = (config: V.LeanPolicyConfig) =>
             inspect({
               dir: base,
@@ -122,9 +123,13 @@ it.live(
                   path.join(swapped, "Dep", "Base.olean"),
                   target
                 );
+                tamperedSpawns += 1;
               },
             });
           if (!runFull) {
+            assert.isTrue(runTampered || runImports);
+            let completedTampered = false;
+            let completedImports = false;
             const pin = yield* pinOf(base, honest);
             const config = pinned(honest, pin);
             if (runTampered) {
@@ -134,6 +139,8 @@ it.live(
                   tampered.failure.code === "spoofing",
                 JSON.stringify(tampered)
               );
+              assert.isAtLeast(tamperedSpawns, 1);
+              completedTampered = true;
             }
             if (runImports) {
               const baseStatements = yield* Effect.fromResult(
@@ -147,7 +154,10 @@ it.live(
                 ["Dep.Base", "Dep.twice_eq"],
                 ["Local", "Local.half_le"],
               ]);
+              completedImports = true;
             }
+            assert.strictEqual(completedTampered, runTampered);
+            assert.strictEqual(completedImports, runImports);
             return;
           }
           const head = fixture("head", "by decide");
@@ -182,6 +192,7 @@ it.live(
             }
           );
           const completedPins = new Set<string>();
+          const completedRightPins = new Set<string>();
           const completedRefusedPins = new Set<string>();
           const verdict = yield* exhaustive({
             axes: { pin: PINS },
@@ -189,6 +200,7 @@ it.live(
               Effect.sync(() => {
                 if (axis.pin === "right") {
                   assert.isTrue(Result.isSuccess(runs.baseShown), axis.pin);
+                  completedRightPins.add(axis.pin);
                 } else {
                   const result =
                     axis.pin === "none" ? unpinnedNone : unpinnedWrong;
@@ -202,6 +214,7 @@ it.live(
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
           assert.sameMembers([...completedPins], ["none", "right", "wrong"]);
+          assert.sameMembers([...completedRightPins], ["right"]);
           assert.sameMembers([...completedRefusedPins], ["none", "wrong"]);
 
           const baseReceipt = yield* accepted({
@@ -238,6 +251,7 @@ it.live(
               runs.tampered.failure.code === "spoofing",
             JSON.stringify(runs.tampered)
           );
+          assert.isAtLeast(tamperedSpawns, 1);
           assert.strictEqual(baseStatements.specHash, baseReceipt.specHash);
           assert.deepStrictEqual(names(baseStatements.theorems), [
             ["Main", "Main.ok"],
