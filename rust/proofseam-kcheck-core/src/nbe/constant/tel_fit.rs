@@ -209,7 +209,7 @@ pub(super) fn fits_val_entry<'a, H: TelHost<'a>>(
     if info.size() <= fit_size {
         return fits_small(host, wanted, scope, actual);
     }
-    fits_mixed_guarded(host, wanted, scope, actual, fit_size)
+    Ok(!host.tel_hurried() && fits_mixed_guarded(host, wanted, scope, actual, fit_size)?)
 }
 
 #[inline(never)]

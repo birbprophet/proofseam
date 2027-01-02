@@ -256,7 +256,14 @@ fn the_newest_local_bounds_exactly_what_a_binder_captures() -> Made<()> {
                         for (own, other) in [(newest, newest), (lam_top, pi_top)] {
                             let sides = ((term, &scope, own), (goal, &frame, other));
                             let quick = pair_reach(&core.heap, sides.0, sides.1)?;
-                            assert_eq!(quick, both, "{height} {term:?} {goal:?}");
+                            let spread = [term, goal].map(|at| {
+                                let info = core.heap.terms.get(at);
+                                core.heap.terms.spread(at, info).is_some()
+                            });
+                            assert!(
+                                quick == both || spread.contains(&true) && both.within(quick),
+                                "{height} {term:?} {goal:?} {quick:?} {both:?}"
+                            );
                         }
                         assert_eq!(reach_from(&core.heap, term, &scope, lam_top)?, whole);
                         if core.heap.terms.get(term).uses_bound() {

@@ -7,6 +7,8 @@ use proofseam_kcheck_core::limits::Limits;
 use proofseam_kcheck_core::nbe::{Checker, Tables, Verified};
 
 const BLOCK: usize = 2 << 20;
+const SHARED: (usize, u32) = (1 << 12, 1 << 19);
+const ALONE: (usize, u32) = (1 << 13, 1 << 20);
 const STACK_BASE: usize = 8 << 20;
 const STACK_PER_DEPTH: usize = 8 << 10;
 
@@ -46,12 +48,13 @@ impl Pool {
 
     #[must_use]
     pub const fn new(jobs: usize, stack: usize) -> Self {
+        let (items, terms) = if jobs > 1 { SHARED } else { ALONE };
         Self {
             jobs,
             readers: 1,
             stack,
-            items: 1 << 12,
-            terms: 1 << 19,
+            items,
+            terms,
             block: BLOCK,
         }
     }

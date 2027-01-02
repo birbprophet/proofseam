@@ -820,6 +820,11 @@
       "markers": {}
     },
     {
+      "path": "rust/proofseam-kcheck-core/src/nbe/value/spread.rs",
+      "language": "rust",
+      "markers": {}
+    },
+    {
       "path": "rust/proofseam-kcheck-core/src/nbe/words.rs",
       "language": "rust",
       "markers": {}

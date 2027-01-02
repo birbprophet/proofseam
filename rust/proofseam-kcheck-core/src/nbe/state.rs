@@ -13,14 +13,15 @@ use super::fail::{Code, Fail, Res};
 use super::infer::infer_pi_memo::InferPiCache;
 use super::library::{Certified, Draft, Library, Meter, Own};
 use super::machine::ProjFrame;
-use super::recall::{Fixed, Found, Key, QuoteMap, Recall};
-use super::table::{Kept, Memo, Paged, hash1, index, stacked, try_box};
+use super::recall::{Fixed, Found, Key, QuoteMap, Recall, Sights};
+use super::table::{Kept, Memo, Paged, hash1, index, pair, stacked, try_box};
 use super::tables::Tables;
 use super::term::{Node, TermId};
 use super::value::{self, Cell, EPOCH, Heap, Reach, VAST_EPOCH, Val, WIDE_EPOCH};
 use super::words::Word;
 
 const MEMO_LIMIT: usize = 1 << 17;
+const EQUAL_LEVELS: u32 = 1 << 31;
 const QUOTE_MAP_LIMIT: usize = 1 << 22;
 const RECENT_BUCKETS: usize = 512;
 const MAX_RECENT_ENTRIES: usize = 4096;
@@ -513,8 +514,10 @@ pub(super) struct Caches {
     pub(super) far: [[Far; 2]; 2],
     pub(super) levels: Memo,
     pub(super) lists: Memo,
+    ranked: Memo,
     pub(super) rooted: Memo,
     pub(super) recall: Recall,
+    pub(super) sights: Sights,
     pub(super) infer_pi: InferPiCache,
     spare: (Memo, Memo, Memo),
     pub(super) stuck: Memo,
@@ -536,8 +539,10 @@ impl Caches {
             far: [const { [const { Far::new() }; 2] }; 2],
             levels: on.memo(5),
             lists: on.memo(5),
+            ranked: on.memo(5),
             rooted: on.memo(7),
             recall: Recall::new(),
+            sights: Sights::new(),
             infer_pi: InferPiCache::new(),
             spare: (on.memo(4), on.memo(0), on.memo(0)),
             stuck: on.memo(2),
@@ -555,7 +560,13 @@ impl Caches {
 
     fn memos(&self) -> impl Iterator<Item = &Memo> {
         let active = [&self.conv, &self.fits, &self.bodies];
-        let other = [&self.levels, &self.lists, &self.rooted, &self.stuck];
+        let other = [
+            &self.levels,
+            &self.lists,
+            &self.ranked,
+            &self.rooted,
+            &self.stuck,
+        ];
         let (a, b, c) = &self.spare;
         active.into_iter().chain(other).chain([a, b, c])
     }
@@ -567,6 +578,7 @@ impl Caches {
             .chain([
                 self.recent.size(),
                 self.recall.tables_size(),
+                self.sights.size(),
                 self.proj.size(),
                 self.telescopes.size(),
                 self.infer_pi.size(),
@@ -608,11 +620,13 @@ impl Caches {
         self.bodies.clear();
         self.levels.clear();
         self.lists.clear();
+        self.ranked.clear();
         self.rooted.clear();
         let (a, b, c) = &mut self.spare;
         [a, b, c].into_iter().for_each(Memo::clear);
         self.far.iter_mut().flatten().for_each(Far::clear);
         self.recall.clear();
+        self.sights.clear();
         self.infer_pi.clear();
         self.telescopes.clear();
         self.reset_ephemeral();
@@ -917,7 +931,8 @@ impl<'a> Core<'a> {
             self.caches.recall.widen(true);
         }
         if self.caches.enabled(10) {
-            self.heap.terms.note_copies(terms, kept);
+            let exact = self.caches.enabled(13);
+            self.heap.terms.note_copies(terms, kept, exact);
         }
     }
 
@@ -973,6 +988,11 @@ impl<'a> Core<'a> {
             Some(at) if at < self.visible => self.library.constants.get(at),
             _ => self.own.constant(name),
         }
+    }
+
+    #[inline]
+    pub(super) const fn hurried(&self) -> bool {
+        self.flags & FLAG_VAST != 0 && self.caches.pending.is_none()
     }
 
     #[inline]
@@ -1285,12 +1305,44 @@ impl<'a> Core<'a> {
         }
     }
 
+    const fn ranks(&self, a: LevelId, b: LevelId) -> bool {
+        self.hurried() && (a.0 | b.0) & EQUAL_LEVELS == 0
+    }
+
     pub(super) fn levels_equal(&mut self, a: LevelId, b: LevelId) -> Res<bool> {
         if a == b {
             return Ok(true);
         }
+        if !self.ranks(a, b) {
+            let equal = self.levels.is_equiv(a, b);
+            return self.level_res(equal);
+        }
+        let key = pair(a.0.min(b.0) | EQUAL_LEVELS, a.0.max(b.0));
+        if let Some(known) = self.caches.ranked.find(key) {
+            return Ok(known != 0);
+        }
         let equal = self.levels.is_equiv(a, b);
-        self.level_res(equal)
+        let equal = self.level_res(equal)?;
+        self.caches.ranked.keep(key, u32::from(equal));
+        Ok(equal)
+    }
+
+    pub(super) fn level_imax(&mut self, domain: LevelId, level: LevelId) -> Res<LevelId> {
+        if !self.ranks(domain, level) {
+            return self
+                .levels
+                .mk_imax(domain, level)
+                .ok_or_else(|| Fail::Nodes.into());
+        }
+        let key = pair(domain.0, level.0);
+        if let Some(known) = self.caches.ranked.find(key) {
+            return Ok(LevelId(known));
+        }
+        let made = self.levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
+        if !self.levels.exhausted() {
+            self.caches.ranked.keep(key, made.0);
+        }
+        Ok(made)
     }
 
     pub(super) fn level_zero(&mut self, level: LevelId) -> Res<bool> {

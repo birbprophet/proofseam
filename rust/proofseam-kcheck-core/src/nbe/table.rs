@@ -719,6 +719,7 @@ const ENTRIES_CLEAR_KEPT: usize = 1 << 10;
 const OUTLINE_INDEX_MASK: u32 = (1 << 24) - 1;
 const OUTLINE_MAX_ENTRIES: usize = (1 << 24) - 1;
 const OUTLINE_MAX_PROBE: usize = 32;
+const ROOMY: usize = 1 << 16;
 const NEARBY: u32 = 3;
 const FAR_STRIDE: usize = (1 << NEARBY) + 1;
 const HASH_MULT_32: u32 = 0x9e37_79b1;
@@ -848,7 +849,12 @@ impl OutlineTable {
 
     pub fn reset(&mut self, len: usize, kept: Kept) {
         (self.grow_failed, self.room) = (false, 0);
-        let size = len.saturating_mul(2).next_power_of_two();
+        let spare = if kept == Kept::Every && len > ROOMY {
+            0
+        } else {
+            len
+        };
+        let size = len.saturating_add(spare).next_power_of_two();
         self.entries.clear();
         if self.entries.capacity() > ENTRIES_MOST_KEPT {
             self.entries = Vec::new();

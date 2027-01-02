@@ -1,3 +1,4 @@
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -8,6 +9,7 @@ use super::super::super::fail::{Code, Fail, Res};
 use super::super::super::model::script::{LIMITS, Made, Script, Session, Setup};
 use super::super::super::state::{Core, Mode};
 use super::super::super::table::index;
+use super::super::super::term::{Node, TermId};
 use super::super::super::value::{Cell, Val};
 use crate::env::{Declaration, InductiveFlags};
 use crate::level::{Level as Known, LevelId, NameId};
@@ -97,6 +99,23 @@ fn format_level(core: &Core<'_>, id: LevelId, out: &mut String) {
     }
 }
 
+fn uses(core: &Core<'_>, term: TermId, idx: u32, seen: &mut BTreeSet<(TermId, u32)>) -> bool {
+    if !seen.insert((term, idx)) {
+        return false;
+    }
+    let inner = idx.saturating_add(1);
+    match core.node(term) {
+        Node::BVar(own) => own == idx,
+        Node::App(a, b) => uses(core, a, idx, seen) || uses(core, b, idx, seen),
+        Node::Lam(a, b) | Node::Pi(a, b) => uses(core, a, idx, seen) || uses(core, b, inner, seen),
+        Node::Let(a, b, c) => {
+            uses(core, a, idx, seen) || uses(core, b, idx, seen) || uses(core, c, inner, seen)
+        }
+        Node::Proj { value, .. } => uses(core, value, idx, seen),
+        _ => false,
+    }
+}
+
 fn format_val(core: &Core<'_>, val: Val, out: &mut String) {
     match core.heap.cell(val) {
         Cell::App { .. } | Cell::AppStep { .. } => {
@@ -155,7 +174,7 @@ fn format_val(core: &Core<'_>, val: Val, out: &mut String) {
                         out.push(',');
                     }
                     let captured = core.heap.peek(&scope, idx);
-                    if captured == Val::NONE {
+                    if captured == Val::NONE || !uses(core, term, idx, &mut BTreeSet::new()) {
                         out.push('_');
                     } else {
                         format_val(core, captured, out);

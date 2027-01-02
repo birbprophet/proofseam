@@ -1,4 +1,5 @@
 mod outline_and_edges_test;
+mod spread_test;
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -8,6 +9,7 @@ use super::super::table::{Kept, Paged, hash2, index, pair, ranks, split};
 use super::super::term::{Node, Term, TermId};
 use super::{COPIED, Copies, DEPTH, FAR, LAMBDA, PI, PROJECTIONS, VARIABLE};
 use crate::level::{LevelId, NameId};
+use spread_test::{Free, free_of};
 
 const UNKNOWN: (u64, u64) = (u64::MAX, u64::MAX);
 
@@ -298,9 +300,8 @@ fn renaming(
             },
         ) if (name, idx) == (other, at) => renaming(terms, value, inner, known),
         _ if left == right => {
-            let mask = terms.get(index(left.0))?.mask;
-            let free = (0..31).filter(|&at| mask.wrapping_shr(at) & 1 != 0);
-            Some(free.map(|at| (at, at)).collect())
+            let free = free_of(terms, left, &mut Free::new()).to_vec();
+            Some(free.into_iter().map(|at| (at, at)).collect())
         }
         _ => None,
     };
@@ -332,7 +333,7 @@ fn copies_matches_reference_across_batches_and_distant_dags() {
     let mut distant_hits = [0_usize; 2];
     for (mode, kept) in [Kept::Latest, Kept::Every].into_iter().enumerate() {
         for range in RANGES {
-            fast.note(&terms, range.clone(), kept);
+            fast.note(&terms, range.clone(), kept, false);
             ref_copies.note(&terms, range.clone(), kept);
             for id in 0..u32::try_from(terms.len()).unwrap_or(0) {
                 let tid = TermId(id);
@@ -378,7 +379,7 @@ fn every_copy_is_an_order_preserving_renaming_of_its_first() {
         copies.fit(terms.len());
         for range in RANGES {
             for kept in [Kept::Latest, Kept::Every] {
-                copies.note(&terms, range.clone(), kept);
+                copies.note(&terms, range.clone(), kept, false);
                 for id in (0..u32::try_from(terms.len()).unwrap_or(0)).map(TermId) {
                     let first = first_of(&mut copies, &terms, id);
                     if first != id {

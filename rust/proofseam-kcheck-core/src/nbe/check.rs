@@ -6,7 +6,7 @@ use core::num::NonZeroU32;
 
 use super::constant::{FIT_SIZE, TelCache, TelHost, expect_val_entry};
 use super::fail::{Fail, Res};
-use super::recall::Key;
+use super::recall::{Found, Key};
 use super::state::{Core, Side};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
@@ -96,6 +96,38 @@ impl Core<'_> {
 
     #[inline(never)]
     fn check_shared(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
+        let Some(context) = self.sighting(info, scope) else {
+            return self.check_keyed(term, info, scope, want);
+        };
+        let seen = self.caches.sights.find(term, context);
+        if let Some(ty) = NonZeroU32::new(seen.ty.0)
+            && !(want && seen.value == Val::NONE)
+        {
+            hit(Event::CheckKnown);
+            return Ok(Held {
+                ty,
+                value: seen.value,
+            });
+        }
+        let found = self.check_keyed(term, info, scope, want)?;
+        let Typed { ty, value } = found.typed();
+        self.caches.sights.note(term, context, Found { value, ty });
+        Ok(found)
+    }
+
+    #[inline]
+    const fn sighting(&self, info: &Term, scope: &Scope) -> Option<u32> {
+        if !self.hurried() || scope.root() != 0 || !self.caches.enabled(0) {
+            return None;
+        }
+        if info.closed() {
+            return Some(0);
+        }
+        self.heap.context_of(scope)
+    }
+
+    #[inline]
+    fn check_keyed(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
         let mut key = Key::EMPTY;
         self.heap.key_of(term, info, scope, &mut key)?;
         let known = self.caches.recalled(&key);
@@ -473,6 +505,10 @@ impl<'a> TelHost<'a> for Core<'a> {
     fn tel_walk(&mut self, count: usize) -> Res<()> {
         self.walk(count)
     }
+    #[inline]
+    fn tel_hurried(&self) -> bool {
+        self.hurried()
+    }
     fn tel_infer(&mut self, at: Val) -> Res<Val> {
         self.infer(at)
     }
@@ -516,6 +552,7 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
             Op::Eval(t, s) => self.eval(t, s).map(|v| (v, Val::NONE)),
             Op::Expect(a, w, s) => self.expect(a, w, s).map(|()| (Val::NONE, Val::NONE)),
             Op::Check(t, s, w) => self.check(t, s, w).map(|f| (f.ty, f.value)),
+            Op::Imax(a, b) => self.level_imax(a, b).map(|l| (Val(l.0), Val::NONE)),
             Op::CheckSort(t, s, w) => self.check_sort(t, s, w).map(|(l, v)| (Val(l.0), v)),
             Op::CheckVal(v, s, e, w) => self.check_goal(v, s, e, w).map(|v| (v, Val::NONE)),
             Op::Recalled(k) => {

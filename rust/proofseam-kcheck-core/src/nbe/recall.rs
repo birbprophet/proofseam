@@ -1,7 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::table::{Memo, Paged, Val, hash1, index, pair, split, try_vec};
+use super::table::{Memo, Paged, Val, hash_pair, hash1, index, pair, split, try_vec};
 use super::term::TermId;
 
 #[derive(Clone, Debug, Default)]
@@ -47,6 +47,88 @@ impl Fixed {
     pub(super) fn clear(&mut self) {
         self.base.clear();
         self.scratch.clear();
+    }
+}
+
+const SEEN_SLOTS: usize = 1 << 13;
+
+#[derive(Clone, Copy, Debug)]
+#[repr(C, align(16))]
+struct Sight {
+    term: u32,
+    context: u32,
+    found: Found,
+}
+
+impl Sight {
+    const EMPTY: Self = Self {
+        term: u32::MAX,
+        context: 0,
+        found: NOTHING,
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<Sight>() == 16);
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Sights {
+    slots: Vec<Sight>,
+    used: bool,
+}
+
+impl Sights {
+    pub(super) const fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            used: false,
+        }
+    }
+
+    #[inline]
+    fn place(term: TermId, context: u32) -> usize {
+        index(hash_pair(term.0, context)) & SEEN_SLOTS.wrapping_sub(1)
+    }
+
+    #[inline]
+    pub(super) fn find(&self, term: TermId, context: u32) -> Found {
+        match self.slots.get(Self::place(term, context)) {
+            Some(own) if own.term == term.0 && own.context == context => own.found,
+            _ => NOTHING,
+        }
+    }
+
+    #[inline]
+    pub(super) fn note(&mut self, term: TermId, context: u32, found: Found) {
+        if self.slots.is_empty() {
+            self.allocate();
+        }
+        if let Some(slot) = self.slots.get_mut(Self::place(term, context)) {
+            *slot = Sight {
+                term: term.0,
+                context,
+                found,
+            };
+            self.used = true;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn allocate(&mut self) {
+        if let Some(slots) = try_vec(SEEN_SLOTS, Sight::EMPTY) {
+            self.slots = slots;
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        if self.used {
+            self.slots.fill(Sight::EMPTY);
+            self.used = false;
+        }
+    }
+
+    pub(super) const fn size(&self) -> usize {
+        self.slots.len()
     }
 }
 
@@ -1350,6 +1432,8 @@ impl Recall {
     }
 }
 
+#[cfg(test)]
+mod sights_test;
 #[cfg(test)]
 mod single_probe_test;
 #[cfg(test)]
