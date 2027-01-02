@@ -102,9 +102,7 @@ const McpRequestSchema = Schema.Struct({
   params: Schema.optionalKey(
     Schema.Struct({
       name: Schema.optionalKey(Schema.String),
-      arguments: Schema.optionalKey(
-        Schema.Record(Schema.String, Schema.Unknown)
-      ),
+      arguments: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
     })
   ),
 });

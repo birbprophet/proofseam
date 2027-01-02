@@ -257,9 +257,44 @@ export const verifyWitnessTranscript: {
 export const TRACE_DIFF_SCHEMA_VERSION = "proofseam.trace-diff.v1";
 export const TRACE_SEAMS_SCHEMA_VERSION = "proofseam.trace-seams.v1";
 export const TRACE_VECTOR_SCHEMA_VERSION = "proofseam.trace-diff-vector.v1";
+export type TraceVal =
+  | undefined
+  | null
+  | boolean
+  | number
+  | string
+  | bigint
+  | ReadonlyArray<TraceVal>
+  | { readonly [key: string]: TraceVal };
+type TraceRec = Record<string, TraceVal>;
+const isRec = (v: unknown): v is TraceRec => {
+  if (typeof v !== "object" || v === null || Arr.isArray(v)) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+const isTraceVal = (v: unknown, seen = new Set<object>()): v is TraceVal => {
+  if (
+    v === undefined ||
+    v === null ||
+    typeof v === "boolean" ||
+    typeof v === "number" ||
+    typeof v === "string" ||
+    typeof v === "bigint"
+  )
+    return true;
+  if (typeof v !== "object" || seen.has(v)) return false;
+  seen.add(v);
+  const ok = Arr.isArray(v)
+    ? Arr.every(v, (item: unknown) => isTraceVal(item, seen))
+    : isRec(v) &&
+      Arr.every(Rec.values(v), (val: unknown) => isTraceVal(val, seen));
+  seen.delete(v);
+  return ok;
+};
+const TraceValue = S.declare((v: unknown): v is TraceVal => isTraceVal(v));
 export const TraceStep = St({
   tick: Nat,
-  state: S.Record(S.String, S.Unknown),
+  state: S.Record(S.String, TraceValue),
   actions: Opt(S.Unknown),
   events: Opt(A(S.Unknown)),
 });
@@ -384,18 +419,6 @@ const floatTag = (n: number) => {
   if (!Number.isFinite(n)) return n > 0 ? "Infinity" : "-Infinity";
   return Object.is(n, -0) ? "-0" : undefined;
 };
-type TraceVal =
-  | undefined
-  | null
-  | boolean
-  | number
-  | string
-  | bigint
-  | ReadonlyArray<TraceVal>
-  | { readonly [key: string]: TraceVal };
-type TraceRec = Record<string, TraceVal>;
-const isRec = (v: unknown): v is TraceRec =>
-  typeof v === "object" && v !== null && !Arr.isArray(v);
 const js = S.encodeSync(S.fromJsonString(S.String));
 export const encodeTraceJson = (v: unknown): string => {
   if (v === undefined) return '{"$undefined":true}';

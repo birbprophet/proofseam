@@ -12,7 +12,7 @@ import { formatSchemaIssueSummary } from "./rust-spec.ts";
 const DEPTH_ERR = "Type nesting exceeds max depth 8";
 const okArity = Num.between({ minimum: 2, maximum: 12 });
 const { Struct: St, Literal: Lit } = S;
-const ObjStr = S.fromJsonString(S.Record(S.String, S.Unknown));
+const ObjStr = S.fromJsonString(S.Record(S.String, S.Json));
 const U_INTS = ["u8", "u16", "u32", "u64", "u128", "usize"] as const;
 const I_INTS = ["i8", "i16", "i32", "i64", "i128", "isize"] as const;
 const pat = (re: RegExp) => WellFormedString.check(S.isPattern(re));
