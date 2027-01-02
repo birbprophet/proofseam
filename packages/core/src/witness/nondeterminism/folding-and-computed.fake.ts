@@ -86,17 +86,19 @@ export const testEquivalentAlternatives = () =>
             });
             const lines = reversed ? Arr.reverse(steps) : steps;
             const source = Arr.join(lines, "\n");
-            const aliases = collectAliases(
-              parseJsSync({ filename: "a.ts", source }).program
-            );
+            const used = `${source}\na${depth}.random();\nnew a${depth}();`;
+            const parsed = parseJsSync({
+              filename: "src/app.ts",
+              source: used,
+            });
+            const aliases = collectAliases(parsed.program);
             for (const name of Arr.makeBy(depth, (i) => `a${i + 1}`))
               assert.sameDeepMembers(
                 [...(aliases.get(name) ?? [])],
                 Arr.map(roots, (root) => [root]),
                 `${name} at depth ${depth}`
               );
-            const used = `${source}\na${depth}.random();\nnew a${depth}();`;
-            assert.deepStrictEqual(linesOf(used), [
+            assert.deepStrictEqual(linesOf(used, "src/app.ts", parsed), [
               ...(Arr.contains(roots, "Math") ? [depth + 1] : []),
               ...(Arr.contains(roots, "Date") ? [depth + 2] : []),
             ]);

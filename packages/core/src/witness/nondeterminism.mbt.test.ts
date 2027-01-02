@@ -1,4 +1,4 @@
-import { it } from "../split-suite.fake.ts";
+import { partitionControls } from "../split-suite.fake.ts";
 import {
   testConstantFolding,
   testEquivalentAlternatives,
@@ -17,6 +17,18 @@ import {
   testOverwritingVsReading,
   testWrappedAndAliasedSources,
 } from "./nondeterminism/sources-and-dates.fake.ts";
+
+const DELEGATED = [
+  "ignores a type-only or ambient import and follows the same import at run time",
+  "separates overwriting a source from reading it",
+  "follows a module loader through any chain of aliases",
+  "holds each reachable global once however many equivalent alternatives lead to it",
+  "folds constant expressions and local const strings for dynamic member access and module loads",
+  "detects indirect wall-clock reads via Reflect and Date invocation helpers",
+  "fails closed on unresolved computed property accesses on tracked globals and modules",
+] as const;
+
+const it = partitionControls(DELEGATED);
 
 it.effect(
   "follows Node modules through every import form",
