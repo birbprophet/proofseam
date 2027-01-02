@@ -303,6 +303,12 @@ const readRecord = <A, I>(schema: S.Codec<A, I>, text: string) =>
 
 const MAX_ELAN_PROXY_BYTES = 64 * 1024 * 1024;
 
+const safeStat = (p: string) =>
+  R.try(() => fs.statSync(p, { throwIfNoEntry: false }));
+
+const safeLstat = (p: string) =>
+  R.try(() => fs.lstatSync(p, { throwIfNoEntry: false }));
+
 const readElanSettings = (
   elanHome: string
 ): {
@@ -311,7 +317,7 @@ const readElanSettings = (
 } => {
   const realFile = realOf(join(elanHome, "settings.toml"));
   if (realFile === undefined) return { overrides: new Map() };
-  const st = fs.statSync(realFile, { throwIfNoEntry: false });
+  const st = R.getOrUndefined(safeStat(realFile));
   if (st?.isFile() !== true) return { overrides: new Map() };
   const parsed = R.try(() => Toml.parse(readUtf8Strict(realFile)));
   if (R.isFailure(parsed) || !isRec(parsed.success))
@@ -344,8 +350,16 @@ const readLeanToolchainFile = (
   | { readonly found: true; readonly value: string | undefined }
   | { readonly found: false } => {
   const file = join(dir, "lean-toolchain");
-  const st = fs.statSync(file, { throwIfNoEntry: false });
-  if (st?.isFile() !== true) return { found: false };
+  const st = safeStat(file);
+  if (R.isFailure(st)) return { found: true, value: undefined };
+  const stat = st.success;
+  if (stat === undefined) {
+    const ls = safeLstat(file);
+    return R.isFailure(ls) || ls.success !== undefined
+      ? { found: true, value: undefined }
+      : { found: false };
+  }
+  if (!stat.isFile()) return { found: false };
   const realFile = realOf(file);
   if (realFile === undefined) return { found: true, value: undefined };
   const text = R.getOrUndefined(R.try(() => readUtf8Strict(realFile)));
@@ -447,8 +461,8 @@ const resolveElanProxy = (i: {
   if (basename(binDir) !== "bin") return passthrough;
   const realElan = realOf(join(binDir, "elan"));
   if (realElan === undefined) return passthrough;
-  const cmdStat = fs.statSync(realCmd, { throwIfNoEntry: false });
-  const elanStat = fs.statSync(realElan, { throwIfNoEntry: false });
+  const cmdStat = R.getOrUndefined(safeStat(realCmd));
+  const elanStat = R.getOrUndefined(safeStat(realElan));
   if (
     cmdStat?.isFile() !== true ||
     elanStat?.isFile() !== true ||
@@ -495,7 +509,7 @@ const resolveElanProxy = (i: {
   const toolchainsDir = join(elanHome, "toolchains");
   for (const dir of elanToolchainDirs(toolchain)) {
     const candidate = join(toolchainsDir, dir, "bin", tool);
-    const st = fs.statSync(candidate, { throwIfNoEntry: false });
+    const st = R.getOrUndefined(safeStat(candidate));
     if (
       st?.isFile() !== true ||
       (st.mode & 0o111) === 0 ||
@@ -504,7 +518,7 @@ const resolveElanProxy = (i: {
       continue;
     const realCandidate = realOf(candidate);
     if (realCandidate === undefined || realCandidate === realElan) continue;
-    const candStat = fs.statSync(realCandidate, { throwIfNoEntry: false });
+    const candStat = R.getOrUndefined(safeStat(realCandidate));
     if (
       candStat === undefined ||
       (candStat.dev === elanStat.dev && candStat.ino === elanStat.ino)

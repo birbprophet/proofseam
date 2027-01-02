@@ -189,6 +189,7 @@ it.live(
             "missing-plus-no-fallback",
             "missing-env-no-fallback",
             "empty-file-no-fallback",
+            "symlink-loop-no-fallback",
             "traversal-specifier",
             "proxy-loop",
             "elan-itself",
@@ -262,6 +263,25 @@ it.live(
               }
               if (scenario === "empty-file-no-fallback") {
                 fs.writeFileSync(path.join(work, "lean-toolchain"), "   \n");
+                const stage = settled(
+                  stageProc({
+                    input: {
+                      cmd: proxyLean,
+                      args: ["--version"],
+                      cwd: work,
+                      identity: "fresh",
+                    },
+                    env,
+                  })
+                );
+                assert.strictEqual(stage.pin.identity.path, proxyLean);
+                return;
+              }
+              if (scenario === "symlink-loop-no-fallback") {
+                fs.symlinkSync(
+                  "lean-toolchain",
+                  path.join(work, "lean-toolchain")
+                );
                 const stage = settled(
                   stageProc({
                     input: {
@@ -386,7 +406,7 @@ it.live(
             })
           ),
       });
-      assert.strictEqual(verdict.runs, 9);
+      assert.strictEqual(verdict.runs, 10);
     }),
   60_000
 );
