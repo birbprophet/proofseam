@@ -393,7 +393,8 @@ export const auditOnce = (i: {
       : Effect.provideContext(base, shared)
   );
 };
-const CHECKER_CRASH = "leanchecker failed: Exited";
+const CHECKER_CRASH =
+  /^(?:leanchecker|kernel replay) failed: (?:Exited \(code (?:132|134|135|136|139)\)|Signaled \((?:SIGILL|SIGABRT|SIGBUS|SIGFPE|SIGSEGV)\))$/u;
 export const settled = <A, R>(
   run: Effect.Effect<Result.Result<A, VerifierError>, never, R>
 ) =>
@@ -401,7 +402,7 @@ export const settled = <A, R>(
     Effect.repeat({
       times: 4,
       while: (result) =>
-        Result.isFailure(result) && result.failure.message === CHECKER_CRASH,
+        Result.isFailure(result) && CHECKER_CRASH.test(result.failure.message),
     })
   );
 export const audit = (input: Parameters<typeof auditOnce>[0]) =>

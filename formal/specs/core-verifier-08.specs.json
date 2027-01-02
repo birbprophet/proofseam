@@ -85,6 +85,30 @@
           "find": "Arr.findFirst(closure, (m) => !built.has(m))",
           "replace": "Arr.head(closure)",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
+          "find": "return yield* Effect.fail(formatExitStatus(status));",
+          "replace": "return yield* Effect.fail(status._tag);",
+          "killedBy": "retries only bounded silent crash statuses and surfaces exit codes and signals"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
+          "find": "if (attempt < retries && isSilentCrashStatus(status)) continue;",
+          "replace": "if (attempt < retries) continue;",
+          "killedBy": "retries only bounded silent crash statuses and surfaces exit codes and signals"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
+          "find": "if (text !== \"\") return yield* Effect.fail(text);",
+          "replace": "if (text !== \"\" && attempt >= retries) return yield* Effect.fail(text);",
+          "killedBy": "retries only bounded silent crash statuses and surfaces exit codes and signals"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
+          "find": "const retries = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;",
+          "replace": "const retries = 0;",
+          "killedBy": "retries only bounded silent crash statuses and surfaces exit codes and signals"
         }
       ]
     },

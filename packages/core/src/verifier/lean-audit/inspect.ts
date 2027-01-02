@@ -30,6 +30,7 @@ import {
 import { makeOleanStage, stageExternalOleans } from "../olean-stage.ts";
 import {
   buildSandboxInvocation,
+  CHECKER_CRASH_MAX_RETRIES,
   compileCachedLeanBin,
   DRIVER_CACHES,
   execP,
@@ -360,6 +361,9 @@ export const inspectStatements = ({
         a0: inv.args,
         o: { cwd: rS, env: inv.env },
         g: mg,
+        ...(o?.retrySilentCrash === undefined
+          ? {}
+          : { retrySilentCrash: o.retrySilentCrash }),
       }).pipe(
         Effect.timeout(Duration.millis(ms)),
         Effect.mapError(afterModules(args)),
@@ -439,7 +443,10 @@ export const inspectStatements = ({
     const replay = exactReplay({
       closure: sc.closure,
       nonce: rnd,
-      checker: (m) => run("leanchecker", checker, [m]),
+      checker: (m) =>
+        run("leanchecker", checker, [m], {
+          retrySilentCrash: CHECKER_CRASH_MAX_RETRIES,
+        }),
       driver: (replayNonce, m) => runWorker("replay", replayNonce, [m]),
     });
     const [, { out, err }] = yield* Effect.all(

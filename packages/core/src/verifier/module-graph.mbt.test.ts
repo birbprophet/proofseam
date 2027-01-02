@@ -18,6 +18,8 @@ import {
 } from "./olean-harness.fake.ts";
 
 const TIMEOUT = 120_000;
+const FORGED_CHECKER_RE =
+  /leanchecker failed: (?!Exited(?: \(code \d+\))?$|Signaled \([^)]+\)$)/;
 const LEAVES = Arr.makeBy(5, (i) => `Graph.M${String(i)}`);
 const GRAPH_CAP_MIB = 1_536;
 const SHAPES = ["chain", "wide"] as const;
@@ -220,9 +222,7 @@ it.live(
                 refused({
                   result: second,
                   code: "process-failed",
-                  message: parent
-                    ? /kernel replay failed/
-                    : /leanchecker failed: (?!Exited$)/,
+                  message: parent ? /kernel replay failed/ : FORGED_CHECKER_RE,
                   label: dep,
                 });
               }),
