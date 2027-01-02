@@ -1,0 +1,226 @@
+import * as Str from "effect/String";
+
+const MAX_PARSE_NESTING_DEPTH = 1_024;
+const REGEX_KEYWORDS = new Set([
+  "await",
+  "case",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "export",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+const REGEX_AFTER_PAREN = new Set(["for", "if", "while", "with"]);
+
+const isIdentStart = (ch: string): boolean =>
+  (ch >= "a" && ch <= "z") ||
+  (ch >= "A" && ch <= "Z") ||
+  ch === "_" ||
+  ch === "$";
+
+const isIdentPart = (ch: string): boolean =>
+  isIdentStart(ch) || (ch >= "0" && ch <= "9");
+
+const isLineTerm = (ch: string): boolean =>
+  ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
+
+const isSpace = (ch: string): boolean =>
+  ch === " " || ch === "\t" || ch === "\f" || ch === "\v" || isLineTerm(ch);
+
+const scanQuoted = (src: string, start: number, quote: string): number => {
+  const n = src.length;
+  let i = start + 1;
+  while (i < n) {
+    const ch = src[i] ?? "";
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) return i + 1;
+    if (ch === "\n" || ch === "\r") return i;
+    i += 1;
+  }
+  return n;
+};
+
+const scanRegex = (src: string, start: number): number => {
+  const n = src.length;
+  let i = start + 1;
+  let inClass = false;
+  while (i < n) {
+    const ch = src[i] ?? "";
+    if (isLineTerm(ch)) return -1;
+    if (ch === "\\") {
+      const next = src[i + 1] ?? "";
+      if (i + 1 >= n || isLineTerm(next)) return -1;
+      i += 2;
+      continue;
+    }
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) {
+      i += 1;
+      while (i < n && isIdentStart(src[i] ?? "")) i += 1;
+      return i;
+    }
+    i += 1;
+  }
+  return -1;
+};
+
+export const assertParseDelimiterDepth = (source: string): void => {
+  const n = source.length;
+  let i = source[0] === "#" && source[1] === "!" ? 2 : 0;
+  if (i === 2) {
+    while (i < n && !isLineTerm(source[i] ?? "")) i += 1;
+  }
+  let depth = 0;
+  let canRegex = true;
+  let afterDot = false;
+  let prevWord = "";
+  const templateDepths: Array<number> = [];
+  const parenRegexAfter: Array<boolean> = [];
+  let inTemplate = false;
+  while (i < n) {
+    if (inTemplate) {
+      const ch = source[i] ?? "";
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === "`") {
+        inTemplate = false;
+        canRegex = false;
+        afterDot = false;
+        prevWord = "";
+        i += 1;
+        continue;
+      }
+      if (ch === "$" && source[i + 1] === "{") {
+        templateDepths.push(depth);
+        depth += 1;
+        if (depth > MAX_PARSE_NESTING_DEPTH)
+          throw new Error("Maximum syntax nesting depth exceeded");
+        inTemplate = false;
+        canRegex = true;
+        afterDot = false;
+        prevWord = "";
+        i += 2;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    const ch = source[i] ?? "";
+    if (isSpace(ch)) {
+      i += 1;
+      continue;
+    }
+    if (ch === "/") {
+      const next = source[i + 1] ?? "";
+      if (next === "/") {
+        i += 2;
+        while (i < n && !isLineTerm(source[i] ?? "")) i += 1;
+        continue;
+      }
+      if (next === "*") {
+        i += 2;
+        while (i + 1 < n && !(source[i] === "*" && source[i + 1] === "/"))
+          i += 1;
+        i = i + 1 < n ? i + 2 : n;
+        continue;
+      }
+      if (canRegex) {
+        const end = scanRegex(source, i);
+        if (end !== -1) {
+          i = end;
+          canRegex = false;
+          afterDot = false;
+          prevWord = "";
+          continue;
+        }
+      }
+      canRegex = true;
+      afterDot = false;
+      prevWord = "";
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = scanQuoted(source, i, ch);
+      canRegex = false;
+      afterDot = false;
+      prevWord = "";
+      continue;
+    }
+    if (ch === "`") {
+      inTemplate = true;
+      i += 1;
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      depth += 1;
+      if (depth > MAX_PARSE_NESTING_DEPTH)
+        throw new Error("Maximum syntax nesting depth exceeded");
+      if (ch === "(") parenRegexAfter.push(REGEX_AFTER_PAREN.has(prevWord));
+      canRegex = true;
+      afterDot = false;
+      prevWord = "";
+      i += 1;
+      continue;
+    }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      if (depth > 0) depth -= 1;
+      if (ch === "}" && templateDepths.at(-1) === depth) {
+        templateDepths.pop();
+        inTemplate = true;
+        i += 1;
+        continue;
+      }
+      if (ch === ")") canRegex = parenRegexAfter.pop() ?? false;
+      else canRegex = ch === "}";
+      afterDot = false;
+      prevWord = "";
+      i += 1;
+      continue;
+    }
+    if (isIdentStart(ch)) {
+      const start = i;
+      i += 1;
+      while (i < n && isIdentPart(source[i] ?? "")) i += 1;
+      const word = Str.slice(start, i)(source);
+      canRegex = !afterDot && REGEX_KEYWORDS.has(word);
+      afterDot = false;
+      prevWord = word;
+      continue;
+    }
+    if (ch >= "0" && ch <= "9") {
+      i += 1;
+      while (i < n && (isIdentPart(source[i] ?? "") || source[i] === "."))
+        i += 1;
+      canRegex = false;
+      afterDot = false;
+      prevWord = "";
+      continue;
+    }
+    if ((ch === "+" || ch === "-") && source[i + 1] === ch) {
+      i += 2;
+      afterDot = false;
+      prevWord = "";
+      continue;
+    }
+    afterDot = ch === ".";
+    canRegex = !afterDot;
+    prevWord = "";
+    i += 1;
+  }
+};
