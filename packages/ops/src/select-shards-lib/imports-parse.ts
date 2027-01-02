@@ -408,6 +408,52 @@ const erasedKeywordOffsets = (
   return offsets;
 };
 
+interface TokenCandidate {
+  readonly word: string;
+  readonly index: number;
+  readonly end: number;
+  readonly open: number;
+}
+
+const maskRange = (
+  code: string,
+  candidates: ReadonlyArray<TokenCandidate>,
+  from: number,
+  to: number
+): string => {
+  let out = "";
+  let cursor = 0;
+  for (let i = from; i < to; i += 1) {
+    const candidate = candidates[i];
+    if (candidate === undefined) continue;
+    out += `${code.slice(cursor, candidate.index)}1 1`;
+    cursor = candidate.end;
+  }
+  return out + code.slice(cursor);
+};
+
+const collectLiveCandidates = (
+  code: string,
+  candidates: ReadonlyArray<TokenCandidate>
+): ReadonlyArray<TokenCandidate> => {
+  if (candidates.length <= 1) return candidates;
+  const live: Array<TokenCandidate> = [];
+  const probe = (from: number, to: number): void => {
+    if (from >= to) return;
+    if (parsesAsModule(maskRange(code, candidates, from, to))) return;
+    if (to - from === 1) {
+      const only = candidates[from];
+      if (only !== undefined) live.push(only);
+      return;
+    }
+    const mid = from + Math.floor((to - from) / 2);
+    probe(from, mid);
+    probe(mid, to);
+  };
+  probe(0, candidates.length);
+  return live;
+};
+
 const findSpecifiers = (
   file: string,
   source: string,
@@ -435,6 +481,7 @@ const findSpecifiers = (
     allowProdRequire && !importsModule && hasLocalRequireBinding(code);
   let erasedKeywords: ReadonlySet<number> | undefined;
   let hasCreateRequire = false;
+  const candidates: Array<TokenCandidate> = [];
   for (const { 0: word, index } of source.matchAll(
     /\b(?:import|export|require|createRequire)\b/gu
   )) {
@@ -449,7 +496,7 @@ const findSpecifiers = (
       continue;
     }
     if (word === "createRequire") {
-      if (isUnmaskedToken(code, index, end)) hasCreateRequire = true;
+      candidates.push({ word, index, end, open: end });
       continue;
     }
     let open = skipGaps(code, end);
@@ -457,6 +504,16 @@ const findSpecifiers = (
       open = skipGaps(code, open + 2);
     if (word === "export" || (word === "import" && code[open] !== "("))
       continue;
+    candidates.push({ word, index, end, open });
+  }
+  for (const { word, index, end, open } of collectLiveCandidates(
+    code,
+    candidates
+  )) {
+    if (word === "createRequire") {
+      if (isUnmaskedToken(code, index, end)) hasCreateRequire = true;
+      continue;
+    }
     if (
       word === "require" &&
       (localRequire || isPropertyKey(code, index, open))

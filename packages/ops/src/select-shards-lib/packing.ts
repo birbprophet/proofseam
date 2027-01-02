@@ -35,6 +35,11 @@ export interface FormalShard {
   readonly seconds: number;
 }
 
+const packSlotsCache = new WeakMap<
+  ReadonlyArray<FormalSuite>,
+  Map<string, ReadonlyArray<FormalShard>>
+>();
+
 export const packSlots = ({
   suites,
   numbered,
@@ -46,6 +51,11 @@ export const packSlots = ({
   readonly targetSeconds?: number | undefined;
   readonly maxShards?: number | undefined;
 }): ReadonlyArray<FormalShard> => {
+  const cacheKey = `${targetSeconds}:${maxShards ?? ""}`;
+  if (suites === numbered) {
+    const cached = packSlotsCache.get(numbered)?.get(cacheKey);
+    if (cached !== undefined) return cached;
+  }
   const bySlot = (a: FormalSuite, b: FormalSuite): number => {
     if (a.breaks !== b.breaks) return b.breaks - a.breaks;
     return a.path < b.path ? -1 : 1;
@@ -67,8 +77,14 @@ export const packSlots = ({
   const limit = maxShards === undefined ? desired : bounded;
   const capped = desired < limit ? desired : limit;
   const count = costs.length < capped ? costs.length : capped;
-  const nextStart = (workers: ReadonlyArray<number>): number =>
-    workers.reduce((earliest, time) => (time < earliest ? time : earliest));
+  const nextStart = (workers: ReadonlyArray<number>): number => {
+    let earliest = workers[0] ?? 0;
+    for (let i = 1; i < workers.length; i += 1) {
+      const time = workers[i] ?? earliest;
+      if (time < earliest) earliest = time;
+    }
+    return earliest;
+  };
   const bins = Array.from({ length: count }, () => ({
     slots: new Array<number>(),
     workers: new Array<number>(0, 0, 0),
@@ -87,11 +103,20 @@ export const packSlots = ({
     lightest.slots.push(slot);
     lightest.seconds += seconds;
   }
-  return bins.map(({ slots, seconds }) => ({
+  const result = bins.map(({ slots, seconds }) => ({
     slots,
     seconds,
     total: numbered.length,
   }));
+  if (suites === numbered) {
+    let byKey = packSlotsCache.get(numbered);
+    if (byKey === undefined) {
+      byKey = new Map();
+      packSlotsCache.set(numbered, byKey);
+    }
+    byKey.set(cacheKey, result);
+  }
+  return result;
 };
 
 export const packFormalShards = (

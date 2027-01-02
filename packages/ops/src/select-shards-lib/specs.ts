@@ -11,6 +11,8 @@ type JsonValue =
   | ReadonlyArray<JsonValue>
   | { readonly [key: string]: JsonValue };
 
+const JSON_NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/uy;
+
 export const parseStrictJson = (input: string): JsonValue => {
   let i = 0;
   const len = input.length;
@@ -35,15 +37,18 @@ export const parseStrictJson = (input: string): JsonValue => {
   const parseString = (): string => {
     expect('"');
     let out = "";
+    let chunkStart = i;
     while (i < len) {
       const code = input.charCodeAt(i);
       if (code === 0x22) {
+        const chunk = input.slice(chunkStart, i);
         i += 1;
-        return out;
+        return out === "" ? chunk : out + chunk;
       }
       if (code < 0x20)
         throw new Error(`unescaped control character at offset ${i}`);
       if (code === 0x5c) {
+        if (i > chunkStart) out += input.slice(chunkStart, i);
         i += 1;
         const esc = input[i];
         i += 1;
@@ -71,16 +76,16 @@ export const parseStrictJson = (input: string): JsonValue => {
         } else {
           throw new Error(`invalid escape at offset ${i}`);
         }
+        chunkStart = i;
       } else {
-        out += input[i] ?? "";
         i += 1;
       }
     }
     throw new Error("unterminated string");
   };
   const parseNumber = (): number => {
-    const rest = input.slice(i);
-    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/u.exec(rest);
+    JSON_NUMBER.lastIndex = i;
+    const match = JSON_NUMBER.exec(input);
     if (match === null) throw new Error(`invalid number at offset ${i}`);
     i += match[0].length;
     const value = Number(match[0]);

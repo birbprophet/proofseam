@@ -6,6 +6,7 @@ import {
   closeFormalSuites,
   closeTriggers,
   coreMbtFiles,
+  helperFiles,
   readProductionModules,
   type SourceTree,
 } from "./imports.ts";
@@ -165,22 +166,24 @@ export const runCli = (
         if (diff.some((field, index) => index % 2 === 0 && field === "D"))
           throw new Error("deletion or rename");
         changed = diff.filter((_, index) => index % 2 === 1);
-        const closed = closeFormalSuites({ suites, tree });
+        const helperSources = helperFiles(tree);
+        const pkgFiles = [...tree.files].filter(
+          (file) =>
+            CODE_FILE.test(file) &&
+            PKG_CODE.test(file) &&
+            !file.startsWith("packages/ops/src/fixtures/")
+        );
+        const seenSources = new Set(helperSources.map(([file]) => file));
+        const combinedSources = [...helperSources];
+        for (const file of pkgFiles)
+          if (!seenSources.has(file))
+            combinedSources.push([file, tree.read(file)]);
+        const modules = readProductionModules(combinedSources);
+        const closed = closeFormalSuites({ suites, tree, modules });
         let dependents: ReadonlyMap<string, ReadonlySet<string>> | undefined;
         try {
-          const allPkgSources = [...tree.files]
-            .filter(
-              (file) =>
-                CODE_FILE.test(file) &&
-                PKG_CODE.test(file) &&
-                !file.startsWith("packages/ops/src/fixtures/")
-            )
-            .map((file) => [file, tree.read(file)] as const);
-          if (allPkgSources.length > 0)
-            dependents = buildReverseImports({
-              tree,
-              modules: readProductionModules(allPkgSources),
-            });
+          if (pkgFiles.length > 0)
+            dependents = buildReverseImports({ tree, modules });
         } catch (cause) {
           process.stderr.write(`reverse closure fallback: ${String(cause)}\n`);
         }

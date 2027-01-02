@@ -9,7 +9,6 @@ import * as Str from "effect/String";
 
 import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import {
-  closeFormalSuites,
   closeTriggers,
   isUnsafePath,
   parseFormalSuites,
@@ -247,20 +246,9 @@ export const testGeneratedImportGraph = () =>
     const badCases = Arr.flatMap(BAD_SOURCES, (source) =>
       Arr.map([0, 1, 2], (hops) => ({ source, hops }))
     );
-    const badClosers = closeAll(
-      Arr.map(badCases, ({ source, hops }) => caseOf(source, hops))
+    const badEntries = Arr.map(badCases, ({ source, hops }) =>
+      caseOf(source, hops)
     );
-    const badVerdict = yield* exhaustive({
-      axes: { index: Arr.range(0, badCases.length - 1) },
-      prop: ({ index }) =>
-        Effect.sync(() => {
-          const close = badClosers[index];
-          assert.isDefined(close);
-          assert.throws(close, undefined, undefined, badCases[index]?.source);
-        }),
-    });
-    assert.strictEqual(badVerdict._tag, "Passed", JSON.stringify(badVerdict));
-
     const goodCases = [
       ...Arr.map(GOOD_TARGETS, ([specifier, files]) => ({
         source: `import "${specifier}";`,
@@ -286,22 +274,6 @@ export const testGeneratedImportGraph = () =>
       ),
     ];
     const goodEntries = Arr.map(goodCases, ({ source }) => caseOf(source));
-    const goodClosers = closeAll(goodEntries);
-    const goodVerdict = yield* exhaustive({
-      axes: { index: Arr.range(0, goodCases.length - 1) },
-      prop: ({ index }) =>
-        Effect.sync(() => {
-          const { source, files } = goodCases[index] ?? {};
-          const entry = goodEntries[index];
-          assert.isDefined(entry);
-          assert.deepStrictEqual(
-            presentIn(goodClosers[index]?.(), entry.tree),
-            [suitePath, ...(files ?? [])],
-            source
-          );
-        }),
-    });
-    assert.strictEqual(goodVerdict._tag, "Passed", JSON.stringify(goodVerdict));
     const twinFiles = Arr.dedupe(
       Arr.flatMap(TWIN_IMPORTS, ([, files]) => files)
     );
@@ -331,7 +303,67 @@ export const testGeneratedImportGraph = () =>
     const twinEntries = Arr.map(twinCases, ({ source, present }) =>
       twinTree(source, present)
     );
-    const twinClosers = closeAll(twinEntries);
+    const packageEntry = twinTree('import "./folder";', [
+      "folder/index.ts",
+      "folder/package.json",
+    ]);
+    const missingEntry = {
+      suites: parseFormalSuites({
+        mbt: { [suitePath]: { covers: [`${WITNESS}/gone.ts`] } },
+      }),
+      tree: treeOf({ [suitePath]: "" }),
+    };
+    const symlinkBase = caseOf("export {};");
+    const symlinkEntries = Arr.map(
+      ["docs/a.md", `${WITNESS}/linked.js`],
+      (covered) => ({
+        ...symlinkBase,
+        suites: parseFormalSuites({
+          mbt: { [suitePath]: { covers: [covered] } },
+        }),
+      })
+    );
+    const allClosers = closeAll([
+      ...badEntries,
+      ...goodEntries,
+      ...twinEntries,
+      packageEntry,
+      missingEntry,
+      ...symlinkEntries,
+    ]);
+    const goodOffset = badEntries.length;
+    const twinOffset = goodOffset + goodEntries.length;
+    const packageOffset = twinOffset + twinEntries.length;
+    const missingOffset = packageOffset + 1;
+    const symlinkOffset = missingOffset + 1;
+
+    const badVerdict = yield* exhaustive({
+      axes: { index: Arr.range(0, badCases.length - 1) },
+      prop: ({ index }) =>
+        Effect.sync(() => {
+          const close = allClosers[index];
+          assert.isDefined(close);
+          assert.throws(close, undefined, undefined, badCases[index]?.source);
+        }),
+    });
+    assert.strictEqual(badVerdict._tag, "Passed", JSON.stringify(badVerdict));
+
+    const goodVerdict = yield* exhaustive({
+      axes: { index: Arr.range(0, goodCases.length - 1) },
+      prop: ({ index }) =>
+        Effect.sync(() => {
+          const { source, files } = goodCases[index] ?? {};
+          const entry = goodEntries[index];
+          assert.isDefined(entry);
+          assert.deepStrictEqual(
+            presentIn(allClosers[goodOffset + index]?.(), entry.tree),
+            [suitePath, ...(files ?? [])],
+            source
+          );
+        }),
+    });
+    assert.strictEqual(goodVerdict._tag, "Passed", JSON.stringify(goodVerdict));
+
     const twinVerdict = yield* exhaustive({
       axes: { index: Arr.range(0, twinCases.length - 1) },
       prop: ({ index }) =>
@@ -341,7 +373,7 @@ export const testGeneratedImportGraph = () =>
           assert.isDefined(twin);
           assert.isDefined(entry);
           const { source, watched, expected } = twin;
-          const closed = twinClosers[index]?.() ?? [];
+          const closed = allClosers[twinOffset + index]?.() ?? [];
           assert.isAbove(expected.length, 0, source);
           assert.deepStrictEqual(
             Arr.filter(
@@ -356,24 +388,12 @@ export const testGeneratedImportGraph = () =>
         }),
     });
     assert.strictEqual(twinVerdict._tag, "Passed", JSON.stringify(twinVerdict));
-    const [closePackage] = closeAll([
-      twinTree('import "./folder";', [
-        "folder/index.ts",
-        "folder/package.json",
-      ]),
-    ]);
+    const closePackage = allClosers[packageOffset];
     assert.isDefined(closePackage);
     assert.throws(closePackage, /unsupported package import/u);
-    assert.throws(
-      () =>
-        closeFormalSuites({
-          suites: parseFormalSuites({
-            mbt: { [suitePath]: { covers: [`${WITNESS}/gone.ts`] } },
-          }),
-          tree: treeOf({ [suitePath]: "" }),
-        }),
-      /missing source file/u
-    );
+    const closeMissing = allClosers[missingOffset];
+    assert.isDefined(closeMissing);
+    assert.throws(closeMissing, /missing source file/u);
     for (const covered of [
       "docs/./a.md",
       "docs//a.md",
@@ -389,15 +409,9 @@ export const testGeneratedImportGraph = () =>
         /invalid trigger path/u
       );
     }
-    for (const covered of ["docs/a.md", `${WITNESS}/linked.js`])
-      assert.throws(
-        () =>
-          closeFormalSuites({
-            ...caseOf("export {};"),
-            suites: parseFormalSuites({
-              mbt: { [suitePath]: { covers: [covered] } },
-            }),
-          }),
-        /unsupported symbolic link/u
-      );
+    for (let index = 0; index < symlinkEntries.length; index += 1) {
+      const closeSymlink = allClosers[symlinkOffset + index];
+      assert.isDefined(closeSymlink);
+      assert.throws(closeSymlink, /unsupported symbolic link/u);
+    }
   });

@@ -15,9 +15,7 @@ import {
   execFileAsync,
   FIXTURE_TSCONFIG,
   readPath,
-  readSelectShardsSources,
   SCRIPT,
-  SCRIPT_FILES,
   WITNESS,
 } from "./shared.fake.ts";
 
@@ -64,7 +62,6 @@ export const runPushAndNonDiffCases = () =>
         "tsconfig.json": FIXTURE_TSCONFIG,
         "docs/a.md": "a\n",
         "docs/b.md": "b\n",
-        ...readSelectShardsSources(),
         [suite("wide")]: 'import "./h.js";\n',
         [`${WITNESS}/h.js`]: "export {};\n",
         [`${WITNESS}/h.ts`]: "export {};\n",
@@ -95,8 +92,9 @@ export const runPushAndNonDiffCases = () =>
       }
       yield* git(repo, "add", "-A");
       yield* git(repo, "commit", "-q", "-m", "base");
-      const c0 = yield* git(repo, "rev-parse", "HEAD");
-      const c0Tree = yield* git(repo, "rev-parse", "HEAD^{tree}");
+      const [c0 = "", c0Tree = ""] = Str.split("\n")(
+        yield* git(repo, "rev-parse", "HEAD", "HEAD^{tree}")
+      );
 
       yield* git(repo, "checkout", "-q", "-b", "diverged");
       fs.appendFileSync(path.join(repo, "docs/b.md"), "diverged\n");
@@ -112,54 +110,72 @@ export const runPushAndNonDiffCases = () =>
       yield* git(repo, "commit", "-q", "-a", "-m", "edit2");
       const c2 = yield* git(repo, "rev-parse", "HEAD");
 
+      const helper = `${WITNESS}/h.js`;
       const sparse = path.join(root, "sparse");
-      yield* git(
-        root,
-        "clone",
-        "-q",
-        "--filter=blob:none",
-        "--no-checkout",
-        `file://${repo}`,
-        sparse
-      );
-      yield* git(
-        sparse,
-        "sparse-checkout",
-        "set",
-        "--no-cone",
-        "specs.json",
-        ...SCRIPT_FILES
-      );
-      yield* git(sparse, "checkout", "-q", "main");
-
       const deleted = path.join(root, "deleted");
       const renamed = path.join(root, "renamed");
-      for (const cwd of [deleted, renamed]) {
-        fs.cpSync(repo, cwd, { recursive: true });
-        const helper = `${WITNESS}/h.js`;
-        if (cwd === deleted) yield* git(cwd, "rm", helper);
-        else yield* git(cwd, "mv", helper, `${WITNESS}/moved.js`);
-        yield* git(cwd, "commit", "-q", "-m", "remove one resolution");
-      }
       const rollbackRepo = path.join(root, "rollback");
-      fs.cpSync(repo, rollbackRepo, { recursive: true });
-      yield* git(rollbackRepo, "checkout", "-q", c0);
-
       const failFileRepo = path.join(root, "fail-file");
-      fs.cpSync(repo, failFileRepo, { recursive: true });
-      fs.mkdirSync(path.join(failFileRepo, "scripts"), { recursive: true });
-      fs.writeFileSync(
-        path.join(failFileRepo, "scripts/unknown.ts"),
-        "export const x = 1;\n"
-      );
-      yield* git(failFileRepo, "add", "-A");
-      yield* git(failFileRepo, "commit", "-q", "-m", "unknown");
-
       const sidecarRepo = path.join(root, "sidecar");
-      fs.cpSync(repo, sidecarRepo, { recursive: true });
-      fs.writeFileSync(path.join(sidecarRepo, "docs/extra.spec.json"), "{}");
-      yield* git(sidecarRepo, "add", "-A");
-      yield* git(sidecarRepo, "commit", "-q", "-m", "sidecar");
+      yield* Effect.all(
+        [
+          Effect.gen(function* () {
+            yield* git(
+              root,
+              "clone",
+              "-q",
+              "--filter=blob:none",
+              "--no-checkout",
+              `file://${repo}`,
+              sparse
+            );
+            yield* git(
+              sparse,
+              "sparse-checkout",
+              "set",
+              "--no-cone",
+              "specs.json"
+            );
+            yield* git(sparse, "checkout", "-q", "main");
+          }),
+          Effect.gen(function* () {
+            fs.cpSync(repo, deleted, { recursive: true });
+            yield* git(deleted, "rm", helper);
+            yield* git(deleted, "commit", "-q", "-m", "remove one resolution");
+          }),
+          Effect.gen(function* () {
+            fs.cpSync(repo, renamed, { recursive: true });
+            yield* git(renamed, "mv", helper, `${WITNESS}/moved.js`);
+            yield* git(renamed, "commit", "-q", "-m", "remove one resolution");
+          }),
+          Effect.gen(function* () {
+            fs.cpSync(repo, rollbackRepo, { recursive: true });
+            yield* git(rollbackRepo, "checkout", "-q", c0);
+          }),
+          Effect.gen(function* () {
+            fs.cpSync(repo, failFileRepo, { recursive: true });
+            fs.mkdirSync(path.join(failFileRepo, "scripts"), {
+              recursive: true,
+            });
+            fs.writeFileSync(
+              path.join(failFileRepo, "scripts/unknown.ts"),
+              "export const x = 1;\n"
+            );
+            yield* git(failFileRepo, "add", "-A");
+            yield* git(failFileRepo, "commit", "-q", "-m", "unknown");
+          }),
+          Effect.gen(function* () {
+            fs.cpSync(repo, sidecarRepo, { recursive: true });
+            fs.writeFileSync(
+              path.join(sidecarRepo, "docs/extra.spec.json"),
+              "{}"
+            );
+            yield* git(sidecarRepo, "add", "-A");
+            yield* git(sidecarRepo, "commit", "-q", "-m", "sidecar");
+          }),
+        ],
+        { concurrency: 4, discard: true }
+      );
 
       const runSelect = (input: {
         readonly cwd: string;
@@ -182,24 +198,25 @@ export const runPushAndNonDiffCases = () =>
             })
           ),
           ({ stdout, stderr }) => {
-            assert.include(stderr, "formal ");
-            if (input.ref === "refs/heads/main")
-              assert.include(stderr, "main push");
             const matrix = decodeMatrix(
               /^matrix=(.*)$/mu.exec(stdout)?.[1] ?? "[]"
             );
             const formal = Arr.filter(matrix, (entry) => entry.formal);
             return {
-              formal: Arr.map(formal, (entry) => ({
-                scoped: entry.formal_scoped,
-                slots: entry.formal_slots,
-                total: entry.formal_total,
-              }))[0],
-              lean: Arr.some(matrix, (entry) => entry.lean),
-              core: Arr.some(matrix, (entry) => entry.core_mbt),
-              dogfood: Arr.some(matrix, (entry) => entry.dogfood),
-              packages: /^packages=(.*)$/mu.exec(stdout)?.[1] === "true",
-              rust: /^rust=(.*)$/mu.exec(stdout)?.[1] === "true",
+              stderr,
+              ref: input.ref,
+              result: {
+                formal: Arr.map(formal, (entry) => ({
+                  scoped: entry.formal_scoped,
+                  slots: entry.formal_slots,
+                  total: entry.formal_total,
+                }))[0],
+                lean: Arr.some(matrix, (entry) => entry.lean),
+                core: Arr.some(matrix, (entry) => entry.core_mbt),
+                dogfood: Arr.some(matrix, (entry) => entry.dogfood),
+                packages: /^packages=(.*)$/mu.exec(stdout)?.[1] === "true",
+                rust: /^rust=(.*)$/mu.exec(stdout)?.[1] === "true",
+              },
             };
           }
         );
@@ -373,17 +390,21 @@ export const runPushAndNonDiffCases = () =>
         },
       ] as const;
 
+      const outcomes = yield* Effect.forEach(cases, runSelect, {
+        concurrency: 4,
+      });
       const verdict = yield* exhaustive({
         axes: { index: Arr.range(0, cases.length - 1) },
         prop: ({ index }) =>
-          Effect.gen(function* () {
+          Effect.sync(() => {
             const entry = cases[index];
+            const outcome = outcomes[index];
             assert.isDefined(entry);
-            assert.deepStrictEqual(
-              yield* runSelect(entry),
-              entry.want,
-              entry.label
-            );
+            assert.isDefined(outcome);
+            assert.include(outcome.stderr, "formal ");
+            if (outcome.ref === "refs/heads/main")
+              assert.include(outcome.stderr, "main push");
+            assert.deepStrictEqual(outcome.result, entry.want, entry.label);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));

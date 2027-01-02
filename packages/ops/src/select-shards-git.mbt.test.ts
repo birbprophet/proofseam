@@ -16,9 +16,7 @@ import {
   execFileAsync,
   FIXTURE_TSCONFIG,
   readPath,
-  readSelectShardsSources,
   SCRIPT,
-  SCRIPT_FILES,
   UNLOADABLE_SOURCES,
   WITNESS,
 } from "./select-shards-git/shared.fake.ts";
@@ -32,7 +30,6 @@ it.live(
         "tsconfig.json": FIXTURE_TSCONFIG,
         "docs/a.md": "a",
         "docs/b.md": "b",
-        ...readSelectShardsSources(),
         [suite("wide")]: "export {};",
         [suite("deep")]: 'import { a } from "./direct.ts";',
         [suite("alias")]: 'import "@proofseam/core/witness/aliased";',
@@ -239,8 +236,7 @@ it.live(
                         "sparse-checkout",
                         "set",
                         "--no-cone",
-                        "specs.json",
-                        ...SCRIPT_FILES
+                        "specs.json"
                       );
                       yield* git(clone, "checkout", "-q", "main");
                       assert.isFalse(

@@ -147,8 +147,58 @@ const repoTree = (repoRoot: string): SourceTree => {
   };
 };
 
+const NESTED_IMPORT_HINT =
+  /\bimport(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*)*\(|\b(?:declare|module|namespace)\b/u;
+
+const META_KEYS = new Set([
+  "type",
+  "loc",
+  "start",
+  "end",
+  "extra",
+  "tokens",
+  "comments",
+]);
+
+const LEAF_TYPES = new Set([
+  "StringLiteral",
+  "NumericLiteral",
+  "BooleanLiteral",
+  "NullLiteral",
+  "RegExpLiteral",
+  "TemplateElement",
+  "DirectiveLiteral",
+  "TSStringKeyword",
+  "TSNumberKeyword",
+  "TSBooleanKeyword",
+  "TSVoidKeyword",
+  "TSUnknownKeyword",
+  "TSAnyKeyword",
+  "TSUndefinedKeyword",
+  "TSNullKeyword",
+  "TSNeverKeyword",
+]);
+
 const babelSpecifiers = (file: string, source: string): Array<string> => {
   const found = new Set<string>();
+  const program = parse(source, {
+    sourceType: "module",
+    createImportExpressions: true,
+    attachComment: false,
+    plugins: Str.endsWith("x")(file) ? ["typescript", "jsx"] : ["typescript"],
+  }).program;
+  if (!NESTED_IMPORT_HINT.test(source)) {
+    for (const stmt of program.body)
+      if (
+        stmt.type === "ImportDeclaration" ||
+        stmt.type === "ExportNamedDeclaration" ||
+        stmt.type === "ExportAllDeclaration"
+      ) {
+        const src = stmt.source;
+        if (src !== null && src !== undefined) found.add(src.value);
+      }
+    return [...found].sort();
+  }
   const visit = (node: unknown): void => {
     if (Arr.isArray(node)) {
       for (const child of node)
@@ -157,39 +207,34 @@ const babelSpecifiers = (file: string, source: string): Array<string> => {
     }
     if (!P.isObject(node)) return;
     const type = P.hasProperty(node, "type") ? node.type : undefined;
-    if (
-      typeof type === "string" &&
-      (Str.startsWith("Import")(type) ||
-        Str.startsWith("Export")(type) ||
-        Str.startsWith("TSImportType")(type))
-    ) {
-      const reqKey = type === "TSImportType" ? "argument" : "source";
-      const request = P.hasProperty(node, reqKey) ? node[reqKey] : undefined;
-      if (P.hasProperty(request, "value") && typeof request.value === "string")
-        found.add(request.value);
-    }
-    for (const key of R.keys(node)) {
+    if (typeof type === "string") {
+      if (LEAF_TYPES.has(type)) return;
       if (
-        key === "loc" ||
-        key === "start" ||
-        key === "end" ||
-        key === "extra" ||
-        key === "tokens" ||
-        key === "comments"
-      )
-        continue;
-      if (!P.hasProperty(node, key)) continue;
-      const child = node[key];
-      if (child !== null && typeof child === "object") visit(child);
+        Str.startsWith("Import")(type) ||
+        Str.startsWith("Export")(type) ||
+        Str.startsWith("TSImportType")(type)
+      ) {
+        const reqKey = type === "TSImportType" ? "argument" : "source";
+        const request = P.hasProperty(node, reqKey) ? node[reqKey] : undefined;
+        if (
+          P.hasProperty(request, "value") &&
+          typeof request.value === "string"
+        )
+          found.add(request.value);
+      }
+    }
+    for (const key in node) {
+      if (
+        Object.hasOwn(node, key) &&
+        !META_KEYS.has(key) &&
+        P.hasProperty(node, key)
+      ) {
+        const child = node[key];
+        if (child !== null && typeof child === "object") visit(child);
+      }
     }
   };
-  visit(
-    parse(source, {
-      sourceType: "module",
-      createImportExpressions: true,
-      plugins: Str.endsWith("x")(file) ? ["typescript", "jsx"] : ["typescript"],
-    }).program
-  );
+  visit(program);
   return [...found].sort();
 };
 

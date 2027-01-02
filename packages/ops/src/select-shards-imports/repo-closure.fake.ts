@@ -118,12 +118,16 @@ export const testRepoClosureAndHarnesses = (repoRoot: string) =>
     assert.isAbove(harnesses.length, 3);
     for (const harness of harnesses) {
       const undeclared = closeFormalSuites({
-        suites: Arr.map(suites, (suite) => ({
-          ...suite,
-          inputs: new Set(
-            Arr.filter([...suite.inputs], (file) => file !== harness)
-          ),
-        })),
+        suites: Arr.map(suites, (suite) =>
+          suite.inputs.has(harness)
+            ? {
+                ...suite,
+                inputs: new Set(
+                  Arr.filter([...suite.inputs], (file) => file !== harness)
+                ),
+              }
+            : suite
+        ),
         tree,
         modules,
       });

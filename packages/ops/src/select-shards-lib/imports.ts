@@ -37,10 +37,23 @@ const SOURCE_ENDINGS: ReadonlyArray<string> = [
   ".json",
 ];
 
+const endingsForFlavor = (flavor: string): ReadonlyArray<string> =>
+  SOURCE_ENDINGS.filter((ending) => {
+    const [, kind] = /\.([cm]?)[jt]sx?$/u.exec(ending) ?? [];
+    return kind === flavor;
+  });
+
+const FLAVOR_ENDINGS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "": endingsForFlavor(""),
+  c: endingsForFlavor("c"),
+  m: endingsForFlavor("m"),
+};
+
 const runReadModules = (
   sources: ReadonlyArray<readonly [file: string, source: string]>,
   allowProdRequire: boolean
 ): ReadonlyMap<string, ModuleImports> => {
+  if (sources.length === 0) return new Map();
   const output = execFileSync(
     process.execPath,
     [
@@ -82,11 +95,14 @@ export interface SourceTree {
 }
 
 const refuseSymlink = (path: string, symlinks: ReadonlySet<string>): void => {
-  const segments = path.split("/");
-  const linked = segments.some((_, index) =>
-    symlinks.has(segments.slice(0, index + 1).join("/"))
-  );
-  if (linked) throw new Error(`unsupported symbolic link: ${path}`);
+  if (symlinks.size === 0) return;
+  let at = path.indexOf("/");
+  while (at >= 0) {
+    if (symlinks.has(path.slice(0, at)))
+      throw new Error(`unsupported symbolic link: ${path}`);
+    at = path.indexOf("/", at + 1);
+  }
+  if (symlinks.has(path)) throw new Error(`unsupported symbolic link: ${path}`);
 };
 
 export const helperFiles = (
@@ -175,10 +191,9 @@ const candidateTargets = (input: {
     base.replace(/\.([^./]+)$/u, ".d.$1.ts"),
     ...(stem === undefined
       ? []
-      : SOURCE_ENDINGS.filter((ending) => {
-          const [, kind] = /\.([cm]?)[jt]sx?$/u.exec(ending) ?? [];
-          return kind === flavor;
-        }).map((ending) => `${stem}${ending}`)),
+      : (FLAVOR_ENDINGS[flavor ?? ""] ?? []).map(
+          (ending) => `${stem}${ending}`
+        )),
     ...SOURCE_ENDINGS.flatMap((ending) => [
       `${base}${ending}`,
       `${base}/index${ending}`,
