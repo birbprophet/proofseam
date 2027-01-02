@@ -16,7 +16,21 @@ export interface SelectedTest {
   readonly register: Register;
 }
 
+interface Registrar {
+  readonly effect: (...args: Parameters<typeof vitest.effect>) => void;
+  readonly live: (...args: Parameters<typeof vitest.live>) => void;
+}
+
 let current: Selection | undefined;
+const defaultRegistrar: Registrar = {
+  effect: (...args) => {
+    vitest.effect(...args);
+  },
+  live: (...args) => {
+    vitest.live(...args);
+  },
+};
+let registrar: Registrar = defaultRegistrar;
 
 const add = (name: string, register: Register): void => {
   if (current?.tests === undefined) {
@@ -28,15 +42,34 @@ const add = (name: string, register: Register): void => {
   registered.set(name, register);
 };
 
+export const collectRegistered = (run: () => void): ReadonlyArray<string> => {
+  const names: Array<string> = [];
+  const previous = registrar;
+  registrar = {
+    effect: (...args) => {
+      names.push(args[0]);
+    },
+    live: (...args) => {
+      names.push(args[0]);
+    },
+  };
+  try {
+    run();
+  } finally {
+    registrar = previous;
+  }
+  return names;
+};
+
 export const it = {
   effect: (...args: Parameters<typeof vitest.effect>): void => {
     add(args[0], () => {
-      vitest.effect(...args);
+      registrar.effect(...args);
     });
   },
   live: (...args: Parameters<typeof vitest.live>): void => {
     add(args[0], () => {
-      vitest.live(...args);
+      registrar.live(...args);
     });
   },
 };

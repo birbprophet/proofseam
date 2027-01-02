@@ -34,6 +34,8 @@ const BODIES = {
 } as const;
 const SHAPES = ["definitions", "axiom"] as const;
 const DEP_MODULES = ["Dep", "Dep.Base"] as const;
+const digestIn = (message: string) =>
+  /sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "";
 
 const pinOf = (depDir: string) =>
   reusedOleanDigest(
@@ -143,7 +145,7 @@ it.live(
               yield* compile({ root, dep });
               const depDir = path.join(root, "deps", dep);
               const pin = pinOf(depDir);
-              const entries = yield* Effect.forEach(
+              const pinned = Effect.forEach(
                 Arr.flatMap(SHAPES, (shape) =>
                   Arr.map(sides, (side) => ({ shape, side }))
                 ),
@@ -174,6 +176,31 @@ it.live(
                   ),
                 { concurrency: CONCURRENT_AUDITS }
               );
+              const probe = permits.withPermit(
+                Effect.map(
+                  audit({
+                    dir: dirs.get("definitions") ?? root,
+                    cache,
+                    expectedAxioms: ["Main.gift"],
+                    config: {
+                      leanPaths: [depDir],
+                      leanDeps: [{ root: "Dep", meta: true }],
+                    },
+                  }),
+                  (result) => {
+                    const message = refused({
+                      result,
+                      code: "unaudited-import",
+                      message: /Unpinned external root/,
+                      label: dep,
+                    });
+                    assert.strictEqual(digestIn(message), pin, dep);
+                  }
+                )
+              );
+              const [entries] = yield* Effect.all([pinned, probe], {
+                concurrency: 2,
+              });
               return { pin, entries };
             });
           const [honestRun, swappedRun] = yield* Effect.all(

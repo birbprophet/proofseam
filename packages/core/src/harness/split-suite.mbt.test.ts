@@ -7,6 +7,7 @@ import * as Result from "effect/Result";
 import { exhaustive } from "../exhaustive.fake.ts";
 import {
   casesOf,
+  collectRegistered,
   it,
   partitionControls,
   selectSplit,
@@ -243,6 +244,50 @@ vitest.effect(
               REQUESTS[after].outcome,
               `${after} after ${before}`
             );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    })
+);
+
+const PLAN_ENV = "FORMAL_MUTANT_PLAN";
+const setPlanEnv = (value: string | undefined): void => {
+  if (value === undefined) delete process.env[PLAN_ENV];
+  else process.env[PLAN_ENV] = value;
+};
+
+vitest.effect(
+  "partitionControls filters delegated tests only under FORMAL_MUTANT_PLAN",
+  () =>
+    Effect.gen(function* () {
+      const verdict = yield* reference({
+        axes: {
+          plan: ["absent", "present"] as const,
+          mode: ["effect", "live"] as const,
+        },
+        prop: ({ plan, mode }) =>
+          Effect.sync(() => {
+            const previous = process.env[PLAN_ENV];
+            try {
+              setPlanEnv(plan === "present" ? "plan.json" : undefined);
+              const registered = collectRegistered(() => {
+                const controls = partitionControls(["delegated"]);
+                if (mode === "effect") {
+                  controls.effect("retained", () => Effect.void);
+                  controls.effect("delegated", () => Effect.void);
+                } else {
+                  controls.live("retained", () => Effect.void);
+                  controls.live("delegated", () => Effect.void);
+                }
+              });
+              assert.deepStrictEqual(
+                registered,
+                plan === "present" ? ["retained"] : ["retained", "delegated"],
+                `${plan} ${mode}`
+              );
+            } finally {
+              setPlanEnv(previous);
+            }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
