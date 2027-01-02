@@ -64,10 +64,10 @@ pub(super) fn bit_step(
     let min_level = core.heap.terms.level(sx).either(core.heap.terms.level(sy));
     let mut memo = Memo::new(FUEL_MEMO_LIMIT, true);
     let open = replace(core, open, min_level, &mut memo, &mut |core, term| {
-        let Node::App(prev, _) = core.node(term) else {
+        let Node::App(prev, _, _) = core.node(term) else {
             return Ok(None);
         };
-        let Node::App(_, arg) = core.node(prev) else {
+        let Node::App(_, arg, _) = core.node(prev) else {
             return Ok(None);
         };
         if arg == sx {
@@ -109,25 +109,25 @@ pub(super) fn bit_step(
 }
 
 fn is_loop_entry(core: &Core<'_>, term: TermId, expected_head: TermId, expected_k: TermId) -> bool {
-    let Node::App(f5, _) = core.node(term) else {
+    let Node::App(f5, _, _) = core.node(term) else {
         return false;
     };
-    let Node::App(f4, _) = core.node(f5) else {
+    let Node::App(f4, _, _) = core.node(f5) else {
         return false;
     };
-    let Node::App(f3, arg3) = core.node(f4) else {
+    let Node::App(f3, arg3, _) = core.node(f4) else {
         return false;
     };
     if arg3 != expected_k {
         return false;
     }
-    let Node::App(f2, _) = core.node(f3) else {
+    let Node::App(f2, _, _) = core.node(f3) else {
         return false;
     };
-    let Node::App(f1, _) = core.node(f2) else {
+    let Node::App(f1, _, _) = core.node(f2) else {
         return false;
     };
-    let Node::App(head, _) = core.node(f1) else {
+    let Node::App(head, _, _) = core.node(f1) else {
         return false;
     };
     head == expected_head
@@ -136,8 +136,8 @@ fn is_loop_entry(core: &Core<'_>, term: TermId, expected_head: TermId, expected_
 fn is_binary_lam_app(core: &Core<'_>, term: TermId) -> bool {
     matches!(
         core.node(term),
-        Node::App(f1, _)
-            if matches!(core.node(f1), Node::App(head, _) if matches!(core.node(head), Node::Lam(..)))
+        Node::App(f1, _, _)
+            if matches!(core.node(f1), Node::App(head, _, _) if matches!(core.node(head), Node::Lam(..)))
     )
 }
 
@@ -174,8 +174,8 @@ fn find_inner(
             }
         }
     }
-    let found = match info.node {
-        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+    let found = match info.node() {
+        Node::App(a, b, _) | Node::Lam(a, b, _) | Node::Pi(a, b, _) => {
             match find_inner(core, a, head, k, min_level, seen)? {
                 Some(hit) => Some(hit),
                 None => find_inner(core, b, head, k, min_level, seen)?,
@@ -340,8 +340,8 @@ fn depends_at(
         return Ok(true);
     }
     seen.set(key, 1);
-    let found = match info.node {
-        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+    let found = match info.node() {
+        Node::App(a, b, _) | Node::Lam(a, b, _) | Node::Pi(a, b, _) => {
             depends_at(core, a, vars, min_level, seen)?
                 || depends_at(core, b, vars, min_level, seen)?
         }
@@ -384,8 +384,8 @@ fn replace(
     let result = if let Some(result) = replaced {
         result
     } else {
-        match info.node {
-            Node::App(a, b) => {
+        match info.node() {
+            Node::App(a, b, _) => {
                 let a2 = replace(core, a, min_level, memo, test)?;
                 let b2 = replace(core, b, min_level, memo, test)?;
                 if !term.is_base() && a2 == a && b2 == b {
@@ -394,22 +394,22 @@ fn replace(
                     core.heap.terms.app(a2, b2)?
                 }
             }
-            Node::Lam(a, b) => {
+            Node::Lam(a, b, _) => {
                 let a2 = replace(core, a, min_level, memo, test)?;
                 let b2 = replace(core, b, min_level, memo, test)?;
                 if !term.is_base() && a2 == a && b2 == b {
                     term
                 } else {
-                    core.make(Node::Lam(a2, b2))?
+                    core.make(Node::lam(a2, b2))?
                 }
             }
-            Node::Pi(a, b) => {
+            Node::Pi(a, b, _) => {
                 let a2 = replace(core, a, min_level, memo, test)?;
                 let b2 = replace(core, b, min_level, memo, test)?;
                 if !term.is_base() && a2 == a && b2 == b {
                     term
                 } else {
-                    core.make(Node::Pi(a2, b2))?
+                    core.make(Node::pi(a2, b2))?
                 }
             }
             Node::Let(a, b, c) => {

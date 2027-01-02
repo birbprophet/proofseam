@@ -23,11 +23,11 @@ fn small_parts(core: &Core<'_>, term: TermId, out: &mut Vec<TermId>) {
         out.push(term);
     }
     match core.node(term) {
-        Node::App(f, x) => {
+        Node::App(f, x, _) => {
             small_parts(core, f, out);
             small_parts(core, x, out);
         }
-        Node::Lam(ty, _) | Node::Pi(ty, _) => small_parts(core, ty, out),
+        Node::Lam(ty, _, _) | Node::Pi(ty, _, _) => small_parts(core, ty, out),
         _ => {}
     }
 }

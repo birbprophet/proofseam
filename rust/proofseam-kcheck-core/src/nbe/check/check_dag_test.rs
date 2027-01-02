@@ -171,9 +171,9 @@ fn term_shape_eq(left: &Core<'_>, a: TermId, right: &Core<'_>, b: TermId) -> boo
             (Node::BVar(i), Node::BVar(j)) if i == j => {}
             (Node::Sort(l1), Node::Sort(l2))
                 if level_tree_eq(&left.levels, l1, &right.levels, l2) => {}
-            (Node::App(f1, x1), Node::App(f2, x2))
-            | (Node::Lam(f1, x1), Node::Lam(f2, x2))
-            | (Node::Pi(f1, x1), Node::Pi(f2, x2)) => {
+            (Node::App(f1, x1, _), Node::App(f2, x2, _))
+            | (Node::Lam(f1, x1, _), Node::Lam(f2, x2, _))
+            | (Node::Pi(f1, x1, _), Node::Pi(f2, x2, _)) => {
                 stack.push((f1, f2));
                 stack.push((x1, x2));
             }

@@ -162,7 +162,7 @@ impl RefWalk<'_, '_> {
         let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
         core.tick()?;
         core.enter()?;
-        let result = self.node(core, term, info.node, depth, next);
+        let result = self.node(core, term, info.node(), depth, next);
         core.leave();
         let result = result?;
         self.memo.insert((term, depth), result);
@@ -194,7 +194,7 @@ impl RefWalk<'_, '_> {
                 }
                 Ok(value)
             }
-            Node::App(f, x) => {
+            Node::App(f, x, _) => {
                 let f2 = self.at(core, f, depth)?;
                 let x2 = self.at(core, x, depth)?;
                 if keep && f2 == f && x2 == x {
@@ -220,23 +220,23 @@ impl RefWalk<'_, '_> {
                     keep && inner2 == inner,
                 )
             }
-            Node::Lam(ty, body) => {
+            Node::Lam(ty, body, _) => {
                 let ty2 = self.at(core, ty, depth)?;
                 let body2 = self.at(core, body, next)?;
                 reuse_ref(
                     core,
                     term,
-                    Node::Lam(ty2, body2),
+                    Node::lam(ty2, body2),
                     keep && ty2 == ty && body2 == body,
                 )
             }
-            Node::Pi(ty, body) => {
+            Node::Pi(ty, body, _) => {
                 let ty2 = self.at(core, ty, depth)?;
                 let body2 = self.at(core, body, next)?;
                 reuse_ref(
                     core,
                     term,
-                    Node::Pi(ty2, body2),
+                    Node::pi(ty2, body2),
                     keep && ty2 == ty && body2 == body,
                 )
             }

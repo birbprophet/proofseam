@@ -25,7 +25,7 @@ fn build_lam_spine(
     out.push(cur);
     for _ in 0..depth {
         cur = core
-            .make(Node::Lam(dom, cur))
+            .make(Node::lam(dom, cur))
             .map_err(|err| format!("{err:?}"))?;
         out.push(cur);
     }
@@ -204,10 +204,10 @@ fn shared_pi_and_lam_spine_match_none_and_scale_linearly() -> Made<()> {
         let tail = build_pi_spine(core, a, a, 100)?;
         let &last = tail.last().ok_or("empty")?;
         let lt = core
-            .make(Node::Pi(a, last))
+            .make(Node::pi(a, last))
             .map_err(|err| format!("{err:?}"))?;
         let rt = core
-            .make(Node::Pi(d, last))
+            .make(Node::pi(d, last))
             .map_err(|err| format!("{err:?}"))?;
         let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
         core.steps = 0;
@@ -222,10 +222,10 @@ fn shared_pi_and_lam_spine_match_none_and_scale_linearly() -> Made<()> {
         let tail = build_pi_spine(core, a, a, 8000)?;
         let &last = tail.last().ok_or("empty")?;
         let lt = core
-            .make(Node::Pi(a, last))
+            .make(Node::pi(a, last))
             .map_err(|err| format!("{err:?}"))?;
         let rt = core
-            .make(Node::Pi(d, last))
+            .make(Node::pi(d, last))
             .map_err(|err| format!("{err:?}"))?;
         let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
         core.steps = 0;

@@ -47,8 +47,8 @@ fn trace(switches: Switches, isolated: bool, width: u32, mixed: bool) -> Res<Tra
     let mut terms = vec![dag];
     for at in 0..width {
         dag = core.make(match at % 3 {
-            0 => Node::Pi(sort, dag),
-            1 => Node::Lam(sort, dag),
+            0 => Node::pi(sort, dag),
+            1 => Node::lam(sort, dag),
             _ => Node::Let(sort, sort, dag),
         })?;
         terms.push(dag);
@@ -155,7 +155,7 @@ fn prefix_keeps_future_locals_and_full_width_indices_distinct() -> Res<()> {
         let c = core.var_val(sort, ty)?;
         let d = core.var_val(sort, ty)?;
         let pair = core.app(a, b)?;
-        let nested = core.make(Node::Pi(sort, pair))?;
+        let nested = core.make(Node::pi(sort, pair))?;
         core.var_types.insert(fvar_val(&core, b)?.0, nested);
         core.var_types.insert(fvar_val(&core, c)?.0, pair);
         core.var_types.insert(fvar_val(&core, d)?.0, pair);
@@ -172,7 +172,7 @@ fn prefix_keeps_future_locals_and_full_width_indices_distinct() -> Res<()> {
         let index = core.make(Node::BVar(0))?;
         let mut deep = a;
         for _ in 0..=u16::MAX {
-            deep = core.make(Node::Pi(sort, deep))?;
+            deep = core.make(Node::pi(sort, deep))?;
         }
         let id = fvar_val(&core, a)?.0;
         let mut memo = super::TelescopeMemo::new();
@@ -261,7 +261,7 @@ fn deep_walk(switches: Switches, instantiate: bool, warm: bool) -> Res<(usize, u
         let id = fvar_val(&core, first)?.0;
         let mut term = first;
         for _ in 0..100_000 {
-            term = core.make(Node::Pi(sort, term))?;
+            term = core.make(Node::pi(sort, term))?;
         }
         core.abstracted(term, &[id])?;
         assert_eq!(core.steps, 100_001);
@@ -280,7 +280,7 @@ fn deep_walk(switches: Switches, instantiate: bool, warm: bool) -> Res<(usize, u
         first
     };
     for _ in 0..DEPTH {
-        term = core.make(Node::Pi(sort, term))?;
+        term = core.make(Node::pi(sort, term))?;
     }
     let mut result = if instantiate {
         super::instantiate_in_frame(&mut core, term, &[first], 0, None)?
@@ -291,7 +291,7 @@ fn deep_walk(switches: Switches, instantiate: bool, warm: bool) -> Res<(usize, u
         *prefix.domains().get(1).ok_or(Fail::Invalid)?
     };
     for _ in 0..DEPTH {
-        let Node::Pi(domain, body) = core.node(result) else {
+        let Node::Pi(domain, body, _) = core.node(result) else {
             return Err(Fail::Invalid.into());
         };
         assert_eq!(domain, sort);
@@ -360,7 +360,7 @@ fn interrupted_telescope_and_projection_walks_restore_frames() -> Res<()> {
                 })?;
             }
             let loose = core.make(Node::BVar(1))?;
-            let dom = core.make(Node::App(root, loose))?;
+            let dom = core.make(Node::app(root, loose))?;
             assert_eq!(core.attempt(budget, |c| c.imported(root))?, None);
             balanced(&core);
             assert_eq!(core.attempt(budget, |c| c.quote(value))?, None);

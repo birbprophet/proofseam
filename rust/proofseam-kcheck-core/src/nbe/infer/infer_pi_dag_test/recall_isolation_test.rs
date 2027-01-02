@@ -96,9 +96,9 @@ fn astra_p0_infer_pi_never_poisons_check_recall() -> Made<()> {
                 let res = (|| -> Res<(bool, bool, usize)> {
                     let a_term = make_const_term(core, "A", 0)?;
                     let p_term = make_const_term(core, "P", 0)?;
-                    let bad_app = core.make(Node::App(p_term, a_term))?;
-                    let t_term = core.make(Node::Pi(a_term, bad_app))?;
-                    let outer_term = core.make(Node::Pi(a_term, t_term))?;
+                    let bad_app = core.make(Node::app(p_term, a_term))?;
+                    let t_term = core.make(Node::pi(a_term, bad_app))?;
+                    let outer_term = core.make(Node::pi(a_term, t_term))?;
                     let scope = core.heap.scope(0)?;
                     let outer_val = core.heap.close(Shape::Pi, outer_term, &scope)?;
                     let infer_ok = core.infer_pi(outer_val).is_ok();
@@ -129,8 +129,8 @@ fn astra_p0_infer_pi_never_poisons_check_recall() -> Made<()> {
             let res = (|| -> Res<bool> {
                 let a_term = make_const_term(core, "A", 0)?;
                 let p_term = make_const_term(core, "P", 0)?;
-                let bad_app = core.make(Node::App(p_term, a_term))?;
-                let t_term = core.make(Node::Pi(a_term, bad_app))?;
+                let bad_app = core.make(Node::app(p_term, a_term))?;
+                let t_term = core.make(Node::pi(a_term, bad_app))?;
                 let scope = core.heap.scope(0)?;
                 Ok(core.check(t_term, &scope, false).is_ok())
             })();
@@ -163,9 +163,9 @@ fn astra_p1_infer_pi_never_evicts_recall_near() -> Made<()> {
                 let bv0 = core.make(Node::BVar(0))?;
                 let bv1 = core.make(Node::BVar(1))?;
                 let bv2 = core.make(Node::BVar(2))?;
-                let app1 = core.make(Node::App(k_term, bv0))?;
-                let app2 = core.make(Node::App(app1, bv1))?;
-                let app3 = core.make(Node::App(app2, bv2))?;
+                let app1 = core.make(Node::app(k_term, bv0))?;
+                let app2 = core.make(Node::app(app1, bv1))?;
+                let app3 = core.make(Node::app(app2, bv2))?;
                 let _ = core.check(app3, &scope, false)?;
                 core.steps = 0;
                 let _ = core.check(app3, &scope, false)?;
@@ -176,10 +176,10 @@ fn astra_p1_infer_pi_never_evicts_recall_near() -> Made<()> {
                     let arg0 = core.make(Node::BVar(height))?;
                     let arg1 = core.make(Node::BVar(height.saturating_add(1)))?;
                     let arg2 = core.make(Node::BVar(height.saturating_add(2)))?;
-                    let d1 = core.make(Node::App(k_term, arg0))?;
-                    let d2 = core.make(Node::App(d1, arg1))?;
-                    let d3 = core.make(Node::App(d2, arg2))?;
-                    tail = core.make(Node::Pi(d3, tail))?;
+                    let d1 = core.make(Node::app(k_term, arg0))?;
+                    let d2 = core.make(Node::app(d1, arg1))?;
+                    let d3 = core.make(Node::app(d2, arg2))?;
+                    tail = core.make(Node::pi(d3, tail))?;
                 }
                 let pi_val = core.heap.close(Shape::Pi, tail, &scope)?;
                 let _ = core.infer_pi(pi_val)?;
@@ -231,7 +231,7 @@ fn multi_closure_chain_hits_side_type_and_preserves_domains() -> Made<()> {
                 let inner_val = core.heap.close(Shape::Pi, inner_top, &scope)?;
                 let inner_ty = core.infer(inner_val)?;
                 let a_term = make_const_term(core, "A", 0)?;
-                let outer_term = core.make(Node::Pi(a_term, inner_top))?;
+                let outer_term = core.make(Node::pi(a_term, inner_top))?;
                 let outer_val = core.heap.close(Shape::Pi, outer_term, &scope)?;
                 let _ = core.caches.get(Side::Type, inner_val);
                 let before_vars = core.heap.vars_len();

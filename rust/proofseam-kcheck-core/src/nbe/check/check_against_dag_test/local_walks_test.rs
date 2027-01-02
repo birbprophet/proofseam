@@ -28,9 +28,9 @@ fn exact_local(
     let inner = depth.saturating_add(1);
     match core.node(term) {
         Node::BVar(idx) => idx == depth,
-        Node::Lam(t, b) | Node::Pi(t, b) => check(t, depth) || check(b, inner),
+        Node::Lam(t, b, _) | Node::Pi(t, b, _) => check(t, depth) || check(b, inner),
         Node::Let(t, v, b) => check(t, depth) || check(v, depth) || check(b, inner),
-        Node::App(f, x) => check(f, depth) || check(x, depth),
+        Node::App(f, x, _) => check(f, depth) || check(x, depth),
         Node::Proj { value, .. } => check(value, depth),
         _ => false,
     }

@@ -19,7 +19,7 @@ fn sparse_far_range_model() -> Res<()> {
             let mut core = Core::new(&tables, &library, BIG_LIMITS, switches, true, None);
             let dom = core.make(Node::BVar(31))?;
             let body = core.make(Node::BVar(range))?;
-            let term = core.make(Node::Pi(dom, body))?;
+            let term = core.make(Node::pi(dom, body))?;
             let last = range.saturating_sub(1);
             for (a, b) in [
                 (31, last),
@@ -56,7 +56,7 @@ fn far_scratch_boundary_model() -> Res<()> {
             let first = core.make(Node::BVar(outer))?;
             let mut words = 0_u32;
             for i in (0..65).rev() {
-                term = core.make(Node::Pi(if i == 0 { first } else { s }, term))?;
+                term = core.make(Node::pi(if i == 0 { first } else { s }, term))?;
                 let info = core.heap.terms.get(term);
                 let range = core.heap.terms.range(term, info);
                 assert!((32..=4096).contains(&range));
@@ -115,8 +115,8 @@ fn far_publication_requires_last_fold_and_result_sort() -> Res<()> {
         let first = core.make(Node::BVar(31))?;
         let second = core.make(Node::BVar(33))?;
         let tail = core.make(Node::BVar(35))?;
-        let inner = core.make(Node::Pi(second, tail))?;
-        let term = core.make(Node::Pi(first, inner))?;
+        let inner = core.make(Node::pi(second, tail))?;
+        let term = core.make(Node::pi(first, inner))?;
         let pi = core.heap.close(Shape::Pi, term, &scope)?;
         let mut level = 1_u32;
         while core.heap.local(level, Val::NONE)?.0 < if full { 63 } else { 62 } {
@@ -154,22 +154,22 @@ fn warmed_domain(max_depth: u32, application: bool) -> Res<Val> {
     let prop = core.eval(sort_term, &empty)?;
     let sort = core.infer(prop)?;
     let (x, base) = if application {
-        let ty = core.make(Node::Pi(sort_term, sort_term))?;
+        let ty = core.make(Node::pi(sort_term, sort_term))?;
         let arrow = core.eval(ty, &empty)?;
         let function_local = core.heap.local(0, arrow)?;
         let function = core.local_term(function_local)?;
         (
-            core.make(Node::App(function, bound))?,
+            core.make(Node::app(function, bound))?,
             core.heap.level(function_local),
         )
     } else {
-        (core.make(Node::Pi(bound, sort_term))?, Reach::EMPTY)
+        (core.make(Node::pi(bound, sort_term))?, Reach::EMPTY)
     };
     let far = core.make(Node::BVar(130))?;
-    let inner = core.make(Node::Pi(x, far))?;
-    let outer = core.make(Node::Pi(sort_term, inner))?;
-    let nested = core.make(Node::Pi(if application { bound } else { x }, sort_term))?;
-    let final_term = core.make(Node::Pi(nested, sort_term))?;
+    let inner = core.make(Node::pi(x, far))?;
+    let outer = core.make(Node::pi(sort_term, inner))?;
+    let nested = core.make(Node::pi(if application { bound } else { x }, sort_term))?;
+    let final_term = core.make(Node::pi(nested, sort_term))?;
     let l0 = core.heap.fresh(base, prop)?;
     let used = base.max(core.heap.level(l0));
     let l1 = core.heap.fresh(used, prop)?;

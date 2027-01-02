@@ -15,8 +15,8 @@ use crate::level::{Level as Known, NameId};
 fn one_binder_far_pi(core: &mut Core<'_>, range: u32) -> Res<TermId> {
     let dom = core.make(Node::BVar(range.saturating_sub(1)))?;
     let body = core.make(Node::BVar(range))?;
-    let pi = core.make(Node::Pi(dom, body))?;
-    let _ = core.make(Node::Pi(pi, pi))?;
+    let pi = core.make(Node::pi(dom, body))?;
+    let _ = core.make(Node::pi(pi, pi))?;
     Ok(pi)
 }
 
@@ -140,8 +140,8 @@ fn far_val_hint_isolates_pending_rollback_and_reset() -> Made<()> {
         let r2 = core.root(params, second.0)?;
         let dom = core.make(Node::BVar(4095))?;
         let body = core.make(Node::Sort(param))?;
-        let term = core.make(Node::Pi(dom, body))?;
-        let _ = core.make(Node::Pi(term, term))?;
+        let term = core.make(Node::pi(dom, body))?;
+        let _ = core.make(Node::pi(term, term))?;
         let prop = core.sort(zero)?;
         let goal = core.sort(one)?;
         let mut tail = core.heap.scope(r1)?;
@@ -201,8 +201,8 @@ fn far_val_hint_isolates_pending_rollback_and_reset() -> Made<()> {
         assert_eq!(reused_root, r1);
         let dom = core.make(Node::BVar(4095))?;
         let body = core.make(Node::Sort(param))?;
-        assert_eq!(core.make(Node::Pi(dom, body))?, term);
-        let _ = core.make(Node::Pi(term, term))?;
+        assert_eq!(core.make(Node::pi(dom, body))?, term);
+        let _ = core.make(Node::pi(term, term))?;
         let prop = core.sort(zero)?;
         assert_eq!(core.sort(one)?, goal);
         let mut reused_tail = core.heap.scope(reused_root)?;
@@ -229,17 +229,17 @@ fn higher_order_run(core: &mut Core<'_>, range: u32, mixed: bool) -> Res<()> {
     let far = core.make(Node::BVar(range.saturating_sub(1)))?;
     let body = core.make(Node::BVar(range))?;
     let domain = if mixed {
-        let inner = core.make(Node::Pi(s, s))?;
-        let _ = core.make(Node::Pi(inner, inner))?;
+        let inner = core.make(Node::pi(s, s))?;
+        let _ = core.make(Node::pi(inner, inner))?;
         inner
     } else {
         far
     };
-    let mut term = core.make(Node::Pi(domain, body))?;
+    let mut term = core.make(Node::pi(domain, body))?;
     for _ in 0..6 {
-        term = core.make(Node::Pi(term, term))?;
+        term = core.make(Node::pi(term, term))?;
     }
-    let _ = core.make(Node::Pi(term, term))?;
+    let _ = core.make(Node::pi(term, term))?;
     let mut tail = core.heap.scope(0)?;
     for _ in 1..range {
         tail = core.heap.deepen(&tail, prop)?;

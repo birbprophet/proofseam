@@ -72,8 +72,8 @@ fn used(core: &Core<'_>, root: TermId) -> BTreeSet<u32> {
         let inner = depth.saturating_add(1);
         match core.node(term) {
             Node::BVar(idx) => free.extend(idx.checked_sub(depth)),
-            Node::App(a, b) => todo.extend([(a, depth), (b, depth)]),
-            Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([(a, depth), (b, inner)]),
+            Node::App(a, b, _) => todo.extend([(a, depth), (b, depth)]),
+            Node::Lam(a, b, _) | Node::Pi(a, b, _) => todo.extend([(a, depth), (b, inner)]),
             Node::Let(a, b, c) => todo.extend([(a, depth), (b, depth), (c, inner)]),
             Node::Proj { value, .. } => todo.push((value, depth)),
             _ => {}
@@ -101,7 +101,7 @@ fn a_reopened_far_closure_reads_what_its_scope_held() -> Made<()> {
             let towers = bodies(core);
             let mut run = |core: &mut Core<'_>, root| -> Res<()> {
                 let (mut term, mut scope) = (root, core.heap.scope(0)?);
-                while let Node::Lam(ty, body) = core.node(term) {
+                while let Node::Lam(ty, body, _) = core.node(term) {
                     let wanted = read(core, term, &scope);
                     for (term, shape) in [(term, Shape::Lam), (ty, Shape::Thunk)] {
                         let wanted = read(core, term, &scope);
@@ -213,19 +213,19 @@ fn wide_far_applications_keep_their_own_arguments() -> Made<()> {
                 return Err(Fail::Invalid.into());
             };
             let (mut term, mut scope) = (root, core.heap.scope(0)?);
-            while let Node::Lam(ty, body) = core.node(term) {
+            while let Node::Lam(ty, body, _) = core.node(term) {
                 let own = core.eval(ty, &scope)?;
                 let reach = core.heap.reach(term, &scope)?.max(core.heap.level(own));
                 let local = core.heap.fresh(reach, own)?;
                 scope = core.heap.deepen(&scope, local)?;
                 term = body;
             }
-            while let Node::App(rest, wide) = core.node(term) {
-                let Node::App(_, next) = core.node(rest) else {
+            while let Node::App(rest, wide, _) = core.node(term) {
+                let Node::App(_, next, _) = core.node(rest) else {
                     break;
                 };
                 let (mut args, mut at) = (Vec::new(), wide);
-                while let Node::App(f, x) = core.node(at) {
+                while let Node::App(f, x, _) = core.node(at) {
                     let Node::BVar(idx) = core.node(x) else {
                         break;
                     };

@@ -254,7 +254,7 @@ fn open_warm_tail(core: &mut Core<'_>) -> Res<(TermId, Val)> {
     let prop = core.make(Node::Sort(zero))?;
     let mut tail = core.make(Node::BVar(6))?;
     for _ in 0..5 {
-        tail = core.make(Node::Pi(prop, tail))?;
+        tail = core.make(Node::pi(prop, tail))?;
     }
     Ok((tail, core.eval(prop, &Scope::empty())?))
 }
@@ -273,7 +273,7 @@ fn compare_warm_tail(
     core.heap.extend(&mut scope, capture)?;
     let mut close = |index| {
         let var = core.make(Node::BVar(index))?;
-        let pi = core.make(Node::Pi(var, tail))?;
+        let pi = core.make(Node::pi(var, tail))?;
         core.eval(pi, &scope)
     };
     let (a, b) = (close(1)?, close(right)?);

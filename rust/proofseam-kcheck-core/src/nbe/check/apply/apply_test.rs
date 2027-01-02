@@ -155,7 +155,7 @@ fn root_scope(core: &mut Core<'_>, one: bool) -> Res<Scope> {
 fn opened(core: &mut Core<'_>, mut term: TermId) -> Res<(TermId, Scope)> {
     let mut scope = root_scope(core, term.0 & 1 != 0)?;
     let mut level = 0;
-    while let Node::Lam(ty, body) = core.node(term) {
+    while let Node::Lam(ty, body, _) = core.node(term) {
         let ty = core.eval(ty, &scope)?;
         let local = core.heap.local(level, ty)?;
         scope = core.heap.deepen(&scope, local)?;
@@ -242,7 +242,7 @@ fn the_newest_local_bounds_exactly_what_a_binder_captures() -> Made<()> {
                     let mut frame = core.heap.scope(0)?;
                     let mut newest = Val::NONE;
                     let mut reopened = None;
-                    while let (Node::Lam(ty, body), Node::Pi(domain, inner)) =
+                    while let (Node::Lam(ty, body, _), Node::Pi(domain, inner, _)) =
                         (core.node(term), core.node(goal))
                     {
                         let whole = core.heap.reach(term, &scope)?;

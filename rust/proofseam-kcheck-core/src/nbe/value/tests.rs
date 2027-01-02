@@ -343,10 +343,10 @@ fn missing_handles_are_refused_and_add_nothing() -> Result<(), Code> {
                 }
                 for &good in terms.iter().chain([&bad]) {
                     for node in [
-                        Node::App(bad, good),
-                        Node::App(good, bad),
-                        Node::Lam(bad, good),
-                        Node::Pi(good, bad),
+                        Node::app(bad, good),
+                        Node::app(good, bad),
+                        Node::lam(bad, good),
+                        Node::pi(good, bad),
                         Node::Let(bad, good, good),
                         Node::Let(good, bad, good),
                         Node::Let(good, good, bad),

@@ -1,6 +1,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::copies::origins::Origins;
 use super::fail::{Code, Fail};
 use super::table::{Interner, hash1, hash2, index, pair};
 use super::term::{Base, Measured, Meta, Node, SCRATCH, Term, TermId, admit};
@@ -39,6 +40,7 @@ pub fn hash_nat(value: &Nat) -> u32 {
 pub struct Source {
     exports: Option<Vec<TermId>>,
     base: Base,
+    origins: Origins,
     meta: Meta<'static>,
     nats: Vec<Nat>,
     known_nats: Interner,
@@ -55,6 +57,7 @@ impl Source {
         Self {
             exports: None,
             base: Base::default(),
+            origins: Origins::default(),
             meta: Meta::new(most, payload_limit(max_nodes)),
             nats: Vec::new(),
             known_nats: Interner::new(),
@@ -68,6 +71,22 @@ impl Source {
     #[must_use]
     pub const fn base(&self) -> &Base {
         &self.base
+    }
+
+    pub(super) fn forgo_outlines(&mut self) {
+        self.origins.give_up();
+    }
+
+    pub(super) fn seal(&mut self) {
+        self.origins.settle(&mut self.base);
+        self.origins.seal();
+        #[cfg(feature = "verify-caches")]
+        self.origins.audit(&self.base);
+    }
+
+    #[must_use]
+    pub const fn origins(&self) -> &Origins {
+        &self.origins
     }
 
     #[must_use]
@@ -161,6 +180,11 @@ impl Source {
         self.admit(self.export_len())?;
         let id = self.admit(self.base.len())?;
         self.base.push(&term).ok_or(Fail::Invalid)?;
+        let origins = &mut self.origins;
+        self.base.enlist(origins, id).ok_or(Fail::Invalid)?;
+        if self.origins.full() {
+            self.origins.settle(&mut self.base);
+        }
         if let Some(exports) = &mut self.exports {
             exports.push(TermId(id));
         }
@@ -180,13 +204,7 @@ impl Source {
     }
 
     fn keep(&mut self, node: Node) -> Option<ExportId> {
-        let base = &mut self.base;
         let known = match node {
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                base.refer(a.0).is_some() && base.refer(b.0).is_some()
-            }
-            Node::Let(a, b, c) => [a, b, c].into_iter().all(|x| base.refer(x.0).is_some()),
-            Node::Proj { value, .. } => base.refer(value.0).is_some(),
             Node::Nat(id) => self.nat_value(id).is_some(),
             Node::Str(id) | Node::Bytes(id) => self.text(id).is_some(),
             _ => true,
@@ -200,21 +218,13 @@ impl Source {
 
     #[inline]
     pub fn push_app(&mut self, function: ExportId, arg: ExportId) -> Option<ExportId> {
-        self.keep(Node::App(self.exported(function.0)?, self.exported(arg.0)?))
+        self.keep(Node::app(self.exported(function.0)?, self.exported(arg.0)?))
     }
 
     #[inline(never)]
-    fn bind(&mut self, base: &mut Base, found: Binding) -> Option<()> {
-        base.refer(found.ty)?;
-        base.refer(found.body)?;
-        let (domain, inner) = (base.measured(found.ty)?, base.measured(found.body)?);
-        let (ty, body) = (TermId(found.ty), TermId(found.body));
-        let node = if found.is_forall {
-            Node::Pi(ty, body)
-        } else {
-            Node::Lam(ty, body)
-        };
-        base.push(&self.meta.join(node, &domain, &inner, true).ok()?)
+    fn bind<const OUTLINED: bool>(&mut self, base: &mut Base, found: Binding) -> Option<()> {
+        let parts = (found.ty, found.body, found.is_forall);
+        base.bind::<OUTLINED>(&mut self.meta, &mut self.origins, parts)
     }
 
     #[inline]
@@ -223,18 +233,34 @@ impl Source {
         if self.exports.is_some() {
             return self.append_mapped(most, records);
         }
+        if self.origins.live() {
+            self.append_all::<true>(most, records)
+        } else {
+            self.append_all::<false>(most, records)
+        }
+    }
+
+    #[inline]
+    fn append_all<const OUTLINED: bool>(
+        &mut self,
+        most: usize,
+        records: &mut impl Records,
+    ) -> Option<usize> {
         let mut base = core::mem::take(&mut self.base);
         let mut count = 0_usize;
         let mut whole = Some(());
         while count < most {
             if count.is_multiple_of(GATHERED) {
                 base.gather(records.ahead(GATHERED));
+                if OUTLINED && self.origins.full() {
+                    self.origins.settle(&mut base);
+                }
             }
             let at = base.len();
-            whole = if let Some((f, x)) = records.application(at) {
-                base.apply(&mut self.meta, f, x)
+            whole = if let Some(parts) = records.application(at) {
+                base.apply::<OUTLINED>(&mut self.meta, &mut self.origins, parts)
             } else if let Some(binding) = records.binding(at) {
-                self.bind(&mut base, binding)
+                self.bind::<OUTLINED>(&mut base, binding)
             } else {
                 break;
             };
@@ -268,11 +294,11 @@ impl Source {
     }
 
     pub fn push_lam(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
-        self.keep(Node::Lam(self.exported(ty.0)?, self.exported(body.0)?))
+        self.keep(Node::lam(self.exported(ty.0)?, self.exported(body.0)?))
     }
 
     pub fn push_forall(&mut self, ty: ExportId, body: ExportId) -> Option<ExportId> {
-        self.keep(Node::Pi(self.exported(ty.0)?, self.exported(body.0)?))
+        self.keep(Node::pi(self.exported(ty.0)?, self.exported(body.0)?))
     }
 
     fn export_described(&mut self, levels: &LevelArena, node: Node) -> Option<ExportId> {

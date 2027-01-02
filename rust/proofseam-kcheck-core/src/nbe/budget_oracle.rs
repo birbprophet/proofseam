@@ -542,7 +542,7 @@ fn shared_pi_inference_and_quotation_preserve_cliffs() -> Made<()> {
             }
             let mut body = quoted;
             for _ in 0..10 {
-                let Node::Lam(_, inner) = core.node(body) else {
+                let Node::Lam(_, inner, _) = core.node(body) else {
                     return Err(Fail::Invalid.into());
                 };
                 body = inner;

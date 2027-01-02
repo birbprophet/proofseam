@@ -41,7 +41,8 @@ const FLAG_VAST: u8 = 8;
 const FLAG_SHADOW: u8 = 16;
 #[cfg(all(test, feature = "verify-caches"))]
 const FLAG_KEEN: u8 = 32;
-const REMOVABLE: [u32; 3] = [13, 12, 11];
+const REMOVABLE: [u32; 4] = [OUTLINED, 13, 12, 11];
+pub(super) const OUTLINED: u32 = 14;
 
 #[derive(Clone, Debug)]
 struct RecentNatEntry {
@@ -478,6 +479,10 @@ impl Switches {
     pub(super) const fn has(self, bit: u32) -> bool {
         self.0.wrapping_shr(bit) & 1 != 0
     }
+
+    const fn without(self, bit: u32) -> Self {
+        Self(self.0 & !1_u32.wrapping_shl(bit))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -824,6 +829,8 @@ impl<'a> Core<'a> {
         v320: bool,
         spare: Option<Box<[Spare; 1]>>,
     ) -> Self {
+        let outlined = on.has(10) && on.has(13) && tables.terms.origins().whole();
+        let on = if outlined { on } else { on.without(OUTLINED) };
         let spare = spare.map_or_else(
             || Spare::new(on),
             |spare| {
@@ -887,9 +894,7 @@ impl<'a> Core<'a> {
     pub(super) fn afresh(&self) -> Self {
         let on = self.caches.switches;
         let dropped = REMOVABLE.into_iter().find(|&bit| on.has(bit));
-        self.switched(Switches(
-            on.0 & !dropped.map_or(0, |bit| 1_u32.wrapping_shl(bit)),
-        ))
+        self.switched(dropped.map_or(on, |bit| on.without(bit)))
     }
 
     pub(super) const fn switches(&self) -> Switches {
@@ -938,8 +943,8 @@ impl<'a> Core<'a> {
             self.caches.recall.widen(true);
         }
         if self.caches.enabled(10) {
-            let exact = self.caches.enabled(13);
-            self.heap.terms.note_copies(terms, kept, exact);
+            let [exact, outlined] = [13, OUTLINED].map(|bit| self.caches.enabled(bit));
+            self.heap.terms.note_copies(terms, kept, exact, outlined);
         }
     }
 

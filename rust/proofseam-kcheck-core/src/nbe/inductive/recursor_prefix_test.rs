@@ -110,7 +110,7 @@ fn wrap_tail(
         1 => {
             let bv0 = core.make(Node::BVar(0))?;
             let let_term = core.make(Node::Let(fx.a_term, fx.default_a, bv0))?;
-            let lam = core.make(Node::Lam(fx.a_term, let_term))?;
+            let lam = core.make(Node::lam(fx.a_term, let_term))?;
             let redex = core.app(lam, arg)?;
             core.app(head, redex)
         }
@@ -151,7 +151,7 @@ fn build_dep_vars(
         } else {
             let first = *prefix.first().ok_or(Fail::Invalid)?;
             let inner = core.app(fx.p_term, first)?;
-            core.make(Node::Pi(fx.a_term, inner))?
+            core.make(Node::pi(fx.a_term, inner))?
         };
         prefix.push(core.var(dom)?);
     }
@@ -185,8 +185,8 @@ fn build_dep_vars(
                 value: pair,
             })?;
             let bv0 = core.make(Node::BVar(0))?;
-            let let_ty = core.make(Node::Pi(fx.a_term, fx.a_term))?;
-            let let_val = core.make(Node::Lam(fx.a_term, prev))?;
+            let let_ty = core.make(Node::pi(fx.a_term, fx.a_term))?;
+            let let_val = core.make(Node::lam(fx.a_term, prev))?;
             let let_body = core.app(bv0, proj)?;
             core.make(Node::Let(let_ty, let_val, let_body))?
         };
@@ -233,9 +233,9 @@ fn check_prefix_vs_bound_once(
     let mut rebuilt = got_tail;
     for &dom in bound_prefix.domains().iter().rev() {
         rebuilt = core.make(if lambda {
-            Node::Lam(dom, rebuilt)
+            Node::lam(dom, rebuilt)
         } else {
-            Node::Pi(dom, rebuilt)
+            Node::pi(dom, rebuilt)
         })?;
     }
     assert_eq!(rebuilt, expected);

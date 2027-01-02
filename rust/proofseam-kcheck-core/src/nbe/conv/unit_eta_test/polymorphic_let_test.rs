@@ -49,12 +49,12 @@ fn polymorphic_suffix_misses_then_hits_under_distinct_roots() -> Made<()> {
                 })?;
                 let mut suffix = pu;
                 for _ in 0..32 {
-                    suffix = c.make(Node::Pi(pa, suffix))?;
+                    suffix = c.make(Node::pi(pa, suffix))?;
                 }
                 let b_term = lookup_term(c, "B")?;
                 let c_term = lookup_term(c, "C")?;
-                let t1 = c.make(Node::Pi(c_term, suffix))?;
-                let t2 = c.make(Node::Pi(b_term, suffix))?;
+                let t1 = c.make(Node::pi(c_term, suffix))?;
+                let t2 = c.make(Node::pi(b_term, suffix))?;
                 let s0 = c.heap.scope(root0)?;
                 let s1 = c.heap.scope(root1)?;
                 let _ = c.eval(b_term, &s0)?;
@@ -146,7 +146,7 @@ fn warmed_closed_and_open_let_respect_eval_cache() -> Made<()> {
             let _ = c.eval(a, &scope)?;
             let u_val = c.eval(let_chain, &scope)?;
             assert!(c.unit_like(u_val)?);
-            let pi = c.make(Node::Pi(a, let_chain))?;
+            let pi = c.make(Node::pi(a, let_chain))?;
             c.eval(pi, &scope)
         };
         let iter_c = measure_core_cliff(
@@ -172,12 +172,12 @@ fn warmed_closed_and_open_let_respect_eval_cache() -> Made<()> {
             let u = lookup_term(c, "U")?;
             let sort1 = lookup_term(c, "Type")?;
             let bv0 = c.make(Node::BVar(0))?;
-            let app1 = c.make(Node::App(f4, bv0))?;
-            let app2 = c.make(Node::App(app1, bv0))?;
-            let app3 = c.make(Node::App(app2, bv0))?;
-            let big_val = c.make(Node::App(app3, bv0))?;
+            let app1 = c.make(Node::app(f4, bv0))?;
+            let app2 = c.make(Node::app(app1, bv0))?;
+            let app3 = c.make(Node::app(app2, bv0))?;
+            let big_val = c.make(Node::app(app3, bv0))?;
             let open_let = c.make(Node::Let(sort1, big_val, u))?;
-            let pi = c.make(Node::Pi(a, open_let))?;
+            let pi = c.make(Node::pi(a, open_let))?;
             let scope = c.heap.scope(0)?;
             let a_val = c.eval(a, &scope)?;
             let pi_val = c.eval(pi, &scope)?;
@@ -217,7 +217,7 @@ fn wrong_inductive_arity_rejected() -> Made<()> {
                         let over = c.heap.apply(box_u, &[a, a])?;
                         let a_term = lookup_term(c, "A")?;
                         let box_u_term = lookup_term(c, "BoxU")?;
-                        let pi_under = c.make(Node::Pi(a_term, box_u_term))?;
+                        let pi_under = c.make(Node::pi(a_term, box_u_term))?;
                         let scope = c.heap.scope(0)?;
                         let pi_under_val = c.eval(pi_under, &scope)?;
                         Ok((box_u, exact, over, pi_under_val))

@@ -55,7 +55,7 @@ fn box_chain_4096_scales_linearly_and_avoids_stack_overflow() -> Made<()> {
                         core.steps = 0;
                         assert!(!mentions_cached(core, cur, &[t1_id], &mut cache)?);
                         assert_eq!(core.steps, 0);
-                        if let Node::App(_, inner) = core.node(cur) {
+                        if let Node::App(_, inner, _) = core.node(cur) {
                             cur = inner;
                         }
                     }

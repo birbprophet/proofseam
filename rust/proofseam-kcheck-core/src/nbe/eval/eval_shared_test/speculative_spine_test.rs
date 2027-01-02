@@ -36,7 +36,7 @@ fn erased_let_pair(core: &mut Core<'_>, shape: ErasedLets) -> Res<(Val, Val)> {
     for _ in 0..if open { 1024 } else { 128 } {
         body = match shape {
             ErasedLets::Allocating => {
-                pi = core.make(Node::Pi(prop, pi))?;
+                pi = core.make(Node::pi(prop, pi))?;
                 core.make(Node::Let(ty, body, pi))?
             }
             ErasedLets::Open => core.make(Node::Let(ty, var, body))?,
@@ -45,16 +45,16 @@ fn erased_let_pair(core: &mut Core<'_>, shape: ErasedLets) -> Res<(Val, Val)> {
     }
     let dom = if open { ty } else { prop };
     let simple = if matches!(shape, ErasedLets::Allocating) {
-        core.make(Node::Pi(prop, prop))?
+        core.make(Node::pi(prop, prop))?
     } else {
         prop
     };
-    let left = core.make(Node::Pi(dom, simple))?;
-    let right = core.make(Node::Pi(dom, body))?;
+    let left = core.make(Node::pi(dom, simple))?;
+    let right = core.make(Node::pi(dom, body))?;
     let first = core.eval(left, &Scope::empty())?;
     let second = core.eval(right, &Scope::empty())?;
-    let arrow = core.make(Node::Pi(ty, ty))?;
-    let value = core.make(Node::Lam(ty, prop))?;
+    let arrow = core.make(Node::pi(ty, ty))?;
+    let value = core.make(Node::lam(ty, prop))?;
     let name = NameId(u32::MAX.saturating_sub(1));
     core.own.by_name.insert(name, core.own.constants.len());
     core.own.constants.push(Constant {

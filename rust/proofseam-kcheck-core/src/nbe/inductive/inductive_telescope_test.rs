@@ -29,11 +29,11 @@ fn inst_at_ref(
     }
     let next = depth.checked_add(1).ok_or(Fail::Nodes)?;
     let keep = !term.is_base();
-    match info.node {
+    match info.node() {
         Node::BVar(idx) if idx < depth => Ok(term),
         Node::BVar(idx) if idx == depth => value.ok_or_else(|| Fail::Invalid.into()),
         Node::BVar(idx) => core.make(Node::BVar(idx.checked_sub(1).ok_or(Fail::Invalid)?)),
-        Node::App(f, x) => {
+        Node::App(f, x, _) => {
             let f2 = inst_at_ref(core, f, value, root, depth)?;
             let x2 = inst_at_ref(core, x, value, root, depth)?;
             if keep && f2 == f && x2 == x {
@@ -58,22 +58,22 @@ fn inst_at_ref(
                 })
             }
         }
-        Node::Lam(ty, body) => {
+        Node::Lam(ty, body, _) => {
             let ty2 = inst_at_ref(core, ty, value, root, depth)?;
             let body2 = inst_at_ref(core, body, value, root, next)?;
             if keep && ty2 == ty && body2 == body {
                 Ok(term)
             } else {
-                core.make(Node::Lam(ty2, body2))
+                core.make(Node::lam(ty2, body2))
             }
         }
-        Node::Pi(ty, body) => {
+        Node::Pi(ty, body, _) => {
             let ty2 = inst_at_ref(core, ty, value, root, depth)?;
             let body2 = inst_at_ref(core, body, value, root, next)?;
             if keep && ty2 == ty && body2 == body {
                 Ok(term)
             } else {
-                core.make(Node::Pi(ty2, body2))
+                core.make(Node::pi(ty2, body2))
             }
         }
         Node::Let(ty, bound, body) => {
@@ -120,7 +120,7 @@ fn telescope_ref(core: &mut Core<'_>, mut ty: TermId, arity: u32) -> Res<(Vec<Te
     for _ in 0..arity {
         core.tick()?;
         ty = core.reduce(ty)?;
-        let Node::Pi(domain, body) = core.node(ty) else {
+        let Node::Pi(domain, body, _) = core.node(ty) else {
             return Err(Fail::Inductive(Reason::TruncatedTelescope).into());
         };
         let var = binder(core, domain)?;
@@ -138,7 +138,7 @@ fn case_ref_ty(
 ) -> Res<(Vec<TermId>, TermId)> {
     for &param in params {
         let pi = core.reduce(ty)?;
-        let Node::Pi(domain, body) = core.node(pi) else {
+        let Node::Pi(domain, body, _) = core.node(pi) else {
             return Err(Fail::Inductive(Reason::ConstructorMissingParameter).into());
         };
         let expected = core.type_of(param)?;
@@ -153,7 +153,7 @@ fn case_ref_ty(
 fn call_ref(core: &mut Core<'_>, domain: TermId, pending: &[NameId]) -> Res<(Vec<TermId>, TermId)> {
     let mut binders = Vec::new();
     let mut ty = core.reduce(domain)?;
-    while let Node::Pi(dom, body) = core.node(ty) {
+    while let Node::Pi(dom, body, _) = core.node(ty) {
         if mentions_cached(core, dom, pending, &mut BTreeMap::new())? {
             return Err(Fail::Inductive(Reason::NonPositiveOccurrenceInDomainOrIndex).into());
         }
@@ -254,7 +254,7 @@ fn mk_dep_pi(
     }
     let mut ty = tail;
     for &dom in doms.iter().rev() {
-        ty = core.make(Node::Pi(dom, ty))?;
+        ty = core.make(Node::pi(dom, ty))?;
     }
     Ok(ty)
 }
@@ -281,21 +281,21 @@ fn format_term(core: &Core<'_>, term: TermId, out: &mut String, seen: &mut BTree
         Node::Const { name, levels } => {
             let _ = write!(out, "({}@{levels})", core.names.get(name).unwrap_or("?"));
         }
-        Node::App(f, x) => {
+        Node::App(f, x, _) => {
             out.push('(');
             format_term(core, f, out, seen);
             out.push(' ');
             format_term(core, x, out, seen);
             out.push(')');
         }
-        Node::Lam(ty, body) => {
+        Node::Lam(ty, body, _) => {
             out.push_str("(\\ ");
             format_term(core, ty, out, seen);
             out.push(' ');
             format_term(core, body, out, seen);
             out.push(')');
         }
-        Node::Pi(ty, body) => {
+        Node::Pi(ty, body, _) => {
             out.push_str("(! ");
             format_term(core, ty, out, seen);
             out.push(' ');

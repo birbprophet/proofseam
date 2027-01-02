@@ -1,5 +1,5 @@
 mod outline_and_edges_test;
-mod spread_test;
+pub(super) mod spread_test;
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -14,7 +14,7 @@ use spread_test::{Free, free_of};
 const UNKNOWN: (u64, u64) = (u64::MAX, u64::MAX);
 
 #[derive(Default)]
-struct ReferenceCopies {
+pub(super) struct ReferenceCopies {
     enabled: bool,
     start: usize,
     near: Vec<u64>,
@@ -26,7 +26,7 @@ struct ReferenceCopies {
 }
 
 impl ReferenceCopies {
-    fn fit(&mut self, terms: usize) {
+    pub(super) fn fit(&mut self, terms: usize) {
         self.enabled = false;
         self.start = 0;
         self.near.clear();
@@ -44,7 +44,7 @@ impl ReferenceCopies {
             .is_some_and(|entry| entry & u64::from(COPIED) != 0)
     }
 
-    fn first(&mut self, terms: &[Term], term: TermId) -> TermId {
+    pub(super) fn first(&mut self, terms: &[Term], term: TermId) -> TermId {
         if let Some(entry) = self.close(term) {
             let first = split(entry).1 & !COPIED;
             return if first == VARIABLE {
@@ -79,7 +79,7 @@ impl ReferenceCopies {
             return Some((first & !COPIED, mask));
         }
         let term = terms.get(index(at.0))?;
-        let first = if matches!(term.node, Node::BVar(_)) {
+        let first = if matches!(term.node(), Node::BVar(_)) {
             VARIABLE
         } else {
             self.distant(terms, at, depth)
@@ -88,10 +88,10 @@ impl ReferenceCopies {
     }
 
     fn outline(&mut self, terms: &[Term], term: &Term, depth: u32) -> Option<(u64, u64)> {
-        let (a, b, binds, tag) = match term.node {
-            Node::App(f, x) => (f, x, 0, 0),
-            Node::Lam(ty, body) => (ty, body, 1, LAMBDA),
-            Node::Pi(ty, body) => (ty, body, 1, PI),
+        let (a, b, binds, tag) = match term.node() {
+            Node::App(f, x, _) => (f, x, 0, 0),
+            Node::Lam(ty, body, _) => (ty, body, 1, LAMBDA),
+            Node::Pi(ty, body, _) => (ty, body, 1, PI),
             Node::Proj { name, idx, value } if idx < PROJECTIONS => {
                 let (first, _) = self.child(terms, value, depth)?;
                 return Some((pair(first, name.0), LAMBDA | PI | u64::from(idx)));
@@ -104,7 +104,7 @@ impl ReferenceCopies {
         Some((pair(first, second), marks | tag))
     }
 
-    fn note(&mut self, terms: &[Term], range: Range<usize>, kept: Kept) {
+    pub(super) fn note(&mut self, terms: &[Term], range: Range<usize>, kept: Kept) {
         self.enabled = true;
         self.kept = kept;
         self.known.clear();
@@ -122,7 +122,7 @@ impl ReferenceCopies {
             return;
         };
         for (id, term) in (start..).zip(own) {
-            let entry = match term.node {
+            let entry = match term.node() {
                 Node::BVar(_) => VARIABLE,
                 _ if term.closed() || term.mask & FAR != 0 => id,
                 _ => match self.find(terms, id, term, DEPTH) {
@@ -173,7 +173,7 @@ impl ReferenceCopies {
     }
 }
 
-fn next_rand(state: &mut u64, bound: usize) -> u32 {
+pub(super) fn next_rand(state: &mut u64, bound: usize) -> u32 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
@@ -210,15 +210,15 @@ fn build_random_terms(state: &mut u64) -> Vec<Term> {
             2 => Term::for_test(Node::Sort(LevelId(0)), 0),
             3..=5 => {
                 let mask = mask_of(&terms, a, 0) | mask_of(&terms, b, 0);
-                Term::for_test(Node::App(TermId(a), TermId(b)), mask)
+                Term::for_test(Node::app(TermId(a), TermId(b)), mask)
             }
             6 => {
                 let mask = mask_of(&terms, a, 0) | mask_of(&terms, b, 1);
-                Term::for_test(Node::Lam(TermId(a), TermId(b)), mask)
+                Term::for_test(Node::lam(TermId(a), TermId(b)), mask)
             }
             7 => {
                 let mask = mask_of(&terms, a, 0) | mask_of(&terms, b, 1);
-                Term::for_test(Node::Pi(TermId(a), TermId(b)), mask)
+                Term::for_test(Node::pi(TermId(a), TermId(b)), mask)
             }
             8 => {
                 let idx = if next_rand(state, 4) == 0 {
@@ -253,7 +253,7 @@ fn first_of(copies: &mut Copies, terms: &[Term], tid: TermId) -> TermId {
         .map_or(tid, |info| copies.first_known(terms, tid, info))
 }
 
-type Renaming = BTreeMap<u32, u32>;
+pub(super) type Renaming = BTreeMap<u32, u32>;
 
 fn merged(first: &Renaming, second: &Renaming, binds: u32) -> Option<Renaming> {
     let mut all = first.clone();
@@ -271,7 +271,7 @@ fn merged(first: &Renaming, second: &Renaming, binds: u32) -> Option<Renaming> {
     all.values().is_sorted_by(|a, b| a < b).then_some(all)
 }
 
-fn renaming(
+pub(super) fn renaming(
     terms: &[Term],
     left: TermId,
     right: TermId,
@@ -280,15 +280,15 @@ fn renaming(
     if let Some(found) = known.get(&(left.0, right.0)) {
         return found.clone();
     }
-    let node = |at: TermId| terms.get(index(at.0)).map(|term| term.node);
+    let node = |at: TermId| terms.get(index(at.0)).map(Term::node);
     let mut both = |a, b, c, d, binds| {
         let first = renaming(terms, a, b, known)?;
         merged(&first, &renaming(terms, c, d, known)?, binds)
     };
     let found = match (node(left)?, node(right)?) {
         (Node::BVar(a), Node::BVar(b)) => Some(Renaming::from([(a, b)])),
-        (Node::App(a, c), Node::App(b, d)) => both(a, b, c, d, 0),
-        (Node::Lam(a, c), Node::Lam(b, d)) | (Node::Pi(a, c), Node::Pi(b, d)) => {
+        (Node::App(a, c, _), Node::App(b, d, _)) => both(a, b, c, d, 0),
+        (Node::Lam(a, c, _), Node::Lam(b, d, _)) | (Node::Pi(a, c, _), Node::Pi(b, d, _)) => {
             both(a, b, c, d, 1)
         }
         (

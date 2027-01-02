@@ -22,10 +22,10 @@ fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library)
     let dom = small_count.sort(zero)?;
     let mut tail = prop;
     for _ in 0..15_u32 {
-        tail = small_count.make(Node::Pi(prop, tail))?;
+        tail = small_count.make(Node::pi(prop, tail))?;
     }
     let far = small_count.make(Node::BVar(200))?;
-    let tail = small_count.make(Node::Pi(far, tail))?;
+    let tail = small_count.make(Node::pi(far, tail))?;
     let (a0, b0) = wrap_pair(
         &mut small_count,
         PairSpec {
@@ -70,11 +70,11 @@ fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library)
     let dom_n = none_in_range.sort(zero_n)?;
     let mut gap_tail = prop_n;
     for _ in 0..6_u32 {
-        gap_tail = none_in_range.make(Node::Pi(prop_n, gap_tail))?;
+        gap_tail = none_in_range.make(Node::pi(prop_n, gap_tail))?;
     }
     for i in (0..10_u32).rev() {
         let v = none_in_range.make(Node::BVar(32_u32.saturating_add(i.saturating_mul(2))))?;
-        gap_tail = none_in_range.make(Node::Pi(v, gap_tail))?;
+        gap_tail = none_in_range.make(Node::pi(v, gap_tail))?;
     }
     let mut scope = Scope::empty();
     for pos in 0..43_u32 {
@@ -82,9 +82,9 @@ fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library)
         let val = if idx_in_tail == 31 { Val::NONE } else { dom_n };
         none_in_range.heap.extend(&mut scope, val)?;
     }
-    let left_t = none_in_range.make(Node::Pi(prop_n, gap_tail))?;
+    let left_t = none_in_range.make(Node::pi(prop_n, gap_tail))?;
     let rdom0 = distinct_outer_dom(&mut none_in_range, prop_n, 0)?;
-    let right_t0 = none_in_range.make(Node::Pi(rdom0, gap_tail))?;
+    let right_t0 = none_in_range.make(Node::pi(rdom0, gap_tail))?;
     let ga0 = none_in_range.eval(left_t, &scope)?;
     let gb0 = none_in_range.eval(right_t0, &scope)?;
     assert!(none_in_range.conv(ga0, gb0)?);
@@ -93,7 +93,7 @@ fn check_sparse_chosen_when_strictly_shorter(tables: &Tables, library: &Library)
         Some(&TAG_SPARSE)
     );
     let rdom1 = distinct_outer_dom(&mut none_in_range, prop_n, 1)?;
-    let right_t1 = none_in_range.make(Node::Pi(rdom1, gap_tail))?;
+    let right_t1 = none_in_range.make(Node::pi(rdom1, gap_tail))?;
     let ga1 = none_in_range.eval(left_t, &scope)?;
     let gb1 = none_in_range.eval(right_t1, &scope)?;
     let (geq1, gsteps1, gnodes1) = measure_conv(&mut none_in_range, ga1, gb1)?;
@@ -347,7 +347,7 @@ fn far_run_reservation_failure_abandons_cleanly_without_corrupting_state() -> Re
     let (prop, far_tail) = build_none_far_tail(&mut core, 512, false)?;
     let mut near_open = core.make(Node::BVar(10))?;
     for _ in 0..10_u32 {
-        near_open = core.make(Node::Pi(prop, near_open))?;
+        near_open = core.make(Node::pi(prop, near_open))?;
     }
     let zero = core.levels.zero();
     let dom = core.sort(zero)?;

@@ -172,7 +172,7 @@ fn reference_field(core: &mut Core<'_>, name: NameId, subject: Val, idx: u32) ->
 
 fn reference_picked(core: &mut Core<'_>, term: TermId, pick: Pick) -> Res<Option<TermId>> {
     let (mut head, mut count) = (term, 0_usize);
-    while let Node::App(f, _) = core.node(head) {
+    while let Node::App(f, _, _) = core.node(head) {
         count = count.saturating_add(1);
         core.stride(count)?;
         head = f;
@@ -192,7 +192,7 @@ fn reference_picked(core: &mut Core<'_>, term: TermId, pick: Pick) -> Res<Option
     }
     let mut at = ctor.fields.saturating_sub(at).saturating_sub(1);
     let mut term = term;
-    while let Node::App(f, x) = core.node(term) {
+    while let Node::App(f, x, _) = core.node(term) {
         if at == 0 {
             return Ok(Some(x));
         }

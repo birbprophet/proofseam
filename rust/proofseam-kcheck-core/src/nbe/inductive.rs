@@ -291,7 +291,7 @@ fn compile(draft: &mut Draft<'_>, block: &Block, shape: Shape) -> Res<()> {
                 ),
         };
         let mut result = decl.header.ty;
-        while let Node::Pi(_, body) = draft.node(result) {
+        while let Node::Pi(_, body, _) = draft.node(result) {
             result = body;
         }
         let sort = match draft.node(result) {
@@ -368,7 +368,7 @@ fn index_proj_fields(draft: &mut Draft<'_>, decl: &TypeDecl) -> Option<ProjIndex
     }
     let mut body = constant.ty;
     for _ in 0..params {
-        let Node::Pi(_, inner) = draft.node(body) else {
+        let Node::Pi(_, inner, _) = draft.node(body) else {
             return None;
         };
         body = inner;
@@ -377,7 +377,7 @@ fn index_proj_fields(draft: &mut Draft<'_>, decl: &TypeDecl) -> Option<ProjIndex
     let mut fields = Vec::with_capacity(ctor_shape.fields);
     let mut first_dependent = u32::MAX;
     for field in 0..ctor_shape.fields {
-        let Node::Pi(dom, inner) = draft.node(body) else {
+        let Node::Pi(dom, inner, _) = draft.node(body) else {
             break;
         };
         let Some(field_u32) = u32::try_from(field).ok() else {
@@ -399,7 +399,7 @@ fn index_proj_fields(draft: &mut Draft<'_>, decl: &TypeDecl) -> Option<ProjIndex
         }
         if dom_term.closed() {
             flags |= ProjField::CLOSED;
-        } else if let Node::BVar(bvar) = dom_term.node
+        } else if let Node::BVar(bvar) = dom_term.node()
             && bvar >= field_u32
             && index(bvar.wrapping_sub(field_u32)) < params
         {
@@ -420,7 +420,7 @@ fn compile_rule(draft: &mut Draft<'_>, rule: &RuleDecl, prefix: usize) -> Res<Ru
     let total = prefix.saturating_add(fields);
     let mut body = rule.rhs;
     for _ in 0..total {
-        let Node::Lam(_, inner) = draft.node(body) else {
+        let Node::Lam(_, inner, _) = draft.node(body) else {
             return Err(Fail::Invalid.into());
         };
         body = inner;
@@ -464,12 +464,12 @@ fn major_name(draft: &mut Draft<'_>, decl: &RecDecl) -> Res<NameId> {
         .saturating_add(decl.indices);
     let mut ty = decl.header.ty;
     for _ in 0..skip {
-        let Node::Pi(_, body) = draft.node(ty) else {
+        let Node::Pi(_, body, _) = draft.node(ty) else {
             return Err(Fail::Invalid.into());
         };
         ty = body;
     }
-    let Node::Pi(domain, _) = draft.node(ty) else {
+    let Node::Pi(domain, _, _) = draft.node(ty) else {
         return Err(Fail::Invalid.into());
     };
     let (head, _) = unwind(draft, domain);
@@ -481,7 +481,7 @@ fn major_name(draft: &mut Draft<'_>, decl: &RecDecl) -> Res<NameId> {
 
 fn unwind(draft: &mut Draft<'_>, mut term: TermId) -> (TermId, Vec<TermId>) {
     let mut args = Vec::new();
-    while let Node::App(f, x) = draft.node(term) {
+    while let Node::App(f, x, _) = draft.node(term) {
         args.push(x);
         term = f;
     }

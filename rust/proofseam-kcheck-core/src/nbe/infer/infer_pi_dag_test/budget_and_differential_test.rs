@@ -36,7 +36,7 @@ fn build_poly_telescope(core: &mut Core<'_>, tail_len: usize, params: usize) -> 
             .get(i.checked_rem(params.max(1)).unwrap_or(0))
             .copied()
             .unwrap_or(tail);
-        tail = core.make(Node::Pi(dom, tail))?;
+        tail = core.make(Node::pi(dom, tail))?;
     }
     let scope = core.heap.scope(0)?;
     close_pi_chain(core, tail, &scope, tail_len.min(48))
@@ -155,7 +155,7 @@ fn tight_budget_cliffs_are_monotone_across_shapes() -> Made<()> {
             let dw = core.make(Node::Sort(sw))?;
             let mut cur = dw;
             for dom in [dv, dv, dv, du] {
-                cur = core.make(Node::Pi(dom, cur))?;
+                cur = core.make(Node::pi(dom, cur))?;
             }
             let sc = core.heap.scope(0)?;
             close_pi_chain(core, cur, &sc, 4)
@@ -217,7 +217,7 @@ fn randomized_differential_and_fresh_negative_controls() -> Made<()> {
                                 pool.get(pick).copied().unwrap_or(a)
                             };
                             let body = pool.last().copied().unwrap_or(t0);
-                            pool.push(core.make(Node::Pi(dom, body))?);
+                            pool.push(core.make(Node::pi(dom, body))?);
                         }
                         let scope = core.heap.scope(0)?;
                         let top = pool.last().copied().ok_or(Fail::Invalid)?;

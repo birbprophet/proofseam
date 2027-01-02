@@ -350,7 +350,7 @@ impl Draft<'_> {
             return ABSENT;
         }
         let found = self.source.base().get(at.0);
-        found.map_or(ABSENT, |term| term.node)
+        found.map_or(ABSENT, Term::node)
     }
 
     pub(super) const fn affordable(&self) -> Res<()> {
@@ -423,7 +423,7 @@ impl Draft<'_> {
                 let mut cur = value;
                 while bit != 0
                     && let Some(term) = self.source.base().get(cur.0)
-                    && let Node::Lam(_, inner) = term.node
+                    && let Node::Lam(_, inner, _) = term.node()
                 {
                     if self
                         .source
@@ -453,7 +453,7 @@ impl Draft<'_> {
         let mut term = ty;
         let tail = loop {
             let node = self.node(term);
-            let Node::Pi(domain, body) = node else {
+            let Node::Pi(domain, body, _) = node else {
                 break node;
             };
             if bit != 0 && self.inhabits_prop(domain, &mut binders, domains) == Proof::Always {
@@ -502,7 +502,7 @@ impl Draft<'_> {
         let start = *self.meter.steps;
         let depth = binders.len();
         let mut term = ty;
-        while let Node::Pi(domain, body) = self.node(term) {
+        while let Node::Pi(domain, body, _) = self.node(term) {
             binders.push(domain);
             term = body;
         }
@@ -519,7 +519,7 @@ impl Draft<'_> {
 
     fn tail_in_prop(&mut self, term: TermId, binders: &[TermId]) -> Option<Proof> {
         let (mut head, mut count) = (term, 0_usize);
-        while let Node::App(f, _) = self.node(head) {
+        while let Node::App(f, _, _) = self.node(head) {
             count = count.saturating_add(1);
             head = f;
         }
@@ -573,7 +573,7 @@ impl Draft<'_> {
     fn sort_after(&mut self, ty: TermId, count: usize) -> Option<LevelId> {
         let mut term = ty;
         for _ in 0..count {
-            let Node::Pi(_, body) = self.node(term) else {
+            let Node::Pi(_, body, _) = self.node(term) else {
                 return None;
             };
             term = body;

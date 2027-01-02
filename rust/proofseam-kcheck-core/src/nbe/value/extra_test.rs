@@ -465,7 +465,7 @@ fn heap_pool_slots_args_and_skips_oom_fail_atomically() -> Result<(), Code> {
     let lam_closed = heap.terms.make(&levels, Node::BVar(0))?;
     let lam_closed = heap
         .terms
-        .make(&levels, Node::Lam(lam_closed, lam_closed))?;
+        .make(&levels, Node::lam(lam_closed, lam_closed))?;
     let mut l2 = LevelArena::new();
     let pl = l2.param(NameId(0)).ok_or(Fail::Invalid)?;
     let rooted_term = heap.terms.make(&l2, Node::Sort(pl))?;
@@ -541,7 +541,7 @@ fn empty_pool_sentinel_fails_closed() -> Result<(), Code> {
     let scoped = heap.scope(root)?;
     let sort0_term = heap.terms.make(&levels, Node::Sort(LevelId(0)))?;
     let bvar0 = heap.terms.make(&levels, Node::BVar(0))?;
-    let lam_closed = heap.terms.make(&levels, Node::Lam(sort0_term, bvar0))?;
+    let lam_closed = heap.terms.make(&levels, Node::lam(sort0_term, bvar0))?;
     let empty = heap.close(Shape::Lam, lam_closed, &scoped)?;
     assert_eq!(heap.closure(empty).map(|(_, env)| env), Some(0));
     assert_eq!(heap.opened(empty)?.root, 0);

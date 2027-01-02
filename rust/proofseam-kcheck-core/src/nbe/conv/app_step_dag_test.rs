@@ -157,7 +157,7 @@ fn expected_term(core: &mut Core<'_>, at: Val) -> Res<TermId> {
     let mut term = core.quote(core.heap.head(at))?;
     for &arg in args.iter().rev() {
         let arg = core.quote(arg)?;
-        term = core.make(Node::App(term, arg))?;
+        term = core.make(Node::app(term, arg))?;
     }
     Ok(term)
 }

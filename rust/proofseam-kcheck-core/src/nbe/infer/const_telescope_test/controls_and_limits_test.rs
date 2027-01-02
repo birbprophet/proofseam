@@ -92,7 +92,7 @@ fn negative_controls_and_arity_guards_match_reference() -> Made<()> {
         let f = core.con(core.names.lookup("fLam").ok_or(Fail::Invalid)?, &[])?;
         let a = core.con(core.names.lookup("A").ok_or(Fail::Invalid)?, &[])?;
         let bv = core.make(Node::BVar(0))?;
-        let id = core.make(Node::Lam(a, bv))?;
+        let id = core.make(Node::lam(a, bv))?;
         core.app(f, id)
     })?;
     assert_eq!(v4, Verdict::Err(FailTag::Mismatch));

@@ -62,13 +62,13 @@ fn stack_guard_check_deep_lam_pi_app_tower() -> Made<()> {
                 let x_term = c.con(named(c, "a0")?, &[])?;
                 let mut body = x_term;
                 for _ in 0..DEPTH {
-                    body = c.make(Node::App(f_term, body))?;
+                    body = c.make(Node::app(f_term, body))?;
                 }
                 let mut lam = body;
                 let mut pi = a_term;
                 for _ in 0..DEPTH {
-                    lam = c.make(Node::Lam(a_term, lam))?;
-                    pi = c.make(Node::Pi(a_term, pi))?;
+                    lam = c.make(Node::lam(a_term, lam))?;
+                    pi = c.make(Node::pi(a_term, pi))?;
                 }
                 let pi_val = c.open_term(pi)?;
                 let _ = c.check_goal(lam, &Scope::empty(), pi_val, false)?;
@@ -109,7 +109,7 @@ fn stack_guard_infer_deep_app_pi_proj_chain() -> Made<()> {
                 let a_term = c.quote(a_val)?;
                 let mut pi_term = a_term;
                 for _ in 0..DEPTH {
-                    pi_term = c.make(Node::Pi(a_term, pi_term))?;
+                    pi_term = c.make(Node::pi(a_term, pi_term))?;
                 }
                 let pi_val = c.open_term(pi_term)?;
                 let ty_pi = c.infer_pi(pi_val)?;
@@ -136,20 +136,20 @@ fn stack_guard_quote_deep_lam_pi_chain() -> Made<()> {
                 let mut lam_term = c.make(Node::BVar(0))?;
                 let mut pi_term = a_term;
                 for _ in 0..DEPTH {
-                    lam_term = c.make(Node::Lam(a_term, lam_term))?;
-                    pi_term = c.make(Node::Pi(a_term, pi_term))?;
+                    lam_term = c.make(Node::lam(a_term, lam_term))?;
+                    pi_term = c.make(Node::pi(a_term, pi_term))?;
                 }
                 let lam_val = c.open_term(lam_term)?;
                 let pi_val = c.open_term(pi_term)?;
                 let q_lam = c.quote(lam_val)?;
                 let q_pi = c.quote(pi_val)?;
                 let (mut l_count, mut l_cur) = (0_usize, q_lam);
-                while let Node::Lam(_, body) = c.node(l_cur) {
+                while let Node::Lam(_, body, _) = c.node(l_cur) {
                     l_count = l_count.saturating_add(1);
                     l_cur = body;
                 }
                 let (mut p_count, mut p_cur) = (0_usize, q_pi);
-                while let Node::Pi(_, body) = c.node(p_cur) {
+                while let Node::Pi(_, body, _) = c.node(p_cur) {
                     p_count = p_count.saturating_add(1);
                     p_cur = body;
                 }
@@ -180,14 +180,14 @@ fn stack_guard_conv_deep_pi_app_chain() -> Made<()> {
                 let mut tail_ok = c.con(named(c, "a0")?, &[])?;
                 let mut tail_bad = c.con(named(c, "b0")?, &[])?;
                 for _ in 0..DEPTH {
-                    tail_ok = c.make(Node::App(f, tail_ok))?;
-                    tail_bad = c.make(Node::App(f, tail_bad))?;
+                    tail_ok = c.make(Node::app(f, tail_ok))?;
+                    tail_bad = c.make(Node::app(f, tail_bad))?;
                 }
                 let (mut left, mut right, mut bad) = (tail_ok, tail_ok, tail_bad);
                 for _ in 0..DEPTH {
-                    left = c.make(Node::Pi(a, left))?;
-                    right = c.make(Node::Pi(alias, right))?;
-                    bad = c.make(Node::Pi(alias, bad))?;
+                    left = c.make(Node::pi(a, left))?;
+                    right = c.make(Node::pi(alias, right))?;
+                    bad = c.make(Node::pi(alias, bad))?;
                 }
                 let (lv, rv, bv) = (c.open_term(left)?, c.open_term(right)?, c.open_term(bad)?);
                 Ok((c.conv(lv, rv)?, c.conv(lv, bv)?))

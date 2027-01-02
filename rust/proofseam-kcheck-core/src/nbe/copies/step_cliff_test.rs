@@ -165,6 +165,15 @@ fn attempted(
     max_steps: u64,
     kept: Option<(Kept, Switches)>,
 ) -> Made<(u64, Verdict)> {
+    loaded(script, max_steps, kept, false)
+}
+
+fn loaded(
+    script: &Script,
+    max_steps: u64,
+    kept: Option<(Kept, Switches)>,
+    sealed: bool,
+) -> Made<(u64, Verdict)> {
     let limits = Limits {
         max_steps,
         ..LIMITS
@@ -176,13 +185,16 @@ fn attempted(
     };
     let mut session = Session::open(script, setup).map_err(|err| format!("{err:?}"))?;
     session.enlist(script).map_err(|err| format!("{err:?}"))?;
+    if sealed {
+        session.own.store.seal();
+    }
     let (checker, tables) = (&session.checker, &session.own.store);
     let mut worker = checker.worker(tables).map_err(|err| format!("{err:?}"))?;
     let (steps, found) = if let Some((kept, _)) = kept {
         worker.attempt(kept)
     } else {
         let found = worker.verify(0..checker.len()).map(|_| ());
-        (0, found.map_err(|(_, err)| err))
+        (u64::from(worker.replays()), found.map_err(|(_, err)| err))
     };
     Ok((steps, Verdict::from(&found)))
 }
@@ -209,6 +221,37 @@ fn replay_accepts_at_the_lower_cliff_of_both_rules() -> Made<()> {
         raised = raised.saturating_add(usize::from(every > latest));
     }
     assert!(saved > 100 && raised > 0, "{saved} {raised}");
+    Ok(())
+}
+
+#[test]
+fn load_time_outlines_never_raise_a_step_cliff() -> Made<()> {
+    let (mut saved, mut raised) = (0_usize, 0_usize);
+    for seed in 1_800..2_300 {
+        let script = folded(&nested(seed, 4)?)?;
+        let prior = [
+            (Kept::Latest, PRIOR),
+            (Kept::Every, PRIOR),
+            (Kept::Every, Switches::ALL),
+        ]
+        .map(|rule| attempted(&script, LIMITS.max_steps, Some(rule)).map(|(steps, _)| steps));
+        let [latest, every, vast] = prior;
+        let (every, vast) = (every?, vast?);
+        let least = latest?.min(every).min(vast);
+        let rule = Some((Kept::Every, Switches::ALL));
+        let (outlined, found) = loaded(&script, LIMITS.max_steps, rule, true)?;
+        assert_eq!(found, Verdict::Accept, "seed {seed}");
+        let (_, found) = loaded(&script, least, None, true)?;
+        assert_eq!(found, Verdict::Accept, "seed {seed}: {outlined} {least}");
+        let least = least.min(outlined).saturating_sub(1);
+        let (replays, short) = loaded(&script, least, None, true)?;
+        let (before, _) = attempted(&script, least, None)?;
+        assert_eq!(short, Verdict::Limit, "seed {seed}: {outlined}");
+        assert_eq!(replays, before.saturating_add(1), "seed {seed}");
+        saved = saved.saturating_add(usize::from(outlined < every));
+        raised = raised.saturating_add(usize::from(outlined > vast));
+    }
+    assert!(saved > 100, "{saved} {raised}");
     Ok(())
 }
 

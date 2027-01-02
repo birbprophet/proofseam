@@ -82,7 +82,7 @@ fn run_diamond_case(s: &mut Session) -> Made<(String, u64)> {
                 return;
             };
             for _ in 0..12 {
-                cur = match core.make(Node::Pi(cur, cur)) {
+                cur = match core.make(Node::pi(cur, cur)) {
                     Ok(v) => v,
                     Err(_) => return,
                 };
@@ -118,10 +118,10 @@ fn run_piof_case(s: &mut Session) -> Made<(String, usize, usize)> {
                 for idx in (1..12_usize).rev() {
                     let shift = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
                     let bv = core.make(Node::BVar(shift))?;
-                    let dom = core.make(Node::App(p_term, bv))?;
-                    body = core.make(Node::Lam(dom, body))?;
+                    let dom = core.make(Node::app(p_term, bv))?;
+                    body = core.make(Node::lam(dom, body))?;
                 }
-                let lam_term = core.make(Node::Lam(a_term, body))?;
+                let lam_term = core.make(Node::lam(a_term, body))?;
                 let scope = core.heap.scope(0)?;
                 let lam = core.eval(lam_term, &scope)?;
                 let pi_of = core.heap.make(Cell::PiOf(lam))?;
@@ -232,7 +232,7 @@ fn pending_rollback_and_error_unwinding_leave_recall_and_vars_clean() -> Made<()
                 let x0_term = make_const_term(core, "x0", 0)?;
                 let mut bad = x0_term;
                 for _ in 0..25 {
-                    bad = core.make(Node::Pi(a_term, bad))?;
+                    bad = core.make(Node::pi(a_term, bad))?;
                 }
                 let bad_val = core.heap.close(Shape::Pi, bad, &scope)?;
                 let before_bad_recall = core.caches.recall.held();

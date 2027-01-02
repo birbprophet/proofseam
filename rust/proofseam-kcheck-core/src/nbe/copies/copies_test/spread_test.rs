@@ -6,14 +6,14 @@ use super::super::super::term::{Node, Term, TermId};
 use super::super::{Copies, FAR, spread_probe};
 use super::{RANGES, build_random_terms, first_of, mask_of, renaming};
 
-pub(super) type Free = BTreeMap<u32, Vec<u32>>;
+pub(in crate::nbe) type Free = BTreeMap<u32, Vec<u32>>;
 
-pub(super) fn free_of<'f>(terms: &[Term], at: TermId, known: &'f mut Free) -> &'f [u32] {
+pub(in crate::nbe) fn free_of<'f>(terms: &[Term], at: TermId, known: &'f mut Free) -> &'f [u32] {
     if !known.contains_key(&at.0) {
-        let node = terms.get(index(at.0)).map(|term| term.node);
+        let node = terms.get(index(at.0)).map(Term::node);
         let sides = match node {
-            Some(Node::App(a, b)) => Vec::from([(a, 0), (b, 0)]),
-            Some(Node::Lam(a, b) | Node::Pi(a, b)) => Vec::from([(a, 0), (b, 1)]),
+            Some(Node::App(a, b, _)) => Vec::from([(a, 0), (b, 0)]),
+            Some(Node::Lam(a, b, _) | Node::Pi(a, b, _)) => Vec::from([(a, 0), (b, 1)]),
             Some(Node::Let(a, b, c)) => Vec::from([(a, 0), (b, 0), (c, 1)]),
             Some(Node::Proj { value, .. }) => Vec::from([(value, 0)]),
             _ => Vec::new(),
@@ -56,10 +56,10 @@ fn cautious(mut terms: Vec<Term>) -> Vec<Term> {
             .last()
             .is_some_and(|&idx| idx > 30);
         let side = |at: TermId, binds| mask_of(&terms, at.0, binds);
-        let node = terms.get(at).map(|term| term.node);
+        let node = terms.get(at).map(Term::node);
         let mask = match node {
-            Some(Node::App(a, b)) => side(a, 0) | side(b, 0),
-            Some(Node::Lam(a, b) | Node::Pi(a, b)) => side(a, 0) | side(b, 1),
+            Some(Node::App(a, b, _)) => side(a, 0) | side(b, 0),
+            Some(Node::Lam(a, b, _) | Node::Pi(a, b, _)) => side(a, 0) | side(b, 1),
             Some(Node::Let(a, b, c)) => side(a, 0) | side(b, 0) | side(c, 1),
             Some(Node::Proj { value, .. }) => side(value, 0),
             Some(Node::BVar(idx)) => 1_u32.wrapping_shl(idx.min(31)),

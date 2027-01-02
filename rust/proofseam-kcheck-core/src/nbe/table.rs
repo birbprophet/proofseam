@@ -68,6 +68,13 @@ pub fn hash1(key: u64) -> u32 {
 #[must_use]
 #[inline]
 pub fn ranks(all: u32, left: u32, right: u32) -> u64 {
+    if (left == 0 || left == all) && (right == 0 || right == all) {
+        let whole = u32::MAX.wrapping_shr(all.count_zeros());
+        return pair(
+            if left == 0 { 0 } else { whole },
+            if right == 0 { 0 } else { whole },
+        );
+    }
     let start = all.trailing_zeros();
     let run = all.wrapping_shr(start);
     if run & run.wrapping_add(1) == 0 {

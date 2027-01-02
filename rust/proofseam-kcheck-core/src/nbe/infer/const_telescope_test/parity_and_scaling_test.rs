@@ -213,7 +213,7 @@ fn shared_arg_dags_preserve_recall_memoization() -> Made<()> {
             cur = next;
         }
         let body = core.apps(sink_t, &[cur, cur, cur])?;
-        core.make(Node::Lam(a_ty, body))
+        core.make(Node::lam(a_ty, body))
     };
     for want in [false, true] {
         let (verdict, fast_steps, slow_steps) =

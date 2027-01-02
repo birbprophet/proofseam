@@ -47,8 +47,8 @@ fn build_deep_abstract_dag(
     for idx in 0..depth {
         let branch = idx & 3;
         term = match branch {
-            0 => core.make(Node::Pi(nat, term)),
-            1 => core.make(Node::Lam(fvar0, term)),
+            0 => core.make(Node::pi(nat, term)),
+            1 => core.make(Node::lam(fvar0, term)),
             2 => core.make(Node::Let(nat, fvar3, term)),
             _ => {
                 let proj = core.make(Node::Proj {
@@ -182,7 +182,7 @@ fn iterative_quote_handles_piof_pending_rollback_reset_and_cycles() -> Made<()> 
         let mut lam_term = nat;
         for _ in 0..24_usize {
             lam_term = core
-                .make(Node::Lam(nat, lam_term))
+                .make(Node::lam(nat, lam_term))
                 .map_err(|e| format!("{e:?}"))?;
         }
         let lam_val = core.open_term(lam_term).map_err(|e| format!("{e:?}"))?;
@@ -198,7 +198,7 @@ fn iterative_quote_handles_piof_pending_rollback_reset_and_cycles() -> Made<()> 
         let mut lam_term2 = nat2;
         for _ in 0..24_usize {
             lam_term2 = core
-                .make(Node::Lam(nat2, lam_term2))
+                .make(Node::lam(nat2, lam_term2))
                 .map_err(|e| format!("{e:?}"))?;
         }
         let lam_val2 = core.open_term(lam_term2).map_err(|e| format!("{e:?}"))?;
@@ -284,7 +284,7 @@ fn iterative_abstract_matches_reference_with_outer_view_and_overflow() -> Made<(
             .make(Node::Let(nat, c, with_proj))
             .map_err(|e| format!("{e:?}"))?;
         let with_pi = core
-            .make(Node::Pi(with_proj, with_let))
+            .make(Node::pi(with_proj, with_let))
             .map_err(|e| format!("{e:?}"))?;
         let root = core.app(vec_const, with_pi).map_err(|e| format!("{e:?}"))?;
         let view = BinderView {
@@ -338,7 +338,7 @@ fn tampered_abstraction_shift_is_rejected_against_reference() -> Made<()> {
         };
         let body = core.app(vec_const, x).map_err(|e| format!("{e:?}"))?;
         let wrapped = core
-            .make(Node::Pi(nat, body))
+            .make(Node::pi(nat, body))
             .map_err(|e| format!("{e:?}"))?;
         let ids = [id];
         let view = BinderView::local(&ids, level, None);
@@ -352,7 +352,7 @@ fn tampered_abstraction_shift_is_rejected_against_reference() -> Made<()> {
             .app(vec_const, wrong_bvar)
             .map_err(|e| format!("{e:?}"))?;
         let tampered = core
-            .make(Node::Pi(nat, wrong_body))
+            .make(Node::pi(nat, wrong_body))
             .map_err(|e| format!("{e:?}"))?;
         assert_ne!(actual, tampered);
         Ok(())

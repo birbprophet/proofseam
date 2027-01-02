@@ -112,7 +112,7 @@ fn dom_term(
     if dep && idx > 0 {
         let shift = u32::try_from(idx.saturating_sub(1)).map_err(|_| Fail::Nodes)?;
         let bv = core.make(super::super::term::Node::BVar(shift))?;
-        return core.make(super::super::term::Node::App(p_term, bv));
+        return core.make(super::super::term::Node::app(p_term, bv));
     }
     Ok(a_term)
 }
@@ -127,7 +127,7 @@ fn wrap_lambda(
     use super::super::term::Node;
     let [a_term, b_term, p_term] = atoms;
     let mut lam = if matches!(shape.fault, Fault::ExtraLam) {
-        core.make(Node::Lam(a_term, body))?
+        core.make(Node::lam(a_term, body))?
     } else {
         body
     };
@@ -140,12 +140,12 @@ fn wrap_lambda(
             }
             Wrap::BetaAt(at) if at == idx => {
                 let bv0 = core.make(Node::BVar(0))?;
-                let inner = core.make(Node::Lam(dom, lam))?;
-                lam = core.make(Node::App(inner, bv0))?;
+                let inner = core.make(Node::lam(dom, lam))?;
+                lam = core.make(Node::app(inner, bv0))?;
             }
             _ => {}
         }
-        lam = core.make(Node::Lam(dom, lam))?;
+        lam = core.make(Node::lam(dom, lam))?;
     }
     Ok(lam)
 }
@@ -200,7 +200,7 @@ fn build_eta_pair(core: &mut Core<'_>, shape: EtaShape) -> Result<(Val, Val), Co
     };
     let mut body = h_term;
     for _ in 0..shape.prefix_args {
-        body = core.make(Node::App(body, x0_term))?;
+        body = core.make(Node::app(body, x0_term))?;
     }
     for idx in 0..shape.count {
         let mapped = match shape.fault {
@@ -217,7 +217,7 @@ fn build_eta_pair(core: &mut Core<'_>, shape: EtaShape) -> Result<(Val, Val), Co
         )
         .map_err(|_| Fail::Nodes)?;
         let bv = core.make(Node::BVar(shift))?;
-        body = core.make(Node::App(body, bv))?;
+        body = core.make(Node::app(body, bv))?;
     }
     let mismatch = match shape.fault {
         Fault::MismatchDom(at) => Some(at),

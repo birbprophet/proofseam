@@ -222,14 +222,14 @@ fn check_cache(core: &Core<'_>, model: &[TermId]) {
 }
 
 fn prefix_model(core: &mut Core<'_>) -> Res<()> {
-    let Node::App(head, arg) = core.node(defined(core, "s")?) else {
+    let Node::App(head, arg, _) = core.node(defined(core, "s")?) else {
         return Err(Fail::Invalid.into());
     };
     let mut term = head;
     let mut model = Vec::new();
     let full = FLAT_APP_LIMIT.saturating_add(SPINES);
     for count in 1..=full {
-        term = core.make(Node::App(term, arg))?;
+        term = core.make(Node::app(term, arg))?;
         if count > FLAT_APP_LIMIT {
             model.push(term);
             let (found, len, slot) = core.spine(term)?;
@@ -240,7 +240,7 @@ fn prefix_model(core: &mut Core<'_>) -> Res<()> {
     }
     let first = *model.first().ok_or(Fail::Invalid)?;
     assert!(core.spine(first)?.2.is_some());
-    term = core.make(Node::App(term, arg))?;
+    term = core.make(Node::app(term, arg))?;
     model.rotate_left(1);
     model.remove(0);
     model.push(term);
@@ -248,12 +248,12 @@ fn prefix_model(core: &mut Core<'_>) -> Res<()> {
     check_cache(core, &model);
 
     for _ in full.saturating_add(1)..SPINE_ARGS {
-        term = core.make(Node::App(term, arg))?;
+        term = core.make(Node::app(term, arg))?;
     }
     assert!(core.spine(term)?.2.is_some());
     check_cache(core, &[term]);
     assert_eq!(core.heap.spines.held, SPINE_ARGS);
-    let oversized = core.make(Node::App(term, arg))?;
+    let oversized = core.make(Node::app(term, arg))?;
     assert_eq!(
         core.spine(oversized)?,
         (head, SPINE_ARGS.saturating_add(1), None)

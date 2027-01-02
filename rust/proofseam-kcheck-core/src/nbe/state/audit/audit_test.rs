@@ -90,12 +90,12 @@ fn typing_claims(core: &mut Core<'_>) -> Res<()> {
     let (arrow_term, arrow) = constant(core, "arrow")?;
     let (family, _) = constant(core, "F")?;
     let zero = core.make(Node::BVar(0))?;
-    let same = core.make(Node::Lam(ty_term, zero))?;
-    let broken = core.make(Node::App(a_term, a_term))?;
-    let broken = core.make(Node::Lam(ty_term, broken))?;
-    let pi = core.make(Node::Pi(ty_term, ty_term))?;
-    let applied = core.make(Node::App(family, a_term))?;
-    let other = core.make(Node::Pi(ty_term, applied))?;
+    let same = core.make(Node::lam(ty_term, zero))?;
+    let broken = core.make(Node::app(a_term, a_term))?;
+    let broken = core.make(Node::lam(ty_term, broken))?;
+    let pi = core.make(Node::pi(ty_term, ty_term))?;
+    let applied = core.make(Node::app(family, a_term))?;
+    let other = core.make(Node::pi(ty_term, applied))?;
     let (zero, one) = (core.levels.zero(), core.levels.zero());
     let one = core.levels.succ(one).ok_or(Fail::Nodes)?;
     paired(
@@ -177,8 +177,8 @@ fn fusion_claims(core: &mut Core<'_>) -> Res<()> {
     let (_, ty) = constant(core, "A")?;
     let (_, family) = constant(core, "P")?;
     let (make, _) = constant(core, "P.mk")?;
-    let pair_term = core.make(Node::App(make, a_term))?;
-    let pair_term = core.make(Node::App(pair_term, b_term))?;
+    let pair_term = core.make(Node::app(make, a_term))?;
+    let pair_term = core.make(Node::app(pair_term, b_term))?;
     let subject = core.open_term(pair_term)?;
     let name = named(core, "P")?;
     let field = |idx, found| Claim::Field(pair_term, &root, Pick { name, idx }, found);

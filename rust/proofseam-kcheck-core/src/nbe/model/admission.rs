@@ -30,9 +30,9 @@ fn single_binder_quote(core: &mut Core<'_>, at: Val) -> Res<TermId> {
             let body = core.abstracted(body, &[local.0])?;
             let ty = single_binder_quote(core, domain)?;
             if matches!(cell, Cell::Lam { .. }) {
-                core.make(Node::Lam(ty, body))
+                core.make(Node::lam(ty, body))
             } else {
-                core.make(Node::Pi(ty, body))
+                core.make(Node::pi(ty, body))
             }
         }
         _ => core.quote(at),
@@ -90,9 +90,9 @@ fn assert_random_telescope_equivalence(
         for (&is_lam, &domain) in kinds.iter().zip(domains.iter()).rev() {
             term = core
                 .make(if is_lam {
-                    Node::Lam(domain, term)
+                    Node::lam(domain, term)
                 } else {
-                    Node::Pi(domain, term)
+                    Node::pi(domain, term)
                 })
                 .map_err(|e| format!("{e:?}"))?;
         }
@@ -121,7 +121,7 @@ fn assert_deep_closed_and_outer_telescopes(
     let mut closed_term = nat;
     for _ in 0..depth {
         closed_term = core
-            .make(Node::Pi(nat, closed_term))
+            .make(Node::pi(nat, closed_term))
             .map_err(|e| format!("{e:?}"))?;
     }
     let closed_val = core.open_term(closed_term).map_err(|e| format!("{e:?}"))?;
@@ -144,7 +144,7 @@ fn assert_deep_closed_and_outer_telescopes(
     let mut open_outer_term = outer_vec;
     for _ in 0..depth {
         open_outer_term = core
-            .make(Node::Pi(outer_vec, open_outer_term))
+            .make(Node::pi(outer_vec, open_outer_term))
             .map_err(|e| format!("{e:?}"))?;
     }
     let open_outer_val = core
@@ -188,11 +188,11 @@ fn assert_deep_inner_telescope(
         let bvar = core.make(Node::BVar(dist)).map_err(|e| format!("{e:?}"))?;
         let domain = core.app(vec_const, bvar).map_err(|e| format!("{e:?}"))?;
         open_inner_term = core
-            .make(Node::Pi(domain, open_inner_term))
+            .make(Node::pi(domain, open_inner_term))
             .map_err(|e| format!("{e:?}"))?;
     }
     open_inner_term = core
-        .make(Node::Pi(nat, open_inner_term))
+        .make(Node::pi(nat, open_inner_term))
         .map_err(|e| format!("{e:?}"))?;
     let open_inner_val = core
         .open_term(open_inner_term)
@@ -243,7 +243,7 @@ fn assert_bound_matches_single(
             .map_err(|e| format!("{e:?}"))?;
         let ty = core.var_type(var).map_err(|e| format!("{e:?}"))?;
         bound_single = core
-            .make(Node::Pi(ty, abstracted_body))
+            .make(Node::pi(ty, abstracted_body))
             .map_err(|e| format!("{e:?}"))?;
     }
     assert_eq!(bound_batched, Ok(bound_single), "bound 512 {switches:?}");

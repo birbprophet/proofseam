@@ -55,7 +55,7 @@ fn mentions_ref(core: &mut Core<'_>, root: TermId, names: &[NameId]) -> Res<bool
                     return Ok(true);
                 }
             }
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => todo.extend([a, b]),
+            Node::App(a, b, _) | Node::Lam(a, b, _) | Node::Pi(a, b, _) => todo.extend([a, b]),
             Node::Let(a, b, c) => todo.extend([a, b, c]),
             Node::Proj { value, .. } => todo.push(value),
             Node::BVar(_)
@@ -143,8 +143,8 @@ fn build_random_dag(
         let next = match rng.below(7) {
             0 => core.app(x, y)?,
             1 => core.app(x, x)?,
-            2 => core.make(Node::Lam(x, y))?,
-            3 => core.make(Node::Pi(x, y))?,
+            2 => core.make(Node::lam(x, y))?,
+            3 => core.make(Node::pi(x, y))?,
             4 => core.make(Node::Let(x, y, z))?,
             5 => core.make(Node::Proj {
                 name: box_id,

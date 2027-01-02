@@ -61,8 +61,8 @@ impl Core<'_> {
             let Some(info) = terms.get(index(head.0)) else {
                 break None;
             };
-            match info.node {
-                Node::App(f, x) => (head, last) = (f, x),
+            match info.node() {
+                Node::App(f, x, _) => (head, last) = (f, x),
                 node => break Some(node),
             }
         };
@@ -128,7 +128,7 @@ impl Core<'_> {
                 outside = self.heap.terms.outside(arg);
                 &outside
             };
-            let found = if matches!(info.node, Node::Lam(..)) {
+            let found = if matches!(info.node(), Node::Lam(..)) {
                 let expected = eval_tel_domain(self, param, frame.scope())?;
                 self.check_goal(arg, scope, expected, used)?
             } else {
@@ -171,7 +171,7 @@ impl Core<'_> {
 
     #[inline]
     fn check_operand(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
-        let (value, ty) = match info.node {
+        let (value, ty) = match info.node() {
             Node::BVar(idx) => {
                 let value = self.heap.read(scope, idx);
                 match self.heap.cell(value) {
@@ -241,7 +241,7 @@ impl Core<'_> {
         }
         let node = loop {
             let node = self.node(head);
-            let Node::App(f, x) = node else {
+            let Node::App(f, x, _) = node else {
                 break node;
             };
             self.reserve_spine(1)?;

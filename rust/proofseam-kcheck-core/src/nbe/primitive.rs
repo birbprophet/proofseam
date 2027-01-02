@@ -54,7 +54,7 @@ pub(super) fn satisfies(
     let value = core.imported(value)?;
     let mut ty = core.imported(header.ty)?;
     for _ in 0..2 {
-        let Node::Pi(domain, body) = core.node(ty) else {
+        let Node::Pi(domain, body, _) = core.node(ty) else {
             return Ok(false);
         };
         if domain != nat {
@@ -160,7 +160,7 @@ pub(super) fn nat_equal(core: &mut Core<'_>, a: TermId, b: TermId) -> Res<bool> 
 pub(super) fn proof_argument(core: &mut Core<'_>, function: TermId) -> Res<TermId> {
     let ty = core.type_of(function)?;
     let ty = core.reduce(ty)?;
-    let Node::Pi(domain, _) = core.node(ty) else {
+    let Node::Pi(domain, _, _) = core.node(ty) else {
         return Err(Fail::Invalid.into());
     };
     let at = core.open_term(domain)?;

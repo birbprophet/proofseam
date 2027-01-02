@@ -42,9 +42,9 @@ fn cyclic_alias_exhausts_steps_without_poisoning_or_leaking() -> Made<()> {
                     name: right_cyc,
                     levels: 0,
                 })?;
-                let self_body = core.make(Node::Pi(a, self_const))?;
-                let left_body = core.make(Node::Pi(a, right_const))?;
-                let right_body = core.make(Node::Pi(a, left_const))?;
+                let self_body = core.make(Node::pi(a, self_const))?;
+                let left_body = core.make(Node::pi(a, right_const))?;
+                let right_body = core.make(Node::pi(a, left_const))?;
                 for (name, body) in [
                     (self_cyc, self_body),
                     (left_cyc, left_body),
@@ -192,7 +192,7 @@ fn unit_cache_unwinds_in_order_only_on_success_and_resets() -> Made<()> {
                         let mut suffixes = Vec::new();
                         for _ in 0..len {
                             suffixes.push(c.eval(term, &scope)?);
-                            term = c.make(Node::Pi(a, term))?;
+                            term = c.make(Node::pi(a, term))?;
                         }
                         let ty = c.eval(term, &scope)?;
                         c.caches.begin_pending();

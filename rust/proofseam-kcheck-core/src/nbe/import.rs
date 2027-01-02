@@ -10,7 +10,7 @@ use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_famil
 use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
-use super::state::{Core, Spare, Switches};
+use super::state::{Core, OUTLINED, Spare, Switches};
 use super::table::{Kept, index, try_box};
 use super::tables::Tables;
 use super::term::TermId;
@@ -190,8 +190,9 @@ impl Inspector<'_> {
     }
 
     fn staged(&mut self, batch: Range<usize>) -> Result<(), (usize, KernelError)> {
-        let [copies, slots, wide, vast] = [10, 11, 12, 13].map(|bit| self.core.caches.enabled(bit));
-        let retries = [vast, wide, copies, copies && slots];
+        let [copies, slots, wide, vast, outlined] =
+            [10, 11, 12, 13, OUTLINED].map(|bit| self.core.caches.enabled(bit));
+        let retries = [outlined, vast, wide, copies, copies && slots];
         for _ in retries.into_iter().filter(|&on| on) {
             match self.attempt(batch.clone(), Kept::Every) {
                 Err((

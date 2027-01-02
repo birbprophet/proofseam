@@ -72,7 +72,7 @@ fn app_chain(core: &mut Core<'_>, head: TermId, args: &[TermId]) -> Made<TermId>
     let mut cur = head;
     for &arg in args {
         cur = core
-            .make(Node::App(cur, arg))
+            .make(Node::app(cur, arg))
             .map_err(|err| format!("{err:?}"))?;
     }
     Ok(cur)

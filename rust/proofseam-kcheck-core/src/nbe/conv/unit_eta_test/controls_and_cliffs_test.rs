@@ -115,15 +115,15 @@ fn pending_suffixes_preserve_all_committed_one_step_hits() -> Made<()> {
                     c.eval(b, &scope)?;
                     let mut suffixes = Vec::new();
                     for _ in 0..16 {
-                        suffix = c.make(Node::Pi(a, suffix))?;
+                        suffix = c.make(Node::pi(a, suffix))?;
                         suffixes.push(suffix);
                     }
-                    let first = c.make(Node::Pi(cc, suffix))?;
+                    let first = c.make(Node::pi(cc, suffix))?;
                     let first = c.eval(first, &scope)?;
                     assert!(run_unit(c, first, reference)?);
                     let mut probes = Vec::new();
                     for term in suffixes {
-                        let probe = c.make(Node::Pi(b, term))?;
+                        let probe = c.make(Node::pi(b, term))?;
                         probes.push(c.eval(probe, &scope)?);
                     }
                     if pending {
@@ -166,8 +166,8 @@ fn closed_let_codomain_warms_next_domain_at_eight_steps() -> Made<()> {
             let u = lookup_term(c, "U")?;
             let ty = lookup_term(c, "Type")?;
             let l = c.make(Node::Let(ty, a, u))?;
-            let t1 = c.make(Node::Pi(a, l))?;
-            let t2 = c.make(Node::Pi(l, u))?;
+            let t1 = c.make(Node::pi(a, l))?;
+            let t2 = c.make(Node::pi(l, u))?;
             let scope = c.heap.scope(0)?;
             Ok((c.eval(t1, &scope)?, c.eval(t2, &scope)?, l))
         };
@@ -192,11 +192,11 @@ fn repeated_dependent_pairs_reuse_locals_at_twelve_nodes() -> Made<()> {
             let a = lookup_term(c, "A")?;
             let p = lookup_term(c, "P")?;
             let x = c.make(Node::BVar(0))?;
-            let px = c.make(Node::App(p, x))?;
+            let px = c.make(Node::app(p, x))?;
             let mut ty = lookup_term(c, "U")?;
             for _ in 0..2 {
-                ty = c.make(Node::Pi(px, ty))?;
-                ty = c.make(Node::Pi(a, ty))?;
+                ty = c.make(Node::pi(px, ty))?;
+                ty = c.make(Node::pi(a, ty))?;
             }
             let scope = c.heap.scope(0)?;
             let root = c.eval(ty, &scope)?;
@@ -243,7 +243,7 @@ fn unrelated_far_let(c: &mut Core<'_>) -> Res<Val> {
     c.heap.truncate_vars(start);
     let mut root = target;
     for _ in 0..33 {
-        root = c.make(Node::Pi(ty, root))?;
+        root = c.make(Node::pi(ty, root))?;
     }
     let scope = c.heap.scope(0)?;
     c.eval(root, &scope)

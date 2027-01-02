@@ -22,7 +22,7 @@ fn assert_negative_controls(core: &mut Core<'_>) -> Res<()> {
     let sort1_term = core.make(Node::Sort(sort1))?;
 
     let dead_let = core.make(Node::Let(sort1_term, b_term, a_term))?;
-    let call_ty = core.make(Node::Pi(dead_let, b_term))?;
+    let call_ty = core.make(Node::pi(dead_let, b_term))?;
     let before = core.heap.vars_len();
     assert_eq!(
         call_telescope(core, call_ty, &[b_id], &mut BTreeMap::new()),
@@ -111,7 +111,7 @@ fn assert_deep_negative_controls(
     }
     let mut neg_deep = b_term;
     for &d in doms.iter().rev() {
-        neg_deep = core.make(Node::Pi(d, neg_deep))?;
+        neg_deep = core.make(Node::pi(d, neg_deep))?;
     }
     assert_eq!(
         call_telescope(core, neg_deep, &[b_id], &mut BTreeMap::new()),

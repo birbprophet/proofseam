@@ -52,9 +52,9 @@ fn quote_cell_ref(core: &mut Core<'_>, at: Val) -> Res<TermId> {
                 let body = abstracted_ref(core, body, &[local.0])?;
                 let ty = quote_ref(core, domain)?;
                 if is_lam {
-                    Node::Lam(ty, body)
+                    Node::lam(ty, body)
                 } else {
-                    Node::Pi(ty, body)
+                    Node::pi(ty, body)
                 }
             } else {
                 return quote_binders_ref(core, is_lam, domain, local, next);
@@ -165,9 +165,9 @@ fn quote_binders_ref(
                 None => ty,
             };
             body = core.make(if is_lam {
-                Node::Lam(ty, body)
+                Node::lam(ty, body)
             } else {
-                Node::Pi(ty, body)
+                Node::pi(ty, body)
             })?;
         }
         Ok(body)
@@ -226,12 +226,12 @@ pub(super) fn abstract_at_ref(
     core.tick()?;
     core.enter()?;
     let result = (|| -> Res<TermId> {
-        match info.node {
+        match info.node() {
             Node::FVar { id, .. } => match view.position(id)? {
                 Some(at) => core.make(Node::BVar(depth.checked_add(at).ok_or(Fail::Nodes)?)),
                 None => Ok(term),
             },
-            Node::App(f, x) => {
+            Node::App(f, x, _) => {
                 let f2 = abstract_at_ref(core, f, view, depth)?;
                 let x2 = abstract_at_ref(core, x, view, depth)?;
                 if f2 == f && x2 == x {
@@ -252,13 +252,13 @@ pub(super) fn abstract_at_ref(
                     })
                 }
             }
-            Node::Lam(ty, body) | Node::Pi(ty, body) => {
+            Node::Lam(ty, body, _) | Node::Pi(ty, body, _) => {
                 let ty2 = abstract_at_ref(core, ty, view, depth)?;
                 let body2 = abstract_at_ref(core, body, view, next)?;
-                let node = if matches!(info.node, Node::Lam(..)) {
-                    Node::Lam(ty2, body2)
+                let node = if matches!(info.node(), Node::Lam(..)) {
+                    Node::lam(ty2, body2)
                 } else {
-                    Node::Pi(ty2, body2)
+                    Node::pi(ty2, body2)
                 };
                 if ty2 == ty && body2 == body {
                     Ok(term)

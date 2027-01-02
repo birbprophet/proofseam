@@ -125,7 +125,7 @@ fn run_warmed_4097(
                 let f = core.con(f_id, &[])?;
                 let a = core.con(a_id, &[])?;
                 let f_ty = core.constant(f_id).ok_or(Fail::Invalid)?.ty;
-                let Node::Pi(a_ty, _) = core.node(f_ty) else {
+                let Node::Pi(a_ty, _, _) = core.node(f_ty) else {
                     return Err(Fail::Invalid.into());
                 };
                 let mut cur = f;

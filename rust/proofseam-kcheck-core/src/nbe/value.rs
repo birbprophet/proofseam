@@ -376,9 +376,9 @@ pub struct Heap<'a> {
 }
 
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1520);
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1528);
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5656);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5664);
 #[cfg(all(not(test), target_pointer_width = "32"))]
 const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 800);
 #[cfg(all(not(test), target_pointer_width = "32"))]

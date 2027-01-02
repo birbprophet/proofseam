@@ -26,11 +26,11 @@ fn over_sparse_cap_far_run_skips_safely_without_rollover_or_corruption() -> Res<
             let mut leaf = prop;
             for idx in 0..count {
                 let v = c.make(Node::BVar(idx.saturating_add(base_offset)))?;
-                leaf = c.make(Node::App(leaf, v))?;
+                leaf = c.make(Node::app(leaf, v))?;
             }
             let mut tail = leaf;
             for _ in 0..16_u32 {
-                tail = c.make(Node::Pi(prop, tail))?;
+                tail = c.make(Node::pi(prop, tail))?;
             }
             let mut scope = Scope::empty();
             let env_len = count.saturating_add(base_offset).saturating_add(64);
@@ -38,9 +38,9 @@ fn over_sparse_cap_far_run_skips_safely_without_rollover_or_corruption() -> Res<
                 let dom = c.sort(zero)?;
                 c.heap.extend(&mut scope, dom)?;
             }
-            let left = c.make(Node::Pi(prop, tail))?;
+            let left = c.make(Node::pi(prop, tail))?;
             let b0 = c.make(Node::BVar(0))?;
-            let right = c.make(Node::Pi(b0, tail))?;
+            let right = c.make(Node::pi(b0, tail))?;
             Ok((c.eval(left, &scope)?, c.eval(right, &scope)?))
         };
         let (a_w, b_w) = build(&mut core)?;
@@ -241,9 +241,9 @@ fn shifted_wide_domains_match_shadowing_model_and_visit_limit() -> Res<()> {
         let mut body = core.make(Node::BVar(0))?;
         for idx in (1..=count).rev() {
             let var = core.make(Node::BVar(idx))?;
-            body = core.make(Node::App(body, var))?;
+            body = core.make(Node::app(body, var))?;
         }
-        let root = core.make(Node::Lam(prop, body))?;
+        let root = core.make(Node::lam(prop, body))?;
         let mut work = FvWork::new();
         assert_eq!(work.collect(&core.heap.terms, root, 31), count <= 2047);
         if count > 2047 {

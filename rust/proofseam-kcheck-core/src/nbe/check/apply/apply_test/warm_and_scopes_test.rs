@@ -17,13 +17,13 @@ fn under(core: &mut Core<'_>, term: TermId, one: bool, run: Walk) -> Res<Option<
     let mut scope = root_scope(core, one)?;
     let mut body = term;
     let mut level = 0;
-    while let Node::Lam(ty, inner) = core.node(body) {
+    while let Node::Lam(ty, inner, _) = core.node(body) {
         let ty = core.eval(ty, &scope)?;
         let local = core.heap.local(level, ty)?;
         scope = core.heap.deepen(&scope, local)?;
         (body, level) = (inner, level.saturating_add(1));
     }
-    let Node::App(f, x) = core.node(body) else {
+    let Node::App(f, x, _) = core.node(body) else {
         return Ok(None);
     };
     let before = core.steps;
@@ -113,7 +113,7 @@ fn a_scope_from_before_a_reset_never_reads_what_replaced_it() -> Made<()> {
         for term in bodies(core) {
             core.reset();
             let (body, stale) = opened(core, term).map_err(|e| format!("{e:?}"))?;
-            let Node::App(f, x) = core.node(body) else {
+            let Node::App(f, x, _) = core.node(body) else {
                 continue;
             };
             if core.heap.terms.get(body).closed() {
@@ -148,7 +148,7 @@ fn stale_scopes_and_loose_variables_are_refused_on_both_paths() -> Made<()> {
         for term in bodies(core) {
             core.reset();
             let (body, scope) = opened(core, term).map_err(|e| format!("{e:?}"))?;
-            let Node::App(f, x) = core.node(body) else {
+            let Node::App(f, x, _) = core.node(body) else {
                 continue;
             };
             if core.heap.terms.get(body).closed() {

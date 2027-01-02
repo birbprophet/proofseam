@@ -18,9 +18,9 @@ fn wrap_prefix_term(
     let mut term = tail;
     for &dom in domains.iter().rev() {
         term = core.make(if lambda {
-            Node::Lam(dom, term)
+            Node::lam(dom, term)
         } else {
-            Node::Pi(dom, term)
+            Node::pi(dom, term)
         })?;
     }
     Ok(term)
@@ -52,9 +52,9 @@ fn mutate_prefix_term(
             for (idx, &dom) in domains.iter().enumerate().rev() {
                 let use_lam = if idx == at { !lambda } else { lambda };
                 inner = core.make(if use_lam {
-                    Node::Lam(dom, inner)
+                    Node::lam(dom, inner)
                 } else {
-                    Node::Pi(dom, inner)
+                    Node::pi(dom, inner)
                 })?;
             }
             Ok(inner)
@@ -75,9 +75,9 @@ fn mutate_prefix_term(
         _ => {
             let extra_dom = if lambda { fx.b_term } else { fx.a_term };
             let wrapped = core.make(if lambda {
-                Node::Lam(extra_dom, expected_tail)
+                Node::lam(extra_dom, expected_tail)
             } else {
-                Node::Pi(extra_dom, expected_tail)
+                Node::pi(extra_dom, expected_tail)
             })?;
             wrap_prefix_term(core, &domains, wrapped, lambda)
         }

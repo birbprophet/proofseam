@@ -258,12 +258,12 @@ impl FvWork {
             Node::BVar(idx) => idx
                 .checked_sub(depth)
                 .is_none_or(|shifted| self.dom_scratch.insert(shifted)),
-            Node::App(f, x) => {
+            Node::App(f, x, _) => {
                 self.stack.push((f, depth));
                 self.stack.push((x, depth));
                 true
             }
-            Node::Lam(ty, body) | Node::Pi(ty, body) => {
+            Node::Lam(ty, body, _) | Node::Pi(ty, body, _) => {
                 let Some(next) = depth.checked_add(1) else {
                     return false;
                 };
@@ -1034,8 +1034,8 @@ pub(super) fn run<'a>(
                 (heap.terms.node(left), heap.terms.node(right))
             };
             let ((ty, body), (own, inner)) = match (ln, rn) {
-                (Node::Pi(dom_l, body_l), Node::Pi(dom_r, body_r))
-                | (Node::Lam(dom_l, body_l), Node::Lam(dom_r, body_r)) => {
+                (Node::Pi(dom_l, body_l, _), Node::Pi(dom_r, body_r, _))
+                | (Node::Lam(dom_l, body_l, _), Node::Lam(dom_r, body_r, _)) => {
                     ((dom_l, body_l), (dom_r, body_r))
                 }
                 _ => break,

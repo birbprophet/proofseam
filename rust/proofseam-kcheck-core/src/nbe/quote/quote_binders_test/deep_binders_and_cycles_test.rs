@@ -25,9 +25,9 @@ fn build_deep_lam_term(core: &mut Core<'_>, vec_name: NameId, depth: usize) -> R
         let dist = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
         let bvar = core.make(Node::BVar(dist))?;
         let domain = core.app(vec_const, bvar)?;
-        term = core.make(Node::Lam(domain, term))?;
+        term = core.make(Node::lam(domain, term))?;
     }
-    core.make(Node::Lam(nat, term))
+    core.make(Node::lam(nat, term))
 }
 
 fn build_const_telescope(core: &mut Core<'_>, depth: usize, is_lam: bool) -> Res<TermId> {
@@ -35,9 +35,9 @@ fn build_const_telescope(core: &mut Core<'_>, depth: usize, is_lam: bool) -> Res
     let mut term = nat;
     for _ in 0..depth {
         term = core.make(if is_lam {
-            Node::Lam(nat, term)
+            Node::lam(nat, term)
         } else {
-            Node::Pi(nat, term)
+            Node::pi(nat, term)
         })?;
     }
     Ok(term)
@@ -47,8 +47,8 @@ fn build_self_application(core: &mut Core<'_>) -> Res<TermId> {
     let nat = core.word_app(Word::Nat, &[])?;
     let x = core.make(Node::BVar(1))?;
     let xx = core.app(x, x)?;
-    let lam_y = core.make(Node::Lam(nat, xx))?;
-    let f = core.make(Node::Lam(nat, lam_y))?;
+    let lam_y = core.make(Node::lam(nat, xx))?;
+    let f = core.make(Node::lam(nat, lam_y))?;
     let b0 = core.make(Node::BVar(0))?;
     let ff = core.app(b0, b0)?;
     core.make(Node::Let(nat, f, ff))

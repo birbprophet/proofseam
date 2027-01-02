@@ -24,7 +24,7 @@ impl OpenDag {
         let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
         let library = Library::new(Vec::new());
         let mut core = Core::new(&tables, &library, limits, switches, true, None);
-        let binder = if self.lam { Node::Lam } else { Node::Pi };
+        let binder = if self.lam { Node::lam } else { Node::pi };
         let zero = core.levels.zero();
         let prop = core.make(Node::Sort(zero))?;
         let dom = core.eval(prop, &Scope::empty())?;
@@ -214,11 +214,11 @@ fn chained_open_budget(switches: Switches, max_depth: u32, skip_first: bool) -> 
     let top = Scope::empty();
     if !skip_first {
         let leaf = core.make(Node::BVar(3))?;
-        let inner = core.make(Node::Pi(prop, leaf))?;
-        let body = core.make(Node::Pi(prop, inner))?;
-        let tail = core.make(Node::Pi(d, body))?;
-        let left = core.make(Node::Pi(ty, tail))?;
-        let right = core.make(Node::Pi(var, tail))?;
+        let inner = core.make(Node::pi(prop, leaf))?;
+        let body = core.make(Node::pi(prop, inner))?;
+        let tail = core.make(Node::pi(d, body))?;
+        let left = core.make(Node::pi(ty, tail))?;
+        let right = core.make(Node::pi(var, tail))?;
         let value = core.eval(ty, &top)?;
         let scope = core.heap.bind(&top, value)?;
         let a = core.eval(left, &scope)?;
@@ -231,8 +231,8 @@ fn chained_open_budget(switches: Switches, max_depth: u32, skip_first: bool) -> 
         );
     }
     let mut outer = |term| {
-        let dom = core.make(Node::Pi(term, prop))?;
-        let pi = core.make(Node::Pi(dom, prop))?;
+        let dom = core.make(Node::pi(term, prop))?;
+        let pi = core.make(Node::pi(dom, prop))?;
         core.eval(pi, &top)
     };
     let (a, b) = (outer(d)?, outer(prop)?);
@@ -271,17 +271,17 @@ fn changed_function_budget(switches: Switches, max_depth: u32, change: bool) -> 
     let var = core.make(Node::BVar(0))?;
     let d = core.make(Node::Let(ty, prop, var))?;
     let function = core.make(Node::BVar(2))?;
-    let app = core.make(Node::App(function, prop))?;
+    let app = core.make(Node::app(function, prop))?;
     let leaf = core.make(Node::BVar(3))?;
-    let inner = core.make(Node::Pi(prop, leaf))?;
-    let body = core.make(Node::Pi(prop, inner))?;
-    let tail = core.make(Node::Pi(app, body))?;
-    let left = core.make(Node::Pi(ty, tail))?;
-    let right = core.make(Node::Pi(var, tail))?;
+    let inner = core.make(Node::pi(prop, leaf))?;
+    let body = core.make(Node::pi(prop, inner))?;
+    let tail = core.make(Node::pi(app, body))?;
+    let left = core.make(Node::pi(ty, tail))?;
+    let right = core.make(Node::pi(var, tail))?;
     let top = Scope::empty();
     let value = core.eval(ty, &top)?;
     for result in [prop, if change { d } else { prop }] {
-        let lam = core.make(Node::Lam(ty, result))?;
+        let lam = core.make(Node::lam(ty, result))?;
         let captured = core.eval(lam, &top)?;
         let scope = core.heap.bind(&top, captured)?;
         let scope = core.heap.bind(&scope, value)?;
@@ -295,7 +295,7 @@ fn changed_function_budget(switches: Switches, max_depth: u32, change: bool) -> 
     }
     let mut outer = |mut term| {
         for _ in 0..3 {
-            term = core.make(Node::Pi(term, prop))?;
+            term = core.make(Node::pi(term, prop))?;
         }
         core.eval(term, &top)
     };

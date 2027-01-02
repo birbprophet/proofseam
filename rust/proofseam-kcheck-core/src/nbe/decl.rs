@@ -139,7 +139,7 @@ pub(super) fn kind_of(draft: &mut Draft<'_>, body: Body) -> Kind {
 fn method_arity(draft: &mut Draft<'_>, value: TermId) -> usize {
     let mut body = value;
     let mut count = 0_usize;
-    while let Node::Lam(_, inner) = draft.node(body) {
+    while let Node::Lam(_, inner, _) = draft.node(body) {
         body = inner;
         count = count.saturating_add(1);
     }

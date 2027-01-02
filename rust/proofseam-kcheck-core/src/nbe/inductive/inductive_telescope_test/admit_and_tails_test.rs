@@ -156,12 +156,12 @@ fn check_syntactic_pi_tail(core: &mut Core<'_>, max_steps: u64) -> Res<()> {
     let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
     let sort1_term = core.make(Node::Sort(sort1))?;
     let let_dom = core.make(Node::Let(sort1_term, a_term, b_term))?;
-    let pi_tail = core.make(Node::Pi(let_dom, sort1_term))?;
-    let pi_after_one = core.make(Node::Pi(a_term, pi_tail))?;
+    let pi_tail = core.make(Node::pi(let_dom, sort1_term))?;
+    let pi_after_one = core.make(Node::pi(a_term, pi_tail))?;
     let bv0 = core.make(Node::BVar(0))?;
     let dep_let_dom = core.make(Node::Let(a_term, bv0, b_term))?;
-    let dep_tail = core.make(Node::Pi(dep_let_dom, sort1_term))?;
-    let dep_after_one = core.make(Node::Pi(a_term, dep_tail))?;
+    let dep_tail = core.make(Node::pi(dep_let_dom, sort1_term))?;
+    let dep_after_one = core.make(Node::pi(a_term, dep_tail))?;
 
     let before = core.heap.vars_len();
     core.limits.max_steps = max_steps;
@@ -239,7 +239,7 @@ fn syntactic_pi_tail_and_tight_steps_match_reference_without_vars_leak() -> Made
                     let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
                     let sort1_term = core.make(Node::Sort(sort1))?;
                     let let_dom = core.make(Node::Let(sort1_term, a_term, b_term))?;
-                    let pi_tail = core.make(Node::Pi(let_dom, sort1_term))?;
+                    let pi_tail = core.make(Node::pi(let_dom, sort1_term))?;
                     let pi_val = core.eval(pi_tail, &Scope::empty())?;
                     let before = core.heap.vars_len();
                     core.limits.max_steps = max_steps;
@@ -274,15 +274,15 @@ fn check_lambda_param_tails(core: &mut Core<'_>) -> Res<()> {
     let sort1 = core.levels.succ(core.levels.zero()).ok_or(Fail::Nodes)?;
     let sort1_term = core.make(Node::Sort(sort1))?;
 
-    let f_ty = core.make(Node::Pi(a_term, a_term))?;
+    let f_ty = core.make(Node::pi(a_term, a_term))?;
     let bv0 = core.make(Node::BVar(0))?;
     let bv1 = core.make(Node::BVar(1))?;
     let f_app = core.app(bv1, default_a)?;
     let res_ty = core.apps(n_term, &[bv1, bv0, f_app])?;
-    let ctor_x = core.make(Node::Pi(sort1_term, res_ty))?;
-    let ctor_ty = core.make(Node::Pi(f_ty, ctor_x))?;
+    let ctor_x = core.make(Node::pi(sort1_term, res_ty))?;
+    let ctor_ty = core.make(Node::pi(f_ty, ctor_x))?;
 
-    let lam_id = core.make(Node::Lam(a_term, bv0))?;
+    let lam_id = core.make(Node::lam(a_term, bv0))?;
     let params = [lam_id, b_term];
     let before = core.heap.vars_len();
 
@@ -308,8 +308,8 @@ fn check_lambda_param_tails(core: &mut Core<'_>) -> Res<()> {
 
     let let_arg = core.make(Node::Let(a_term, default_a, bv0))?;
     let let_arg_res = core.apps(n_term, &[bv1, bv0, let_arg])?;
-    let let_x = core.make(Node::Pi(sort1_term, let_arg_res))?;
-    let let_ctor = core.make(Node::Pi(f_ty, let_x))?;
+    let let_x = core.make(Node::pi(sort1_term, let_arg_res))?;
+    let let_ctor = core.make(Node::pi(f_ty, let_x))?;
 
     let (_, pair_mk) = mk_const(core, "Pair.mk")?;
     let pair_val = core.apps(pair_mk, &[f_app, default_a])?;
@@ -319,12 +319,12 @@ fn check_lambda_param_tails(core: &mut Core<'_>) -> Res<()> {
         value: pair_val,
     })?;
     let proj_res = core.apps(n_term, &[bv1, bv0, proj_arg])?;
-    let proj_x = core.make(Node::Pi(sort1_term, proj_res))?;
-    let proj_ctor = core.make(Node::Pi(f_ty, proj_x))?;
+    let proj_x = core.make(Node::pi(sort1_term, proj_res))?;
+    let proj_ctor = core.make(Node::pi(f_ty, proj_x))?;
 
     let app_nested_res = core.apps(n_term, &[bv1, bv0, f_app])?;
-    let app_x = core.make(Node::Pi(sort1_term, app_nested_res))?;
-    let app_ctor = core.make(Node::Pi(f_ty, app_x))?;
+    let app_x = core.make(Node::pi(sort1_term, app_nested_res))?;
+    let app_ctor = core.make(Node::pi(f_ty, app_x))?;
 
     for ctor in [let_ctor, proj_ctor, app_ctor] {
         let (got_vars, got_ret) = case_telescope(core, ctor, 0, &params, 0)?;

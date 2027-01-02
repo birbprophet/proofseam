@@ -18,7 +18,7 @@ impl Draft<'_> {
         let mut binders = Vec::new();
         let (mut skip, mut bit) = (0_u64, 1_u64);
         let mut term = ty;
-        while let Node::Pi(domain, body) = self.node(term) {
+        while let Node::Pi(domain, body, _) = self.node(term) {
             if bit != 0 && self.reference_inhabits_prop(domain, &mut binders) == Proof::Always {
                 skip |= bit;
             }
@@ -33,7 +33,7 @@ impl Draft<'_> {
     fn reference_inhabits_prop(&mut self, ty: TermId, binders: &mut Vec<TermId>) -> Proof {
         let depth = binders.len();
         let mut term = ty;
-        while let Node::Pi(domain, body) = self.node(term) {
+        while let Node::Pi(domain, body, _) = self.node(term) {
             binders.push(domain);
             term = body;
         }
@@ -44,7 +44,7 @@ impl Draft<'_> {
 
     fn reference_tail_in_prop(&mut self, term: TermId, binders: &[TermId]) -> Proof {
         let (mut head, mut count) = (term, 0_usize);
-        while let Node::App(f, _) = self.node(head) {
+        while let Node::App(f, _, _) = self.node(head) {
             count = count.saturating_add(1);
             head = f;
         }

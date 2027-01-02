@@ -390,12 +390,12 @@ fn forms_describe_exactly_the_lambda_body_and_its_spine() -> Made<()> {
                 let (mut body, mut binders) = (constant.form.body, 0_u16);
                 if let Kind::Definition { value, .. } | Kind::Theorem { value } = constant.kind {
                     body = value;
-                    while let Node::Lam(_, inner) = base.node(body) {
+                    while let Node::Lam(_, inner, _) = base.node(body) {
                         (body, binders) = (inner, binders.saturating_add(1));
                     }
                 }
                 let (mut head, mut spine) = (body, 0_u16);
-                while let Node::App(f, _) = base.node(head) {
+                while let Node::App(f, _, _) = base.node(head) {
                     (head, spine) = (f, spine.saturating_add(1));
                 }
                 let form = constant.form;
