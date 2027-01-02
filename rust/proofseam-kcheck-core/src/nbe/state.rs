@@ -1,3 +1,6 @@
+#[cfg(feature = "verify-caches")]
+pub mod audit;
+
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -34,6 +37,10 @@ const FLAG_PERSIST: u8 = 1;
 const FLAG_ERASE: u8 = 2;
 const FLAG_WIDE: u8 = 4;
 const FLAG_VAST: u8 = 8;
+#[cfg(feature = "verify-caches")]
+const FLAG_SHADOW: u8 = 16;
+#[cfg(all(test, feature = "verify-caches"))]
+const FLAG_KEEN: u8 = 32;
 const REMOVABLE: [u32; 3] = [13, 12, 11];
 
 #[derive(Clone, Debug)]
@@ -1319,6 +1326,11 @@ impl<'a> Core<'a> {
         }
         let key = pair(a.0.min(b.0) | EQUAL_LEVELS, a.0.max(b.0));
         if let Some(known) = self.caches.ranked.find(key) {
+            #[cfg(feature = "verify-caches")]
+            self.audit(
+                audit::Site::Ranked,
+                &audit::Claim::LevelEq(a, b, known != 0),
+            );
             return Ok(known != 0);
         }
         let equal = self.levels.is_equiv(a, b);
@@ -1336,6 +1348,11 @@ impl<'a> Core<'a> {
         }
         let key = pair(domain.0, level.0);
         if let Some(known) = self.caches.ranked.find(key) {
+            #[cfg(feature = "verify-caches")]
+            self.audit(
+                audit::Site::Ranked,
+                &audit::Claim::LevelImax(domain, level, LevelId(known)),
+            );
             return Ok(LevelId(known));
         }
         let made = self.levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;

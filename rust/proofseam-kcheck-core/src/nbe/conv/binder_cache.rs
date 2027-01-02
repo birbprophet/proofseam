@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 
 use super::super::fail::Res;
 use super::super::recall::{Fixed, WarmBinders};
+#[cfg(feature = "verify-caches")]
+use super::super::state::audit::{Claim, Site};
 use super::super::table::{Memo, hash1, index, pair, split};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, Term, TermId, Terms};
@@ -35,6 +37,8 @@ pub(super) trait Host<'a> {
     fn tick(&mut self) -> Res<()>;
     fn eval(&mut self, term: TermId, scope: &Scope) -> Res<Val>;
     fn conv(&mut self, a: Val, b: Val) -> Res<bool>;
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>);
 }
 
 pub(super) enum Outcome {
@@ -1048,6 +1052,8 @@ pub(super) fn run<'a>(
                     &mut matched,
                 )
             {
+                #[cfg(feature = "verify-caches")]
+                host.audit(Site::Binder, &Claim::Pair((left, right), &scopes, eq));
                 return Ok(Outcome::Decided(eq));
             }
             step = step.saturating_add(1);

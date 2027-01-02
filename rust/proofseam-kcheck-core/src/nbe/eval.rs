@@ -5,6 +5,8 @@ use super::constant::{Form, bit_set};
 use super::fail::{Fail, Res};
 use super::machine::{Next, Pick};
 use super::recall::{Found, Key};
+#[cfg(feature = "verify-caches")]
+use super::state::audit::{Claim, Site};
 use super::state::{Core, Mode, STRIDE_BITS, Side};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
@@ -201,6 +203,8 @@ impl Core<'_> {
         let known = self.caches.recall.find(&key).value;
         if known != Val::NONE {
             hit(Event::EvalSharedHit);
+            #[cfg(feature = "verify-caches")]
+            self.audit(Site::RecallValue, &Claim::Value(term, scope, known));
             return Ok(known);
         }
         let value = self.eval_spine(f, x, scope, false)?;
@@ -790,6 +794,8 @@ impl Core<'_> {
         let root = self.root_for(name, params, arity, levels)?;
         let vars = self.heap.vars_len();
         let mut frame = self.heap.root_frame(root)?;
+        #[cfg(feature = "verify-caches")]
+        let fused = self.fused(form, base);
         let from = self.args.len().checked_sub(usize::from(form.binders));
         let head = match from.filter(|&from| from >= base) {
             Some(from) => {
@@ -801,6 +807,18 @@ impl Core<'_> {
             None => self.descend(value, frame, base, pick, form)?,
         };
         self.heap.truncate_vars(vars);
+        #[cfg(feature = "verify-caches")]
+        if let Some((site, args)) = fused {
+            let claim = Claim::Fused {
+                value,
+                root,
+                base,
+                pick,
+                args: &args,
+                next: &head,
+            };
+            self.judge(site, &claim);
+        }
         Ok(head)
     }
 
@@ -812,6 +830,8 @@ impl Core<'_> {
         let result = self
             .nested(|core, base| {
                 let head = if let Some(head) = core.selected(at, name, levels)? {
+                    #[cfg(feature = "verify-caches")]
+                    core.audit_selected(at, (name, levels), value, head)?;
                     head
                 } else {
                     core.spread(at)?;
@@ -822,6 +842,27 @@ impl Core<'_> {
             .value();
         self.caches.set(Side::Method, at, result);
         Ok(result)
+    }
+
+    #[cfg(feature = "verify-caches")]
+    fn audit_selected(
+        &mut self,
+        at: Val,
+        (name, levels): (NameId, u32),
+        value: TermId,
+        head: Val,
+    ) -> Res<()> {
+        let constant = self.constant(name).ok_or(Fail::Unknown(name))?;
+        let (params, arity) = (constant.params, constant.arity);
+        let root = self.root_for(name, params, arity, levels)?;
+        let claim = Claim::Selected {
+            at,
+            value,
+            root,
+            head,
+        };
+        self.audit(Site::ProjFn, &claim);
+        Ok(())
     }
 
     fn selected(&mut self, at: Val, name: NameId, levels: u32) -> Res<Option<Val>> {

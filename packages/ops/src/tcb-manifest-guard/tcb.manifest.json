@@ -217,6 +217,7 @@
     { "path": "rust/proofseam-kcheck-core/src/nbe/recall.rs", "language": "rust", "markers": {} },
     { "path": "rust/proofseam-kcheck-core/src/nbe/source.rs", "language": "rust", "markers": {} },
     { "path": "rust/proofseam-kcheck-core/src/nbe/state.rs", "language": "rust", "markers": {} },
+    { "path": "rust/proofseam-kcheck-core/src/nbe/state/audit.rs", "language": "rust", "markers": {} },
     { "path": "rust/proofseam-kcheck-core/src/nbe/table.rs", "language": "rust", "markers": {} },
     { "path": "rust/proofseam-kcheck-core/src/nbe/table/memo.rs", "language": "rust", "markers": {} },
     { "path": "rust/proofseam-kcheck-core/src/nbe/tables.rs", "language": "rust", "markers": {} },

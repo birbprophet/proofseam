@@ -8,6 +8,8 @@ use super::constant::{
 };
 use super::fail::{Fail, Res};
 use super::recall::{Key, Recall};
+#[cfg(feature = "verify-caches")]
+use super::state::audit::{Claim, Site};
 use super::state::{Core, Mode, Side};
 use super::tally::{Event, hit};
 use super::term::{Node, TermId};
@@ -262,6 +264,10 @@ impl<'a> ProjHost<'a> for Core<'a> {
             .take(key)
             .map_or(ProjSlot::Miss, ProjSlot::Hit)
     }
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>) {
+        Self::audit(self, site, claim);
+    }
 }
 
 impl<'a> infer_pi_memo::Host<'a> for Core<'a> {
@@ -310,6 +316,10 @@ impl<'a> infer_pi_memo::Host<'a> for Core<'a> {
     }
     fn memo_on(&self) -> bool {
         self.caches.enabled(0)
+    }
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>) {
+        Self::audit(self, site, claim);
     }
 }
 

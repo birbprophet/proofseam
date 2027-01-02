@@ -10,6 +10,7 @@ proofseam-kcheck-core = { path = "../proofseam-kcheck-core" }
 
 [features]
 attribution = ["proofseam-kcheck-core/attribution"]
+verify-caches = ["proofseam-kcheck-core/verify-caches"]
 
 [lints]
 workspace = true

@@ -38,6 +38,14 @@ pub const FIXTURES: [&str; 16] = [
     include_str!("../../vectors/nested-eta320.ndjson"),
     SCALING,
 ];
+pub const RARE: [&str; 5] = [
+    include_str!("../../vectors/rare-projections320.ndjson"),
+    include_str!("../../vectors/rare-opaque320.ndjson"),
+    include_str!("../../vectors/rare-quot-lift320.ndjson"),
+    include_str!("../../vectors/rare-quot-ind320.ndjson"),
+    include_str!("../../vectors/rare-text320.ndjson"),
+];
+pub const PROOF_MAJOR: &str = include_str!("../../vectors/proof-major310.ndjson");
 pub const FORGED: [&str; 12] = [
     include_str!("../../vectors/forged.ndjson"),
     include_str!("../../vectors/forged-levels.ndjson"),

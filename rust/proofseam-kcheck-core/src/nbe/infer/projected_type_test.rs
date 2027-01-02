@@ -20,6 +20,8 @@ use super::super::constant::{
 use super::super::fail::{Fail, Res};
 use super::super::model::script::{Made, Setup};
 use super::super::state::Core;
+#[cfg(feature = "verify-caches")]
+use super::super::state::audit::{Claim, Site};
 use super::super::table::index;
 use super::super::value::{Heap, Val};
 use crate::level::NameId;
@@ -61,6 +63,10 @@ impl<'a> ProjHost<'a> for Lookup<'_, 'a> {
         let slot = self.core.cache_take(key);
         self.hit = matches!(slot, ProjSlot::Hit(_));
         slot
+    }
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>) {
+        self.core.audit(site, claim);
     }
 }
 

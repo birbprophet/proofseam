@@ -2,6 +2,8 @@ use alloc::vec::Vec;
 
 use super::super::constant::{Kind, Traits};
 use super::super::fail::{Fail, Res};
+#[cfg(feature = "verify-caches")]
+use super::super::state::audit::{Claim, Site};
 use super::super::state::{Core, Mode, Side};
 use super::super::table::index;
 use super::super::value::{Cell, EtaEnv, Heap, Scope, Val, run_eta, run_partial_eta};
@@ -204,6 +206,10 @@ impl<'a> binder_cache::Host<'a> for Core<'a> {
     }
     fn conv(&mut self, a: Val, b: Val) -> Res<bool> {
         Self::conv(self, a, b)
+    }
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>) {
+        Self::audit(self, site, claim);
     }
 }
 
