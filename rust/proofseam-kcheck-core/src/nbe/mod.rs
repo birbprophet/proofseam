@@ -35,4 +35,6 @@ mod words;
 pub use import::{Checker, Entry, Inspector, Verified, Worker};
 pub use source::{Binding, Records};
 pub use state::Switches;
+#[cfg(feature = "verify-caches")]
+pub use state::audit;
 pub use tables::Tables;

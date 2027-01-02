@@ -23,6 +23,8 @@ use self::tel_fit::{
 #[cfg(test)]
 use self::tel_fit::{try_push_pair_with, try_push_with};
 use super::fail::{Fail, Res};
+#[cfg(feature = "verify-caches")]
+use super::state::audit::{Claim, Site};
 use super::table::{hash1, index, pair};
 use super::term::{Node, Term, TermId, Terms};
 use super::value::{Cell, DEEP, Heap, Scope, Val};
@@ -885,6 +887,8 @@ pub(super) trait ProjHost<'a> {
     fn uses_bound_val(&self, at: Val) -> bool;
     fn ind_meta(&self, found: NameId, name: NameId) -> Option<ProjIndMeta>;
     fn cache_take(&mut self, key: u64) -> ProjSlot;
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>);
 }
 
 pub(super) fn make_ind_meta(
@@ -1387,7 +1391,20 @@ pub(super) fn projected_type_entry<'a, H: ProjHost<'a>>(
         }
     };
     query.fields = &proj.fields;
+    #[cfg(feature = "verify-caches")]
+    let warm = entry.next > 0 || entry.strict_fail_dep.is_some();
     let result = step_cached(host, &query, &mut entry);
+    #[cfg(feature = "verify-caches")]
+    if warm {
+        let claim = Claim::Projection {
+            name,
+            idx,
+            subject,
+            ty,
+            found: result,
+        };
+        host.audit(Site::Projection, &claim);
+    }
     if entry.next > 0 || entry.strict_fail_dep.is_some() {
         let _ = host.tick_op(TickOp::Put(entry));
     }

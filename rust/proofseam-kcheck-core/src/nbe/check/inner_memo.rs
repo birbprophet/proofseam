@@ -11,6 +11,8 @@ use self::far::{
 };
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{Key, WIDE};
+#[cfg(feature = "verify-caches")]
+use super::super::state::audit::{Claim, Site};
 use super::super::table::{Memo, hash1, index, pair};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, TermId};
@@ -76,6 +78,8 @@ pub(super) trait Host<'a> {
     fn memo(&mut self, bodies: bool) -> Option<Tables<'_, 'a>>;
     fn node(&self, term: TermId) -> Node;
     fn op(&mut self, op: Op<'_>) -> Res<(Val, Val)>;
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>);
 }
 
 const USES_LOCAL_LIMIT: usize = 1 << 16;
@@ -370,6 +374,8 @@ fn probe<'a>(host: &mut impl Host<'a>, term: TermId, scope: &Scope, key: &mut Ke
     let (ty, value) = host.op(Op::Recalled(key))?;
     if ty != Val::NONE {
         hit(Event::CheckKnown);
+        #[cfg(feature = "verify-caches")]
+        host.audit(Site::RecallType, &Claim::Typed(term, scope, ty, value));
         return Ok(Inner::Hit(ty, value));
     }
     Ok(Inner::Miss)
@@ -513,12 +519,16 @@ fn probe_body<'a>(
             && host.op(Op::Recalled(&Key { cell, ..Key::EMPTY }))?.0 != Val::NONE
         {
             hit(Event::CheckKnown);
+            #[cfg(feature = "verify-caches")]
+            host.audit(Site::InnerBody, &Claim::Body(term, scope));
             return Ok(true);
         }
     }
     match probe_memo(host, term, scope, None) {
         FitProbe::Hit => {
             hit(Event::CheckKnown);
+            #[cfg(feature = "verify-caches")]
+            host.audit(Site::InnerBody, &Claim::Body(term, scope));
             return Ok(true);
         }
         FitProbe::Miss(entry) => {
@@ -861,6 +871,8 @@ fn check_against_inner<'a>(
                 match probe_memo(host, term, &scope, Some((goal, &frame))) {
                     FitProbe::Hit => {
                         hit(Event::ExpectFits);
+                        #[cfg(feature = "verify-caches")]
+                        host.audit(Site::InnerFit, &Claim::Fit((term, &scope), (goal, &frame)));
                         return Ok(());
                     }
                     FitProbe::Miss(entry) => {

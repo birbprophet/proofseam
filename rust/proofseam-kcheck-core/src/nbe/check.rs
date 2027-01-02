@@ -7,6 +7,8 @@ use core::num::NonZeroU32;
 use super::constant::{FIT_SIZE, TelCache, TelHost, expect_val_entry};
 use super::fail::{Fail, Res};
 use super::recall::{Found, Key};
+#[cfg(feature = "verify-caches")]
+use super::state::audit::{Claim, Site};
 use super::state::{Core, Side};
 use super::table::{index, pair};
 use super::tally::{Event, hit};
@@ -104,6 +106,8 @@ impl Core<'_> {
             && !(want && seen.value == Val::NONE)
         {
             hit(Event::CheckKnown);
+            #[cfg(feature = "verify-caches")]
+            self.audit_typed(Site::Sights, term, scope, seen.ty, seen.value);
             return Ok(Held {
                 ty,
                 value: seen.value,
@@ -133,6 +137,8 @@ impl Core<'_> {
         let known = self.caches.recalled(&key);
         if let Some(ty) = NonZeroU32::new(known.ty.0) {
             hit(Event::CheckKnown);
+            #[cfg(feature = "verify-caches")]
+            self.audit_typed(Site::RecallType, term, scope, known.ty, known.value);
             let mut value = known.value;
             if want && value == Val::NONE {
                 value = self.check_value(term, scope, &key)?;
@@ -262,6 +268,8 @@ impl Core<'_> {
                     let known = self.caches.recalled(&key);
                     if known.ty != Val::NONE {
                         hit(Event::CheckKnown);
+                        #[cfg(feature = "verify-caches")]
+                        self.audit_typed(Site::RecallType, cur, scope, known.ty, known.value);
                         let (ty, mut value) = (known.ty, known.value);
                         if value == Val::NONE {
                             let (depth, vars, args) =
@@ -391,6 +399,10 @@ impl Core<'_> {
             Val::NONE
         };
         let memo = closed.some().map(|at| pair(at.0, expected.0));
+        #[cfg(feature = "verify-caches")]
+        if memo.is_some_and(|key| self.caches.fits.get(key).is_some()) {
+            self.audit(Site::Goal, &Claim::Goal(term, scope, expected));
+        }
         if memo.is_none_or(|key| self.caches.fits.get(key).is_none()) {
             self.nested(|core, _| {
                 inner_memo::check_against(core, (term, closed), scope, expected)
@@ -535,6 +547,10 @@ impl<'a> inner_memo::Host<'a> for Core<'a> {
     }
     fn node(&self, term: TermId) -> Node {
         Self::node(self, term)
+    }
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>) {
+        Self::audit(self, site, claim);
     }
     fn op(&mut self, op: inner_memo::Op<'_>) -> Res<(Val, Val)> {
         use inner_memo::Op;

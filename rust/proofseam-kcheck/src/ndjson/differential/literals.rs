@@ -160,7 +160,7 @@ fn the_export_limit_and_the_session_limit_are_separate() {
             ..LIMITS
         };
         let store = Shared::new(limits, max_export, Switches::ALL, Pool::ALONE);
-        verdict(SCALING, store, limits, max_export, Pool::ALONE)
+        verdict(SCALING.as_bytes(), store, limits, max_export, Pool::ALONE)
     };
     assert!(matches!(run(5_000, LIMITS.max_nodes), Verdict::Accept(_)));
     assert_eq!(run(100, LIMITS.max_nodes), Verdict::Limit);

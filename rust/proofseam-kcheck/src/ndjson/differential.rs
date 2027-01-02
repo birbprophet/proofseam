@@ -1,5 +1,6 @@
 mod arithmetic;
 mod literals;
+mod nets;
 mod readers;
 mod scoped;
 
@@ -18,6 +19,7 @@ const ALL: u32 = u32::MAX;
 const SWITCHES: u32 = 11;
 const SHARED_LOCALS: u32 = 1 << 8;
 const KEPT_ARENAS: u32 = 1 << 9;
+const ASSUMED: [&str; 7] = ["A", "T", "R", "P", "l", "c", "k"];
 const STACK: usize = 64 << 20;
 const LIMITS: Limits = Limits {
     max_steps: 2_000_000,
@@ -52,17 +54,17 @@ impl Verdict {
 }
 
 fn verdict(
-    stream: &str,
+    stream: &[u8],
     store: impl Store,
     limits: Limits,
     max_export: u32,
     pool: Pool,
 ) -> Verdict {
-    let names = ["A", "T", "R", "P", "l", "c", "k"];
-    let axioms = STANDARD_AXIOMS.into_iter().chain(names).map(String::from);
+    let axioms = STANDARD_AXIOMS.into_iter().chain(ASSUMED);
+    let axioms = axioms.map(String::from);
     let policy = AxiomPolicy::custom(axioms);
     let mut state = StreamState::new(store, policy, limits, max_export, false);
-    let outcome = read_stream(stream.as_bytes(), &mut state, pool).and_then(|()| state.finish());
+    let outcome = read_stream(stream, &mut state, pool).and_then(|()| state.finish());
     match outcome {
         Ok(summary) => Verdict::Accept(summary),
         Err(error)
@@ -76,10 +78,10 @@ fn verdict(
     }
 }
 
-fn current(stream: &str) -> Verdict {
+fn current(stream: impl AsRef<[u8]>) -> Verdict {
     let limits = LIMITS;
     verdict(
-        stream,
+        stream.as_ref(),
         Tree::new(limits),
         limits,
         limits.max_nodes,
@@ -87,9 +89,9 @@ fn current(stream: &str) -> Verdict {
     )
 }
 
-fn pooled(stream: &str, mask: u32, pool: Pool) -> Verdict {
+fn pooled(stream: impl AsRef<[u8]>, mask: u32, pool: Pool) -> Verdict {
     let store = Shared::new(LIMITS, LIMITS.max_nodes, Switches(mask), pool);
-    verdict(stream, store, LIMITS, LIMITS.max_nodes, pool)
+    verdict(stream.as_ref(), store, LIMITS, LIMITS.max_nodes, pool)
 }
 
 fn masked(stream: &str, mask: u32) -> Verdict {
@@ -110,6 +112,11 @@ fn masked(stream: &str, mask: u32) -> Verdict {
     alone
 }
 
+fn stricter(current: &Verdict, shared: &Verdict) -> bool {
+    matches!((current, shared), (Verdict::Accept(_), Verdict::Reject(error))
+        if STRICTER.iter().any(|rule| error.message.contains(rule)))
+}
+
 fn compare(label: &str, stream: &str, masks: &[u32]) -> Result<Option<bool>> {
     let (current, shared) = (current(stream), masked(stream, ALL));
     for &mask in masks {
@@ -120,9 +127,7 @@ fn compare(label: &str, stream: &str, masks: &[u32]) -> Result<Option<bool>> {
             ));
         }
     }
-    let stricter = matches!((&current, &shared), (Verdict::Accept(_), Verdict::Reject(error))
-        if STRICTER.iter().any(|rule| error.message.contains(rule)));
-    if !stricter && !current.agrees(&shared) {
+    if !stricter(&current, &shared) && !current.agrees(&shared) {
         return Err(format!(
             "{label}: the first core gives {current:?}, the shared core gives {shared:?}\n{stream}"
         ));

@@ -3,6 +3,8 @@ use alloc::vec::Vec;
 
 use super::constant::{Ctor, Form, Kind, Proof};
 use super::fail::{Fail, Res};
+#[cfg(feature = "verify-caches")]
+use super::state::audit::{Claim, Site};
 use super::state::{Core, FrameDepth, Mode, STRIDE_BITS, Side};
 use super::table::{hash1, index};
 use super::tally::{Event, hit};
@@ -18,6 +20,7 @@ const MOST_POOLED: usize = 64;
 const SPINE_ARGS: usize = 1 << 19;
 
 #[derive(Debug)]
+#[cfg_attr(feature = "verify-caches", derive(Clone))]
 struct Spine {
     term: TermId,
     head: TermId,
@@ -26,6 +29,7 @@ struct Spine {
 }
 
 #[derive(Debug, Default)]
+#[cfg_attr(feature = "verify-caches", derive(Clone))]
 pub(super) struct Spines {
     buckets: Vec<Vec<Spine>>,
     clock: VecDeque<TermId>,
@@ -115,8 +119,8 @@ impl Spines {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Pick {
-    name: NameId,
-    idx: u32,
+    pub(super) name: NameId,
+    pub(super) idx: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -645,7 +649,10 @@ impl Core<'_> {
                         && self.args.len() == base
                         && let Some(field) = self.picked_from(term, pick, form)?
                     {
-                        return self.eval(field, frame.scope()).map(Next::Field);
+                        let found = self.eval(field, frame.scope())?;
+                        #[cfg(feature = "verify-caches")]
+                        self.audit(Site::Field, &Claim::Field(term, frame.scope(), pick, found));
+                        return Ok(Next::Field(found));
                     }
                     let arg = self.eval(x, frame.scope())?;
                     self.args.push(arg);

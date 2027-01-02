@@ -223,6 +223,8 @@ fn main() -> ExitCode {
         );
         return ExitCode::SUCCESS;
     }
+    #[cfg(feature = "verify-caches")]
+    let audited = audit_stride();
     let result = if args.parse_only {
         Some(check_input(&args))
     } else {
@@ -249,7 +251,33 @@ fn main() -> ExitCode {
     for (name, count) in proofseam_kcheck_core::nbe::tally::totals() {
         write_line_stderr(&format!("{count:>14} {name}"));
     }
+    #[cfg(feature = "verify-caches")]
+    if audited {
+        report_audit();
+    }
     result.map_or_else(|| ExitCode::from(2), report)
+}
+
+#[cfg(feature = "verify-caches")]
+fn audit_stride() -> bool {
+    let stride = std::env::var("PROOFSEAM_VERIFY_STRIDE")
+        .ok()
+        .map(|raw| raw.parse().unwrap_or(1));
+    if let Some(stride) = stride {
+        proofseam_kcheck_core::nbe::audit::every(stride);
+    }
+    stride.is_some()
+}
+
+#[cfg(feature = "verify-caches")]
+fn report_audit() {
+    for found in proofseam_kcheck_core::nbe::audit::totals() {
+        let (hits, held, open) = (found.hits, found.held, found.open);
+        write_line_stderr(&format!(
+            "{hits:>14} hits {held:>12} held {open:>10} open  {}",
+            found.name
+        ));
+    }
 }
 
 fn check_input(args: &CliArgs) -> Result<StreamSummary, CheckError> {

@@ -27,6 +27,11 @@ impl<'a> JsonObject<'a> {
         self.0.iter().find_map(|(k, v)| (k == key).then_some(v))
     }
 
+    #[cfg(test)]
+    pub fn fields(&self) -> &[(Cow<'a, str>, JsonValue<'a>)] {
+        &self.0
+    }
+
     fn check_duplicates(&mut self) -> Result<(), JsonError> {
         if self.len() > 8 {
             self.0.sort_unstable_by(|a, b| a.0.cmp(&b.0));

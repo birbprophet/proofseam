@@ -4,6 +4,8 @@ use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use super::super::fail::{Fail, Res};
 use super::super::recall::{Key, Recall, WIDE};
+#[cfg(feature = "verify-caches")]
+use super::super::state::audit::{Claim, Site};
 use super::super::table::{hash1, index, pair, try_vec, try_vec_with};
 use super::super::term::{Node, Term, TermId};
 use super::super::value::{Cell, DEEP, Heap, Scope, Val};
@@ -613,6 +615,8 @@ pub(super) trait Host<'a> {
     fn levels_mut(&mut self) -> &mut LevelArena;
     fn cache_pi_level(&mut self, key: &Key, level: LevelId);
     fn memo_on(&self) -> bool;
+    #[cfg(feature = "verify-caches")]
+    fn audit(&self, site: Site, claim: &Claim<'_>);
 }
 
 fn captures(info: &Term) -> impl Iterator<Item = u32> {
@@ -951,7 +955,11 @@ fn walk_inner<'a>(
                     max_level.word(),
                     missed,
                 ) {
-                    Probe::Hit(level) => return Ok(Step::Hit(level)),
+                    Probe::Hit(level) => {
+                        #[cfg(feature = "verify-caches")]
+                        host.audit(Site::InferPi, &Claim::Sort(body, frame.scope(), level));
+                        return Ok(Step::Hit(level));
+                    }
                     Probe::Miss(key) => {
                         if missed.keys.len() < missed.keys.capacity()
                             || missed.keys.try_reserve(1).is_ok()

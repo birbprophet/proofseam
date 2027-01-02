@@ -3,6 +3,8 @@ use alloc::vec::Vec;
 use super::super::fail::{Code, Fail, Res};
 use super::super::recall::{ChainEntry, ChainTable, Key, Recall, SoftFar, WIDE};
 use super::super::state::Core;
+#[cfg(feature = "verify-caches")]
+use super::super::state::audit::{Claim, Site};
 use super::super::table::{hash1, index, pair, split, try_shrink_to_fit};
 use super::super::tally::{Event, hit};
 use super::super::term::{Node, Term, TermId};
@@ -635,6 +637,8 @@ pub(super) fn eval_far_app(
     let memo = match probe_far(core, term, scope)? {
         Probe::Hit(value) => {
             hit(Event::EvalSharedHit);
+            #[cfg(feature = "verify-caches")]
+            core.audit(Site::RecallValue, &Claim::Value(term, scope, value));
             return Ok(value);
         }
         Probe::Miss(memo) => memo,
@@ -791,6 +795,8 @@ impl Work {
                 match probe(core, term, scope)? {
                     Probe::Hit(value) => {
                         hit(Event::EvalSharedHit);
+                        #[cfg(feature = "verify-caches")]
+                        core.audit(Site::RecallValue, &Claim::Value(term, scope, value));
                         return Ok(value);
                     }
                     Probe::Miss(memo) => memo,

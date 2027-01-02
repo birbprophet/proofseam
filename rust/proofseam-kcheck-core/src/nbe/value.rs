@@ -350,6 +350,7 @@ pub struct Spare {
 }
 
 #[derive(Debug)]
+#[cfg_attr(feature = "verify-caches", derive(Clone))]
 pub struct Heap<'a> {
     epoch: u64,
     pub(super) terms: Terms<'a>,
