@@ -208,37 +208,31 @@ export const makeLeanAudit = ({
         env: e1,
         sandbox: s0,
       });
-      const noOleans: ReadonlyArray<OleanArtifact> = [];
-      const [[rD, dBin], oleans] = external
-        ? yield* Effect.gen(function* () {
-            const [drvExit, oleansExit] = yield* Effect.all(
-              [
-                Effect.exit(drv),
-                Effect.exit(
-                  stageExternalOleans({
-                    spawner,
-                    fs,
-                    lean,
-                    env: e1,
-                    sandboxBin: s0[1] ?? "",
-                    guard: mg,
-                    timeoutMs: ms,
-                    nonce: rnd,
-                    run,
-                    stage: oleanStage,
-                    projectDir: realpathSync(projDir),
-                    dirs: searchDirs,
-                    roots: policy.roots,
-                    metaRoots: policy.metaRoots,
-                    seeds: local.externals,
-                  })
-                ),
-              ],
-              { concurrency: 2 }
-            );
-            return [yield* drvExit, yield* oleansExit] as const;
+      const staged = external
+        ? stageExternalOleans({
+            spawner,
+            fs,
+            lean,
+            env: e1,
+            sandboxBin: s0[1] ?? "",
+            guard: mg,
+            timeoutMs: ms,
+            nonce: rnd,
+            run,
+            stage: oleanStage,
+            projectDir: realpathSync(projDir),
+            dirs: searchDirs,
+            roots: policy.roots,
+            metaRoots: policy.metaRoots,
+            seeds: local.externals,
           })
-        : [yield* drv, noOleans] as const;
+        : Effect.succeed<ReadonlyArray<OleanArtifact>>([]);
+      const [drvExit, oleansExit] = yield* Effect.all(
+        [Effect.exit(drv), Effect.exit(staged)],
+        { concurrency: 2 }
+      );
+      const [rD, dBin] = yield* drvExit;
+      const oleans = yield* oleansExit;
       const sc = external
         ? {
             ...local,
