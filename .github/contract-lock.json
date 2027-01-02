@@ -464,7 +464,7 @@
   "governanceFiles": [
     {
       "path": "AGENTS.md",
-      "sha256": "9db520465fee4eae07af602ae3003cd089d715eb1b08f9cf83970731e744e63f"
+      "sha256": "491ce5bc97f64ec3a6f66a17fb96ad1413ef95db02d5122b56df6d79bf95b031"
     },
     {
       "path": "SECURITY.md",
@@ -472,8 +472,8 @@
     },
     {
       "path": "skills/proofseam/SKILL.md",
-      "sha256": "81e9022122ceb230f09d73e01dbccad7214660a53e6ffd2818276ceb7684600b"
+      "sha256": "bf01504856777caac942e25b6d5a3df3bf7ffd2c8417eaafef7bf4ff472dd31e"
     }
   ],
-  "manifestDigest": "sha256:539ec82cb31aaa1ebe581ac5d5a2718a567b2404d40acbfee775708cbf563b24"
+  "manifestDigest": "sha256:1389051df406e8ef67b7697424b234045ccc9282bd24f9bdc0c4404233c325ec"
 }
