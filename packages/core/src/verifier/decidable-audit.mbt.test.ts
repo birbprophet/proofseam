@@ -163,28 +163,44 @@ it.live(
         });
         const depDir = path.join(root, "deps", "misordered");
         const depOlean = path.join(depDir, "Dep.olean");
-        const sha256 = reusedOleanDigest([
+        const depDigest = reusedOleanDigest([
           {
             moduleName: "Dep",
             sha256: sha256Digest(fs.readFileSync(depOlean)),
           },
         ]);
         const services = yield* HOST_SERVICES;
-        const [forged, single] = yield* Effect.all(
+        const [unpinned, forged, single] = yield* Effect.all(
           [
             runAudit({
               dir,
               config: {
                 leanPaths: [depDir],
-                leanDeps: [{ root: "Dep", sha256 }],
+                leanDeps: [{ root: "Dep" }],
+              },
+            }),
+            runAudit({
+              dir,
+              config: {
+                leanPaths: [depDir],
+                leanDeps: [{ root: "Dep", sha256: depDigest }],
               },
             }),
             Effect.result(
               Effect.provideContext(auditOlean({ path: depOlean }), services)
             ),
           ],
-          { concurrency: 2 }
+          { concurrency: "unbounded" }
         );
+        assert.isTrue(Result.isFailure(unpinned));
+        if (Result.isFailure(unpinned)) {
+          assert.strictEqual(unpinned.failure.code, "unaudited-import");
+          const digest = /loaded (sha256:[0-9a-f]{64})/u.exec(
+            unpinned.failure.message
+          )?.[1];
+          assert.isDefined(digest, unpinned.failure.message);
+          assert.strictEqual(digest, depDigest);
+        }
         const verdict = yield* exhaustive({
           axes: { alone: [false, true] },
           prop: ({ alone }) =>
