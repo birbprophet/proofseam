@@ -1,5 +1,6 @@
 mod record;
 
+use proofseam_kcheck_core::expr::ExportNode;
 use proofseam_kcheck_core::nbe::{Binding, Records};
 
 use super::super::{CheckError, Store, StreamState};
@@ -179,6 +180,34 @@ impl<'a, const WIDTH: usize> Direct<'a, WIDTH> {
     }
 
     #[inline(never)]
+    fn monomorphic(&mut self) -> Option<usize> {
+        let window = self.rest.first_chunk::<APP_WINDOW>()?;
+        let next = increment(self.previous);
+        let numbered = window.get(2) == Some(&b'i');
+        let at = if numbered {
+            let at = after(window, 0, b"{\"ie\":")?;
+            let at = Self::spells(window, at, next, self.high)?;
+            after(window, at, b",\"const\":{\"name\":")?
+        } else {
+            after(window, 0, b"{\"const\":{\"name\":")?
+        };
+        let (name, at) = Self::number(window, at)?;
+        let at = after(window, at, b",\"us\":[]")?;
+        let end = if numbered {
+            after(window, at, b"}}\n")?
+        } else {
+            Self::suffix(window, at, next, self.high)?
+        };
+        let name = usize::try_from(name).ok()?;
+        if name == 0 || name >= self.names {
+            return None;
+        }
+        self.rest = self.rest.get(end..)?;
+        self.previous = next;
+        Some(name)
+    }
+
+    #[inline(never)]
     fn bound(rest: &[u8], previous: u64, high: u8, id: usize) -> Option<Bound> {
         let window = rest.first_chunk::<BINDER_WINDOW>()?;
         let next = increment(previous);
@@ -303,7 +332,33 @@ impl<S: Store> StreamState<S> {
         let first = self.store.export_len();
         let mut direct = Direct::<WIDTH>::new(bytes, self.name_ids.len(), first);
         let free = usize::try_from(self.free_ids).unwrap_or(0);
-        let count = self.append(&mut direct, free.min(limit.saturating_sub(first)), line_no)?;
+        let most = free.min(limit.saturating_sub(first));
+        let mut count = 0_usize;
+        loop {
+            let remaining = most.saturating_sub(count);
+            let line = line_no.saturating_add(count);
+            let read = self.append(&mut direct, remaining, line)?;
+            count = count.saturating_add(read);
+            if read == remaining
+                || !matches!(direct.rest.get(2), Some(b'c' | b'i'))
+                || self.store.room() == 0
+            {
+                break;
+            }
+            let Some(name) = direct.monomorphic() else {
+                break;
+            };
+            let line = line_no.saturating_add(count);
+            self.admit_id(line)?;
+            let inserted = self.name_ids.get(name).copied().and_then(|name| {
+                let levels = self.store.intern_levels(&[])?;
+                self.store.push_export(ExportNode::Const(name, levels))
+            });
+            if inserted.is_none() {
+                return Err(CheckError::parse(line, super::super::EXPR_LIMIT));
+            }
+            count = count.saturating_add(1);
+        }
         if count > 0 {
             self.next_expr = Decimal::new(self.store.export_len());
         }

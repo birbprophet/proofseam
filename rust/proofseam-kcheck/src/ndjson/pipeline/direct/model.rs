@@ -296,3 +296,45 @@ fn increments_match_fresh_ids_across_every_carry() {
     step::<8>(19_999_000, 20_001_000);
     step::<9>(119_999_000, 120_001_000);
 }
+
+#[test]
+fn monomorphic_constants_consume_only_exact_records() {
+    fn check<const WIDTH: usize>(id: usize) {
+        for line in [
+            format!("{{\"const\":{{\"name\":12,\"us\":[]}},\"ie\":{id}}}\n"),
+            format!("{{\"ie\":{id},\"const\":{{\"name\":12,\"us\":[]}}}}\n"),
+        ] {
+            let bytes = format!("{line}{:80}", "").into_bytes();
+            for offset in 0..line.len() {
+                for byte in [0xff, b'0', b'9', b' ', b'\n', b',', b']', b':'] {
+                    let mut changed = bytes.clone();
+                    if let Some(slot) = changed.get_mut(offset) {
+                        *slot = byte;
+                    }
+                    let mut reader = Direct::<WIDTH>::new(&changed, 20, id);
+                    let before = reader.previous;
+                    if let Some(name) = reader.monomorphic() {
+                        assert!((1..20).contains(&name));
+                        let expected = line.replace("\"name\":12", &format!("\"name\":{name}"));
+                        assert_eq!(changed.strip_prefix(expected.as_bytes()), Some(reader.rest));
+                        assert_eq!(reader.previous, packed::<WIDTH>(id));
+                    } else {
+                        assert_eq!(reader.rest, changed);
+                        assert_eq!(reader.previous, before);
+                    }
+                }
+            }
+            let mut reader = Direct::<WIDTH>::new(&bytes, 20, id);
+            assert_eq!(reader.monomorphic(), Some(12));
+            assert_eq!(bytes.strip_prefix(line.as_bytes()), Some(reader.rest));
+        }
+    }
+    check::<2>(99);
+    check::<3>(110);
+    check::<4>(1_100);
+    check::<5>(10_100);
+    check::<6>(110_000);
+    check::<7>(1_100_000);
+    check::<8>(11_000_000);
+    check::<9>(110_000_000);
+}

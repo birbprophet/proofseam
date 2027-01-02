@@ -303,3 +303,56 @@ fn long_runs_match_the_json_reader_across_id_carries_and_limits() {
         }
     }
 }
+
+#[test]
+fn mixed_runs_match_json_across_constants_and_far_binders() {
+    let mut stream = format!("{META}\n{NAME}\n{{\"bvar\":32,\"ie\":0}}\n");
+    for id in 1..138_usize {
+        let prev = id.saturating_sub(1);
+        let record = match id % 8 {
+            0 => format!(r#"{{"const":{{"name":1,"us":[]}},"ie":{id}}}"#),
+            1 => format!(r#"{{"ie":{id},"const":{{"name":1,"us":[]}}}}"#),
+            2 => format!(r#"{{"app":{{"arg":0,"fn":{prev}}},"ie":{id}}}"#),
+            3 => format!(
+                r#"{{"ie":{id},"lam":{{"binderInfo":"default","body":{prev},"name":0,"type":1}}}}"#
+            ),
+            4 => format!(
+                r#"{{"forallE":{{"binderInfo":"implicit","body":{prev},"name":1,"type":1}},"ie":{id}}}"#
+            ),
+            _ => format!(r#"{{"app":{{"arg":{prev},"fn":{prev}}},"ie":{id}}}"#),
+        };
+        let _ = writeln!(stream, "{record}");
+    }
+    for (input, valid) in [
+        (stream.clone(), true),
+        (stream.replace(r#""ie":24}"#, r#""ie":23}"#), false),
+        (
+            stream.replace(r#""ie":25,"const""#, r#""ie":025,"const""#),
+            false,
+        ),
+        (
+            stream.replace(r#""name":1,"us":[]"#, r#""name":2,"us":[]"#),
+            false,
+        ),
+        (stream.replace(r#""us":[]"#, r#""us":[0]"#), true),
+    ] {
+        let bytes = input.as_bytes();
+        let expected = run_snapshot(bytes, None, false);
+        assert_eq!(expected.0.is_ok(), valid);
+        for split in [0, 512, 1024, 4096, bytes.len()] {
+            assert_eq!(run_snapshot(bytes, Some(split), false), expected, "{split}");
+        }
+    }
+    for max_nodes in [24, 25, 26, 96, 97, 98, 99, 100, 101, 138, 139] {
+        let limits = Limits {
+            max_nodes,
+            ..Limits::DEFAULT
+        };
+        let spaced = stream.replace("\n{", "\n {");
+        assert_eq!(
+            shared_reading(&stream, limits, 4096),
+            shared_reading(&spaced, limits, 4096),
+            "{max_nodes}"
+        );
+    }
+}

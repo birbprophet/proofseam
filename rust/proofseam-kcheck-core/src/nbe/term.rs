@@ -126,10 +126,15 @@ impl Base {
     #[must_use]
     #[inline]
     pub fn range(&self, at: u32, term: &Term) -> u32 {
-        if term.uses_far() {
+        self.mask_range(at, term.mask)
+    }
+
+    #[inline]
+    fn mask_range(&self, at: u32, mask: u32) -> u32 {
+        if mask & FAR != 0 {
             self.reach(at)
         } else {
-            u32::BITS.wrapping_sub(term.mask.leading_zeros())
+            u32::BITS.wrapping_sub(mask.leading_zeros())
         }
     }
 
@@ -155,15 +160,37 @@ impl Base {
         far.copied().unwrap_or(u32::MAX)
     }
 
+    #[cold]
+    fn grow<T>(items: &mut Vec<T>, more: usize) -> Option<()> {
+        items.try_reserve(more).ok()
+    }
+
+    #[inline]
+    fn insert(&mut self, term: Term, range: Option<u32>) -> Option<()> {
+        if self.terms.len() == self.terms.capacity() {
+            Self::grow(&mut self.terms, 1)?;
+        }
+        if let Some(range) = range {
+            self.mark(range)?;
+        }
+        self.terms.push(term);
+        Some(())
+    }
+
+    #[inline(never)]
     fn mark(&mut self, range: u32) -> Option<()> {
         let at = self.terms.len();
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
         if self.marks.len() <= block {
             let missing = block.saturating_add(1).saturating_sub(self.starts.len());
-            self.starts.try_reserve(missing).ok()?;
+            Self::grow(&mut self.starts, missing)?;
+            Self::grow(&mut self.marks, missing)?;
             self.starts.resize(block.saturating_add(1), start);
             self.marks.resize(block.saturating_add(1), 0);
+        }
+        if self.far.len() == self.far.capacity() {
+            Self::grow(&mut self.far, 1)?;
         }
         *self.marks.get_mut(block)? |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
         self.far.push(range);
@@ -193,21 +220,25 @@ impl Base {
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
-        if made.term.uses_far() {
-            self.mark(made.range)?;
-        }
-        self.terms.push(made.term);
-        Some(())
+        self.insert(made.term, made.term.uses_far().then_some(made.range))
     }
 
     #[inline]
-    pub(super) fn apply(&mut self, meta: &mut Meta<'_>, f: u32, x: u32) -> Option<()> {
-        let function = self.terms.get_mut(index(f))?;
-        function.refer();
-        let (mask, shape) = (function.mask, function.shape & !FLAGS);
-        let arg = self.terms.get_mut(index(x))?;
-        arg.refer();
-        let (mask, other) = (mask | arg.mask, arg.shape & !FLAGS);
+    fn referenced(&mut self, id: u32) -> Option<(u32, u32)> {
+        let term = self.terms.get_mut(index(id))?;
+        term.refer();
+        Some((term.mask, term.shape & !FLAGS))
+    }
+
+    #[inline]
+    pub(super) fn binary(&mut self, meta: &mut Meta<'_>, node: Node) -> Option<()> {
+        let (left, right, binds) = match node {
+            Node::App(f, x) => (f.0, x.0, false),
+            Node::Lam(ty, body) | Node::Pi(ty, body) => (ty.0, body.0, true),
+            _ => return None,
+        };
+        let (outer, shape) = self.referenced(left)?;
+        let (inner, other) = self.referenced(right)?;
         let shape = if (shape ^ other) <= SIZE_MAX || other <= SIZE_MAX {
             grown(shape, other & SIZE_MAX)
         } else {
@@ -217,18 +248,26 @@ impl Base {
                 other & SIZE_MAX,
             )
         };
-        if mask & FAR != 0 {
-            let range = |at| Some(self.range(at, self.get(at)?));
-            let range = range(f)?.max(range(x)?);
-            self.mark(range)?;
+        if (outer | inner) & FAR != 0 {
+            let first = (outer, self.mask_range(left, outer));
+            let second = (inner, self.mask_range(right, inner));
+            let (mask, range) = joined_mask(first, second, binds);
+            return self.insert(
+                Term { node, mask, shape },
+                (mask & FAR != 0).then_some(range),
+            );
         }
-        self.terms.push(Term {
-            node: Node::App(TermId(f), TermId(x)),
-            mask,
-            shape,
-        });
-        Some(())
+        let mask = outer | inner.wrapping_shr(u32::from(binds));
+        self.insert(Term { node, mask, shape }, None)
     }
+}
+
+#[inline]
+fn joined_mask((outer, left): (u32, u32), (inner, right): (u32, u32), binds: bool) -> (u32, u32) {
+    let shift = u32::from(binds);
+    let range = left.max(right.saturating_sub(shift));
+    let mask = outer | inner.wrapping_shr(shift) | (inner & FAR);
+    (if range <= 31 { mask & !FAR } else { mask }, range)
 }
 
 impl Term {
@@ -652,21 +691,15 @@ impl<'a> Meta<'a> {
         second: &Measured,
         binds: bool,
     ) -> Result<Measured, Code> {
-        let inner = second.term.mask;
-        let (mask, range) = if binds {
-            (
-                inner.wrapping_shr(1) | (inner & FAR),
-                second.range.saturating_sub(1),
-            )
-        } else {
-            (inner, second.range)
-        };
-        let range = first.range.max(range);
-        let mask = first.term.mask | mask;
+        let (mask, range) = joined_mask(
+            (first.term.mask, first.range),
+            (second.term.mask, second.range),
+            binds,
+        );
         Ok(Measured {
             term: Term {
                 node,
-                mask: if range <= 31 { mask & !FAR } else { mask },
+                mask,
                 shape: self.joined(&first.term, &second.term)?,
             },
             range,

@@ -160,7 +160,7 @@ impl Source {
     pub(super) fn append(&mut self, term: Measured) -> Result<TermId, Code> {
         self.admit(self.export_len())?;
         let id = self.admit(self.base.len())?;
-        self.base.push(&term).ok_or(Fail::Invalid)?;
+        self.base.push(&term).ok_or(Fail::Nodes)?;
         if let Some(exports) = &mut self.exports {
             exports.push(TermId(id));
         }
@@ -204,17 +204,14 @@ impl Source {
     }
 
     #[inline(never)]
-    fn bind(&mut self, base: &mut Base, found: Binding) -> Option<()> {
-        base.refer(found.ty)?;
-        base.refer(found.body)?;
-        let (domain, inner) = (base.measured(found.ty)?, base.measured(found.body)?);
+    fn bind(&mut self, found: Binding) -> Option<()> {
         let (ty, body) = (TermId(found.ty), TermId(found.body));
         let node = if found.is_forall {
             Node::Pi(ty, body)
         } else {
             Node::Lam(ty, body)
         };
-        base.push(&self.meta.join(node, &domain, &inner, true).ok()?)
+        self.base.binary(&mut self.meta, node)
     }
 
     #[inline]
@@ -223,28 +220,22 @@ impl Source {
         if self.exports.is_some() {
             return self.append_mapped(most, records);
         }
-        let mut base = core::mem::take(&mut self.base);
-        let mut count = 0_usize;
-        let mut whole = Some(());
-        while count < most {
-            if count.is_multiple_of(GATHERED) {
-                base.gather(records.ahead(GATHERED));
+        let first = self.base.len();
+        let end = first.checked_add(most)?;
+        for at in first..end {
+            if at.wrapping_sub(first).is_multiple_of(GATHERED) {
+                self.base.gather(records.ahead(GATHERED));
             }
-            let at = base.len();
-            whole = if let Some((f, x)) = records.application(at) {
-                base.apply(&mut self.meta, f, x)
+            if let Some((f, x)) = records.application(at) {
+                self.base
+                    .binary(&mut self.meta, Node::App(TermId(f), TermId(x)))?;
             } else if let Some(binding) = records.binding(at) {
-                self.bind(&mut base, binding)
+                self.bind(binding)?;
             } else {
-                break;
-            };
-            if whole.is_none() {
-                break;
+                return Some(at.wrapping_sub(first));
             }
-            count = count.wrapping_add(1);
         }
-        self.base = base;
-        whole.map(|()| count)
+        Some(most)
     }
 
     #[inline(never)]
@@ -313,9 +304,12 @@ impl Source {
     }
 
     pub fn intern_levels(&mut self, args: &[LevelId]) -> Option<ConstArgsId> {
-        if args.is_empty() && !self.empty_levels_charged {
-            self.meta.charge(24).ok()?;
-            self.empty_levels_charged = true;
+        if args.is_empty() {
+            if !self.empty_levels_charged {
+                self.meta.charge(24).ok()?;
+                self.empty_levels_charged = true;
+            }
+            return Some(ConstArgsId(0));
         }
         self.meta.level_list(args).ok().map(ConstArgsId)
     }
