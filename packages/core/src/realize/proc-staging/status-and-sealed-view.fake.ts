@@ -115,6 +115,8 @@ it.live(
             >;
             readonly launches: number;
             readonly ran: string;
+            readonly releasedFirst: number;
+            readonly releasedLast: number;
           }
         | undefined
       >();
@@ -138,13 +140,19 @@ it.live(
                     const cwd = path.join(root, `work-${String(idx)}`);
                     fs.mkdirSync(cwd);
                     write(cmd, ONCE);
-                    const { out, launches } = yield* spawnedWith(
+                    const { out, launches, released } = yield* spawnedWith(
                       launchProc({ cmd, args: [], cwd }),
                       (launch) => (launch === 1 ? script : undefined)
                     );
                     return [
                       `${shim}:${String(siblings)}`,
-                      { out, launches, ran: ranTimes(cwd) },
+                      {
+                        out,
+                        launches,
+                        ran: ranTimes(cwd),
+                        releasedFirst: released[0] ?? 0,
+                        releasedLast: released[released.length - 1] ?? 0,
+                      },
                     ] as const;
                   }),
                 { concurrency: 7 }
@@ -155,6 +163,7 @@ it.live(
         { concurrency: 2, discard: true }
       );
       if (process.platform === "linux") assert.isNotEmpty(STAGED);
+      const onceBytes = new TextEncoder().encode(ONCE).byteLength;
       const expectedShims = Arr.flatMap(
         [
           "exits silently",
@@ -188,7 +197,7 @@ it.live(
               const key = `${shim}:${String(siblings)}`;
               const entry = shimRuns.get(key);
               assert.isDefined(entry, key);
-              const { out, launches, ran } = entry;
+              const { out, launches, ran, releasedFirst, releasedLast } = entry;
               const { again } = SHIMS[shim];
               assert.strictEqual(launches, again ? 2 : 1);
               if (again) {
@@ -201,12 +210,16 @@ it.live(
                   })
                 );
                 assert.strictEqual(ran, "ran\n");
+                assert.strictEqual(releasedFirst, 0, key);
+                assert.strictEqual(releasedLast, onceBytes, key);
               } else {
                 assert.isTrue(Result.isFailure(out));
                 if (Result.isFailure(out))
                   assert.instanceOf(out.failure, ProcExecError);
                 const started = Str.endsWith("the exit")(shim);
                 assert.strictEqual(ran, started ? "ran\n" : "");
+                assert.strictEqual(releasedFirst, started ? onceBytes : 0, key);
+                assert.strictEqual(releasedLast, started ? onceBytes : 0, key);
               }
               shimCompleted += 1;
               completedShims.add(key);
