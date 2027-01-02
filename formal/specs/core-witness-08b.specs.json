@@ -14,6 +14,7 @@
         "packages/core/src/witness/obligation-tautology/program.ts",
         "packages/core/src/witness/ast-walker.mbt.test.ts"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/core/src/witness/ast-walker.ts",
