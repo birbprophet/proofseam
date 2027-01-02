@@ -1,6 +1,6 @@
 use super::super::fail::{Code, Fail};
 use super::super::recall::{Key, WIDE};
-use super::super::table::{PairMap, Val, hash_tagged_pair, hash1, hash2, index, pair};
+use super::super::table::{PairMap, Val, hash_tagged_pair, hash1, hash2, index, pair, same_words};
 use super::super::term::{Term, TermId};
 #[cfg(test)]
 use super::heap_reserve_probe;
@@ -877,7 +877,8 @@ impl Heap<'_> {
                 }
                 _ => return false,
             };
-            pool.get(env..env.wrapping_add(wanted.len())) == Some(wanted)
+            pool.get(env..env.wrapping_add(wanted.len()))
+                .is_some_and(|own| same_words(own, wanted))
         }) {
             Ok(id) => return Ok(Val(id)),
             Err(at) => at,

@@ -1,5 +1,5 @@
 use super::super::fail::{Code, Fail};
-use super::super::table::{Val, hash_tagged_pair, hash_triple, index};
+use super::super::table::{Val, hash_tagged_pair, hash_triple, index, same_words};
 use super::super::tally::{Event, hit};
 use super::super::term::{Term, TermId};
 #[cfg(test)]
@@ -66,7 +66,9 @@ impl Heap<'_> {
             let s = index(start);
             slot.head == head
                 && own == count
-                && pool.get(s..s.wrapping_add(args.len())) == Some(args)
+                && pool
+                    .get(s..s.wrapping_add(args.len()))
+                    .is_some_and(|own| same_words(own, args))
         });
         match found {
             Ok(id) => Ok(Val(id)),

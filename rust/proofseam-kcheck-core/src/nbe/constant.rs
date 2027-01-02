@@ -179,7 +179,7 @@ pub(super) fn bit_set(mask: u64, at: usize) -> bool {
 
 pub(super) const FIT_SIZE: u32 = 9;
 pub(super) const TEL_MAX_PARAMS: usize = 4096;
-const TEL_CACHE_SLOTS: usize = 1024;
+const TEL_CACHE_SLOTS: usize = 1 << 13;
 const TEL_CACHE_PARAMS: usize = 1 << 16;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -801,6 +801,13 @@ impl TelCache {
         self.slots.clear();
         self.pool.clear();
         self.held = 0;
+    }
+
+    #[inline]
+    pub(super) fn settle(&mut self) {
+        if self.pool.len() > TEL_CACHE_PARAMS.wrapping_shr(1) {
+            self.clear();
+        }
     }
 
     #[cfg(test)]

@@ -61,6 +61,9 @@ const TINY: usize = 4;
 const TINY_START: usize = 1 << 10;
 const TINY_PROMOTE: usize = 1 << 12;
 const TINY_CAP: usize = 1 << 14;
+const TINY_CAP_BITS: u8 = 14;
+const TINY_VAST_BITS: u8 = 16;
+const _: () = assert!(TINY_CAP == 1 << TINY_CAP_BITS);
 const NEAR: usize = 8;
 pub const WIDE: usize = 16;
 
@@ -353,6 +356,7 @@ struct TinyTable {
     stored: usize,
     noted: Vec<u32>,
     epoch: u32,
+    most: u8,
 }
 
 impl TinyTable {
@@ -363,7 +367,13 @@ impl TinyTable {
             stored: 0,
             noted: Vec::new(),
             epoch: 1,
+            most: TINY_CAP_BITS,
         }
+    }
+
+    #[inline]
+    const fn cap(&self) -> usize {
+        1_usize.wrapping_shl(u32::from_le_bytes([self.most, 0, 0, 0]))
     }
 
     const fn tables_size(&self) -> usize {
@@ -399,7 +409,7 @@ impl TinyTable {
 
     #[inline]
     fn store(&mut self, key: &Key, found: Found, pending: bool) -> bool {
-        if self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
+        if self.size < self.cap() && (self.stored >= self.size || self.collides(key)) {
             self.grow_for(key);
         }
         let slot = index(key.hash) & self.size.wrapping_sub(1);
@@ -435,21 +445,28 @@ impl TinyTable {
 
     #[cold]
     fn grow_for(&mut self, key: &Key) {
-        while self.size < TINY_CAP && (self.stored >= self.size || self.collides(key)) {
-            self.grow();
+        while self.size < self.cap() && (self.stored >= self.size || self.collides(key)) {
+            if !self.grow() {
+                break;
+            }
         }
     }
 
     #[cold]
-    fn grow(&mut self) {
-        let old = self.size;
+    fn grow(&mut self) -> bool {
+        let (old, cap) = (self.size, self.cap());
         let next = if old == 0 {
             TINY_START
         } else if old >= TINY_PROMOTE {
-            TINY_CAP
+            cap
         } else {
-            old.wrapping_mul(4).min(TINY_CAP)
+            old.wrapping_mul(4).min(cap)
         };
+        if let Some(add) = next.checked_sub(self.entries.len())
+            && self.entries.try_reserve_exact(add).is_err()
+        {
+            return false;
+        }
         self.size = next;
         if self.entries.len() < self.size {
             self.entries.resize(self.size, TinyEntry::EMPTY);
@@ -482,6 +499,7 @@ impl TinyTable {
                 }
             }
         }
+        true
     }
 
     #[cfg(test)]
@@ -1160,6 +1178,16 @@ impl Recall {
             .saturating_add(far)
             .saturating_add(self.cells.byte_size())
             .saturating_add(self.noted.capacity().saturating_mul(size_of::<u64>()))
+    }
+
+    #[cfg(test)]
+    pub(super) const fn widened(&self) -> bool {
+        self.tiny.most == TINY_VAST_BITS && self.soft_tiny.most == TINY_VAST_BITS
+    }
+
+    pub(super) const fn widen(&mut self, vast: bool) {
+        let most = if vast { TINY_VAST_BITS } else { TINY_CAP_BITS };
+        (self.tiny.most, self.soft_tiny.most) = (most, most);
     }
 
     #[must_use]

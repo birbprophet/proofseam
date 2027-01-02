@@ -14,6 +14,7 @@ use crate::level::NameId;
 
 const MOST_PASSED: usize = 4;
 const SPINES: usize = 128;
+const MOST_POOLED: usize = 64;
 const SPINE_ARGS: usize = 1 << 19;
 
 #[derive(Debug)]
@@ -128,7 +129,7 @@ enum ProjProbe {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct ProjFrame {
+pub(super) struct ProjFrame {
     at: Val,
     value: Val,
     cur_head: Val,
@@ -463,6 +464,9 @@ impl Core<'_> {
                     } else {
                         FrameDepth::Elided
                     };
+                    if frames.capacity() == 0 {
+                        frames = self.proj_pool.pop().unwrap_or_default();
+                    }
                     self.push_frame(
                         &mut frames,
                         ProjFrame {
@@ -535,7 +539,19 @@ impl Core<'_> {
             }
         })();
         self.drop_proj_frames(&mut frames);
+        self.pool_frames(frames);
         result
+    }
+
+    #[inline]
+    fn pool_frames(&mut self, frames: Vec<ProjFrame>) {
+        let pool = &mut self.proj_pool;
+        if (1..=MOST_POOLED).contains(&frames.capacity())
+            && pool.len() < MOST_POOLED
+            && (pool.len() < pool.capacity() || pool.try_reserve(1).is_ok())
+        {
+            pool.push(frames);
+        }
     }
 
     pub(super) fn picked(&mut self, term: TermId, pick: Pick) -> Res<Option<TermId>> {

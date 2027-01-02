@@ -3,18 +3,21 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use super::super::fail::Code;
+use super::super::constant::resolve_const_tel;
+use super::super::fail::{Code, Fail};
 use super::super::library::Library;
 use super::super::model::script::{LIMITS, Made, Random, Script, Session, Setup, Verdict};
 use super::super::table::Kept;
 use super::super::tables::Tables;
-use super::super::value::{Cell, EPOCH, WIDE_EPOCH};
+use super::super::value::{Cell, EPOCH, VAST_EPOCH, WIDE_EPOCH};
 use super::{Core, Switches};
 use crate::limits::Limits;
 
 const WIDE: Switches = Switches(1 << 12);
-const NARROW: Switches = Switches(Switches::ALL.0 ^ WIDE.0);
-const MODES: [Switches; 4] = [Switches::ALL, NARROW, Switches::NONE, WIDE];
+const VAST: Switches = Switches(1 << 13);
+const PRIOR: Switches = Switches(Switches::ALL.0 ^ VAST.0);
+const NARROW: Switches = Switches(PRIOR.0 ^ WIDE.0);
+const MODES: [Switches; 6] = [Switches::ALL, PRIOR, NARROW, Switches::NONE, WIDE, VAST];
 const FAMILIES: &str = include_str!("../model/families.tape");
 const ARITHMETIC: &str = include_str!("../model/arithmetic.tape");
 const COUNT: usize = 150;
@@ -35,8 +38,15 @@ fn a_heap_outlives_a_declaration_exactly_up_to_its_epoch() -> Result<(), Code> {
     let tables = Tables::new(Limits::DEFAULT, 1);
     let library = Library::new(Vec::new());
     for switches in MODES {
-        let wide = if switches.has(12) { WIDE_EPOCH } else { EPOCH };
-        for (replays, most) in [(None, EPOCH), (Some(0), wide), (Some(1), EPOCH)] {
+        let widened = [(13, VAST_EPOCH), (12, WIDE_EPOCH)];
+        let mut stages = widened.into_iter().filter(|&(bit, _)| switches.has(bit));
+        let [first, second] = [stages.next(), stages.next()].map(|at| at.map_or(EPOCH, |at| at.1));
+        for (replays, most) in [
+            (None, EPOCH),
+            (Some(0), first),
+            (Some(1), second),
+            (Some(2), EPOCH),
+        ] {
             let most = if switches.has(9) { most } else { 0 };
             let mut core = Core::new(&tables, &library, Limits::DEFAULT, switches, true, None);
             for _ in 0..replays.unwrap_or(0) {
@@ -45,8 +55,22 @@ fn a_heap_outlives_a_declaration_exactly_up_to_its_epoch() -> Result<(), Code> {
             if replays.is_some() {
                 core.renew(0..0, Kept::Every);
             }
+            let vast = switches.has(13) && replays == Some(0);
+            assert_eq!(
+                core.caches.recall.widened(),
+                vast,
+                "{switches:?} {replays:?}"
+            );
             core.begin();
-            for size in [1, EPOCH, EPOCH + 1, WIDE_EPOCH, WIDE_EPOCH + 1] {
+            for size in [
+                1,
+                EPOCH,
+                EPOCH + 1,
+                WIDE_EPOCH,
+                WIDE_EPOCH + 1,
+                VAST_EPOCH,
+                VAST_EPOCH + 1,
+            ] {
                 core.reset();
                 grow(&mut core, size)?;
                 let before = core.heap.size();
@@ -92,6 +116,50 @@ fn a_heap_is_dropped_when_it_knew_later_constants_or_other_certified_words() -> 
     found.map_err(|err| format!("{err:?}"))?;
     assert!(changed > 0 && shrunk > 0, "{changed} {shrunk}");
     Ok(())
+}
+
+#[test]
+fn telescopes_outlive_a_family_but_never_an_earlier_view_or_a_reset() -> Made<()> {
+    let script = Script::parse(BASE)?;
+    let mut session = Session::open(&script, Setup::PLAIN).map_err(|err| format!("{err:?}"))?;
+    session.run(&script).map_err(|err| format!("{err:?}"))?;
+    let mut found = Ok(());
+    let work = |core: &mut Core<'_>| {
+        found = (|| {
+            let op = core
+                .names
+                .lookup("op")
+                .ok_or_else(|| Code::from(Fail::Invalid))?;
+            let all = core.library.constants.len();
+            let place = core
+                .library
+                .place(op)
+                .ok_or_else(|| Code::from(Fail::Invalid))?;
+            let warm = |core: &mut Core<'_>, seen: bool| {
+                let span = resolve_const_tel(core, op, 1);
+                assert_eq!(span.is_some(), seen);
+                assert_eq!(core.caches.telescopes.held(), usize::from(seen));
+            };
+            core.look_back(all);
+            core.begin();
+            warm(core, true);
+            core.caches.begin_pending();
+            warm(core, true);
+            core.caches.end_pending();
+            assert_eq!(core.caches.telescopes.held(), 1);
+            core.reset();
+            assert_eq!(core.caches.telescopes.held(), 0);
+            warm(core, true);
+            core.look_back(place);
+            warm(core, false);
+            core.look_back(all);
+            warm(core, true);
+            Ok::<(), Code>(())
+        })();
+    };
+    let inside = session.checker.inside(&mut session.own.store, work);
+    inside.map_err(|err| format!("{err:?}"))?;
+    found.map_err(|err| format!("{err:?}"))
 }
 
 fn sum(random: &mut Random, fuel: usize) -> String {
@@ -150,11 +218,13 @@ fn a_wide_epoch_never_refuses_what_a_narrow_one_accepts() -> Made<()> {
                 ..LIMITS
             };
             let (replays, _, wide) = verify(&script, limits, Switches::ALL)?;
-            let (_, _, narrow) = verify(&script, limits, NARROW)?;
-            assert!(
-                wide == narrow || wide == Verdict::Accept,
-                "{seed} {max_nodes} {wide:?} {narrow:?}"
-            );
+            for older in [PRIOR, NARROW] {
+                let (_, _, narrow) = verify(&script, limits, older)?;
+                assert!(
+                    wide == narrow || wide == Verdict::Accept,
+                    "{seed} {max_nodes} {older:?} {wide:?} {narrow:?}"
+                );
+            }
             let rescue = wide == Verdict::Accept && replays > 0;
             rescued = rescued.saturating_add(usize::from(rescue));
             limited = limited.saturating_add(usize::from(wide == Verdict::Limit));

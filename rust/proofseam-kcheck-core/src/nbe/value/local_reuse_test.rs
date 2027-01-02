@@ -383,14 +383,14 @@ fn each_replay_core_drops_the_next_removable_switch() -> Result<(), Code> {
     for switches in MODES {
         let core = Core::new(&tables, &library, Limits::DEFAULT, switches, true, None);
         let mut again = core.afresh();
-        let first = [12, 11].into_iter().find(|&bit| switches.has(bit));
-        for bit in 0..13 {
+        let first = [13, 12, 11].into_iter().find(|&bit| switches.has(bit));
+        for bit in 0..14 {
             let left = switches.has(bit) && Some(bit) != first;
             assert_eq!(again.caches.enabled(bit), left, "{bit}");
         }
-        again = again.afresh();
-        assert!(!again.caches.enabled(11) && !again.caches.enabled(12));
-        for core in [&mut again, &mut core.afresh().afresh()] {
+        again = again.afresh().afresh();
+        assert!([11, 12, 13].iter().all(|&bit| !again.caches.enabled(bit)));
+        for core in [&mut again, &mut core.afresh().afresh().afresh()] {
             let ty = core.sort(core.levels.zero())?;
             let local = core.open_with(&[], ty)?;
             assert!(core.heap.level(local).is_unique(), "{switches:?}");

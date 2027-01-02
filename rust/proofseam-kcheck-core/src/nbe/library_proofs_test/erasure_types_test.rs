@@ -4,6 +4,7 @@ use super::super::TermId;
 use super::{ERASURE_PRELUDE, push};
 use crate::check::KernelError;
 use crate::expr::ExportNode;
+use crate::level::NameId;
 use crate::nbe::Switches;
 use crate::nbe::model::script::{Made as Result, Script, Session, Setup};
 
@@ -164,6 +165,20 @@ fn prop_arg_erasure_covers_opaque_quot_lift_and_dependent_structure_proj() -> Re
                 assert_eq!(core.constant(s_name).map(|c| c.pmask), Some(0));
                 assert_eq!(core.constant(smk_name).map(|c| c.pmask), Some(0));
                 core.set_erase(true);
+                for (name, _) in (0..).zip(&core.library.by_name) {
+                    let wanted = core.constant(NameId(name)).map_or(0, |c| c.pmask);
+                    assert_eq!(core.pmask(NameId(name)), wanted, "{name}");
+                }
+                assert!(
+                    [op_name, ql_name]
+                        .iter()
+                        .all(|&at| core.library.may_mask(at))
+                );
+                assert!(
+                    [s_name, smk_name]
+                        .iter()
+                        .all(|&at| !core.library.may_mask(at))
+                );
                 let v1 = core.open_term(op1);
                 let v2 = core.open_term(op2);
                 core.set_erase(false);

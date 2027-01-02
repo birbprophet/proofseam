@@ -158,30 +158,40 @@ pub struct Decimal {
     left: u8,
 }
 
+#[inline]
+pub const fn spelled(value: u64) -> u64 {
+    let high = value.wrapping_div(10_000);
+    let low = value.wrapping_sub(high.wrapping_mul(10_000));
+    let quads = high | low << 32;
+    let hundreds = quads.wrapping_mul(5243) >> 19 & 0x0000_007f_0000_007f;
+    let pairs = hundreds | quads.wrapping_sub(hundreds.wrapping_mul(100)) << 16;
+    let tens = pairs.wrapping_mul(103) >> 10 & 0x000f_000f_000f_000f;
+    let digits = tens | pairs.wrapping_sub(tens.wrapping_mul(10)) << 8;
+    (digits | 0x3030_3030_3030_3030).swap_bytes()
+}
+
 impl Decimal {
     pub fn new(value: usize) -> Self {
-        let Ok(mut current) = u64::try_from(value) else {
+        let Ok(current) = u64::try_from(value) else {
             return Self::default();
         };
         if current >= 10_000_000_000 {
             return Self::default();
         }
+        let top = current.wrapping_div(100_000_000);
+        let rest = spelled(current.wrapping_sub(top.wrapping_mul(100_000_000)));
+        let [.., tens, ones] = spelled(top).to_be_bytes();
         let mut digits = [0_u8; MAX_DECIMAL];
-        let mut start = MAX_DECIMAL;
-        loop {
-            let (Some(next), Some(digit)) = (current.checked_div(10), current.checked_rem(10))
-            else {
-                return Self::default();
-            };
-            start = start.wrapping_sub(1);
-            if let Some(slot) = digits.get_mut(start) {
-                *slot = b'0'.wrapping_add(u8::try_from(digit).unwrap_or(0));
-            }
-            current = next;
-            if current == 0 {
-                break;
-            }
+        if let Some((head, tail)) = digits.split_first_chunk_mut() {
+            *head = [tens, ones];
+            tail.copy_from_slice(&rest.to_be_bytes());
         }
+        let zeros = (rest ^ 0x3030_3030_3030_3030).leading_zeros() >> 3;
+        let start = match top {
+            0 => usize::try_from(zeros.min(7)).unwrap_or(0).wrapping_add(2),
+            1..=9 => 1,
+            _ => 0,
+        };
         let Some(written) = digits.get(start..) else {
             return Self::default();
         };
