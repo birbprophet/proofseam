@@ -11,6 +11,7 @@ import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../exhaustive.fake.ts";
+import { checkTapeRuns } from "../../tape-replay.fake.ts";
 import { auditReceipt, scanClosure } from "../lean-audit.ts";
 import {
   bindSpecHash,
@@ -71,6 +72,14 @@ export const registerPinsAndAuditTests = () => {
     "binds the spec hash and root pins to every reused module and digest",
     () =>
       Effect.gen(function* () {
+        let expectedPinnedOk = 0;
+        let expectedPinnedRefused = 0;
+        let completedPinnedOk = 0;
+        let completedPinnedRefused = 0;
+        let expectedOpenRefused = 0;
+        let expectedOpenOk = 0;
+        let completedOpenRefused = 0;
+        let completedOpenOk = 0;
         const verdict = yield* checkTape({
           seed: 0x218_004,
           runs: 200,
@@ -134,21 +143,43 @@ export const registerPinsAndAuditTests = () => {
                     o.moduleName
                   )
                 );
+              if (same || lost) expectedPinnedOk += 1;
+              else expectedPinnedRefused += 1;
               const pinned = attempt(() =>
                 checkRootPins({ roots: rootsOf(base, true), oleans })
               );
-              if (same || lost) assert.isTrue(Result.isSuccess(pinned), label);
-              else
+              if (same || lost) {
+                assert.isTrue(Result.isSuccess(pinned), label);
+                completedPinnedOk += 1;
+              } else {
                 assertRefused(pinned, "unaudited-import", /!= pinned/, label);
+                completedPinnedRefused += 1;
+              }
+              if (oleans.length > 0) expectedOpenRefused += 1;
+              else expectedOpenOk += 1;
               const open = attempt(() =>
                 checkRootPins({ roots: rootsOf(base, false), oleans })
               );
-              if (oleans.length > 0)
+              if (oleans.length > 0) {
                 assertRefused(open, "unaudited-import", /Unpinned/, label);
-              else assert.isTrue(Result.isSuccess(open), label);
+                completedOpenRefused += 1;
+              } else {
+                assert.isTrue(Result.isSuccess(open), label);
+                completedOpenOk += 1;
+              }
             }),
         });
         passed(verdict);
+        assert.isAtLeast(expectedPinnedOk, 1);
+        assert.isAtLeast(expectedPinnedRefused, 1);
+        assert.isAtLeast(expectedOpenRefused, 1);
+        assert.isAtLeast(expectedOpenOk, 1);
+        assert.strictEqual(completedPinnedOk, expectedPinnedOk);
+        assert.strictEqual(completedPinnedRefused, expectedPinnedRefused);
+        assert.strictEqual(completedPinnedOk + completedPinnedRefused, 200);
+        assert.strictEqual(completedOpenRefused, expectedOpenRefused);
+        assert.strictEqual(completedOpenOk, expectedOpenOk);
+        assert.strictEqual(completedOpenRefused + completedOpenOk, 200);
       }),
     { timeout: 60_000 }
   );
@@ -157,19 +188,22 @@ export const registerPinsAndAuditTests = () => {
     "accepts only complete inspector transcripts for the requested modules",
     () =>
       Effect.gen(function* () {
+        const kinds = [
+          "intact",
+          "truncated",
+          "padded",
+          "swapped",
+          "nonce",
+          "version",
+          "trailing",
+          "unterminated",
+          "name",
+        ] as const;
+        const completedIntact = new Set<string>();
+        const completedRefused = new Set<string>();
         const verdict = yield* exhaustive({
           axes: {
-            kind: [
-              "intact",
-              "truncated",
-              "padded",
-              "swapped",
-              "nonce",
-              "version",
-              "trailing",
-              "unterminated",
-              "name",
-            ] as const,
+            kind: kinds,
           },
           prop: ({ kind }) =>
             Effect.sync(() => {
@@ -181,15 +215,24 @@ export const registerPinsAndAuditTests = () => {
                   modules: ["Dep", "Dep.A"],
                 })
               );
-              if ("code" in spec) assertRefused(result, spec.code, /./, kind);
-              else
+              if ("code" in spec) {
+                assertRefused(result, spec.code, /./, kind);
+                completedRefused.add(kind);
+              } else {
                 assert.deepStrictEqual(
                   result,
                   Result.succeed([["Init", "Dep.A"], []])
                 );
+                completedIntact.add(kind);
+              }
             }),
         });
         passed(verdict);
+        assert.sameMembers([...completedIntact], ["intact"]);
+        assert.sameMembers(
+          [...completedRefused],
+          Arr.filter(kinds, (k) => k !== "intact")
+        );
       }),
     { timeout: 60_000 }
   );
@@ -202,15 +245,22 @@ export const registerPinsAndAuditTests = () => {
           leanPaths: ["/ext"],
           leanDeps: [{ root: "Dep" }, { root: "Aeneas" }],
         });
+        const shadows = ["none", "file", "dir"] as const;
+        const roots = ["Dep", "Aeneas", "AeneasMeta", "Other"] as const;
+        const hiddenFlags = [false, true] as const;
+        const completedScanRefused = new Set<string>();
+        const completedHiddenRefused = new Set<string>();
+        const completedAccepted = new Set<string>();
         const verdict = yield* exhaustive({
           axes: {
-            shadow: ["none", "file", "dir"] as const,
-            root: ["Dep", "Aeneas", "AeneasMeta", "Other"] as const,
-            hidden: [false, true] as const,
+            shadow: shadows,
+            root: roots,
+            hidden: hiddenFlags,
           },
           prop: ({ shadow, root, hidden }) =>
             withRoot((dir) =>
               Effect.sync(() => {
+                const key = `${shadow}:${root}:${String(hidden)}`;
                 write(path.join(dir, "Main.lean"), `import ${root}.A\n`);
                 if (shadow === "file")
                   write(path.join(dir, `${root}.lean`), "");
@@ -233,6 +283,7 @@ export const registerPinsAndAuditTests = () => {
                     undeclared ? /Unaudited import/ : /shadows/,
                     label
                   );
+                  completedScanRefused.add(key);
                   return;
                 }
                 assert.isTrue(Result.isSuccess(scanned), label);
@@ -276,6 +327,7 @@ export const registerPinsAndAuditTests = () => {
                     /Unaudited olean/,
                     label
                   );
+                  completedHiddenRefused.add(key);
                   return;
                 }
                 assert.isTrue(Result.isSuccess(report), JSON.stringify(report));
@@ -292,10 +344,29 @@ export const registerPinsAndAuditTests = () => {
                   ),
                   oleans
                 );
+                completedAccepted.add(key);
               })
             ),
         });
         passed(verdict);
+        const expectedScanRefused: Array<string> = [];
+        const expectedHiddenRefused: Array<string> = [];
+        const expectedAccepted: Array<string> = [];
+        for (const shadow of shadows) {
+          for (const root of roots) {
+            const undeclared = root === "Other" || root === "AeneasMeta";
+            for (const hidden of hiddenFlags) {
+              const key = `${shadow}:${root}:${String(hidden)}`;
+              if (undeclared || shadow !== "none")
+                expectedScanRefused.push(key);
+              else if (hidden) expectedHiddenRefused.push(key);
+              else expectedAccepted.push(key);
+            }
+          }
+        }
+        assert.sameMembers([...completedScanRefused], expectedScanRefused);
+        assert.sameMembers([...completedHiddenRefused], expectedHiddenRefused);
+        assert.sameMembers([...completedAccepted], expectedAccepted);
       }),
     { timeout: 60_000 }
   );
@@ -328,9 +399,14 @@ export const registerPinsAndAuditTests = () => {
           }).specHash;
           const seen = new Set<string>();
           let completedPairs = 0;
-          const verdict = yield* checkTape({
+          let completedSame = 0;
+          let completedDiff = 0;
+          let completedPlain = 0;
+          let completedNonPlain = 0;
+          yield* checkTapeRuns({
             seed: 0x218_005,
             runs: 1500,
+            concurrency: 1,
             gen: (t) =>
               Arr.makeBy(2, () => ({
                 budget: t.int(0, 3),
@@ -375,18 +451,28 @@ export const registerPinsAndAuditTests = () => {
                 const label = `${a.key} ${b.key}`;
                 assert.strictEqual(a.direct === b.direct, same, label);
                 assert.strictEqual(a.reused === b.reused, same, label);
-                for (const side of built)
+                for (const side of built) {
                   assert.strictEqual(
                     side.direct === bare,
                     side.plain,
                     side.key
                   );
+                  if (side.plain) completedPlain += 1;
+                  else completedNonPlain += 1;
+                }
                 completedPairs += 1;
+                if (same) completedSame += 1;
+                else completedDiff += 1;
                 seen.add(String(same));
               }),
           });
-          passed(verdict);
           assert.strictEqual(completedPairs, 1500);
+          assert.isAtLeast(completedSame, 1);
+          assert.isAtLeast(completedDiff, 1);
+          assert.strictEqual(completedSame + completedDiff, 1500);
+          assert.isAtLeast(completedPlain, 1);
+          assert.isAtLeast(completedNonPlain, 1);
+          assert.strictEqual(completedPlain + completedNonPlain, 3000);
           assert.sameMembers([...seen], ["true", "false"]);
         })
       ),

@@ -95,8 +95,12 @@ export const registerPolicyAndDirTests = () => {
     "admits only positive safe integer budgets and enforces the configured one everywhere",
     () =>
       Effect.gen(function* () {
+        const indices = Arr.range(0, BUDGETS.length - 1);
+        const completedInvalid = new Set<number>();
+        const completedValid = new Set<number>();
+        const completedOverflowChecked = new Set<number>();
         const verdict = yield* exhaustive({
-          axes: { index: Arr.range(0, BUDGETS.length - 1) },
+          axes: { index: indices },
           prop: ({ index }) =>
             Effect.sync(() => {
               const maxTcbLoc = BUDGETS[index];
@@ -107,6 +111,7 @@ export const registerPolicyAndDirTests = () => {
                 (Number.isSafeInteger(maxTcbLoc) && maxTcbLoc > 0);
               if (!valid) {
                 assertRefused(result, "invalid-input", /maxTcbLoc/, label);
+                completedInvalid.add(index);
               } else {
                 assert(Result.isSuccess(result), label);
                 const { budgetLoc, drvSrc } = result.success;
@@ -131,17 +136,41 @@ export const registerPolicyAndDirTests = () => {
                     })
                   );
                 assert.isTrue(Result.isSuccess(measured(budgetLoc)), label);
-                if (budgetLoc < 100_000)
+                if (budgetLoc < 100_000) {
                   assertRefused(
                     measured(budgetLoc + 1),
                     "budget-exceeded",
                     /exceeds budget/,
                     label
                   );
+                  completedOverflowChecked.add(index);
+                }
+                completedValid.add(index);
               }
             }),
         });
         passed(verdict);
+        const expectedInvalid: Array<number> = [];
+        const expectedValid: Array<number> = [];
+        const expectedOverflowChecked: Array<number> = [];
+        for (const index of indices) {
+          const maxTcbLoc = BUDGETS[index];
+          const valid =
+            maxTcbLoc === undefined ||
+            (Number.isSafeInteger(maxTcbLoc) && maxTcbLoc > 0);
+          if (!valid) expectedInvalid.push(index);
+          else {
+            expectedValid.push(index);
+            if ((maxTcbLoc ?? 2200) < 100_000)
+              expectedOverflowChecked.push(index);
+          }
+        }
+        assert.sameMembers([...completedInvalid], expectedInvalid);
+        assert.sameMembers([...completedValid], expectedValid);
+        assert.sameMembers(
+          [...completedOverflowChecked],
+          expectedOverflowChecked
+        );
       }),
     { timeout: 60_000 }
   );
@@ -151,6 +180,10 @@ export const registerPolicyAndDirTests = () => {
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
+        let expectedValid = 0;
+        let expectedRefused = 0;
+        let completedValid = 0;
+        let completedRefused = 0;
         const verdict = yield* checkTape({
           seed: 0x218_001,
           runs: 600,
@@ -189,13 +222,12 @@ export const registerPolicyAndDirTests = () => {
               );
               const label = JSON.stringify({ deps, leanPath, reuse, oleanDir });
               const valid = !Arr.some(faults, (f) => f);
-              for (const [i, fault] of faults.entries())
-                if (fault && Arr.filter(faults, (f) => f).length === 1)
-                  seen.add(String(i));
-              if (valid) seen.add("valid");
+              if (valid) expectedValid += 1;
+              else expectedRefused += 1;
               assert.strictEqual(Result.isSuccess(result), valid, label);
               if (Result.isFailure(result)) {
                 assertRefused(result, "invalid-input", /./, label);
+                completedRefused += 1;
               } else {
                 const { roots, drvSrc, searchDirs } = result.success;
                 assert.deepStrictEqual(searchDirs, [
@@ -216,10 +248,20 @@ export const registerPolicyAndDirTests = () => {
                     drvSrc,
                     new RegExp(`\\+\\+ \\[[^\\]]*\`${n}\\b`)
                   );
+                completedValid += 1;
               }
+              for (const [i, fault] of faults.entries())
+                if (fault && Arr.filter(faults, (f) => f).length === 1)
+                  seen.add(String(i));
+              if (valid) seen.add("valid");
             }),
         });
         passed(verdict);
+        assert.isAtLeast(expectedValid, 1);
+        assert.isAtLeast(expectedRefused, 1);
+        assert.strictEqual(completedValid, expectedValid);
+        assert.strictEqual(completedRefused, expectedRefused);
+        assert.strictEqual(completedValid + completedRefused, 600);
         assert.sameMembers([...seen], ["0", "1", "2", "3", "4", "valid"]);
         for (const source of ["", "xx"])
           assertRefused(
@@ -237,19 +279,22 @@ export const registerPolicyAndDirTests = () => {
     "refuses every search directory that is not one canonical dependency directory",
     () =>
       Effect.gen(function* () {
+        const faults = [
+          "intact",
+          "missing",
+          "relative",
+          "file",
+          "symlink",
+          "duplicate",
+          "alias",
+          "shadowFile",
+          "shadowDir",
+        ] as const;
+        const completedIntact = new Set<string>();
+        const completedRefused = new Set<string>();
         const verdict = yield* exhaustive({
           axes: {
-            fault: [
-              "intact",
-              "missing",
-              "relative",
-              "file",
-              "symlink",
-              "duplicate",
-              "alias",
-              "shadowFile",
-              "shadowDir",
-            ] as const,
+            fault: faults,
           },
           prop: ({ fault }) =>
             withRoot((root) =>
@@ -259,13 +304,22 @@ export const registerPolicyAndDirTests = () => {
                 const { make, refusal } = DIR_FAULTS[fault];
                 const raw = make(dir);
                 const result = attempt(() => resolveSearchDirs(raw));
-                if (refusal === undefined)
+                if (refusal === undefined) {
                   assert.deepStrictEqual(result, Result.succeed([dir]));
-                else assertRefused(result, "unaudited-import", refusal, fault);
+                  completedIntact.add(fault);
+                } else {
+                  assertRefused(result, "unaudited-import", refusal, fault);
+                  completedRefused.add(fault);
+                }
               })
             ),
         });
         passed(verdict);
+        assert.sameMembers([...completedIntact], ["intact"]);
+        assert.sameMembers(
+          [...completedRefused],
+          Arr.filter(faults, (f) => f !== "intact")
+        );
       }),
     { timeout: 60_000 }
   );
@@ -274,11 +328,15 @@ export const registerPolicyAndDirTests = () => {
     "resolves an external root only when exactly one search directory holds it",
     () =>
       Effect.gen(function* () {
+        const completedResolved = new Set<string>();
+        const completedUnresolved = new Set<string>();
+        const completedAmbiguous = new Set<string>();
         const verdict = yield* exhaustive({
           axes: { a: FORMS, b: FORMS },
           prop: (forms) =>
             withRoot((root) =>
               Effect.sync(() => {
+                const key = `${forms.a}:${forms.b}`;
                 const dirs = Arr.map(["a", "b"] as const, (name) => {
                   const dir = path.join(root, name);
                   fs.mkdirSync(dir);
@@ -295,23 +353,42 @@ export const registerPolicyAndDirTests = () => {
                 );
                 const result = attempt(() => locateRoot({ dirs, root: "Dep" }));
                 const label = `${forms.a} ${forms.b}`;
-                if (hits.length === 1)
+                if (hits.length === 1) {
                   assert.deepStrictEqual(
                     result,
                     Result.succeed(hits[0] ?? ""),
                     label
                   );
-                else
+                  completedResolved.add(key);
+                } else {
                   assertRefused(
                     result,
                     "unaudited-import",
                     hits.length === 0 ? /Unresolved/ : /Ambiguous/,
                     label
                   );
+                  if (hits.length === 0) completedUnresolved.add(key);
+                  else completedAmbiguous.add(key);
+                }
               })
             ),
         });
         passed(verdict);
+        const expectedResolved: Array<string> = [];
+        const expectedUnresolved: Array<string> = [];
+        const expectedAmbiguous: Array<string> = [];
+        for (const a of FORMS) {
+          for (const b of FORMS) {
+            const key = `${a}:${b}`;
+            const count = (a !== "absent" ? 1 : 0) + (b !== "absent" ? 1 : 0);
+            if (count === 1) expectedResolved.push(key);
+            else if (count === 0) expectedUnresolved.push(key);
+            else expectedAmbiguous.push(key);
+          }
+        }
+        assert.sameMembers([...completedResolved], expectedResolved);
+        assert.sameMembers([...completedUnresolved], expectedUnresolved);
+        assert.sameMembers([...completedAmbiguous], expectedAmbiguous);
       }),
     { timeout: 60_000 }
   );

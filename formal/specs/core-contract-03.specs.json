@@ -479,6 +479,7 @@
     },
     "packages/core/src/contract/workflow-yaml-diff.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/contract/workflow-yaml.ts",
         "packages/core/src/contract/workflow-yaml-oracle.fake.ts"
       ],
@@ -668,6 +669,18 @@
           "find": "if (typeof name.value !== \"string\") return refused(\"non-string key\");",
           "replace": "if (typeof name.value !== \"string\") continue;",
           "killedBy": "the reference decoder refuses a typed plain key and keeps the same key when quoted"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"raw\"] === \"k: 1e3\\n\"\n            ? Effect.void",
+          "killedBy": "documented YAML 1.2 constructs are decoded as the reference parser does or refused"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"position\"] === \"flowKey\"\n            ? Effect.void",
+          "killedBy": "the reference decoder accepts a key or value exactly when it has no anchor and no tag"
         }
       ]
     }

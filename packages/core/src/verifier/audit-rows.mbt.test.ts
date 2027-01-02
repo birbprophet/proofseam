@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../exhaustive.fake.ts";
+import { checkTapeRuns } from "../tape-replay.fake.ts";
 import { checkForbiddenDecls } from "./forbidden-decls.ts";
 import { auditReceipt, scanClosure } from "./lean-audit.ts";
 import { resolveDepPolicy } from "./olean-deps.ts";
@@ -57,6 +58,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
+      let expectedAccepted = 0;
+      let expectedRefused = 0;
+      let completedAccepted = 0;
+      let completedRefused = 0;
       const verdict = yield* checkTape({
         seed: 0x243_005,
         runs: 3_000,
@@ -130,8 +135,9 @@ it.effect(
                 ? ["forbidden-dependency"]
                 : []),
             ];
+            if (expected === "accepted") expectedAccepted += 1;
+            else expectedRefused += 1;
             const label = JSON.stringify({ fault, names, theorems, unknown });
-            seen.add(honest ? expected : fault);
             assert.strictEqual(
               codeOf(
                 attempt(() =>
@@ -146,9 +152,17 @@ it.effect(
               expected,
               label
             );
+            if (expected === "accepted") completedAccepted += 1;
+            else completedRefused += 1;
+            seen.add(honest ? expected : fault);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(expectedAccepted, 1);
+      assert.isAtLeast(expectedRefused, 1);
+      assert.strictEqual(completedAccepted, expectedAccepted);
+      assert.strictEqual(completedRefused, expectedRefused);
+      assert.strictEqual(completedAccepted + completedRefused, 3_000);
       for (const kind of [
         ...Arr.drop(FORBID_FAULTS, 1),
         "accepted",
@@ -219,19 +233,26 @@ it.effect(
     withModule((dir) =>
       Effect.gen(function* () {
         const cfg = { workspaceDir: dir, projectDir: dir };
+        const rows = [...PREMISE_KEYS, "blank"] as const;
+        const outcomes = [
+          "1:unwitnessed",
+          "0:unconditioned",
+          "1:unconditioned",
+          "0:unwitnessed",
+        ] as const;
+        const sizes = [0, 1, 2] as const;
+        const completedSpoofing = new Set<string>();
+        const completedBlank = new Set<string>();
+        const completedClaim = new Set<string>();
         const verdict = yield* exhaustive({
           axes: {
-            row: [...PREMISE_KEYS, "blank"] as const,
-            outcome: [
-              "1:unwitnessed",
-              "0:unconditioned",
-              "1:unconditioned",
-              "0:unwitnessed",
-            ] as const,
-            size: [0, 1, 2] as const,
+            row: rows,
+            outcome: outcomes,
+            size: sizes,
           },
           prop: ({ row, size, outcome }) =>
             Effect.gen(function* () {
+              const key = `${row}:${outcome}:${String(size)}`;
               const forbidden = Arr.take(SEAMS, size);
               const vacuity = row === "listed" ? outcome : "1:unwitnessed";
               const report = attempt(() =>
@@ -268,6 +289,7 @@ it.effect(
                 (row !== "listed" && row !== "empty" && row !== "blank")
               ) {
                 assert.strictEqual(codeOf(report), "spoofing", row);
+                completedSpoofing.add(key);
                 return;
               }
               const audited = yield* Effect.fromResult(report);
@@ -290,6 +312,7 @@ it.effect(
                 assert.isTrue(
                   Schema.is(C.VerificationReceipt)(audited.receipt)
                 );
+                completedBlank.add(key);
                 return;
               }
               assert.deepStrictEqual(audited.receipt.claims, [
@@ -317,9 +340,30 @@ it.effect(
                   headReceipt: audited.receipt,
                 }).accepted
               );
+              completedClaim.add(key);
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const expectedSpoofing: Array<string> = [];
+        const expectedBlank: Array<string> = [];
+        const expectedClaim: Array<string> = [];
+        for (const row of rows) {
+          for (const outcome of outcomes) {
+            const vacuity = row === "listed" ? outcome : "1:unwitnessed";
+            const spoofing =
+              vacuity !== "1:unwitnessed" ||
+              (row !== "listed" && row !== "empty" && row !== "blank");
+            for (const size of sizes) {
+              const key = `${row}:${outcome}:${String(size)}`;
+              if (spoofing) expectedSpoofing.push(key);
+              else if (row === "blank") expectedBlank.push(key);
+              else expectedClaim.push(key);
+            }
+          }
+        }
+        assert.sameMembers([...completedSpoofing], expectedSpoofing);
+        assert.sameMembers([...completedBlank], expectedBlank);
+        assert.sameMembers([...completedClaim], expectedClaim);
       })
     ),
   TIMEOUT
@@ -364,10 +408,13 @@ it.effect(
         const seen = new Set<string>();
         let expectedValidPairs = 0;
         let completedValidPairs = 0;
+        let completedSamePairs = 0;
+        let completedDiffPairs = 0;
         let invalidPairs = 0;
-        const verdict = yield* checkTape({
+        yield* checkTapeRuns({
           seed: 0x243_006,
           runs: 1_500,
+          concurrency: 1,
           gen: (t) =>
             Arr.makeBy(2, () => ({
               size: t.int(0, 3),
@@ -405,13 +452,20 @@ it.effect(
               assert.strictEqual(a.hash === b.hash, same, `${a.key} ${b.key}`);
               assert.strictEqual(a.hash === bare, a.key === "", a.key);
               completedValidPairs += 1;
+              if (same) completedSamePairs += 1;
+              else completedDiffPairs += 1;
               seen.add(String(same));
             }),
         });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
         assert.isAbove(expectedValidPairs, 0);
         assert.isAbove(invalidPairs, 0);
+        assert.isAbove(completedSamePairs, 0);
+        assert.isAbove(completedDiffPairs, 0);
         assert.strictEqual(completedValidPairs, expectedValidPairs);
+        assert.strictEqual(
+          completedSamePairs + completedDiffPairs,
+          completedValidPairs
+        );
         assert.strictEqual(completedValidPairs + invalidPairs, 1_500);
         assert.sameMembers([...seen], ["true", "false"]);
       })

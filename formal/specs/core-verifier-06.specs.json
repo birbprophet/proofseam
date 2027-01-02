@@ -207,6 +207,8 @@
     },
     "packages/core/src/verifier/audit-rows.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
         "packages/core/src/verifier/forbidden-decls.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -340,6 +342,24 @@
           "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
           "replace": "vStatusRaw !== \"unconditioned\"",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"row\"] === \"listed\"\n            ? Effect.void",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"row\"] === \"blank\"\n            ? Effect.void",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/tape-replay.fake.ts",
+          "find": "        prop: (value) => o.prop(value, run),\n",
+          "replace": "        prop: (value) => (run === 0 ? Effect.void : o.prop(value, run)),\n",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
         }
       ]
     }

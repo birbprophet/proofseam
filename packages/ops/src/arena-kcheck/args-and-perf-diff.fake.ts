@@ -387,16 +387,25 @@ export const testNormalizeAndDiffPerfSamples = () =>
       ["alpha", "zeta"]
     );
 
+    const aRefs = [0, 50, 200] as const;
+    const aCands = [0, 100, 150] as const;
+    const bRefs = [10, 100] as const;
+    const bCands = [10, 250] as const;
+    const tops = [0, 1, 2, 5] as const;
+    const completedAll = new Set<string>();
+    const completedTies = new Set<string>();
+    const completedShareSum = new Set<string>();
     const verdict = yield* exhaustive({
       axes: {
-        aRef: [0, 50, 200],
-        aCand: [0, 100, 150],
-        bRef: [10, 100],
-        bCand: [10, 250],
-        top: [0, 1, 2, 5],
+        aRef: aRefs,
+        aCand: aCands,
+        bRef: bRefs,
+        bCand: bCands,
+        top: tops,
       },
       prop: ({ aRef, aCand, bRef, bCand, top }) =>
         Effect.sync(() => {
+          const key = `${String(aRef)}:${String(aCand)}:${String(bRef)}:${String(bCand)}:${String(top)}`;
           const diff = diffPerfSamples({
             refSamples: [
               { symbol: "symA::h0000000000000001", period: aRef, samples: 1 },
@@ -429,6 +438,7 @@ export const testNormalizeAndDiffPerfSamples = () =>
             assert.isTrue(Math.abs(prev.delta) >= Math.abs(curr.delta));
             if (Math.abs(prev.delta) === Math.abs(curr.delta)) {
               assert.isTrue(prev.symbol <= curr.symbol);
+              completedTies.add(key);
             }
           }
           if (top >= 2 && diff.refTotal > 0 && diff.deltaPctTotal !== null) {
@@ -438,8 +448,31 @@ export const testNormalizeAndDiffPerfSamples = () =>
               (acc, r) => acc + r.sharePct
             );
             assert.isTrue(Math.abs(shareSum - diff.deltaPctTotal) < 1e-9);
+            completedShareSum.add(key);
           }
+          completedAll.add(key);
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    const expectedAll: Array<string> = [];
+    const expectedTies: Array<string> = [];
+    const expectedShareSum: Array<string> = [];
+    for (const aRef of aRefs) {
+      for (const aCand of aCands) {
+        for (const bRef of bRefs) {
+          for (const bCand of bCands) {
+            for (const top of tops) {
+              const key = `${String(aRef)}:${String(aCand)}:${String(bRef)}:${String(bCand)}:${String(top)}`;
+              expectedAll.push(key);
+              if (top >= 2 && Math.abs(aCand - aRef) === Math.abs(bCand - bRef))
+                expectedTies.push(key);
+              if (top >= 2 && aRef + bRef > 0) expectedShareSum.push(key);
+            }
+          }
+        }
+      }
+    }
+    assert.sameMembers([...completedAll], expectedAll);
+    assert.sameMembers([...completedTies], expectedTies);
+    assert.sameMembers([...completedShareSum], expectedShareSum);
   });

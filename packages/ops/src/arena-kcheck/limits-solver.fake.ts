@@ -13,13 +13,19 @@ import { EXIT_CODES } from "./support.fake.ts";
 
 export const testLimitsSolver = () =>
   Effect.gen(function* () {
+    const timedOutFlags = [false, true] as const;
+    const completedProbeTimeout = new Set<string>();
+    const completedProbeAccept = new Set<string>();
+    const completedProbeReject = new Set<string>();
+    const completedProbeError = new Set<string>();
     const probeExitVerdict = yield* exhaustive({
       axes: {
         code: EXIT_CODES,
-        timedOut: [false, true] as const,
+        timedOut: timedOutFlags,
       },
       prop: ({ code, timedOut }) =>
         Effect.sync(() => {
+          const key = `${String(code)}:${String(timedOut)}`;
           const res = classifyLimitProbe({
             exitCode: code,
             timedOut,
@@ -30,15 +36,19 @@ export const testLimitsSolver = () =>
               status: "error",
               reason: "timeout",
             });
+            completedProbeTimeout.add(key);
           } else if (code === 0) {
             assert.deepStrictEqual(res, {
               status: "accept",
               stdoutSha256: "deadbeef",
             });
+            completedProbeAccept.add(key);
           } else if (code === 1) {
             assert.deepStrictEqual(res, { status: "limit_reject" });
+            completedProbeReject.add(key);
           } else {
             assert.strictEqual(res.status, "error");
+            completedProbeError.add(key);
           }
         }),
     });
@@ -47,11 +57,30 @@ export const testLimitsSolver = () =>
       "Passed",
       JSON.stringify(probeExitVerdict)
     );
+    const expectedProbeTimeout: Array<string> = [];
+    const expectedProbeAccept: Array<string> = [];
+    const expectedProbeReject: Array<string> = [];
+    const expectedProbeError: Array<string> = [];
+    for (const code of EXIT_CODES) {
+      for (const timedOut of timedOutFlags) {
+        const key = `${String(code)}:${String(timedOut)}`;
+        if (timedOut) expectedProbeTimeout.push(key);
+        else if (code === 0) expectedProbeAccept.push(key);
+        else if (code === 1) expectedProbeReject.push(key);
+        else expectedProbeError.push(key);
+      }
+    }
+    assert.sameMembers([...completedProbeTimeout], expectedProbeTimeout);
+    assert.sameMembers([...completedProbeAccept], expectedProbeAccept);
+    assert.sameMembers([...completedProbeReject], expectedProbeReject);
+    assert.sameMembers([...completedProbeError], expectedProbeError);
 
     const thresholds = [
       1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100, 1024,
       1025, 100_000,
     ];
+    const completedThresholds = new Set<number>();
+    const completedUnderCap = new Set<number>();
     for (const threshold of thresholds) {
       const res = yield* Effect.promise(() =>
         findMinAcceptedLimit({
@@ -98,8 +127,15 @@ export const testLimitsSolver = () =>
         );
         assert.isFalse(underCapRes.ok);
         assert.strictEqual(underCapRes.reason, "cap_exceeded");
+        completedUnderCap.add(threshold);
       }
+      completedThresholds.add(threshold);
     }
+    assert.sameMembers([...completedThresholds], thresholds);
+    assert.sameMembers(
+      [...completedUnderCap],
+      thresholds.filter((t) => t > 1)
+    );
 
     const invalidCap = yield* Effect.promise(() =>
       findMinAcceptedLimit({
@@ -155,14 +191,20 @@ export const testLimitsSolver = () =>
     assert.isFalse(nonMonoSha.ok);
     assert.strictEqual(nonMonoSha.reason, "non_monotonic");
 
+    const limitValues = [1, 5, 16] as const;
+    const failFlags = [true, false] as const;
+    const completedImproved = new Set<string>();
+    const completedRegressed = new Set<string>();
+    const completedSame = new Set<string>();
     const cmpVerdict = yield* exhaustive({
       axes: {
-        refMin: [1, 5, 16],
-        candMin: [1, 5, 16],
-        failOnRegression: [true, false] as const,
+        refMin: limitValues,
+        candMin: limitValues,
+        failOnRegression: failFlags,
       },
       prop: ({ refMin, candMin, failOnRegression }) =>
         Effect.promise(async () => {
+          const key = `${String(refMin)}:${String(candMin)}:${String(failOnRegression)}`;
           const summary = await compareLimits({
             files: ["a.ndjson"],
             flags: ["max-steps"] as ReadonlyArray<LimitFlag>,
@@ -187,19 +229,38 @@ export const testLimitsSolver = () =>
             assert.strictEqual(row.status, "IMPROVED");
             assert.strictEqual(summary.improved, 1);
             assert.isTrue(summary.ok);
+            completedImproved.add(key);
           } else if (candMin > refMin) {
             assert.strictEqual(row.status, "REGRESSED");
             assert.strictEqual(summary.regressed, 1);
             assert.strictEqual(summary.maxRegression, candMin - refMin);
             assert.strictEqual(summary.ok, !failOnRegression);
+            completedRegressed.add(key);
           } else {
             assert.strictEqual(row.status, "SAME");
             assert.strictEqual(summary.same, 1);
             assert.isTrue(summary.ok);
+            completedSame.add(key);
           }
         }),
     });
     assert.strictEqual(cmpVerdict._tag, "Passed", JSON.stringify(cmpVerdict));
+    const expectedImproved: Array<string> = [];
+    const expectedRegressed: Array<string> = [];
+    const expectedSame: Array<string> = [];
+    for (const refMin of limitValues) {
+      for (const candMin of limitValues) {
+        for (const failOnRegression of failFlags) {
+          const key = `${String(refMin)}:${String(candMin)}:${String(failOnRegression)}`;
+          if (candMin < refMin) expectedImproved.push(key);
+          else if (candMin > refMin) expectedRegressed.push(key);
+          else expectedSame.push(key);
+        }
+      }
+    }
+    assert.sameMembers([...completedImproved], expectedImproved);
+    assert.sameMembers([...completedRegressed], expectedRegressed);
+    assert.sameMembers([...completedSame], expectedSame);
 
     const mismatchSummary = yield* Effect.promise(() =>
       compareLimits({

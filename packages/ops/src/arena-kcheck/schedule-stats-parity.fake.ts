@@ -32,9 +32,11 @@ import {
 
 export const testPairSchedule = () =>
   Effect.gen(function* () {
+    const pairCounts = [0, 1, 2, 3, 4, 5, 8] as const;
+    const completedPairs = new Set<number>();
     const verdict = yield* exhaustive({
       axes: {
-        pairs: [0, 1, 2, 3, 4, 5, 8],
+        pairs: pairCounts,
       },
       prop: ({ pairs }) =>
         Effect.sync(() => {
@@ -51,19 +53,26 @@ export const testPairSchedule = () =>
           const baCount = Arr.filter(schedule, (p) => p[0] === "cand").length;
           assert.strictEqual(abCount, Math.ceil(pairs / 2));
           assert.strictEqual(baCount, Math.floor(pairs / 2));
+          completedPairs.add(pairs);
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.sameMembers([...completedPairs], [...pairCounts]);
   });
 
 export const testStatsAndPairedComparison = () =>
   Effect.gen(function* () {
+    const as = [10, 20, 40] as const;
+    const bs = [10, 25, 30] as const;
+    const cs = [5, 20, 50] as const;
+    const shifts = [-10, 0, 15] as const;
+    const completedCells = new Set<string>();
     const verdict = yield* exhaustive({
       axes: {
-        a: [10, 20, 40],
-        b: [10, 25, 30],
-        c: [5, 20, 50],
-        shift: [-10, 0, 15],
+        a: as,
+        b: bs,
+        c: cs,
+        shift: shifts,
       },
       prop: ({ a, b, c, shift }) =>
         Effect.sync(() => {
@@ -90,9 +99,26 @@ export const testStatsAndPairedComparison = () =>
           assert.strictEqual(comp.delta.spread, 0);
           const expectedPct = (shift / stats.median) * 100;
           assert.isTrue(Math.abs(comp.pctMedian - expectedPct) < 1e-9);
+          completedCells.add(
+            `${String(a)}:${String(b)}:${String(c)}:${String(shift)}`
+          );
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+    assert.sameMembers(
+      [...completedCells],
+      Arr.flatMap(as, (a) =>
+        Arr.flatMap(bs, (b) =>
+          Arr.flatMap(cs, (c) =>
+            Arr.map(
+              shifts,
+              (shift) =>
+                `${String(a)}:${String(b)}:${String(c)}:${String(shift)}`
+            )
+          )
+        )
+      )
+    );
     assert.deepStrictEqual(computeStats([]), {
       min: 0,
       max: 0,
@@ -104,43 +130,92 @@ export const testStatsAndPairedComparison = () =>
 
 export const testParityClassification = () =>
   Effect.gen(function* () {
+    const timedOutFlags = [false, true] as const;
+    const completedByExit = new Map<string, Set<string>>();
+    const recordExit = (outcome: string, key: string) => {
+      const bucket = completedByExit.get(outcome) ?? new Set<string>();
+      bucket.add(key);
+      completedByExit.set(outcome, bucket);
+    };
     const exitVerdict = yield* exhaustive({
       axes: {
         code: EXIT_CODES,
-        timedOut: [false, true] as const,
+        timedOut: timedOutFlags,
       },
       prop: ({ code, timedOut }) =>
         Effect.sync(() => {
+          const key = `${String(code)}:${String(timedOut)}`;
           const actual = classifyParityExit({ exitCode: code, timedOut });
           if (timedOut) {
             assert.strictEqual(actual, "timeout");
+            recordExit("timeout", key);
           } else if (code === null) {
             assert.strictEqual(actual, "signal");
+            recordExit("signal", key);
           } else if (code === 0) {
             assert.strictEqual(actual, "accept");
+            recordExit("accept", key);
           } else if (code === 1) {
             assert.strictEqual(actual, "reject");
+            recordExit("reject", key);
           } else if (code === 2) {
             assert.strictEqual(actual, "io");
+            recordExit("io", key);
           } else if (code === 3) {
             assert.strictEqual(actual, "policy");
+            recordExit("policy", key);
           } else {
             assert.strictEqual(actual, "error");
+            recordExit("error", key);
           }
         }),
     });
     assert.strictEqual(exitVerdict._tag, "Passed", JSON.stringify(exitVerdict));
+    const expectedExitOutcome = (code: number | null, timedOut: boolean) => {
+      if (timedOut) return "timeout";
+      if (code === null) return "signal";
+      if (code === 0) return "accept";
+      if (code === 1) return "reject";
+      if (code === 2) return "io";
+      if (code === 3) return "policy";
+      return "error";
+    };
+    const expectedByExit = new Map<string, Array<string>>();
+    for (const code of EXIT_CODES) {
+      for (const timedOut of timedOutFlags) {
+        const key = `${String(code)}:${String(timedOut)}`;
+        const outcome = expectedExitOutcome(code, timedOut);
+        const bucket = expectedByExit.get(outcome) ?? [];
+        bucket.push(key);
+        expectedByExit.set(outcome, bucket);
+      }
+    }
+    for (const [outcome, keys] of expectedByExit) {
+      assert.sameMembers(
+        [...(completedByExit.get(outcome) ?? [])],
+        keys,
+        outcome
+      );
+    }
 
+    const boolFlags = [true, false] as const;
+    const completedByDiff = new Map<string, Set<string>>();
+    const recordDiff = (kind: string, key: string) => {
+      const bucket = completedByDiff.get(kind) ?? new Set<string>();
+      bucket.add(key);
+      completedByDiff.set(kind, bucket);
+    };
     const diffVerdict = yield* exhaustive({
       axes: {
         expected: EXPECTED_AXES,
         refOutcome: OUTCOME_AXES,
         candOutcome: OUTCOME_AXES,
-        sameStdout: [true, false] as const,
-        failOnDiff: [true, false] as const,
+        sameStdout: boolFlags,
+        failOnDiff: boolFlags,
       },
       prop: ({ expected, refOutcome, candOutcome, sameStdout, failOnDiff }) =>
         Effect.sync(() => {
+          const key = `${expected}:${refOutcome}:${candOutcome}:${String(sameStdout)}:${String(failOnDiff)}`;
           const refRes = {
             outcome: refOutcome,
             exitCode: outcomeExitCode(refOutcome),
@@ -168,6 +243,7 @@ export const testParityClassification = () =>
           if (expected === "reject" && candOutcome === "accept") {
             assert.strictEqual(kind, "wrong_accept");
             assert.isFalse(evalRes.ok);
+            recordDiff("wrong_accept", key);
           } else if (
             refOutcome === "accept" &&
             candOutcome === "accept" &&
@@ -175,28 +251,80 @@ export const testParityClassification = () =>
           ) {
             assert.strictEqual(kind, "accept_stdout_mismatch");
             assert.isFalse(evalRes.ok);
+            recordDiff("accept_stdout_mismatch", key);
           } else if (refOutcome === candOutcome) {
             assert.strictEqual(kind, "match");
             assert.isTrue(evalRes.ok);
+            recordDiff("match", key);
           } else if (
             (expected === "accept" && candOutcome === "accept") ||
             (expected === "reject" && candOutcome === "reject")
           ) {
             assert.strictEqual(kind, "gain");
             assert.strictEqual(evalRes.ok, !failOnDiff);
+            recordDiff("gain", key);
           } else if (
             (expected === "accept" && refOutcome === "accept") ||
             (expected === "reject" && refOutcome === "reject")
           ) {
             assert.strictEqual(kind, "regression");
             assert.isFalse(evalRes.ok);
+            recordDiff("regression", key);
           } else {
             assert.strictEqual(kind, "other_diff");
             assert.isFalse(evalRes.ok);
+            recordDiff("other_diff", key);
           }
         }),
     });
     assert.strictEqual(diffVerdict._tag, "Passed", JSON.stringify(diffVerdict));
+    const expectedDiffKind = (
+      expected: string,
+      refOutcome: string,
+      candOutcome: string,
+      sameStdout: boolean
+    ) => {
+      if (expected === "reject" && candOutcome === "accept")
+        return "wrong_accept";
+      if (refOutcome === "accept" && candOutcome === "accept" && !sameStdout)
+        return "accept_stdout_mismatch";
+      if (refOutcome === candOutcome) return "match";
+      if (
+        (expected === "accept" && candOutcome === "accept") ||
+        (expected === "reject" && candOutcome === "reject")
+      )
+        return "gain";
+      if (
+        (expected === "accept" && refOutcome === "accept") ||
+        (expected === "reject" && refOutcome === "reject")
+      )
+        return "regression";
+      return "other_diff";
+    };
+    const expectedByDiff = new Map<string, Array<string>>();
+    for (const expected of EXPECTED_AXES) {
+      for (const refOutcome of OUTCOME_AXES) {
+        for (const candOutcome of OUTCOME_AXES) {
+          for (const sameStdout of boolFlags) {
+            for (const failOnDiff of boolFlags) {
+              const key = `${expected}:${refOutcome}:${candOutcome}:${String(sameStdout)}:${String(failOnDiff)}`;
+              const kind = expectedDiffKind(
+                expected,
+                refOutcome,
+                candOutcome,
+                sameStdout
+              );
+              const bucket = expectedByDiff.get(kind) ?? [];
+              bucket.push(key);
+              expectedByDiff.set(kind, bucket);
+            }
+          }
+        }
+      }
+    }
+    for (const [kind, keys] of expectedByDiff) {
+      assert.sameMembers([...(completedByDiff.get(kind) ?? [])], keys, kind);
+    }
   });
 
 export const testBuildPathsAndConstants = (): void => {
