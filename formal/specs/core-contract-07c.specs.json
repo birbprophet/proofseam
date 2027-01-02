@@ -1,0 +1,165 @@
+{
+  "mbt": {
+    "packages/core/src/contract/revert-persistence-seam.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/revert-persistence-seam.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "return comparison === \"gt\" ? lhs > rhs : lhs >= rhs;",
+          "replace": "return lhs > rhs;",
+          "killedBy": "catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "!pre.halted &&\n        (step.attemptedTrip || stepBreached || step.kind === \"tripBreaker\")",
+          "replace": "false",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (stepBreached)\n          push({\n            ...ctx,\n            field: \"postState.halted\",\n            expected: \"true (persisted across boundary)\",",
+          "replace": "if (false && stepBreached)\n          push({\n            ...ctx,\n            field: \"postState.halted\",\n            expected: \"true (persisted across boundary)\",",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!statesEqual(pre, post))",
+          "replace": "if (false && !statesEqual(pre, post))",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (step.actionExecuted)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"reverted-action-executed\",",
+          "replace": "if (false)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"reverted-action-executed\",",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!post.halted) {\n        latchedBreach = true;",
+          "replace": "if (false && !post.halted) {\n        latchedBreach = true;",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (step.actionExecuted)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"trip-executed-guarded-action\",",
+          "replace": "if (false)\n        push({\n          ...ctx,\n          field: \"actionExecuted\",\n          expected: \"false\",\n          actual: \"true\",\n          code: \"trip-executed-guarded-action\",",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (wasLatchedBeforeStep && isGuarded)",
+          "replace": "if (false && wasLatchedBeforeStep && isGuarded)",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (pre.halted && isGuarded)",
+          "replace": "if (false && pre.halted && isGuarded)",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (pre.halted && !post.halted)\n        push({\n          ...ctx,\n          field: \"postState.halted\",\n          expected: \"true\",\n          actual: \"false\",\n          code: \"silent-breaker-clear\",\n          message: `Non-reset ${step.kind} transaction silently cleared halted breaker`,",
+          "replace": "if (false)\n        push({\n          ...ctx,\n          field: \"postState.halted\",\n          expected: \"true\",\n          actual: \"false\",\n          code: \"silent-breaker-clear\",\n          message: `Non-reset ${step.kind} transaction silently cleared halted breaker`,",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "!policy.allowAuthorizedReset ||\n        !policy.resetAuthorities.has(step.actor)",
+          "replace": "false",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "pre.trippedAtSlot !== undefined &&\n        step.slot - pre.trippedAtSlot < policy.resetCooldownSlots",
+          "replace": "false",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "postDrawdownBreached ||\n        postMetricsBreached ||\n        evalDrawdownBreached ||\n        evalMetricsBreached ||\n        step.breachObserved",
+          "replace": "false",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (post.peakEquity < pre.peakEquity)",
+          "replace": "if (false && post.peakEquity < pre.peakEquity)",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!statesEqual(prevState, pre))",
+          "replace": "if (false && !statesEqual(prevState, pre))",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!initial.halted && (initDrawdownBreached || initMetricsBreached))",
+          "replace": "if (false)",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (missing.findings.length > 0)\n    return refuseInput(missing.seamId, missing.findings);",
+          "replace": "if (false && missing.findings.length > 0)\n    return refuseInput(missing.seamId, missing.findings);",
+          "killedBy": "revert-persistence-seam contract (MBT) fails closed with missing-required-field when required trace or state fields are omitted"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (step.actionExecuted && isGuarded)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\",",
+          "replace": "if (false)\n          push({\n            ...ctx,\n            field: \"actionExecuted\",\n            expected: \"false\",\n            actual: \"true\",\n            code: \"action-executed-on-breach\",",
+          "killedBy": "catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (!declaredGuardedActions.has(action))",
+          "replace": "if (false && !declaredGuardedActions.has(action))",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "    ...MANDATORY_GUARDED_ACTIONS,\n    ...declaredGuardedActions,",
+          "replace": "    ...declaredGuardedActions,",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "    ...MANDATORY_GUARDED_ACTIONS,\n    ...declaredGuardedActions,\n",
+          "replace": "    ...MANDATORY_GUARDED_ACTIONS,\n",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "if (evidenceRequired && step.evaluatedEquity === undefined)",
+          "replace": "if (false && step.evaluatedEquity === undefined)",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "\"evaluatedMetrics\",\n      evidenceRequired,",
+          "replace": "\"evaluatedMetrics\",\n      false,",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "step.kind !== \"tripBreaker\" &&\n      !(pre.halted",
+          "replace": "policy.guardedActions.has(step.kind) &&\n      !(pre.halted",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "!(pre.halted && step.txOutcome === \"reverted\")",
+          "replace": "!pre.halted",
+          "killedBy": "revert-persistence-seam contract (MBT) catches every adversarial revert-persistence, continuity, reset, and metadata violation"
+        },
+        {
+          "file": "packages/core/src/contract/revert-persistence-seam.ts",
+          "find": "isAuthorizedPeakRebase || post.peakEquity > pre.peakEquity",
+          "replace": "post.peakEquity > pre.peakEquity",
+          "killedBy": "revert-persistence-seam contract (MBT) accepts randomized valid circuit-breaker traces with committed trips, blocked reverts, and authorized resets"
+        }
+      ]
+    }
+  }
+}

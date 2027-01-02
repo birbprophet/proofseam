@@ -1,0 +1,183 @@
+{
+  "mbt": {
+    "packages/core/src/contract/real-entrypoint-audit.mbt.test.ts": {
+      "covers": ["packages/core/src/contract/real-entrypoint-audit.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) return key;",
+          "replace": "if (FORBIDDEN_KEYS.has(key) && key !== \"constructor\") return key;",
+          "killedBy": "real-entrypoint-audit MBT refuses malformed JSON, duplicate keys, excess properties, and prototype pollution"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (input.seams.length === 0)",
+          "replace": "if (input.seams.length < 0)",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (input.inventory.length === 0)",
+          "replace": "if (input.inventory.length < 0)",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (input.traces.length === 0)",
+          "replace": "if (input.traces.length < 0)",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (record.isTestOnly === true)",
+          "replace": "if (record.isTestOnly === true && record.target === \"ts\")",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (record.resolvedOriginSymbol !== undefined) {",
+          "replace": "if (record.resolvedOriginSymbol !== undefined && record.target === \"ts\") {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "originPathMarker !== undefined ||",
+          "replace": "originPathMarker !== undefined &&",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (hopMarker !== undefined || isTestOnlyPath(hop)) {",
+          "replace": "if (hopMarker !== undefined && isTestOnlyPath(hop)) {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.status === \"skipped\") {",
+          "replace": "if (trace.status === \"skipped\" && contract.target === \"ts\") {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.executedVectors < requiredVectors) {",
+          "replace": "if (trace.executedVectors < 0) {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "trace.artifactDigest !== contract.expectedArtifactDigest",
+          "replace": "trace.artifactDigest.length !== contract.expectedArtifactDigest.length",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "trace.actualModulePath !== contract.modulePath",
+          "replace": "trace.actualModulePath === \"\"",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.artifactPath !== contract.artifactPath) {",
+          "replace": "if (trace.artifactPath === \"\") {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (trace.shadowedByLocalHelper === true) {",
+          "replace": "if (trace.shadowedByLocalHelper === true && trace.target === \"ts\") {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (leaf !== contract.symbol) {",
+          "replace": "if (leaf === \"\") {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "for (const hop of trace.calleeChain ?? []) {",
+          "replace": "for (const hop of (trace.calleeChain ?? []).slice(0, 1)) {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "!allowed.has(Arr.join(qualSegs, \"::\"))",
+          "replace": "qualSegs.length > 10",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (contract.target !== \"ffi\") {",
+          "replace": "if (contract.target === \"ts\") {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (matchedInventoryKeys.has(exKey)) continue;",
+          "replace": "if (matchedInventoryKeys.has(exKey) || record.target === \"rust\") continue;",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "r.isTestOnly ?? null,",
+          "replace": "null,",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "for (const dup of duplicateInventoryRecords) {",
+          "replace": "for (const dup of duplicateInventoryRecords.slice(0, 0)) {",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (Str.includes(needle)(compact)) return label;",
+          "replace": "if (compact === needle && needle.length > 20) return label;",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (/shim(?!mer)/u.test(compact)) return \"shim\";",
+          "replace": "if (/shim(?!mer)/u.test(compact) && compact.length < 3) return \"shim\";",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "const RUST_COLLAPSE_STEMS = new Set([\"lib\", \"main\", \"mod\"]);",
+          "replace": "const RUST_COLLAPSE_STEMS = new Set([\"lib\", \"main\", \"mod\", \"index\"]);",
+          "killedBy": "real-entrypoint-audit MBT accepts real production bindings across rust/wasm/ffi/ts with order-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "if (contract.target !== \"rust\") {\n    const artNorm = normalizeQualifierSegments(",
+          "replace": "if (contract.artifactPath !== \"\") {\n    const artNorm = normalizeQualifierSegments(",
+          "killedBy": "real-entrypoint-audit MBT fails closed on every stubbed, aliased, synthetic, shadowed, skipped, unexercised, and mismatched seam"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "    if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(token)))\n      return \"todo\";",
+          "replace": "    if (Str.startsWith(\"todo\")(token) || Str.endsWith(\"todo\")(token))\n      return \"todo\";",
+          "killedBy": "real-entrypoint-audit MBT accepts real production bindings across rust/wasm/ffi/ts with order-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  for (const token of tokens) {\n    if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(token)))\n      return \"todo\";\n  }",
+          "replace": "  if (Str.includes(\"todo\")(Str.replace(TODO_BENIGN_RE, \"\")(compact)))\n    return \"todo\";",
+          "killedBy": "real-entrypoint-audit MBT accepts real production bindings across rust/wasm/ffi/ts with order-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download)|to(?:double|domain|doc|down))/gu;",
+          "replace": "  /(?:mastodon|(?:auto|proto|photo|crypto)(?:doc|domain|download))/gu;",
+          "killedBy": "real-entrypoint-audit MBT accepts real production bindings across rust/wasm/ffi/ts with order-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/real-entrypoint-audit.ts",
+          "find": "  [\"to\", \"do\"],\n",
+          "replace": "",
+          "killedBy": "real-entrypoint-audit MBT detects stub markers across camelCase, snake_case, kebab-case, concatenated lowercase, and phrases without false positives"
+        }
+      ]
+    }
+  }
+}
