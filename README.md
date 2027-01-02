@@ -77,7 +77,7 @@ proofseam trace-diff --cwd examples/declared-trace-diff --config proofseam.toml 
 
 ### Obligation analysis limits
 
-The witness API accepts a step limit through `workLimit` on obligation analysis or `obligationWorkLimit` on diagnostic collection. Omitting it uses the default budget. Positive infinity disables the cap. Zero and negative limits, including negative infinity, exhaust on the first step. NaN causes an analyzer refusal. Baselines can accept ordinary syntax errors, but cannot accept internal failures or exhaustion.
+The witness API accepts a step limit through `workLimit` on obligation analysis or `obligationWorkLimit` on diagnostic collection. Omitting it uses the default budget. Positive infinity disables the cap. Zero and negative limits, including negative infinity, exhaust on the first step. NaN causes an analyzer refusal. Baselines apply strictly to ordinary syntax errors; internal failures and exhaustion always fail closed.
 
 ## Exit codes
 
