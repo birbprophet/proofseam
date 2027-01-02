@@ -216,15 +216,21 @@ export const inspectStatements = ({
         ? getSpawnerProbeCache({ cache: sharedDrvForProbes, spawner })
         : undefined;
     const sbKey = `strict|${env.PATH ?? ""}`;
-    const sbHit = probeCache?.sb.get(sbKey);
-    const sb =
-      sbHit ??
-      (yield* resolveSb({
+    const probeSb = Effect.gen(function* () {
+      const sbHit = probeCache?.sb.get(sbKey);
+      if (sbHit !== undefined) return sbHit;
+      const res = yield* resolveSb({
         s: spawner,
         c: { ...c, sandboxMode: "strict" },
         ep: env.PATH,
-      }));
-    if (sb[0]) probeCache?.sb.set(sbKey, sb);
+      });
+      if (res[0]) probeCache?.sb.set(sbKey, res);
+      return res;
+    });
+    const sb =
+      probeCache === undefined
+        ? yield* probeSb
+        : yield* probeCache.sbSem.withPermit(probeSb);
     if (!sb[0])
       return yield* mkErr({
         m: mod,
@@ -233,15 +239,21 @@ export const inspectStatements = ({
       });
     const host = nodeProbeHost(process.env);
     const memKey = `${host.platform}|${host.probeBin}|${host.env.XDG_RUNTIME_DIR ?? ""}|${host.env.DBUS_SESSION_BUS_ADDRESS ?? ""}`;
-    const memHit = probeCache?.mem.get(memKey);
-    const g0 =
-      memHit ??
-      (yield* probeMemGuard({
+    const probeMem = Effect.gen(function* () {
+      const memHit = probeCache?.mem.get(memKey);
+      if (memHit !== undefined) return memHit;
+      const res = yield* probeMemGuard({
         run: spawnOk(spawner),
         host,
         maxMiB: mm,
-      }));
-    probeCache?.mem.set(memKey, g0);
+      });
+      probeCache?.mem.set(memKey, res);
+      return res;
+    });
+    const g0 =
+      probeCache === undefined
+        ? yield* probeMem
+        : yield* probeCache.memSem.withPermit(probeMem);
     const mg: MemGuard = { ...g0, maxMiB: mm };
     const [lean, checker] = yield* sync(() =>
       resolveBins({ c, eh, ep: env.PATH })

@@ -33,6 +33,8 @@ import { execP, pinExec } from "./exec.ts";
 export interface SpawnerProbeCache {
   readonly mem: Map<string, MemGuard>;
   readonly sb: Map<string, ActiveSandbox>;
+  readonly sbSem: Semaphore.Semaphore;
+  readonly memSem: Semaphore.Semaphore;
 }
 export interface InternalDriverCache {
   readonly entries: Map<string, Pair>;
@@ -89,6 +91,8 @@ export const getSpawnerProbeCache = ({
     entry = {
       mem: new Map<string, MemGuard>(),
       sb: new Map<string, ActiveSandbox>(),
+      sbSem: Semaphore.makeUnsafe(1),
+      memSem: Semaphore.makeUnsafe(1),
     };
     cache.probes.set(spawner, entry);
   }
