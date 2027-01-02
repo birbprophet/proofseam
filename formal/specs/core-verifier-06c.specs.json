@@ -1,0 +1,162 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/audit-rows.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/forbidden-decls.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "packages/core/src/verifier/verdict-axioms/schema.ts",
+        "packages/core/src/verifier/verdict-axioms/ledger.ts",
+        "packages/core/src/verifier/verdict-axioms/extract.ts",
+        "packages/core/src/verifier/verdict-axioms/diff.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "lines[0] !== `${nonce}:${KERNEL_PIN.startMarker}` ||",
+          "replace": "false ||",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "lines[lines.length - 2] !== `${nonce}:END` ||",
+          "replace": "false ||",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "m === null || m[1] !== (i < names.length ? \"FORBID\" : \"SEAM\")",
+          "replace": "m === null",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "      Arr.map(asked, (r) => r.name),\n      names\n    ) ||",
+          "replace": "      names,\n      names\n    ) ||",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "      Arr.map(checked, (r) => r.name),\n      theorems\n    ) ||",
+          "replace": "      theorems,\n      theorems\n    ) ||",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "!Arr.every(checked, (r) => Arr.every(r.found, (f) => names.includes(f)))",
+          "replace": "false",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (missing.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (hits.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "trusts a forbidden-declaration check only when it covers every name and theorem, then refuses unknown names and hits"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (!CONST_RE.test(name))",
+          "replace": "if (false)",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "if (badAx(name))",
+          "replace": "if (false)",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "return Arr.dedupe(sortStr(raw));",
+          "replace": "return Arr.dedupe(raw);",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/forbidden-decls.ts",
+          "find": "return Arr.dedupe(sortStr(raw));",
+          "replace": "return sortStr(raw);",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
+          "find": "...forbiddenDigests(policy?.forbidden ?? []),",
+          "replace": "",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (pm === null || pm[1] !== name)",
+          "replace": "if (pm === null)",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (Result.isFailure(rows)) spf(\"Premise provenance spoofing\");",
+          "replace": "if (Result.isFailure(rows)) return [];",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "...(forbidden.length === 0 ? {} : { forbiddenDecls: [...forbidden] }),",
+          "replace": "",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "digest: C.sha256Digest(exact),",
+          "replace": "digest: C.sha256Digest(statement),",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "forbidden: resolveForbiddenDecls(c.forbiddenDecls ?? []),",
+          "replace": "forbidden: [],",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
+          "replace": "outcome.hypothesisCount > 0",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
+          "replace": "vStatusRaw !== \"unconditioned\"",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"row\"] === \"listed\"\n            ? Effect.void",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"row\"] === \"blank\"\n            ? Effect.void",
+          "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
+        },
+        {
+          "file": "packages/core/src/tape-replay.fake.ts",
+          "find": "        prop: (value) => o.prop(value, run),\n",
+          "replace": "        prop: (value) => (run === 0 ? Effect.void : o.prop(value, run)),\n",
+          "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
+        }
+      ]
+    }
+  }
+}

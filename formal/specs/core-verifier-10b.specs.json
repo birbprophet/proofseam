@@ -1,0 +1,233 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/module-graph-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/module-graph.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-runner.ts",
+          "find": "Effect.mapError(afterModules(args)),",
+          "replace": "",
+          "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/kcheck-arena-2-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/expr.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-arena-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/arena_boundary.rs",
+        "rust/proofseam-kcheck/vectors/arena-boundary.ndjson"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "|| self.nodes.len() >= usize::try_from(self.max_nodes).ok()?",
+          "replace": "|| (false && self.nodes.len() >= usize::try_from(self.max_nodes).ok()?)",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "[single] => Self(Repr::Small(*single)),",
+          "replace": "[_] => Self(Repr::Big(limbs)),",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "while idx < max_len || carry != 0 {",
+          "replace": "while idx < max_len {",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if len_ord != Ordering::Equal {\n            return len_ord;",
+          "replace": "if false && len_ord != Ordering::Equal {\n            return len_ord;",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/nat.rs",
+          "find": "if bytes.len() > 1 && bytes.first() == Some(&b'0') {",
+          "replace": "if false && bytes.len() > 1 && bytes.first() == Some(&b'0') {",
+          "killedBy": "proofseam-kcheck-core arena, DAG, and Nat Rust boundary suite passes every Rust arena_boundary vector and multi-seed differential test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-conformance-6-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/subst.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/inductive.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-conformance-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-conformance-5-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/level.rs",
+          "find": "if self.is_always_zero(rhs) {\n            return Some(self.zero());",
+          "replace": "if false && self.is_always_zero(rhs) {\n            return Some(self.zero());",
+          "killedBy": "proofseam-kcheck-core kernel conformance Rust suite passes every Rust conformance vector and multi-seed kernel invariant test"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/kcheck-harness-mutants.mbt.test.ts": {
+      "timeoutSeconds": 120,
+      "covers": ["packages/core/src/verifier/kcheck-mutant-harness.fake.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return optLevel === \"0\" ? TARGET_DIR : join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return optLevel === \"1\" ? join(TARGET_DIR, \"opt1\") : join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "return join(TARGET_DIR, \"kcheck-mutants\", `opt${optLevel}`, suite);",
+          "replace": "return join(TARGET_DIR, \"kcheck-mutants\", suite);",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "if (!SUITE_NAME.test(suite))",
+          "replace": "if (false && !SUITE_NAME.test(suite))",
+          "killedBy": "keeps target directories isolated, deterministic, bounded, and safe"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"0\" ? TARGET_DIR : join(TARGET_DIR, \"opt1\");",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "const targetDir = mutantTargetDir({ suite, optLevel });",
+          "replace": "const targetDir = optLevel === \"1\" && suite === \"conformance\" ? join(TARGET_DIR, \"opt1\") : mutantTargetDir({ suite, optLevel });",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        },
+        {
+          "file": "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+          "find": "CARGO_BUILD_BUILD_DIR: targetDir,",
+          "replace": "",
+          "killedBy": "compiles concurrently while rust/target and rust/target/opt1 locks are held"
+        }
+      ]
+    },
+    "packages/core/src/verifier/preflight-lookup.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/tool-path.ts",
+        "packages/core/src/sandbox-diagnostics.ts",
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
+        "packages/core/src/realize/proc.ts",
+        "packages/core/src/realize/rust-guard.ts",
+        "packages/core/src/realize/rust-toolchain.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/tool-path.ts",
+          "find": "P.isAbsolute(root) &&",
+          "replace": "",
+          "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/tool-path.ts",
+          "find": "[...existing, ...fallback]",
+          "replace": "[...fallback, ...existing]",
+          "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "if (APPARMOR_HINT_RE.test(i.detail)) return \"userns-apparmor\";",
+          "replace": "if (false) return \"userns-apparmor\";",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "return i.appArmorRestricted ? \"userns-apparmor\" : \"userns-blocked\";",
+          "replace": "return \"userns-blocked\";",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
+          "find": "Effect.timeout(Duration.seconds(5)),",
+          "replace": "Effect.timeout(Duration.millis(800)),",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/tool-path.ts",
+          "find": "env[\"CARGO_HOME\"], env[\"ELAN_HOME\"]",
+          "replace": "undefined, undefined",
+          "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
+        },
+        {
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
+          "find": "        800\n      )",
+          "replace": "        5000\n      )",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "OS sandbox preflight timed out:",
+          "replace": "OS sandbox failed:",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "  userns,",
+          "replace": "  userns,X",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        },
+        {
+          "file": "packages/core/src/sandbox-diagnostics.ts",
+          "find": "exception at /etc/apparmor.d/bwrap",
+          "replace": "exception at /etc/example",
+          "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,232 @@
+{
+  "mbt": {
+    "packages/core/src/witness/policy-field-read.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/policy-field-read.ts",
+        "packages/core/src/contract/quorum.ts",
+        "packages/core/src/contract/anti-theater.ts",
+        "packages/core/src/contract/policy.ts",
+        "packages/core/src/contract/revert-persistence-seam.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "of parsed.errors) {",
+          "replace": "of parsed.errors.slice(0, 0)) {",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "  for (const node of unhandled)\n",
+          "replace": "  for (const node of unhandled.slice(0, 0))\n",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "report(\"policy-escape\", node, evaluator);",
+          "replace": "void node;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (key === undefined) report(\"dynamic-policy-key\", node, evaluator);",
+          "replace": "if (key === undefined) return EMPTY;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "report(\"policy-mutation\", pattern, evaluator);",
+          "replace": "void pattern;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "report(\"undeclared-policy-field\", node, key);",
+          "replace": "void node;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "        report(\"unhandled-syntax\", node, jsKind(node));",
+          "replace": "        void node;",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (node[\"kind\"] === \"var\")",
+          "replace": "if (false)",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "steps > MAX_STEPS || depth > MAX_DEPTH",
+          "replace": "steps > MAX_STEPS",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "count === 0 || count !== declaredFields.length",
+          "replace": "count !== declaredFields.length",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "bind(param, args(index), declare);",
+          "replace": "bind(param, args(0), declare);",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (truth !== undefined) return evaluate(truth ? yes : no);",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (!frame.ended) evaluate(node);",
+          "replace": "evaluate(node);",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "scope === frame.scope ? [next] : [lookup(name), next]",
+          "replace": "[lookup(name), next]",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "return all.key === undefined ? all : { ...EMPTY, key: all.key };",
+          "replace": "return all;",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "    frame.jumps = jumps;\n",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "const isFixed = other.key === `boolean:${String(isOr)}`;",
+          "replace": "const isFixed = false;",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "          flatten(evaluate(part), part);\n        return EMPTY;",
+          "replace": "          return opaque(flatten(evaluate(part), part));\n        return EMPTY;",
+          "killedBy": "agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (isStrong) ref.props.delete(key ?? \"\");",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "others.length === 0 && isKnown",
+          "replace": "isKnown",
+          "killedBy": "policy field read detector MBT fails closed on escapes, dynamic keys, mutation, unmodeled syntax, and malformed requests"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "val: taint(member(receiver, key, node), index)",
+          "replace": "val: member(receiver, key, node)",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "if (node[\"operator\"] === \"void\") return UNDEFINED;",
+          "replace": "",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "const isRead = reads.has(field);",
+          "replace": "const isRead = false;",
+          "killedBy": "policy field read detector MBT agrees with a composition oracle on live, dead, and unread fields and their lines"
+        },
+        {
+          "file": "packages/core/src/witness/policy-field-read.ts",
+          "find": "(field) => !live.has(field)",
+          "replace": "(field) => live.size === 0 && !live.has(field)",
+          "killedBy": "policy field read detector MBT passes real contract evaluators and rejects dead policy fields planted in their source"
+        }
+      ]
+    },
+    "packages/core/src/witness/effect-runner-nd.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/witness/nondeterminism.ts",
+        "packages/core/src/witness/dx.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (!collectsEffectImports(nodes)) return [];",
+          "replace": "if (true) return [];",
+          "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Clock\" && CLOCK_MEMBERS.has(mem) && !flags.clockFixed)",
+          "replace": "if (false)",
+          "killedBy": "Effect runner nondeterminism detection classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "if (svc === \"Random\" && RANDOM_MEMBERS.has(mem) && !flags.randomFixed)",
+          "replace": "if (false)",
+          "killedBy": "Effect runner nondeterminism detection classifies generated Effect programs with and without nondeterminism at random depth"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "DATETIME_UNSAFE_MEMBERS.has(mem) ||",
+          "replace": "",
+          "killedBy": "Effect runner nondeterminism detection suppresses only the service category provided with a fixed clock or fixed seed"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "name === \"succeed\" ||",
+          "replace": "",
+          "killedBy": "Effect runner nondeterminism detection ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/nondeterminism.ts",
+          "find": "const binding = bindingOf(node);",
+          "replace": "const binding = undefined;",
+          "killedBy": "Effect runner nondeterminism detection ignores pure effects, local Effect variables, and shadowed Effect bindings"
+        },
+        {
+          "file": "packages/core/src/witness/dx.ts",
+          "find": "EFFECT_RUN_RE.test(s);",
+          "replace": "false;",
+          "killedBy": "Effect runner nondeterminism detection reports nondeterministic calls across all Effect runners, pipe/method forms, and renamed/namespace imports"
+        }
+      ]
+    },
+    "packages/core/src/witness/lean-path-access.mbt.test.ts": {
+      "covers": ["packages/core/src/witness/runtime.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(st))\n    throw new Error(`--lean-path entry is missing or inaccessible: ${x}`);",
+          "replace": "  if (Result.isFailure(st)) return \"\";",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (!st.success.isDirectory())\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not a directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        },
+        {
+          "file": "packages/core/src/witness/runtime.ts",
+          "find": "  if (Result.isFailure(acc))\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "replace": "  if (false)\n    throw new Error(`--lean-path entry is not an accessible directory: ${x}`);",
+          "killedBy": "refuses missing, non-directory, or inaccessible explicit --lean-path entries while preserving default paths"
+        }
+      ]
+    }
+  }
+}
