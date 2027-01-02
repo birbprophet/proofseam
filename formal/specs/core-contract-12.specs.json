@@ -429,7 +429,10 @@
         "packages/core/src/contract/seam-runner/schema.ts",
         "packages/core/src/contract/seam-runner/graph-ts.ts",
         "packages/core/src/contract/seam-runner/graph-lang.ts",
+        "packages/core/src/contract/seam-runner/graph-lean.ts",
+        "packages/core/src/contract/seam-runner/graph-rust.ts",
         "packages/core/src/contract/seam-runner/scope.ts",
+        "packages/core/src/contract/seam-runner/scope-graph.ts",
         "packages/core/src/contract/seam-runner/cache-contract.ts",
         "packages/core/src/contract/index-seams.ts"
       ],
@@ -454,13 +457,13 @@
           "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
         },
         {
-          "file": "packages/core/src/contract/seam-runner/scope.ts",
+          "file": "packages/core/src/contract/seam-runner/scope-graph.ts",
           "find": "  if (starMatches.length > 1) {",
           "replace": "  if (false) {",
           "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
         },
         {
-          "file": "packages/core/src/contract/seam-runner/scope.ts",
+          "file": "packages/core/src/contract/seam-runner/scope-graph.ts",
           "find": "    return Result.fail({\n      code: \"reexport-cycle\",\n      seamId,\n      file,\n      symbol,\n      message: `Re-export cycle while resolving ${symbol} from ${file}`,\n    });",
           "replace": "    return Result.fail({\n      code: \"unresolved-symbol-anchor\",\n      seamId,\n      file,\n      symbol,\n      message: `Re-export cycle while resolving ${symbol} from ${file}`,\n    });",
           "killedBy": "fails closed on every incomplete import graph, dynamic import, syntax error, unresolved or ambiguous anchor, and seam DAG cycle"
@@ -502,7 +505,7 @@
           "killedBy": "survives TS, Lean, and Rust file splits without over-selecting unrelated seams across exhaustive edit matrices"
         },
         {
-          "file": "packages/core/src/contract/seam-runner/graph-lang.ts",
+          "file": "packages/core/src/contract/seam-runner/graph-lean.ts",
           "find": "      while (k < toks.length && toks[k]?.line === importLine) {",
           "replace": "      if (k < toks.length && toks[k]?.line === importLine) {",
           "killedBy": "survives TS, Lean, and Rust file splits without over-selecting unrelated seams across exhaustive edit matrices"
