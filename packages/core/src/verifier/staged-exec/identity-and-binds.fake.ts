@@ -107,7 +107,10 @@ export const registerIdentityAndBindTests = () => {
           Arr.flatMap(
             Arr.filter(FAULT_KEYS, (fault) => EXPECTED[fault][0] === undefined),
             (fault) =>
-              Arr.map(linkedFlags, (linked) => `${fault}:${String(linked)}`)
+              Arr.map(
+                linkedFlags,
+                (linked) => `${String(fault)}:${String(linked)}`
+              )
           )
         );
         assert.sameMembers(
@@ -115,7 +118,10 @@ export const registerIdentityAndBindTests = () => {
           Arr.flatMap(
             Arr.filter(FAULT_KEYS, (fault) => EXPECTED[fault][0] !== undefined),
             (fault) =>
-              Arr.map(linkedFlags, (linked) => `${fault}:${String(linked)}`)
+              Arr.map(
+                linkedFlags,
+                (linked) => `${String(fault)}:${String(linked)}`
+              )
           )
         );
       }),
