@@ -1,14 +1,14 @@
-import { assert, it } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
+import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
+import * as C from "../../contract/zero-magic-constant.ts";
 import { exhaustive } from "../../exhaustive.fake.ts";
 import * as W from "../zero-magic-constant.ts";
 import { assertValidVerdict } from "../zero-magic-harness.fake.ts";
-import { codesOf, prepareRust, TIMEOUT, zmcOps } from "./shared.fake.ts";
+import { codesOf, it, prepareRust, TIMEOUT, zmcOps } from "./shared.fake.ts";
 
 const { defaultPolicy, runGate } = zmcOps;
 
@@ -189,7 +189,9 @@ export const registerContractAndIdentityTests = () => {
               assertValidVerdict(verdict);
               assert.isTrue(
                 verdict.accepted,
-                `${ext}: ${JSON.stringify(verdict.violations)}`
+                verdict.accepted
+                  ? undefined
+                  : `${ext}: ${JSON.stringify(verdict.violations)}`
               );
               assert.deepStrictEqual(verdict.checkedFiles, [
                 `src/math/ok${ext}`,
@@ -225,7 +227,9 @@ export const registerContractAndIdentityTests = () => {
               assertValidVerdict(verdict);
               assert.isTrue(
                 verdict.accepted,
-                `rust: ${JSON.stringify(verdict.violations)}`
+                verdict.accepted
+                  ? undefined
+                  : `rust: ${JSON.stringify(verdict.violations)}`
               );
               assert.deepStrictEqual(verdict.checkedFiles, [
                 "programs/vault/math/ok.rs",

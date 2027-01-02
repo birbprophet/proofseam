@@ -1,16 +1,19 @@
 import { Worker } from "node:worker_threads";
 
 import { assert } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 
+import * as C from "../contract/zero-magic-constant.ts";
+
 export const RS_FILE = "programs/vault/math/case.rs";
 
+const decodeVerdict = S.decodeResult(C.ZeroMagicConstantVerdict);
+
 export const assertValidVerdict = (verdict: C.ZeroMagicConstantVerdict) => {
-  const decoded = S.decodeResult(C.ZeroMagicConstantVerdict)(verdict);
+  const decoded = decodeVerdict(verdict);
   assert.isTrue(
     Result.isSuccess(decoded),
     Result.isFailure(decoded) ? decoded.failure.message : ""

@@ -1,8 +1,7 @@
-import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 
 import { RS_FILE } from "../zero-magic-harness.fake.ts";
-import { TIMEOUT, TS_FILE, zmcOps } from "./shared.fake.ts";
+import { it, TIMEOUT, TS_FILE, zmcOps } from "./shared.fake.ts";
 
 const { checkExpectations, expecting } = zmcOps;
 

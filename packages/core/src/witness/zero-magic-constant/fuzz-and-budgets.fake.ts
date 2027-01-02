@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import { checkTape } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -10,7 +10,7 @@ import {
   checkImport,
   RS_FILE,
 } from "../zero-magic-harness.fake.ts";
-import { prepareRust, TIMEOUT, zmcOps } from "./shared.fake.ts";
+import { it, prepareRust, TIMEOUT, zmcOps } from "./shared.fake.ts";
 
 const { lines, runGate } = zmcOps;
 

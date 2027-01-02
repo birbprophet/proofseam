@@ -1,4 +1,4 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { exhaustive } from "../exhaustive.fake.ts";
@@ -15,67 +15,67 @@ import { registerLoaderAndRustScopeTests } from "./zero-magic-constant/loader-an
 import { registerLoaderAndHopTests } from "./zero-magic-constant/loaders-and-hops.fake.ts";
 import { registerProvenanceTests } from "./zero-magic-constant/provenance.fake.ts";
 import { registerRustImportTests } from "./zero-magic-constant/rust-imports.fake.ts";
-import { codesOf, zmcOps } from "./zero-magic-constant/shared.fake.ts";
+import {
+  codesOf,
+  lifecycleIt,
+  zmcOps,
+} from "./zero-magic-constant/shared.fake.ts";
 import { assertValidVerdict, RS_FILE } from "./zero-magic-harness.fake.ts";
 
 const { runGate } = zmcOps;
 
-describe("@proofseam/core Zero-Magic-Constant Rust analyzer lifecycle MBT", () => {
-  it.effect(
-    "refuses Rust while unavailable and recovers on demand",
-    () =>
-      Effect.gen(function* () {
-        const clean = {
-          path: RS_FILE,
-          source: "pub fn f(x: u64) -> u64 { x }",
-        };
-        const refusal = () => {
-          const verdict = runGate([clean]);
-          assertValidVerdict(verdict);
-          return codesOf(verdict);
-        };
-        assert.deepStrictEqual(refusal(), ["analyzer-unavailable"]);
-        const verdict = yield* exhaustive({
-          axes: { failure: ["reject", "throw"] as const },
-          prop: ({ failure }) =>
-            Effect.gen(function* () {
-              const status = yield* Effect.promise(() =>
-                W.prepareRustAnalyzer(() => {
-                  if (failure === "throw") throw new Error("asset missing");
-                  return Promise.reject(new Error("asset missing"));
-                })
-              );
-              assert.deepStrictEqual(status, {
-                ready: false,
-                message: "asset missing",
-              });
-              assert.deepStrictEqual(refusal(), ["analyzer-unavailable"]);
-              assert.include(
-                runGate([clean]).violations[0]?.message ?? "",
-                "asset missing"
-              );
-            }),
-        });
-        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        const ready = yield* Effect.promise(() => W.prepareRustAnalyzer());
-        assert.deepStrictEqual(ready, { ready: true });
-        assert.deepStrictEqual(refusal(), []);
-      }),
-    { timeout: 30_000 }
-  );
-});
+lifecycleIt.effect(
+  "refuses Rust while unavailable and recovers on demand",
+  () =>
+    Effect.gen(function* () {
+      const clean = {
+        path: RS_FILE,
+        source: "pub fn f(x: u64) -> u64 { x }",
+      };
+      const refusal = () => {
+        const verdict = runGate([clean]);
+        assertValidVerdict(verdict);
+        return codesOf(verdict);
+      };
+      assert.deepStrictEqual(refusal(), ["analyzer-unavailable"]);
+      const verdict = yield* exhaustive({
+        axes: { failure: ["reject", "throw"] as const },
+        prop: ({ failure }) =>
+          Effect.gen(function* () {
+            const status = yield* Effect.promise(() =>
+              W.prepareRustAnalyzer(() => {
+                if (failure === "throw") throw new Error("asset missing");
+                return Promise.reject(new Error("asset missing"));
+              })
+            );
+            assert.deepStrictEqual(status, {
+              ready: false,
+              message: "asset missing",
+            });
+            assert.deepStrictEqual(refusal(), ["analyzer-unavailable"]);
+            assert.include(
+              runGate([clean]).violations[0]?.message ?? "",
+              "asset missing"
+            );
+          }),
+      });
+      assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const ready = yield* Effect.promise(() => W.prepareRustAnalyzer());
+      assert.deepStrictEqual(ready, { ready: true });
+      assert.deepStrictEqual(refusal(), []);
+    }),
+  { timeout: 30_000 }
+);
 
-describe("@proofseam/core Zero-Magic-Constant Formula Gate MBT", () => {
-  registerContractAndIdentityTests();
-  registerAdversarialTsTests();
-  registerAdversarialRustTests();
-  registerFailClosedAndBindingTests();
-  registerProvenanceTests();
-  registerRustImportTests();
-  registerLoaderAndHopTests();
-  registerLexicalScopeTests();
-  registerLoaderAndRustScopeTests();
-  registerGlobWorkAndPolicyTests();
-  registerFuzzAndBudgetTests();
-  registerLazyAstParityTests();
-});
+registerContractAndIdentityTests();
+registerAdversarialTsTests();
+registerAdversarialRustTests();
+registerFailClosedAndBindingTests();
+registerProvenanceTests();
+registerRustImportTests();
+registerLoaderAndHopTests();
+registerLexicalScopeTests();
+registerLoaderAndRustScopeTests();
+registerGlobWorkAndPolicyTests();
+registerFuzzAndBudgetTests();
+registerLazyAstParityTests();

@@ -1,8 +1,8 @@
-import { assert, it } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
+import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 
+import * as C from "../../contract/zero-magic-constant.ts";
 import { exhaustive } from "../../exhaustive.fake.ts";
 import {
   parseJsSync,
@@ -10,7 +10,7 @@ import {
   resolveJsxFallback,
 } from "../js-parse.ts";
 import * as W from "../zero-magic-constant.ts";
-import { TIMEOUT } from "./shared.fake.ts";
+import { it, TIMEOUT } from "./shared.fake.ts";
 
 export const registerLazyAstParityTests = () => {
   it.effect(

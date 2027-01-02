@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
@@ -7,6 +7,7 @@ import { exhaustive } from "../../exhaustive.fake.ts";
 import { assertValidVerdict, RS_FILE } from "../zero-magic-harness.fake.ts";
 import {
   codesOf,
+  it,
   prepareRust,
   TIMEOUT,
   TS_FILE,
