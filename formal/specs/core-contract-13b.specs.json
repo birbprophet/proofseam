@@ -1,0 +1,181 @@
+{
+  "mbt": {
+    "packages/core/src/contract/cache-scope-key-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/cache-scope-key-seam.ts",
+        "packages/core/src/contract/index.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "accepts complete multi-scope cache keys and dedup fingerprints with permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "const rawDecodeStrict = (raw: unknown) =>\n  S.decodeUnknownResult(CacheScopeKeyInput)(raw, {\n    ...strict,\n    errors: \"all\",\n  });",
+          "replace": "const rawDecodeStrict = (raw: unknown) =>\n  S.decodeUnknownResult(CacheScopeKeyInput)(raw);",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, malformed, excess, and prototype-pollution inputs"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (typeof seg === \"number\") return \"[*]\";",
+          "replace": "if (typeof seg === \"number\") return `[${String(seg)}]`;",
+          "killedBy": "produces permutation-invariant diagnostics and verdict digests for schema-invalid manifests and exports public barrel API"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "return issues.length === 0\n      ? undefined\n      : Arr.join(sortStrings(Arr.dedupe(issues)), \"; \");",
+          "replace": "return issues.length === 0 ? undefined : issues[0];",
+          "killedBy": "produces permutation-invariant diagnostics and verdict digests for schema-invalid manifests and exports public barrel API"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (FORBIDDEN_KEYS.has(key)) found.add(key);",
+          "replace": "if (false) found.add(key);",
+          "killedBy": "fails closed on vacuous, duplicate, unknown, malformed, excess, and prototype-pollution inputs"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "requiredDimensions: sortStrings(s.requiredDimensions),",
+          "replace": "requiredDimensions: s.requiredDimensions,",
+          "killedBy": "accepts complete multi-scope cache keys and dedup fingerprints with permutation-invariant digests"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "requiredSymbols: sortStrings(src.requiredSymbols)",
+          "replace": "requiredSymbols: src.requiredSymbols",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (entry.encoding === \"raw-concat\" && sortedComps.length >= 2) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects raw concatenation, delimiter collisions, and ambiguous key templates"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (entry.encoding === \"delimiter\" && entry.delimiter === undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects raw concatenation, delimiter collisions, and ambiguous key templates"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "      if (\n        comp.constantValue !== undefined &&\n        Str.includes(entry.delimiter)(comp.constantValue)\n      )",
+          "replace": "      if (false)",
+          "killedBy": "rejects raw concatenation, delimiter collisions, and ambiguous key templates"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "            if (\n              gap === \"\" ||\n              (entry.delimiter !== undefined &&\n                !Str.includes(entry.delimiter)(gap))\n            )",
+          "replace": "            if (false)",
+          "killedBy": "rejects raw concatenation, delimiter collisions, and ambiguous key templates"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (Option.isNone(closeOpt))\n        return { ok: false, reason: \"Template contains unclosed placeholder\" };",
+          "replace": "if (false)\n        return { ok: false, reason: \"Template contains unclosed placeholder\" };",
+          "killedBy": "rejects raw concatenation, delimiter collisions, and ambiguous key templates"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (ch === \"}\")\n      return { ok: false, reason: \"Template contains stray closing brace\" };",
+          "replace": "if (false)\n      return { ok: false, reason: \"Template contains stray closing brace\" };",
+          "killedBy": "rejects raw concatenation, delimiter collisions, and ambiguous key templates"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (seenPlaceholders.has(ph)) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects omitted, hardcoded, shadowed, and template-dropped discriminators across network, program, and pool"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (bindings === undefined || bindings.length === 0) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects omitted, hardcoded, shadowed, and template-dropped discriminators across network, program, and pool"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (allConstant || anyConstant) {",
+          "replace": "if (false) {",
+          "killedBy": "rejects omitted, hardcoded, shadowed, and template-dropped discriminators across network, program, and pool"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "        if (\n          (hasDistinctSeverity || hasDistinctExplicitSign) &&\n          validDynamicComponents.length === 0\n        )",
+          "replace": "        if (false)",
+          "killedBy": "enforces severity and sign separation on alert dedup fingerprints to prevent surplus masking deficit"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (hasDistinctExplicitSign && !validRoles.has(\"sign\")) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces severity and sign separation on alert dedup fingerprints to prevent surplus masking deficit"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (hasNonPolaritySeverityDiff && !validRoles.has(\"severity\")) {",
+          "replace": "if (false) {",
+          "killedBy": "enforces severity and sign separation on alert dedup fingerprints to prevent surplus masking deficit"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "          if (\n            hasOppositeSignSeverity &&\n            !validRoles.has(\"severity\") &&\n            (!validRoles.has(\"sign\") ||\n              hasUnseparatedOppositeSeverity(sortedTransitions))\n          )",
+          "replace": "          if (false)",
+          "killedBy": "enforces severity and sign separation on alert dedup fingerprints to prevent surplus masking deficit"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "      if (\n        spec.builderSymbol !== undefined &&\n        !containsSymbol(codeOnly, spec.builderSymbol)\n      )",
+          "replace": "      if (false)",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "        const sym = first.sourceSymbol ?? first.name;\n        if (!containsSymbol(codeOnly, sym)) {",
+          "replace": "        const sym = first.sourceSymbol ?? first.name;\n        if (false) {",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "          dim === undefined ||\n          (dim.role !== \"severity\" && dim.role !== \"sign\")",
+          "replace": "          true",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (Str.includes(lit)(codeAndStrings)) {",
+          "replace": "if (false) {",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (!kit.uniqueBy(sources, (s) => s.path))",
+          "replace": "if (false)",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "s.content.length > MAX_CACHE_SCOPE_SOURCE_CHARS",
+          "replace": "false",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "!Str.startsWith(\"\\\\u\", end)(stripped)",
+          "replace": "true",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        },
+        {
+          "file": "packages/core/src/contract/cache-scope-key-seam.ts",
+          "find": "if (ch === \"/\" && next === \"*\") {",
+          "replace": "if (false) {",
+          "killedBy": "verifies source builders, discriminator identifiers, and forbidden literals outside comments and strings"
+        }
+      ]
+    }
+  }
+}

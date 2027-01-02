@@ -1,0 +1,332 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/forbidden-closure.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/forbidden-closure-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
+          "replace": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) [] do",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "for dep in exprs.foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
+          "replace": "for dep in (exprs.take 1).foldl (fun deps e => e.getUsedConstants.toList ++ deps) peers do",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "      todo := dep :: todo\n  return users",
+          "replace": "  return users",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "      reached := reached.insert user\n      todo := user :: todo",
+          "replace": "      reached := reached.insert user",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/forbidden-closure-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/forbidden-closure.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "exact ++ declared.filter fun c => (privateToUserName c).toString == s",
+          "replace": "exact",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "(found ++ found.flatMap (fieldOwner env)).eraseDups",
+          "replace": "found.eraseDups",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "let exact := if env.contains s.toName then [s.toName] else []",
+          "replace": "let exact := if env.contains s.toName then [s.toName] else [s.toName]",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "if reached.contains c then some s else none",
+          "replace": "if false then some s else none",
+          "killedBy": "links every audited theorem to exactly the forbidden declarations its statement or proof reaches"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/premise-enumeration.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/premise-enumeration-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts",
+        "packages/core/src/verifier/lean-driver/universality.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "if t.isAppOfArity \\`And 2 then\n      return (← conclusionTypes",
+          "replace": "if false then\n      return (← conclusionTypes",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "++ (← conclusionTypes (t.getArg! 1) s!\"{branch}R\" xs places)",
+          "replace": "",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
+          "replace": "let some i",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "if ← isKnownInhabited env cSet xt then continue\n          let some i",
+          "replace": "if !(← Meta.isProp xt) then continue\n          let some i",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "Meta.mkForallFVars (all.extract 0 i) xt",
+          "replace": "Meta.mkForallFVars (all.extract 0 i) xt (usedOnly := true)",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/premise-enumeration-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/premise-enumeration.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts",
+        "packages/core/src/verifier/lean-driver/universality.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
+          "replace": "normExpr .anonymous closed",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "s!\"{places.getD i s!\"{branch}{i}\"}:{normExpr .anonymous closed}\"",
+          "replace": "normExpr .anonymous xt",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "      for xs in ← premiseSets all claims do\n        for x in xs do",
+          "replace": "      for xs in [all] do\n        for x in xs do",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/universality.ts",
+          "find": "      if seen.contains raw then continue\n",
+          "replace": "",
+          "killedBy": "enumerates the generated binder trees directly with the surviving premise predicate"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/forbidden-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/forbidden-decls.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (forbidden.length > 0)\n        yield* sync",
+          "replace": "if (false)\n        yield* sync",
+          "killedBy": "verifies a module only when no theorem in its whole closure reaches a forbidden declaration"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "              ...forbidden,\n              ...sc.closure,",
+          "replace": "              ...forbidden,\n              ...local.closure,",
+          "killedBy": "verifies a module only when no theorem in its whole closure reaches a forbidden declaration"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/statement-closure.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/statement-closure-2.mbt.test.ts",
+        "packages/core/src/verifier/statement-closure-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
+          "replace": "      checkSpecPin(sc.specHash);",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
+          "replace": "      checkRootPins({ roots: policy.roots, oleans });",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"pin\"] !== \"right\"\n            ? Effect.void",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/statement-closure-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/statement-closure.mbt.test.ts",
+        "packages/core/src/verifier/statement-closure-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
+          "replace": "",
+          "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/assay-provision.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-provision.ts",
+        "packages/core/src/verifier/assay-libs.ts",
+        "lean/lakefile.toml",
+        "lean/lake-manifest.json",
+        "lean/lean-toolchain"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (Result.isSuccess(cached)) return cached.success;",
+          "replace": "",
+          "killedBy": "serves only pinned library bytes across builds, cache damage, and platforms"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "Effect.fromResult(read([project]))",
+          "replace": "Effect.fromResult(read([input.bundleDir]))",
+          "killedBy": "serves only pinned library bytes across builds, cache damage, and platforms"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (existsSync(entry)) renameSync(entry, join(work, \"stale\"));",
+          "replace": "",
+          "killedBy": "serves only pinned library bytes across builds, cache damage, and platforms"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "isAbsolute(xdg) ? xdg : join(homedir(), \".cache\")",
+          "replace": "xdg",
+          "killedBy": "never lets a missing bundle or the caller's Lean environment reach the build"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "{ ...picked, HOME: homedir() }",
+          "replace": "{ ...picked, ...(source as EnvMap), HOME: homedir() }",
+          "killedBy": "never lets a missing bundle or the caller's Lean environment reach the build"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "copyFileSync(join(input.bundleDir, name), join(project, name));",
+          "replace": "copyFileSync(join(input.bundleDir, \"lean-toolchain\"), join(project, name));",
+          "killedBy": "serves only pinned library bytes across builds, cache damage, and platforms"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "if (linked !== undefined) return yield* toErr(\"\")(linkRefusal(linked));",
+          "replace": "",
+          "killedBy": "refuses a symlink at every cache and library directory component"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-provision.ts",
+          "find": "join(input.cacheHome, CACHE_PARTS[0])",
+          "replace": "join(input.cacheHome, ...CACHE_PARTS)",
+          "killedBy": "refuses a symlink at every cache and library directory component"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (linked !== undefined) fail({ msg: linkRefusal(linked) });",
+          "replace": "",
+          "killedBy": "refuses a symlink at every cache and library directory component"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "if (outer !== undefined) return outer;",
+          "replace": "",
+          "killedBy": "refuses a symlink at every cache and library directory component"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-libs.ts",
+          "find": "entry.isSymbolicLink() && !RUNTIME_FILE_RE.test(entry.name)",
+          "replace": "false",
+          "killedBy": "refuses a symlink at every cache and library directory component"
+        }
+      ]
+    }
+  }
+}

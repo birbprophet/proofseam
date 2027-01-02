@@ -1,0 +1,363 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/meta-deps-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "let imported := withoutLibraryCode loaded",
+          "replace": "let imported := loaded",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "for ax in ← axiomsOf env memo c do found := found.insert ax",
+          "replace": "for ax in ([] : List Name) do found := found.insert ax",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "spf(`Unexpected or changed build output: ${rel}`);",
+          "replace": "void rel;",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "unless split == base.isModule do",
+          "replace": "unless split || true do",
+          "killedBy": "refuses a meta library whose companion files do not match its module header"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-stage.ts",
+          "find": "metaRoots: i.metaRoots,\n      seeds",
+          "replace": "seeds",
+          "killedBy": "refuses a meta library whose companion files do not match its module header"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-inert.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "allowedEntries.contains entry.1 && !(\\`Lean.IR).isPrefixOf entry.1 &&",
+          "replace": "allowedEntries.contains entry.1 &&",
+          "killedBy": "leaves the audit environment no compiled code of a meta library to run"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "{ d with entries := d.entries.filter inertEntry }",
+          "replace": "d",
+          "killedBy": "leaves the audit environment no compiled code of a meta library to run"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-source.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-source-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/input-policy.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "unreachable! by_elab scoped",
+          "replace": "unreachable! scoped",
+          "killedBy": "allows toolchain imports for meta roots without relaxing project syntax"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "!metaRoots.isEmpty && isToolchainModule m",
+          "replace": "false && isToolchainModule m",
+          "killedBy": "allows toolchain imports for meta roots without relaxing project syntax"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-source-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-source.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "let cSet := nameSet allConsts",
+          "replace": "let cSet := nameSet modConsts",
+          "killedBy": "counts an axiom that a meta library brings to a witness"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "(mods.filter fun ms => !isMetaModule ms.toName)",
+          "replace": "mods",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
+          "find": "if isMetaModule mn then continue",
+          "replace": "if false then continue",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
+          "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
+          "replace": "true",
+          "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, \"Lean\"]",
+          "replace": "STD_ALLOWED",
+          "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-compare-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-5.mbt.test.ts",
+        "packages/core/src/verifier/meta-compare-6.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
+          "replace": "",
+          "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-provenance-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "...(oleans.length === 0\n        ? {}\n        : {\n            reusedOleans: {",
+          "replace": "...(oleans.length === 0 || theoremCount === 0\n        ? {}\n        : {\n            reusedOleans: {",
+          "killedBy": "records a changed or relabelled library in receipts that claim no theorem"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-provenance-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-provenance.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "denyImport(`Plain external module ${importer} imports ${imp}`);",
+          "replace": "void importer;",
+          "killedBy": "refuses a real plain library that reaches Lean through a pinned meta library"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

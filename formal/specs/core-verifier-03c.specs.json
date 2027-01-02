@@ -1,0 +1,305 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/olean-reuse.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/olean-reuse-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-reuse-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (rawPin !== \"unpinned\" && rawPin !== sc.specHash)",
+          "replace": "if (false)",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
+          "replace": "",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/olean-reuse-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/olean-reuse-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-reuse.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "sandbox=${sbTag}${reuseTag}`,",
+          "replace": "sandbox=${sbTag}`,",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/olean-reuse-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/olean-reuse.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/olean-reuse-3.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "checkRootPins({ roots: policy.roots, oleans });",
+          "replace": "",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "runD(\"audit\", \"audit\", n, sc.closure)",
+          "replace": "runD(\"audit\", \"audit\", n, local.closure)",
+          "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/olean-roots.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-root-pins.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "if (external && !s0[0])",
+          "replace": "if (false)",
+          "killedBy": "loads an external root only when it is allowed, unambiguous, present, and sandboxed"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/olean-root-pins.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-roots.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "projectDir: realpathSync(projDir),",
+          "replace": "projectDir: \"/nonexistent\",",
+          "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"pins\"] === \"none\"\n            ? Effect.void",
+          "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/olean-hostile.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "Effect.forEach(sc.closure, lc,",
+          "replace": "Effect.forEach(local.closure, lc,",
+          "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "let data ← checkOleanFile ms file",
+          "replace": "let data := base",
+          "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if base.isModule then",
+          "replace": "if false then",
+          "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
+        }
+      ]
+    },
+    "packages/core/src/verifier/closure-budget.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "          expectedMods: nMods,\n          budgetLoc: policy.budgetLoc,",
+          "replace": "          expectedMods: nMods,",
+          "killedBy": "accepts a closure exactly when its measured lines fit the default or configured budget"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/closure-budget-show.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/closure-budget-show-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "        budgetLoc: policy.budgetLoc,\n",
+          "replace": "",
+          "killedBy": "shows statements exactly when its measured lines fit the default or configured budget"
+        }
+      ]
+    },
+    "packages/core/src/verifier/closure-budget-show-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/closure-budget-show.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
+          "find": "        dir: P.resolve(c.projectDir),\n        policy,",
+          "replace": "        dir: P.resolve(c.projectDir),",
+          "killedBy": "shows statements exactly when its measured lines fit the default or configured budget"
+        }
+      ]
+    },
+    "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts",
+        "packages/core/src/verifier/assay-universality.mbt.test.ts",
+        "packages/core/src/verifier/assay-universality-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-discovery.mbt.test.ts",
+        "packages/core/src/verifier/assay-emitter-integration-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "policy: resolveDepPolicy(config),",
+          "replace": "policy: undefined,",
+          "killedBy": "enforces real sandboxed multi-module Assay acceptance and binds the budget into the spec hash"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (uniqueTargets.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "refuses a hole gate without a sandbox, a target, or a known target"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "sc.waves,",
+          "replace": "[sc.closure],",
+          "killedBy": "enforces real sandboxed multi-module Assay acceptance and binds the budget into the spec hash"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts",
+        "packages/core/src/verifier/assay-universality.mbt.test.ts",
+        "packages/core/src/verifier/assay-universality-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-discovery.mbt.test.ts",
+        "packages/core/src/verifier/assay-emitter-integration-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (sc.externals.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "refuses a hole gate over an external import"
+        },
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (sandboxMode !== \"strict\" && sandboxMode !== \"auto\")",
+          "replace": "if (false)",
+          "killedBy": "refuses a hole gate without a sandbox, a target, or a known target"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-universality.mbt.test.ts",
+        "packages/core/src/verifier/assay-universality-2.mbt.test.ts",
+        "packages/core/src/verifier/assay-discovery.mbt.test.ts",
+        "packages/core/src/verifier/assay-emitter-integration-4.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/assay-gate.ts",
+          "find": "if (compiled.code !== 0 || diagnostics !== \"\")",
+          "replace": "if (false)",
+          "killedBy": "refuses a module whose Assay build prints a warning"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

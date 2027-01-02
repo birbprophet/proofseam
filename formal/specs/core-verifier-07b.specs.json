@@ -1,0 +1,291 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/axiom-types-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/axiom-types.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
+          "find": "  for ms in mods do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
+          "replace": "  for ms in [targetStr] do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
+          "killedBy": "refuses a changed expected-axiom type or definition behind it in real Lean and accepts a changed proof"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
+          "find": "axiomNames.has(thm.name) ? \"axiom\" : \"theorem\"",
+          "replace": "\"theorem\"",
+          "killedBy": "reports only the expected axioms that a requested theorem depends on"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/lean-options-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/lean-option-corpus.fake.ts",
+        "packages/core/src/verifier/lean-options.mbt.test.ts",
+        "packages/core/src/verifier/lean-options-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-options-4.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/input-policy.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "digits.front != '0' &&",
+          "replace": "true &&",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "digits.all Char.isDigit &&",
+          "replace": "true &&",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "option == name && digits.toNat?.any (· <= cap)",
+          "replace": "option == name",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
+        }
+      ]
+    },
+    "packages/core/src/verifier/lean-options-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/lean-option-corpus.fake.ts",
+        "packages/core/src/verifier/lean-options.mbt.test.ts",
+        "packages/core/src/verifier/lean-options-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-options-3.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/input-policy.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "option == name && digits.toNat?.any (· <= cap)",
+          "replace": "digits.toNat?.any (· <= cap)",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "raw.toString == id.toString && boundedOptionOk raw.toString digits",
+          "replace": "boundedOptionOk id.toString digits",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "raw.toString == id.toString && boundedOptionOk raw.toString digits",
+          "replace": "false",
+          "killedBy": "the Lean driver enforces the option allowlist at every syntax position"
+        }
+      ]
+    },
+    "packages/core/src/verifier/generated-entry.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-9.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/olean-entries.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "entry matches .global _ && e.priority",
+          "replace": "e.priority",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "let .global entry := stored | return false",
+          "replace": "let entry := unwrapScoped stored",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "isSafeLocalDef locals g && e.attrKind",
+          "replace": "e.attrKind",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "| some (.defnInfo d) => d.safety == .safe",
+          "replace": "| some (.defnInfo _) => true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "&& e.attrKind == .global &&",
+          "replace": "&&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        }
+      ]
+    },
+    "packages/core/src/verifier/generated-entry-6.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/generated-entry.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-9.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/olean-entries.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "(targetType ci.type).getAppFn.constName?.any decidableClasses.contains &&",
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "decidableClasses.contains &&\n      isKeyConst e.keys[0]? \\`Decidable",
+          "replace": "decidableClasses.contains",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "| none => matchesDecidableInst locals e g",
+          "replace": "| none => true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "| none => matchesDecidableInst locals e g",
+          "replace": "| none => false",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "entry matches .global _ && e.priority == 1000 &&",
+          "replace": "entry matches .global _ &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        }
+      ]
+    },
+    "packages/core/src/verifier/generated-entry-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/generated-entry.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-7.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-9.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/olean-entries.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "            !isPrivateName g &&\n              e.val",
+          "replace": "            e.val",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "e.val.constName? == some g &&",
+          "replace": "true &&",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "if !n.hasMacroScopes then none",
+          "replace": "if false then none",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "indNames.contains ind && isSafeLocalDef locals n",
+          "replace": "isSafeLocalDef locals n",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-checks.ts",
+          "find": "indNames.contains ind && isSafeLocalDef locals n",
+          "replace": "indNames.contains ind",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        }
+      ]
+    },
+    "packages/core/src/verifier/generated-entry-7.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/generated-entry.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-3.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-4.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-5.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/generated-entry-2.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-6.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-8.mbt.test.ts",
+        "packages/core/src/verifier/generated-entry-9.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/olean-entries.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "if isSameCtorHet nm && matchesSameCtor",
+          "replace": "if matchesSameCtor",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "isSameCtorHet nm && matchesSameCtor locals indNames nm then",
+          "replace": "true then",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "allowedElims.contains nm || matchesSameCtor locals indNames nm",
+          "replace": "true",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "allowedElims.contains nm || matchesSameCtor locals indNames nm",
+          "replace": "allowedElims.contains nm",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "return entry.keys == built.keys && entry.val",
+          "replace": "return entry.val",
+          "killedBy": "admits generated matchers and Decidable instances only when they equal what Lean rebuilds"
+        }
+      ]
+    }
+  }
+}

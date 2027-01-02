@@ -1,0 +1,299 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/olean-deps.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/types.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (parts.length !== 2)",
+          "replace": "if (false)",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "!Number.isSafeInteger(budgetLoc) ||",
+          "replace": "false ||",
+          "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "|| budgetLoc <= 0)",
+          "replace": "|| false)",
+          "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if ((c.reuseOleans === true) !== (c.oleanDir !== undefined))",
+          "replace": "if (false)",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (deps.length > 0 && searchDirs.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "!ROOT_RE.test(root) ||",
+          "replace": "false ||",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "|| RES_ROOTS.has(root))",
+          "replace": "|| false)",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (declared.has(root))",
+          "replace": "if (false)",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (sha256 !== undefined && !Schema.is(C.Sha256Digest)(sha256))",
+          "replace": "if (false)",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!P.isAbsolute(path))",
+          "replace": "if (false)",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (st === undefined)",
+          "replace": "if (false)",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (st.isSymbolicLink())",
+          "replace": "if (false)",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!st.isDirectory())",
+          "replace": "if (false)",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (out.includes(real))",
+          "replace": "if (false)",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(real, root)) || present(P.join(real, `${root}.olean`)))",
+          "replace": "if (present(P.join(real, `${root}.olean`)))",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(real, root)) || present(P.join(real, `${root}.olean`)))",
+          "replace": "if (present(P.join(real, root)))",
+          "killedBy": "refuses every search directory that is not one canonical dependency directory"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (hits.length > 1)",
+          "replace": "if (false)",
+          "killedBy": "resolves an external root only when exactly one search directory holds it"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "?? denyImport(`Unresolved external root: ${root}`)",
+          "replace": "?? \"\"",
+          "killedBy": "resolves an external root only when exactly one search directory holds it"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "constants.O_NOFOLLOW |",
+          "replace": "0 |",
+          "killedBy": "reads external oleans without following links and detects staged tampering"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "fstatSync(fd).isFile()",
+          "replace": "true",
+          "killedBy": "reads external oleans without following links and detects staged tampering"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!present(file))",
+          "replace": "if (false)",
+          "killedBy": "reads external oleans without following links and detects staged tampering"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (realpathSync(file) !== file)",
+          "replace": "if (false)",
+          "killedBy": "reads external oleans without following links and detects staged tampering"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "!==\n      sha256\n    )",
+          "replace": "===\n      \"\"\n    )",
+          "killedBy": "reads external oleans without following links and detects staged tampering"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (pin === undefined)",
+          "replace": "if (false)",
+          "killedBy": "binds the spec hash and root pins to every reused module and digest"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (pin !== actual)",
+          "replace": "if (false)",
+          "killedBy": "binds the spec hash and root pins to every reused module and digest"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "sortStr([...digests, ...Arr.map(oleanLines(oleans), hexHash)])",
+          "replace": "sortStr(digests)",
+          "killedBy": "binds the spec hash and root pins to every reused module and digest"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "lines.length !== modules.length + 2 ||",
+          "replace": "false ||",
+          "killedBy": "accepts only complete inspector transcripts for the requested modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "lines[modules.length] !== `${nonce}:END:${KERNEL_VERSION}` ||",
+          "replace": "false ||",
+          "killedBy": "accepts only complete inspector transcripts for the requested modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "lines[modules.length + 1] !== \"\"",
+          "replace": "false",
+          "killedBy": "accepts only complete inspector transcripts for the requested modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!Str.startsWith(prefix)(line))",
+          "replace": "if (false)",
+          "killedBy": "accepts only complete inspector transcripts for the requested modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!MOD_RE.test(imp))",
+          "replace": "if (false)",
+          "killedBy": "accepts only complete inspector transcripts for the requested modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (!auditedToolchainImport(imp))",
+          "replace": "if (false)",
+          "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "refuseProjectShadow({ projectDir, root });",
+          "replace": "",
+          "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`policy:${String(budgetLoc)}`",
+          "replace": "\"policy\"",
+          "killedBy": "gives two verifications one spec hash exactly when budget and pin policy agree"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`${root}=${pin ?? \"\"}`",
+          "replace": "`${root}=`",
+          "killedBy": "gives two verifications one spec hash exactly when budget and pin policy agree"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "budgetLoc === C.DEFAULT_DE_BRUIJN_BUDGET_LOC && roots.size === 0",
+          "replace": "true",
+          "killedBy": "gives two verifications one spec hash exactly when budget and pin policy agree"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "roots: declared,",
+          "replace": "roots: new Map([...Arr.map(AENEAS_ROOTS, (r) => [r, undefined] as const), ...declared]),",
+          "killedBy": "accepts exactly the well-formed external dependency policies"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "(!AENEAS_ROOTS.includes(root) && stdOk(m))",
+          "replace": "stdOk(m)",
+          "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
+          "find": "refuseProjectShadow({ projectDir: realProj, root });",
+          "replace": "",
+          "killedBy": "separates external imports from project source and rejects unlisted external modules"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
+          "find": "...(policy === undefined ? [] : policyDigests(policy)),",
+          "replace": "",
+          "killedBy": "gives two verifications one spec hash exactly when budget and pin policy agree"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "next.push(imp);",
+          "replace": "",
+          "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "replace: `st.1.size > ${String(budgetLoc)} then die`",
+          "replace": "replace: `st.1.size > ${String(budgetLoc)}0 then die`",
+          "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (tcbLoc > budgetLoc)",
+          "replace": "if (false)",
+          "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "deBruijnBudgetLoc: budgetLoc,",
+          "replace": "deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,",
+          "killedBy": "separates external imports from project source and rejects unlisted external modules"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "!closureSet.has(m) && !external &&",
+          "replace": "!closureSet.has(m) &&",
+          "killedBy": "separates external imports from project source and rejects unlisted external modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "present(P.join(projectDir, `${root}.lean`)) ||",
+          "replace": "false ||",
+          "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "present(P.join(projectDir, root))",
+          "replace": "false",
+          "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        }
+      ]
+    }
+  }
+}
