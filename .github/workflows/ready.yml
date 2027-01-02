@@ -480,7 +480,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target/kcheck-mutants
-          key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/proofseam-kcheck-core/**', 'rust/proofseam-kcheck/**') }}
   shards:
     name: shard (${{ matrix.shard.id }})
     needs: [select]
@@ -600,14 +600,17 @@ jobs:
             cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
       - name: Restore kcheck-mutants target cache
+        id: kcheck-mutants-cache
         if: matrix.shard.formal == true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target/kcheck-mutants
-          key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
-          restore-keys: |
-            kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
-            kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+          key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/proofseam-kcheck-core/**', 'rust/proofseam-kcheck/**') }}
+      - name: Normalize kcheck source mtimes
+        if: steps.kcheck-mutants-cache.outputs.cache-hit == 'true'
+        run: |
+          set -euo pipefail
+          git ls-files -z -- rust/proofseam-kcheck-core rust/proofseam-kcheck | xargs -0 touch -h -d @1 --
       - name: Use restored mold linker
         if: matrix.shard.lean == true || matrix.shard.formal == true
         run: |

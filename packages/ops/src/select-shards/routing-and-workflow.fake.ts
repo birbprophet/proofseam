@@ -262,7 +262,7 @@ export const testRoutingAndWorkflow = () =>
     assert.notInclude(wf, "statuses: write");
     assert.strictEqual(
       Str.split("mold-${{ env.MOLD_VERSION }}")(wf).length - 1,
-      22
+      20
     );
     const steps = Str.split("\n      - ")(wf);
     const step = (name: string): string => {
@@ -270,6 +270,27 @@ export const testRoutingAndWorkflow = () =>
       assert.strictEqual(found.length, 1, name);
       return found[0] ?? "";
     };
+    const mutantCache = step("Restore kcheck-mutants target cache");
+    const mutantKey =
+      "key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust-toolchain.toml', 'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/proofseam-kcheck-core/**', 'rust/proofseam-kcheck/**') }}";
+    assert.include(step("Save kcheck-mutants target cache"), mutantKey);
+    assert.include(mutantCache, mutantKey);
+    assert.notInclude(mutantCache, "restore-keys:");
+    assert.include(mutantCache, "id: kcheck-mutants-cache");
+    const normalize = step("Normalize kcheck source mtimes");
+    assert.include(
+      normalize,
+      "if: steps.kcheck-mutants-cache.outputs.cache-hit == 'true'"
+    );
+    assert.include(
+      normalize,
+      "git ls-files -z -- rust/proofseam-kcheck-core rust/proofseam-kcheck | xargs -0 touch -h -d @1 --"
+    );
+    assert.isBelow(wf.indexOf(mutantCache), wf.indexOf(normalize));
+    assert.isBelow(
+      wf.indexOf(normalize),
+      wf.indexOf(step("Check formal models"))
+    );
     const dogfoodStep = step("Dogfood");
     assert.include(dogfoodStep, "if: matrix.shard.dogfood == true");
     assert.include(
