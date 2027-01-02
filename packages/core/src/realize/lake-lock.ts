@@ -135,7 +135,7 @@ interface ResolvedLakeLockOptions {
   readonly workspaceDir: string;
   readonly timeoutMs: number;
   readonly pollMs: number;
-  readonly nowMs: () => number;
+  readonly nowMs: (() => number) | undefined;
 }
 
 interface LockHandle {
@@ -178,8 +178,10 @@ const makeError = (
     ...(lockPath === undefined ? {} : { lockPath }),
   });
 
-const monotonicNowMs = (): number =>
-  Number(process.hrtime.bigint() / 1_000_000n);
+const readNowMs = (nowMs: (() => number) | undefined): E.Effect<number> =>
+  nowMs === undefined
+    ? E.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n))
+    : E.sync(nowMs);
 
 const closeFdQuietly = (fd: number): void => {
   R.try(() => {
@@ -250,7 +252,7 @@ const resolveOptions = (
     workspaceDir: options.workspaceDir,
     timeoutMs: timeoutMs.success,
     pollMs: pollMs.success,
-    nowMs: options.nowMs ?? monotonicNowMs,
+    nowMs: options.nowMs,
   });
 };
 
@@ -634,13 +636,13 @@ const acquireLakeLock = (
     const cfg = yield* E.fromResult(resolveOptions(options));
     const paths = yield* E.fromResult(resolveLakeLockPaths(cfg.workspaceDir));
     const token = randomBytes(8).toString("hex");
-    const startedAt = cfg.nowMs();
+    const startedAt = yield* readNowMs(cfg.nowMs);
     for (;;) {
       const wallNow = yield* Clock.currentTimeMillis;
       const attempt = tryAcquireOnce(paths.lockPath, token, wallNow);
       if (attempt.kind === "acquired") return attempt.handle;
       if (attempt.kind === "error") return yield* attempt.error;
-      const elapsed = Math.max(0, cfg.nowMs() - startedAt);
+      const elapsed = Math.max(0, (yield* readNowMs(cfg.nowMs)) - startedAt);
       if (elapsed >= cfg.timeoutMs) {
         const holder = describeLockHolder(paths.lockPath);
         return yield* makeError(
