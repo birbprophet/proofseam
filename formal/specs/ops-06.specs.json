@@ -561,6 +561,106 @@
           "killedBy": "follows Rust module directories past decoy siblings at every depth"
         }
       ]
+    },
+    "packages/ops/src/arena-kcheck.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/arena-kcheck/args-build.ts",
+        "packages/ops/src/arena-kcheck/build-helpers.ts",
+        "packages/ops/src/arena-kcheck/cmd-build.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (trimmed === \"\") {\n    return { ok: false, error: \"--rustflags must be non-empty\" };\n  }",
+          "replace": "  if (false && trimmed === \"\") {\n    return { ok: false, error: \"--rustflags must be non-empty\" };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (CONTROL_CHAR_PATTERN.test(raw)) {\n    return {\n      ok: false,\n      error: \"--rustflags must not contain NUL or newline characters\",\n    };\n  }",
+          "replace": "  if (false && CONTROL_CHAR_PATTERN.test(raw)) {\n    return {\n      ok: false,\n      error: \"--rustflags must not contain NUL or newline characters\",\n    };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "if (reuseInstrumentedPath !== \"\" && reuseInstrumentedPath !== rawPath) {",
+          "replace": "if (false && reuseInstrumentedPath !== \"\" && reuseInstrumentedPath !== rawPath) {",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "  if (isBuildCliOption(val.value)) {\n    return {\n      ok: false,\n      error: `${flag} requires a value before option ${val.value}`,\n    };\n  }",
+          "replace": "  if (false && isBuildCliOption(val.value)) {\n    return {\n      ok: false,\n      error: `${flag} requires a value before option ${val.value}`,\n    };\n  }",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/args-build.ts",
+          "find": "    corpora.length > 0 &&\n    (initPath !== \"\" || stdPath !== \"\" || positional.length > 0)",
+          "replace": "    false &&\n    corpora.length > 0 &&\n    (initPath !== \"\" || stdPath !== \"\" || positional.length > 0)",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "  joinFlags(\n    joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG),\n    extraRustflags\n  );",
+          "replace": "  joinFlags(\n    joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG),\n    \"\"\n  );",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG)",
+          "replace": "joinFlags(targetCpuFlags[targetCpu], \"\")",
+          "killedBy": "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "const LLVM_TOOLS_INSTALL_CMD = \"rustup component add llvm-tools\";",
+          "replace": "const LLVM_TOOLS_INSTALL_CMD = \"install llvm\";",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "  if (!matchesExpectedLlvmVersion(version, expectedLlvm)) {",
+          "replace": "  if (!Str.includes(`LLVM version ${expectedLlvm}`)(version)) {",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "    if (missingSysrootProfdata !== \"\") {\n      return runtimeOps.fail(\n        formatMissingLlvmToolsError(\n          missingSysrootProfdata,\n          `fallback llvm-profdata (${candidate}) version does not match rustc LLVM version ${expectedLlvm}: ${version}`\n        )\n      );\n    }",
+          "replace": "    if (false && missingSysrootProfdata !== \"\") {\n      return runtimeOps.fail(\n        formatMissingLlvmToolsError(\n          missingSysrootProfdata,\n          `fallback llvm-profdata (${candidate}) version does not match rustc LLVM version ${expectedLlvm}: ${version}`\n        )\n      );\n    }",
+          "killedBy": "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "    if (seen.has(real)) {\n      return runtimeOps.fail(`duplicate corpus input: ${real}`);\n    }",
+          "replace": "    if (false && seen.has(real)) {\n      return runtimeOps.fail(`duplicate corpus input: ${real}`);\n    }",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/build-helpers.ts",
+          "find": "      if (relFiles.length === 0) {\n        return runtimeOps.fail(\n          `corpus directory contains no readable non-empty .ndjson files: ${entry}`\n        );\n      }",
+          "replace": "      if (false && relFiles.length === 0) {\n        return runtimeOps.fail(\n          `corpus directory contains no readable non-empty .ndjson files: ${entry}`\n        );\n      }",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-build.ts",
+          "find": "  if (options.reuseInstrumented) {",
+          "replace": "  if (false && options.reuseInstrumented) {",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-build.ts",
+          "find": "    const codegenFlags = buildHelperOps.pgoCodegenFlags(\n      opts.targetCpu,\n      opts.extraRustflags\n    );",
+          "replace": "    const codegenFlags = buildHelperOps.pgoCodegenFlags(\n      opts.targetCpu,\n      \"\"\n    );",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        },
+        {
+          "file": "packages/ops/src/arena-kcheck/cmd-build.ts",
+          "find": "      if (files.length === 0) {\n        return runtimeOps.fail(\n          `no non-empty ${task.label} profile data generated`\n        );\n      }",
+          "replace": "      if (false && files.length === 0) {\n        return runtimeOps.fail(\n          `no non-empty ${task.label} profile data generated`\n        );\n      }",
+          "killedBy": "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups"
+        }
+      ]
     }
   }
 }

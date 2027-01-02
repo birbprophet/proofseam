@@ -8,6 +8,7 @@ import { limitsCmdOps } from "./arena-kcheck/cmd-limits.ts";
 import { measureCmdOps } from "./arena-kcheck/cmd-measure.ts";
 import { parityCmdOps } from "./arena-kcheck/cmd-parity.ts";
 
+export { parseBuildArgs } from "./arena-kcheck/args-build.ts";
 export { parseDiffArgs } from "./arena-kcheck/args-diff.ts";
 export { parseLimitsArgs } from "./arena-kcheck/args-limits.ts";
 export { compareLimits } from "./arena-kcheck/limits-compare.ts";
@@ -33,6 +34,7 @@ export {
   parseSha256Sums,
 } from "./arena-kcheck/stats-parity.ts";
 export {
+  type BuildCliOptions,
   DEFAULT_DIFF_EVENT,
   DEFAULT_DIFF_PERIOD,
   DEFAULT_DIFF_TOP,

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -8,95 +9,53 @@ import {
   writeFileSync,
 } from "node:fs";
 import { cpus, homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Str from "effect/String";
 
+import { buildUsage, parseBuildArgs } from "./args-build.ts";
 import { buildHelperOps } from "./build-helpers.ts";
 import { resolveBuildPaths, ROOT, runtimeOps } from "./runtime.ts";
 import { countProfileWarnings } from "./stats-parity.ts";
-import { HOST_PATTERN, type TargetCpu, type TrainerResult } from "./types.ts";
+import { HOST_PATTERN, type TrainerResult, type TrainTask } from "./types.ts";
 
-const buildUsage = (): string =>
-  "usage: arena-kcheck build [--repo <dir>] [--out-dir <dir>] [--init <path>] [--std <path>] [--target-cpu <portable|x86-64-v3|native>] [--parallel-train|--serial-train] [--allow-axiom <name>]... [--strict-axioms] [init.ndjson] [std.ndjson]\n";
+interface ResolvedTrainingPlan {
+  readonly mode: "default" | "custom";
+  readonly tasks: ReadonlyArray<TrainTask>;
+  readonly initReal: string;
+  readonly stdReal: string;
+  readonly corpusFiles: ReadonlyArray<string>;
+}
 
-const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
-  let repoFlag = "";
-  let outDirFlag = "";
-  let initPath = "";
-  let stdPath = "";
-  let targetCpu: TargetCpu = buildHelperOps.defaultTargetCpu;
-  let parallelTrain = true;
-  const trainArgs: Array<string> = [];
-  const positional: Array<string> = [];
-
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i] ?? "";
-    if (arg === "--repo") {
-      repoFlag = runtimeOps.requireValue(args, i, arg);
-      i += 1;
-    } else if (arg === "--out-dir") {
-      outDirFlag = runtimeOps.requireValue(args, i, arg);
-      i += 1;
-    } else if (arg === "--init") {
-      initPath = runtimeOps.requireValue(args, i, arg);
-      i += 1;
-    } else if (arg === "--std") {
-      stdPath = runtimeOps.requireValue(args, i, arg);
-      i += 1;
-    } else if (arg === "--target-cpu") {
-      targetCpu = buildHelperOps.parseTargetCpu(
-        runtimeOps.requireValue(args, i, arg)
-      );
-      i += 1;
-    } else if (arg === "--parallel-train") {
-      parallelTrain = true;
-    } else if (arg === "--serial-train") {
-      parallelTrain = false;
-    } else if (arg === "--allow-axiom") {
-      trainArgs.push("--allow-axiom", runtimeOps.requireValue(args, i, arg));
-      i += 1;
-    } else if (arg === "--strict-axioms") {
-      trainArgs.push("--strict-axioms");
-    } else if (arg === "-h" || arg === "--help") {
-      process.stdout.write(buildUsage());
-      return;
-    } else if (arg === "--") {
-      for (let j = i + 1; j < args.length; j += 1) {
-        const item = args[j];
-        if (item !== undefined) positional.push(item);
-      }
-      break;
-    } else if (Str.startsWith("-")(arg)) {
-      process.stderr.write(`error: unknown option: ${arg}\n${buildUsage()}`);
-      process.exit(2);
-    } else {
-      positional.push(arg);
-    }
+const resolveTrainingPlan = (options: {
+  readonly corpora: ReadonlyArray<string>;
+  readonly initPath: string;
+  readonly stdPath: string;
+  readonly positional: ReadonlyArray<string>;
+}): ResolvedTrainingPlan => {
+  if (options.corpora.length > 0) {
+    const corpusFiles = buildHelperOps.resolveCustomCorpora(options.corpora);
+    return {
+      mode: "custom",
+      tasks: buildHelperOps.buildCustomTrainTasks(corpusFiles),
+      initReal: "",
+      stdReal: "",
+      corpusFiles,
+    };
   }
-
-  if (positional.length > 2) {
-    process.stderr.write(buildUsage());
-    process.exit(2);
-  }
-
-  const paths = resolveBuildPaths({ repoFlag, outDirFlag, defaultRoot: ROOT });
-  if (!runtimeOps.isReadableFile(join(paths.rustDir, "Cargo.toml")))
-    return runtimeOps.fail(
-      `missing Rust workspace Cargo.toml in ${paths.rustDir}`
-    );
-
   const defaultCache = join(homedir(), "kcheck-bench-cache");
-  if (initPath === "")
-    initPath =
-      positional[0] ??
-      runtimeOps.readEnv("INIT", join(defaultCache, "init.ndjson"));
-  if (stdPath === "")
-    stdPath =
-      positional[1] ??
-      runtimeOps.readEnv("STD", join(defaultCache, "std.ndjson"));
+  const initPath =
+    options.initPath !== ""
+      ? options.initPath
+      : (options.positional[0] ??
+        runtimeOps.readEnv("INIT", join(defaultCache, "init.ndjson")));
+  const stdPath =
+    options.stdPath !== ""
+      ? options.stdPath
+      : (options.positional[1] ??
+        runtimeOps.readEnv("STD", join(defaultCache, "std.ndjson")));
 
   if (!runtimeOps.isReadableNonEmptyFile(initPath))
     return runtimeOps.fail(
@@ -111,6 +70,152 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
   const stdReal = realpathSync(stdPath);
   if (initReal === stdReal)
     return runtimeOps.fail(`INIT and STD must be distinct files: ${initReal}`);
+
+  return {
+    mode: "default",
+    tasks: [
+      { label: "init", jobs: "1", inputPath: initReal, prefix: "init-" },
+      { label: "std", jobs: "1", inputPath: stdReal, prefix: "std-" },
+      { label: "parallel", jobs: "4", inputPath: stdReal, prefix: "parallel-" },
+    ],
+    initReal,
+    stdReal,
+    corpusFiles: [initReal, stdReal],
+  };
+};
+
+const runTrainTasks = async (options: {
+  readonly parallelTrain: boolean;
+  readonly tasks: ReadonlyArray<TrainTask>;
+  readonly trainer: string;
+  readonly trainArgs: ReadonlyArray<string>;
+  readonly rawDir: string;
+}): Promise<ReadonlyArray<TrainerResult>> => {
+  if (options.parallelTrain) {
+    return Promise.all(
+      Arr.map(options.tasks, (task) =>
+        buildHelperOps.runTrainer({
+          task,
+          trainer: options.trainer,
+          trainArgs: options.trainArgs,
+          rawDir: options.rawDir,
+        })
+      )
+    );
+  }
+  const results: Array<TrainerResult> = [];
+  for (const task of options.tasks) {
+    results.push(
+      await buildHelperOps.runTrainer({
+        task,
+        trainer: options.trainer,
+        trainArgs: options.trainArgs,
+        rawDir: options.rawDir,
+      })
+    );
+  }
+  return results;
+};
+
+const prepareInstrumentedTrainer = (options: {
+  readonly reuseInstrumented: boolean;
+  readonly reuseInstrumentedPath: string;
+  readonly outDir: string;
+  readonly host: string;
+  readonly rustDir: string;
+  readonly genDir: string;
+  readonly rawDir: string;
+  readonly buildArgs: ReadonlyArray<string>;
+  readonly profileEnv: NodeJS.ProcessEnv;
+  readonly codegenFlags: string;
+}): {
+  readonly trainer: string;
+  readonly instrumentedBinary: string;
+} => {
+  const persistedTrainer = buildHelperOps.instrumentedBinaryPath(
+    options.outDir,
+    options.host
+  );
+  if (options.reuseInstrumented) {
+    const candidate =
+      options.reuseInstrumentedPath !== ""
+        ? resolve(options.reuseInstrumentedPath)
+        : persistedTrainer;
+    if (!runtimeOps.isExecutable(candidate)) {
+      return runtimeOps.fail(
+        `cannot reuse instrumented binary (not found or not executable): ${candidate} (run without --reuse-instrumented first or pass --reuse-instrumented=<path>)`
+      );
+    }
+    const real = realpathSync(candidate);
+    return { trainer: real, instrumentedBinary: real };
+  }
+
+  const genRes = spawnSync("cargo", [...options.buildArgs], {
+    cwd: options.rustDir,
+    env: {
+      ...options.profileEnv,
+      CARGO_TARGET_DIR: options.genDir,
+      RUSTFLAGS: buildHelperOps.joinFlags(
+        options.codegenFlags,
+        `-C profile-generate=${options.rawDir}`
+      ),
+    },
+    stdio: "inherit",
+  });
+  if (genRes.error || genRes.status !== 0)
+    return runtimeOps.fail("PGO instrumentation build failed");
+
+  const trainer = join(
+    options.genDir,
+    options.host,
+    "release",
+    "proofseam-kcheck"
+  );
+  if (!runtimeOps.isExecutable(trainer))
+    return runtimeOps.fail(`instrumented trainer binary missing: ${trainer}`);
+
+  mkdirSync(dirname(persistedTrainer), { recursive: true });
+  rmSync(persistedTrainer, { force: true });
+  copyFileSync(trainer, persistedTrainer);
+  if (!runtimeOps.isExecutable(persistedTrainer))
+    return runtimeOps.fail(
+      `persisted instrumented binary is not executable: ${persistedTrainer}`
+    );
+
+  return {
+    trainer,
+    instrumentedBinary: realpathSync(persistedTrainer),
+  };
+};
+
+const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
+  const parsed = parseBuildArgs(args);
+  if (!parsed.ok) {
+    process.stderr.write(`error: ${parsed.error}\n${buildUsage()}`);
+    process.exit(2);
+  }
+  if (parsed.help) {
+    process.stdout.write(buildUsage());
+    return;
+  }
+  const opts = parsed.value;
+
+  const paths = resolveBuildPaths({
+    repoFlag: opts.repoFlag,
+    outDirFlag: opts.outDirFlag,
+    defaultRoot: ROOT,
+  });
+  if (!runtimeOps.isReadableFile(join(paths.rustDir, "Cargo.toml")))
+    return runtimeOps.fail(
+      `missing Rust workspace Cargo.toml in ${paths.rustDir}`
+    );
+
+  const plan = resolveTrainingPlan({
+    corpora: opts.corpora,
+    initPath: opts.initPath,
+    stdPath: opts.stdPath,
+    positional: opts.positional,
+  });
 
   const rustcVvRes = runtimeOps.capture("rustc", ["-vV"], paths.repoDir);
   if (rustcVvRes.status !== 0)
@@ -153,7 +258,10 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       CARGO_PROFILE_RELEASE_OPT_LEVEL: "3",
     };
 
-    const codegenFlags = buildHelperOps.pgoCodegenFlags(targetCpu);
+    const codegenFlags = buildHelperOps.pgoCodegenFlags(
+      opts.targetCpu,
+      opts.extraRustflags
+    );
     const buildArgs = [
       "build",
       "--locked",
@@ -164,107 +272,53 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       "proofseam-kcheck",
     ];
 
-    const genRes = spawnSync("cargo", buildArgs, {
-      cwd: paths.rustDir,
-      env: {
-        ...profileEnv,
-        CARGO_TARGET_DIR: genDir,
-        RUSTFLAGS: buildHelperOps.joinFlags(
-          codegenFlags,
-          `-C profile-generate=${rawDir}`
-        ),
-      },
-      stdio: "inherit",
+    const prepared = prepareInstrumentedTrainer({
+      reuseInstrumented: opts.reuseInstrumented,
+      reuseInstrumentedPath: opts.reuseInstrumentedPath,
+      outDir: paths.outDir,
+      host,
+      rustDir: paths.rustDir,
+      genDir,
+      rawDir,
+      buildArgs,
+      profileEnv,
+      codegenFlags,
     });
-    if (genRes.error || genRes.status !== 0)
-      return runtimeOps.fail("PGO instrumentation build failed");
-
-    const trainer = join(genDir, host, "release", "proofseam-kcheck");
-    if (!runtimeOps.isExecutable(trainer))
-      return runtimeOps.fail(`instrumented trainer binary missing: ${trainer}`);
 
     const trainStarted = runtimeOps.readMonotonicNanos();
-    let trainInit: TrainerResult;
-    let trainStd: TrainerResult;
-    let trainJobs: TrainerResult;
-    if (parallelTrain) {
-      [trainInit, trainStd, trainJobs] = await Promise.all([
-        buildHelperOps.runTrainer({
-          label: "init",
-          trainer,
-          trainArgs,
-          inputPath: initReal,
-          rawDir,
-          prefix: "init-",
-        }),
-        buildHelperOps.runTrainer({
-          label: "std",
-          trainer,
-          trainArgs,
-          inputPath: stdReal,
-          rawDir,
-          prefix: "std-",
-        }),
-        buildHelperOps.runTrainer({
-          label: "parallel",
-          trainer,
-          trainArgs,
-          inputPath: stdReal,
-          rawDir,
-          prefix: "parallel-",
-        }),
-      ]);
-    } else {
-      trainInit = await buildHelperOps.runTrainer({
-        label: "init",
-        trainer,
-        trainArgs,
-        inputPath: initReal,
-        rawDir,
-        prefix: "init-",
-      });
-      trainStd = await buildHelperOps.runTrainer({
-        label: "std",
-        trainer,
-        trainArgs,
-        inputPath: stdReal,
-        rawDir,
-        prefix: "std-",
-      });
-      trainJobs = await buildHelperOps.runTrainer({
-        label: "parallel",
-        trainer,
-        trainArgs,
-        inputPath: stdReal,
-        rawDir,
-        prefix: "parallel-",
-      });
-    }
+    const trainResults = await runTrainTasks({
+      parallelTrain: opts.parallelTrain,
+      tasks: plan.tasks,
+      trainer: prepared.trainer,
+      trainArgs: opts.trainArgs,
+      rawDir,
+    });
     const trainFinished = runtimeOps.readMonotonicNanos();
     const trainTotalMs = runtimeOps.elapsedMs(trainStarted, trainFinished);
 
-    buildHelperOps.emitTrainerOutput(trainInit);
-    buildHelperOps.emitTrainerOutput(trainStd);
-    buildHelperOps.emitTrainerOutput(trainJobs);
+    for (const res of trainResults) {
+      buildHelperOps.emitTrainerOutput(res);
+    }
 
-    if (trainInit.status !== 0 || trainInit.errorMessage !== "")
-      return runtimeOps.fail("INIT PGO training run failed");
-    if (trainStd.status !== 0 || trainStd.errorMessage !== "")
-      return runtimeOps.fail("STD PGO training run failed");
-    if (trainJobs.status !== 0 || trainJobs.errorMessage !== "")
-      return runtimeOps.fail("parallel STD PGO training run failed");
+    for (const res of trainResults) {
+      if (res.status !== 0 || res.errorMessage !== "") {
+        return runtimeOps.fail(`${res.label} PGO training run failed`);
+      }
+    }
 
-    const initRaw = buildHelperOps.collectProfrawFiles(rawDir, "init-");
-    if (initRaw.length === 0)
-      return runtimeOps.fail("no non-empty INIT profile data generated");
-
-    const stdRaw = buildHelperOps.collectProfrawFiles(rawDir, "std-");
-    if (stdRaw.length === 0)
-      return runtimeOps.fail("no non-empty STD profile data generated");
-
-    const jobsRaw = buildHelperOps.collectProfrawFiles(rawDir, "parallel-");
-    if (jobsRaw.length === 0)
-      return runtimeOps.fail("no non-empty parallel profile data generated");
+    const profrawCounts: Array<{
+      readonly label: string;
+      readonly count: number;
+    }> = [];
+    for (const task of plan.tasks) {
+      const files = buildHelperOps.collectProfrawFiles(rawDir, task.prefix);
+      if (files.length === 0) {
+        return runtimeOps.fail(
+          `no non-empty ${task.label} profile data generated`
+        );
+      }
+      profrawCounts.push({ label: task.label, count: files.length });
+    }
 
     const allRaw = Arr.map(
       Arr.sort(
@@ -287,10 +341,9 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
 
     const mergeWarnings = countProfileWarnings(mergeRes.stderr);
 
-    const [profdataSha256, initSha256, stdSha256] = await Promise.all([
+    const [profdataSha256, ...corpusHashes] = await Promise.all([
       runtimeOps.sha256File(mergedPath),
-      runtimeOps.sha256File(initReal),
-      runtimeOps.sha256File(stdReal),
+      ...Arr.map(plan.corpusFiles, (file) => runtimeOps.sha256File(file)),
     ]);
 
     const useRes = runtimeOps.capture("cargo", buildArgs, paths.rustDir, {
@@ -317,23 +370,44 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
     const gitHead = buildHelperOps.readGitHead(paths.repoDir);
 
     writeFileSync(join(paths.outDir, "host"), `${host}\n`, "utf8");
+    const corpusInfoLines =
+      plan.mode === "default"
+        ? [
+            `init_path=${plan.initReal}`,
+            `init_sha256=${corpusHashes[0] ?? ""}`,
+            `std_path=${plan.stdReal}`,
+            `std_sha256=${corpusHashes[1] ?? ""}`,
+          ]
+        : Arr.flatMap(plan.corpusFiles, (file, idx) => [
+            `corpus_${String(idx)}_path=${file}`,
+            `corpus_${String(idx)}_sha256=${corpusHashes[idx] ?? ""}`,
+          ]);
+
     const infoLines = [
       `repo_dir=${paths.repoDir}`,
       `git_head=${gitHead}`,
       `out_dir=${paths.outDir}`,
       `host=${host}`,
       `cpu_model=${cpuModel}`,
-      `target_cpu=${targetCpu}`,
+      `target_cpu=${opts.targetCpu}`,
+      `extra_rustflags=${opts.extraRustflags}`,
       `rustflags=${codegenFlags}`,
-      `train_mode=${parallelTrain ? "parallel" : "serial"}`,
-      `train_init_ms=${String(trainInit.durationMs)}`,
-      `train_std_ms=${String(trainStd.durationMs)}`,
-      `train_parallel_ms=${String(trainJobs.durationMs)}`,
+      `instrumented_reused=${opts.reuseInstrumented ? "true" : "false"}`,
+      `instrumented_binary=${prepared.instrumentedBinary}`,
+      `corpus_mode=${plan.mode}`,
+      `train_mode=${opts.parallelTrain ? "parallel" : "serial"}`,
+      ...Arr.map(
+        trainResults,
+        (res) =>
+          `train_${Str.replaceAll("-", "_")(res.label)}_ms=${String(res.durationMs)}`
+      ),
       `train_total_ms=${String(trainTotalMs)}`,
-      `train_args=${Arr.join(trainArgs, " ")}`,
-      `profraw_init_count=${String(initRaw.length)}`,
-      `profraw_std_count=${String(stdRaw.length)}`,
-      `profraw_parallel_count=${String(jobsRaw.length)}`,
+      `train_args=${Arr.join(opts.trainArgs, " ")}`,
+      ...Arr.map(
+        profrawCounts,
+        (entry) =>
+          `profraw_${Str.replaceAll("-", "_")(entry.label)}_count=${String(entry.count)}`
+      ),
       "profile_panic=abort",
       "profile_overflow_checks=true",
       "profile_lto=fat",
@@ -341,10 +415,7 @@ const runBuild = async (args: ReadonlyArray<string>): Promise<void> => {
       "profile_opt_level=3",
       `llvm_profdata=${profdata.path}`,
       `llvm_profdata_version=${Str.trim(Str.replaceAll(/\n/gu, " ")(profdata.version))}`,
-      `init_path=${initReal}`,
-      `init_sha256=${initSha256}`,
-      `std_path=${stdReal}`,
-      `std_sha256=${stdSha256}`,
+      ...corpusInfoLines,
       `profdata_sha256=${profdataSha256}`,
       `merge_warnings=${String(mergeWarnings)}`,
       `profile_warnings=${String(profileWarnings)}`,

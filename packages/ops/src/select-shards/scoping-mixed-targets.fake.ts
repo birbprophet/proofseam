@@ -123,12 +123,21 @@ export const checkSpecsContractAndMixedTargets = ({
       triggers,
       context: ctx,
     });
-    assert.deepStrictEqual([...arenaPlan.ids], ["packages", "core-mbt"]);
+    assert.deepStrictEqual(
+      [...arenaPlan.ids],
+      ["formal", "packages", "core-mbt"]
+    );
     assert.isFalse(arenaPlan.fullFormal);
     assert.deepStrictEqual(arenaPlan.coreFiles, []);
     assert.deepStrictEqual(arenaPlan.dogfoodModules, []);
+    const arenaSourceOnlyPlan = selectPlan({
+      files: ["packages/ops/src/arena-kcheck.ts"],
+      triggers,
+      context: ctx,
+    });
+    assert.deepStrictEqual([...arenaSourceOnlyPlan.ids], ["packages"]);
     const arenaOut = buildSelectOutput({
-      ...arenaPlan,
+      ...arenaSourceOnlyPlan,
       suites: SUITES,
       changed: ["packages/ops/src/arena-kcheck.ts"],
       coreCandidates,
