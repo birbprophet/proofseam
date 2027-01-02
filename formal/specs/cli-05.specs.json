@@ -607,6 +607,10 @@
         "packages/cli/src/seam-artifact-cache.ts",
         "packages/cli/src/seam-preconditions.ts",
         "packages/cli/src/seam-runner.ts",
+        "packages/cli/src/seam-runner/support.ts",
+        "packages/cli/src/seam-runner/worker.ts",
+        "packages/cli/src/seam-runner/runner.ts",
+        "packages/cli/src/seam-runner/cli.ts",
         "packages/cli/src/seam-runner-exec.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index-helpers.ts",
@@ -630,7 +634,7 @@
           "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
         },
         {
-          "file": "packages/cli/src/seam-runner.ts",
+          "file": "packages/cli/src/seam-runner/worker.ts",
           "find": "        if (lookup.success._tag === \"Corrupted\") {",
           "replace": "        if (false && lookup.success._tag === \"Corrupted\") {",
           "killedBy": "restores .olean and .wasm artifacts from content-addressed CoW cache and fails closed on every corruption mode"
@@ -648,19 +652,19 @@
           "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
         },
         {
-          "file": "packages/cli/src/seam-runner.ts",
+          "file": "packages/cli/src/seam-runner/runner.ts",
           "find": "  if (!preCheck.ok) {",
           "replace": "  if (false) {",
           "killedBy": "enforces declarative build-artifact preconditions fail-fast across missing, corrupt, non-executable, symlink, and digest-mismatch matrices"
         },
         {
-          "file": "packages/cli/src/seam-runner.ts",
+          "file": "packages/cli/src/seam-runner/worker.ts",
           "find": "          if (execRes.timedOut) {",
           "replace": "          if (false) {",
           "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
         },
         {
-          "file": "packages/cli/src/seam-runner.ts",
+          "file": "packages/cli/src/seam-runner/runner.ts",
           "find": "  const totalBudgetExceeded =\n    totalElapsedMs > totalWallClockCapMs ||\n    A.some(outcomes, (o) => o.status === \"budget-exceeded\");",
           "replace": "  const totalBudgetExceeded = false;",
           "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
@@ -672,7 +676,7 @@
           "killedBy": "executes independent seams in parallel with DAG ordering, enforces per-seam and total wall-clock caps, and exposes proofseam seam-run CLI"
         },
         {
-          "file": "packages/cli/src/seam-runner.ts",
+          "file": "packages/cli/src/seam-runner/worker.ts",
           "find": "        flags: seam.cache?.flags ?? [],\n        argv: seam.command ?? [],",
           "replace": "        flags: [...(seam.cache?.flags ?? []), ...(seam.command ?? [])],\n        argv: [],",
           "killedBy": "hashes global invalidators fail-closed, selects cache.extraInputs with dependents, tracks Lean multi-module imports, and separates flags from argv"
