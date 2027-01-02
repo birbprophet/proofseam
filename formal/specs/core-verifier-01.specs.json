@@ -18,6 +18,8 @@
         "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/verifier/lean-ts-conformance/part-01.jsonl",
         "packages/core/src/verifier/lean-ts-conformance/part-02.jsonl"
       ],
@@ -77,7 +79,7 @@
           "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
-          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "file": "packages/core/src/verifier/vacuity-gate/mutations.ts",
           "find": "if (Arr.some(results, (r) => r.outcome === \"survived\"))",
           "replace": "if (Arr.every(results, (r) => r.outcome === \"survived\"))",
           "killedBy": "Lean differential conformance > replays every generated tape"
@@ -296,6 +298,8 @@
         "packages/core/src/verifier/nanoda-quorum/quorum.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/tape-replay.fake.ts"
       ],
       "breaks": [
@@ -396,13 +400,13 @@
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle rejects forged exports, prohibited axioms, wildcard approvals, and quorum dissent"
         },
         {
-          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "file": "packages/core/src/verifier/vacuity-gate/mutations.ts",
           "find": "(ledger.expectedDigest ?? digest) !== digest",
           "replace": "false",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle enforces vacuity gate precedence, non-negation requirement, and tamper-evident digests"
         },
         {
-          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "file": "packages/core/src/verifier/vacuity-gate/mutations.ts",
           "find": "Arr.every(required, (m) => killed.has(key(m)))",
           "replace": "true",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle enforces vacuity gate precedence, non-negation requirement, and tamper-evident digests"
@@ -502,35 +506,38 @@
     "packages/core/src/verifier/driver-cache.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/tape-replay.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "shared !== undefined && sandboxed",
           "replace": "shared !== undefined",
           "killedBy": "shares a driver only inside one effective sandbox and leaves no failed build behind"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "      unkept = d;\n",
           "replace": "",
           "killedBy": "shares a driver only inside one effective sandbox and leaves no failed build behind"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "const key = `${sandboxBin}|${k}|${sr}",
           "replace": "const key = `${k}|${sr}",
           "killedBy": "shares a driver only inside one effective sandbox and leaves no failed build behind"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "            unkeptDrv = d;\n",
           "replace": "",
           "killedBy": "cleans up failed and interrupted builds immediately on a long-lived verifier backend"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "            if (bin !== \"\") {\n              cache.set(key, pair);\n              unkeptDrv = \"\";\n            }",
           "replace": "            cache.set(key, pair);\n            unkeptDrv = \"\";",
           "killedBy": "cleans up failed and interrupted builds immediately on a long-lived verifier backend"
@@ -538,34 +545,39 @@
       ]
     },
     "packages/core/src/verifier/executable-identity.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts"
+      ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "return Object.freeze({ path: real, sha256: hashRegularExecFd(fd) });",
           "replace": "return Object.freeze({ path: candidate, sha256: hashRegularExecFd(fd) });",
           "killedBy": "resolves executable identity fail-closed across every fault mode"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "return `sha256:${hash.digest(\"hex\")}`;",
           "replace": "return `sha256:${\"0\".repeat(64)}`;",
           "killedBy": "resolves executable identity fail-closed across every fault mode"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "if (P.isAbsolute(raw)) return verifyExecCandidate(raw);",
           "replace": "if (false) return verifyExecCandidate(raw);",
           "killedBy": "resolves executable identity fail-closed across every fault mode"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "if (Result.isFailure(hit)) fail({ msg: `Missing executable ${b}` });",
           "replace": "if (Result.isFailure(hit)) return b;",
           "killedBy": "spawns exact resolved path independent of poisoned PATH and rejects missing resolveBins"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "if (Result.isSuccess(hit)) return hit;",
           "replace": "if (Result.isFailure(hit)) return hit;",
           "killedBy": "spawns exact resolved path independent of poisoned PATH and rejects missing resolveBins"
@@ -573,88 +585,93 @@
       ]
     },
     "packages/core/src/verifier/executable-toctou.mbt.test.ts": {
-      "covers": ["packages/core/src/verifier/sandbox.ts"],
+      "covers": [
+        "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts"
+      ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "if (C.sha256Digest(bytes) !== sha256)",
           "replace": "if (false)",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "  if (sha256 === undefined)\n    return Result.fail(",
           "replace": "  if (false)\n    return Result.fail(",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;",
           "replace": "constants.O_RDONLY | constants.O_NONBLOCK;",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "if (!st.isFile() || (st.mode & 0o111) === 0)",
           "replace": "if (!st.isFile())",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "    EXEC_PINS.set(verified.success.path, verified.success.sha256);",
           "replace": "    EXEC_PINS.size;",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "  STAGED_EXECS.set(staged, { path: command, sha256 });\n",
           "replace": "",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "stream: Stream.succeed(staged),",
           "replace": "stream: Stream.fromEffect(Effect.sync(() => readFileSync(pinned?.path ?? \"\"))),",
           "killedBy": "executes the verified bytes when the host file is swapped after verification"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "    \"--ro-bind-data\",\n    String(STAGED_FD),\n    command,",
           "replace": "    \"--ro-bind\",\n    command,\n    command,",
           "killedBy": "executes the verified bytes when the host file is swapped after verification"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "if (i.root === i.command || !under({ r: i.root, t: i.command }))",
           "replace": "if (true)",
           "killedBy": "executes the verified bytes when the host file is swapped after verification"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "const sha256 = exposed ? undefined : EXEC_PINS.get(command);",
           "replace": "const sha256 = EXEC_PINS.get(command);",
           "killedBy": "refuses before spawn every executable that differs from its verified identity"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "\n        if (r._tag === \"Success\" && pinExec(out)) bin = out;",
           "replace": "\n        if (r._tag === \"Success\" && isExec(out)) bin = out;",
           "killedBy": "refuses a cached compiled driver that was swapped after compilation"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/driver-cache.ts",
           "find": "\n              if (r._tag === \"Success\" && pinExec(out)) bin = out;",
           "replace": "\n              if (r._tag === \"Success\" && isExec(out)) bin = out;",
           "killedBy": "refuses a cached compiled driver that was swapped after compilation"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/exec.ts",
           "find": "    \"--remount-ro\",\n    \"/\",\n",
           "replace": "",
           "killedBy": "keeps the staged executable mounted when its host path is replaced after sandbox entry"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "if (pr._tag === \"Success\") return [true, raw, p] as const;",
           "replace": "if (pr._tag === \"Success\") return [false] as const;",
           "killedBy": "keeps the staged executable mounted when its host path is replaced after sandbox entry"

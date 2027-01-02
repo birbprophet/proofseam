@@ -114,6 +114,7 @@
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
         "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
         "packages/core/src/verifier/lean-services.fake.ts"
@@ -137,7 +138,11 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit.mbt.test.ts",
         "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
@@ -162,6 +167,7 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -189,6 +195,7 @@
     "packages/core/src/verifier/module-graph-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/module-workers.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -196,7 +203,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "Effect.mapError(afterModules(args)),",
           "replace": "",
           "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
@@ -344,6 +351,9 @@
         "packages/core/src/tool-path.ts",
         "packages/core/src/sandbox-diagnostics.ts",
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/realize/proc.ts",
         "packages/core/src/realize/rust-guard.ts",
         "packages/core/src/realize/rust-toolchain.ts"
@@ -374,7 +384,7 @@
           "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "Effect.timeout(Duration.seconds(5)),",
           "replace": "Effect.timeout(Duration.millis(800)),",
           "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"
@@ -386,7 +396,7 @@
           "killedBy": "sandbox preflight and fallback tool lookup searches existing PATH before absolute HOME fallback tool dirs and ignores missing, empty, or relative HOME"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "        800\n      )",
           "replace": "        5000\n      )",
           "killedBy": "sandbox preflight and fallback tool lookup classifies missing bwrap, userns blocked, AppArmor profile, timeout, and other failures using fake executables"

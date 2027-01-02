@@ -159,6 +159,7 @@
     "packages/core/src/verifier/forbidden-seam.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/forbidden-decls.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -170,13 +171,13 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "if (forbidden.length > 0)\n        yield* sync",
           "replace": "if (false)\n        yield* sync",
           "killedBy": "verifies a module only when no theorem in its whole closure reaches a forbidden declaration"
         },
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "              ...forbidden,\n              ...sc.closure,",
           "replace": "              ...forbidden,\n              ...local.closure,",
           "killedBy": "verifies a module only when no theorem in its whole closure reaches a forbidden declaration"

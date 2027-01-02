@@ -337,6 +337,7 @@
     "packages/core/src/verifier/independent-kernel-signing.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/staged-harness.fake.ts"
       ],
