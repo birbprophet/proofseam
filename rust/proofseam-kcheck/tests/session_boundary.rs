@@ -1,12 +1,11 @@
 mod mirror;
 
 use std::error::Error;
-use std::io::{ErrorKind, Write};
-use std::path::Path;
-use std::process::{Command, Stdio};
 
 #[path = "session_boundary/differential.rs"]
 mod differential;
+#[path = "support/lake_oracle.rs"]
+mod lake_oracle;
 #[path = "session_boundary/oracle.rs"]
 mod oracle;
 #[path = "session_boundary/probes.rs"]
@@ -51,38 +50,10 @@ fn seed_count(default: u32) -> Result<u32> {
 }
 
 fn live_oracle(seed: u32) -> Result<Option<String>> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let build = match Command::new("lake")
-        .current_dir(&dir)
-        .args(["build", "proofseam.kcheck.session"])
-        .status()
-    {
-        Ok(status) => status,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    assert!(build.success(), "Lean session oracle build failed: {build}");
-    let mut child = Command::new("lake")
-        .current_dir(dir)
-        .args(["env", "lean", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
     let script = format!(
         "import proofseam.kcheck.session\n#eval (Proofseam.KCheck.Session.vectors {seed}).forM IO.println\n"
     );
-    child
-        .stdin
-        .take()
-        .ok_or("missing Lean stdin")?
-        .write_all(script.as_bytes())?;
-    let output = child.wait_with_output()?;
-    let rows = String::from_utf8(output.stdout)?;
-    assert!(
-        output.status.success(),
-        "Lean session oracle failed: {rows}"
-    );
-    Ok(Some(rows))
+    lake_oracle::run_live_oracle("proofseam.kcheck.session", &script, "session oracle")
 }
 
 #[test]

@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
+import { withLakeWorkspaceLockPromise } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -146,6 +147,14 @@ it.effect(
                 path.join(REPO_ROOT, "node_modules"),
                 path.join(root, "node_modules")
               );
+              fs.symlinkSync(
+                path.join(REPO_ROOT, "tsconfig.json"),
+                path.join(root, "tsconfig.json")
+              );
+              fs.symlinkSync(
+                path.join(REPO_ROOT, "packages/core"),
+                path.join(root, "packages/core")
+              );
               for (const file of [
                 script,
                 "packages/ops/src/lean-check-static.ts",
@@ -237,6 +246,14 @@ it.effect(
         fs.symlinkSync(
           path.join(REPO_ROOT, "node_modules"),
           path.join(root, "node_modules")
+        );
+        fs.symlinkSync(
+          path.join(REPO_ROOT, "tsconfig.json"),
+          path.join(root, "tsconfig.json")
+        );
+        fs.symlinkSync(
+          path.join(REPO_ROOT, "packages/core"),
+          path.join(root, "packages/core")
         );
         for (const file of [
           script,
@@ -349,3 +366,100 @@ printf '{"outputs":"%s"}' "$hash" > "$out.trace"`
     }),
   60_000
 );
+
+it("lean:check enforces Lake workspace lock, sets GIT_OPTIONAL_LOCKS=0, and releases lock on failure", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "lean-lock-check-"));
+  try {
+    const script = "packages/ops/src/lean-check.ts";
+    const lean = path.join(root, "lean");
+    const build = path.join(lean, ".lake/build");
+    const bin = path.join(build, "bin");
+    const lib = path.join(build, "lib/lean");
+    for (const dir of [
+      bin,
+      lib,
+      path.join(lean, "pbt"),
+      path.join(root, "packages/ops/src"),
+    ]) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    fs.symlinkSync(
+      path.join(REPO_ROOT, "node_modules"),
+      path.join(root, "node_modules")
+    );
+    fs.symlinkSync(
+      path.join(REPO_ROOT, "tsconfig.json"),
+      path.join(root, "tsconfig.json")
+    );
+    fs.symlinkSync(
+      path.join(REPO_ROOT, "packages/core"),
+      path.join(root, "packages/core")
+    );
+    for (const file of [
+      script,
+      "packages/ops/src/lean-check-static.ts",
+      "lean/lean-toolchain",
+      "lean/lakefile.toml",
+    ]) {
+      fs.copyFileSync(path.join(REPO_ROOT, file), path.join(root, file));
+    }
+    for (const name of ["proofseam", "plausiblecheck"]) {
+      fs.writeFileSync(
+        path.join(lean, name === "proofseam" ? "" : "pbt", `${name}.lean`),
+        "import Std\n"
+      );
+      fs.writeFileSync(path.join(lib, `${name}.olean`), "");
+    }
+    const envLog = path.join(root, "lake-git-env");
+    fs.writeFileSync(
+      path.join(bin, "lake"),
+      `#!/bin/sh\nprintf '%s' "\${GIT_OPTIONAL_LOCKS:-unset}" > "${envLog}"\nexit 19\n`,
+      { mode: 0o755 }
+    );
+    for (const name of ["rustc", "leanchecker", "lean"]) {
+      fs.writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 0\n", {
+        mode: 0o755,
+      });
+    }
+    const contended = await withLakeWorkspaceLockPromise({
+      workspaceDir: lean,
+      timeoutMs: 1_000,
+      pollMs: 10,
+      run: () =>
+        Promise.resolve(
+          spawnSync("bun", [script], {
+            cwd: root,
+            encoding: "utf8",
+            env: {
+              ...process.env,
+              ELAN_HOME: build,
+              PROOFSEAM_LAKE_LOCK_TIMEOUT_MS: "80",
+            },
+          })
+        ),
+    });
+    assert.notStrictEqual(contended.status, 0);
+    assert.isFalse(fs.existsSync(envLog));
+
+    const released = spawnSync("bun", [script], {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        ELAN_HOME: build,
+        PROOFSEAM_LAKE_LOCK_TIMEOUT_MS: "2000",
+      },
+    });
+    assert.strictEqual(released.status, 19);
+    assert.strictEqual(fs.readFileSync(envLog, "utf8"), "0");
+    const unlocked = await withLakeWorkspaceLockPromise({
+      workspaceDir: lean,
+      timeoutMs: 0,
+      pollMs: 10,
+      run: () => Promise.resolve("reacquired"),
+    });
+    assert.strictEqual(unlocked, "reacquired");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

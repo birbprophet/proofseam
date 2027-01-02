@@ -4,6 +4,10 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  LAKE_GIT_ENV,
+  withLakeWorkspaceLockPromise,
+} from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -41,6 +45,7 @@ const readEnv = (key: string, fallback: string): string =>
 
 const env = {
   ...process.env,
+  ...LAKE_GIT_ENV,
   LEAN_NUM_THREADS: "1",
   PATH: `${join(readEnv("ELAN_HOME", join(homedir(), ".elan")), "bin")}${delimiter}${readEnv("PATH", "")}`,
 };
@@ -328,18 +333,38 @@ const requirePureModules = (): string => {
   );
 };
 
+const readLockTimeoutMs = (): number | undefined => {
+  const raw = readEnv("PROOFSEAM_LAKE_LOCK_TIMEOUT_MS", "");
+  if (Str.trim(raw) === "") return undefined;
+  if (!/^\d+$/u.test(Str.trim(raw)))
+    throw new Error(
+      `kcheck-self-check: invalid PROOFSEAM_LAKE_LOCK_TIMEOUT_MS=${raw}`
+    );
+  return Number(Str.trim(raw));
+};
+
 process.stdout.write(
   `kcheck-self-check: realize contract ok: ${requirePureModules()}\n`
 );
 
-const [{ targets, modules }] = await Promise.all([
-  listTargets(),
-  buildChecker(),
-]);
-const [summary] = await Promise.all([
-  checkLibrary(targets),
-  checkRejections(targets),
-]);
+const lockTimeoutMs = readLockTimeoutMs();
+const runLocked = <A>(run: () => Promise<A>) =>
+  withLakeWorkspaceLockPromise({
+    workspaceDir: leanDir,
+    ...(lockTimeoutMs === undefined ? {} : { timeoutMs: lockTimeoutMs }),
+    run,
+  });
+const checkerReady = buildChecker();
+void checkerReady.catch(() => undefined);
+const { targets, modules, summary } = await runLocked(async () => {
+  const listed = await listTargets();
+  await checkerReady;
+  const [checked] = await Promise.all([
+    checkLibrary(listed.targets),
+    checkRejections(listed.targets),
+  ]);
+  return { ...listed, summary: checked };
+});
 process.stdout.write(
   `${summary}\nkcheck-self-check: ok modules=${String(modules)} targets=${String(targets.length)}\n`
 );

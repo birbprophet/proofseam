@@ -7,6 +7,7 @@ import * as R from "effect/Result";
 import * as Str from "effect/String";
 
 import { readUtf8Strict } from "../strict-utf8.ts";
+import { LAKE_GIT_ENV, withLakeWorkspaceLock } from "./lake-lock.ts";
 import {
   buildLakeWfailArgs,
   checkLakeWfailOutput,
@@ -160,56 +161,80 @@ export const auditLeanProofRoot = (i: {
     const timeoutMs = i.timeoutMs ?? 90_000;
     const tcPath = join(i.rootDir, "lean-toolchain");
     const tcRes = R.try(() => Str.trim(readUtf8Strict(tcPath)));
-    const env =
-      R.isSuccess(tcRes) && tcRes.success !== ""
+    const env = {
+      ...LAKE_GIT_ENV,
+      ...(R.isSuccess(tcRes) && tcRes.success !== ""
         ? { ELAN_TOOLCHAIN: tcRes.success }
-        : undefined;
-    const buildRes = yield* runToolchainProc({
-      cmd: lakeBin,
-      args: buildArgs,
-      cwd: i.rootDir,
-      ...(env === undefined ? {} : { env }),
-      timeoutMs,
-    });
-    const buildCheck = checkLakeWfailOutput(buildRes);
-    if (R.isFailure(buildCheck))
-      return makeFail({
-        code: buildCheck.failure.code,
-        error: buildCheck.failure.message,
-        aeneasImports: scan.success.aeneasImports,
-        scannedFiles: scan.success.scannedFiles,
-        buildArgs,
-      });
-    const axiomsRes = yield* runToolchainProc({
-      cmd: lakeBin,
-      args: ["env", "lean", ...STRICT_LEAN_FLAGS, "--stdin"],
-      cwd: i.rootDir,
-      ...(env === undefined ? {} : { env }),
-      input: scriptRes.success,
-      timeoutMs,
-    });
-    const parsed = parsePrintAxiomsOutput({
-      result: axiomsRes,
-      nonce,
-      theorems: i.theorems,
-      localModules: scan.success.scannedModules,
-      allowedAxioms: i.allowedAxioms,
-    });
-    if (R.isFailure(parsed))
-      return makeFail({
-        code: parsed.failure.code,
-        error: parsed.failure.message,
-        aeneasImports: scan.success.aeneasImports,
-        scannedFiles: scan.success.scannedFiles,
-        buildArgs,
-      });
-    return {
-      ok: true,
-      rootDir: i.rootDir,
-      aeneasImports: [...scan.success.aeneasImports],
-      scannedFiles: scan.success.scannedFiles,
-      buildArgs: [...buildArgs],
-      theoremAxioms: [...parsed.success],
-      findings: [],
+        : {}),
     };
+    const locked = yield* withLakeWorkspaceLock({
+      workspaceDir: i.rootDir,
+      timeoutMs,
+      effect: E.gen(function* () {
+        const buildRes = yield* runToolchainProc({
+          cmd: lakeBin,
+          args: buildArgs,
+          cwd: i.rootDir,
+          env,
+          timeoutMs,
+        });
+        const buildCheck = checkLakeWfailOutput(buildRes);
+        if (R.isFailure(buildCheck))
+          return makeFail({
+            code: buildCheck.failure.code,
+            error: buildCheck.failure.message,
+            aeneasImports: scan.success.aeneasImports,
+            scannedFiles: scan.success.scannedFiles,
+            buildArgs,
+          });
+        const axiomsRes = yield* runToolchainProc({
+          cmd: lakeBin,
+          args: ["env", "lean", ...STRICT_LEAN_FLAGS, "--stdin"],
+          cwd: i.rootDir,
+          env,
+          input: scriptRes.success,
+          timeoutMs,
+        });
+        const parsed = parsePrintAxiomsOutput({
+          result: axiomsRes,
+          nonce,
+          theorems: i.theorems,
+          localModules: scan.success.scannedModules,
+          allowedAxioms: i.allowedAxioms,
+        });
+        if (R.isFailure(parsed))
+          return makeFail({
+            code: parsed.failure.code,
+            error: parsed.failure.message,
+            aeneasImports: scan.success.aeneasImports,
+            scannedFiles: scan.success.scannedFiles,
+            buildArgs,
+          });
+        return {
+          ok: true,
+          rootDir: i.rootDir,
+          aeneasImports: [...scan.success.aeneasImports],
+          scannedFiles: scan.success.scannedFiles,
+          buildArgs: [...buildArgs],
+          theoremAxioms: [...parsed.success],
+          findings: [],
+        } satisfies LeanProofRootAuditReport;
+      }),
+    }).pipe(
+      E.catch((lockErr) => {
+        let code: LeanRootAuditErrorCode = "lake-build-failed";
+        if (lockErr.code === "symlink-rejected") code = "symlink-rejected";
+        else if (lockErr.code === "lock-timeout") code = "timeout";
+        return E.succeed(
+          makeFail({
+            code,
+            error: lockErr.message,
+            aeneasImports: scan.success.aeneasImports,
+            scannedFiles: scan.success.scannedFiles,
+            buildArgs,
+          })
+        );
+      })
+    );
+    return locked;
   });

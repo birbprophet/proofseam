@@ -432,6 +432,100 @@
           "killedBy": "cli verifierDepConfig resolves pinned Aeneas leanPaths, leanDeps, and maxTcbLoc deterministically"
         }
       ]
+    },
+    "packages/core/src/realize/lake-lock.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/realize/lake-lock.ts",
+        "packages/core/src/realize/lean-root-audit.ts",
+        "packages/core/src/realize/index.ts"
+      ],
+      "timeoutSeconds": 60,
+      "breaks": [
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "if (raw.length === 0 || raw.length > MAX_LOCK_FILE_BYTES)",
+          "replace": "if (raw.length === 0)",
+          "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "if (!Number.isSafeInteger(pid) || pid < 1 || pid > MAX_PID)\n    return R.fail(\"Lake lock record pid out of range\");",
+          "replace": "if (!Number.isSafeInteger(pid) || pid < 0)\n    return R.fail(\"Lake lock record pid out of range\");",
+          "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  Number.isSafeInteger(value) && value >= min",
+          "replace": "  Number.isSafeInteger(value)",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  if (rawStat.success.isSymbolicLink())",
+          "replace": "  if (false && rawStat.success.isSymbolicLink())",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "    if (existingLake.isSymbolicLink())",
+          "replace": "    if (false && existingLake.isSymbolicLink())",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "    if (!existingLake.isDirectory())",
+          "replace": "    if (false && !existingLake.isDirectory())",
+          "killedBy": "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  if (result.status === FLOCK_CONTENDED_EXIT) return { kind: \"busy\" };",
+          "replace": "  if (result.status === FLOCK_CONTENDED_EXIT) return { kind: \"acquired\" };",
+          "killedBy": "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "    if (locked.success === \"busy\") return { kind: \"busy\" };",
+          "replace": "    if (false && locked.success === \"busy\") return { kind: \"busy\" };",
+          "killedBy": "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "  closeFdQuietly(handle.fd);",
+          "replace": "  void handle.fd;",
+          "killedBy": "serializes concurrent contenders with OS flock, preserves the lock inode without unlinking, enforces deadlines, and recovers immediately on crash, failure, or interruption"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "      if (afterSleep >= cfg.timeoutMs)\n        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);",
+          "replace": "      if (false && afterSleep >= cfg.timeoutMs)\n        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);",
+          "killedBy": "rejects expired deadlines before retrying after sleep even when the lock becomes free"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "GIT_OPTIONAL_LOCKS: \"0\",",
+          "replace": "GIT_OPTIONAL_LOCKS: \"1\",",
+          "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "find": "      ...LAKE_GIT_ENV,\n",
+          "replace": "",
+          "killedBy": "auditLeanProofRoot serializes concurrent Lake runs on one proof root with GIT_OPTIONAL_LOCKS=0 and fails closed on lock errors"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "find": "lockErr.code === \"symlink-rejected\"",
+          "replace": "false",
+          "killedBy": "auditLeanProofRoot serializes concurrent Lake runs on one proof root with GIT_OPTIONAL_LOCKS=0 and fails closed on lock errors"
+        },
+        {
+          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "find": "lockErr.code === \"lock-timeout\"",
+          "replace": "false",
+          "killedBy": "auditLeanProofRoot serializes concurrent Lake runs on one proof root with GIT_OPTIONAL_LOCKS=0 and fails closed on lock errors"
+        }
+      ]
     }
   }
 }

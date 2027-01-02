@@ -1,10 +1,11 @@
 use std::error::Error;
 use std::io::{ErrorKind, Write};
-use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 #[path = "arena_boundary/dag_and_nat.rs"]
 mod dag_and_nat;
+#[path = "support/lake_oracle.rs"]
+mod lake_oracle;
 #[path = "arena_boundary/limits_and_rollback.rs"]
 mod limits_and_rollback;
 #[path = "arena_boundary/model.rs"]
@@ -65,30 +66,11 @@ fn run_kcheck(args: &[&str], stdin_data: &str) -> Result<Output> {
 }
 
 fn live_arena_oracle() -> Result<Option<String>> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lean");
-    let build = match Command::new("lake")
-        .current_dir(&dir)
-        .args(["build", "proofseam.kcheck.arena"])
-        .status()
-    {
-        Ok(status) => status,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    assert!(build.success(), "Lean arena oracle build failed: {build}");
-    let mut child = Command::new("lake")
-        .current_dir(dir)
-        .args(["env", "lean", "--stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    child.stdin.take().ok_or("missing Lean stdin")?.write_all(
-        b"import proofseam.kcheck.arena\n#eval IO.println (Proofseam.KCheck.Arena.emitText 181)\n",
-    )?;
-    let output = child.wait_with_output()?;
-    let rows = String::from_utf8(output.stdout)?;
-    assert!(output.status.success(), "Lean arena oracle failed: {rows}");
-    Ok(Some(rows))
+    lake_oracle::run_live_oracle(
+        "proofseam.kcheck.arena",
+        "import proofseam.kcheck.arena\n#eval IO.println (Proofseam.KCheck.Arena.emitText 181)\n",
+        "arena oracle",
+    )
 }
 
 #[test]

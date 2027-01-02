@@ -202,18 +202,16 @@ const checkOpsScopingAndDogfoodArgs = ({
     assert.isUndefined(driverCatchFallback.coreFiles);
 
     const kcheckGateFiles = [
-      ["packages/ops/src/kcheck-self-check.ts", false],
-      ["packages/ops/src/kcheck-optimize-gate/boundaries.ts", true],
-      ["packages/ops/src/kcheck-optimize-gate/llbc.ts", true],
-      ["packages/ops/src/kcheck-optimize-gate/realize.ts", true],
+      "packages/ops/src/kcheck-self-check.ts",
+      "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+      "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+      "packages/ops/src/kcheck-optimize-gate/realize.ts",
     ] as const;
-    for (const [file, hasFormal] of kcheckGateFiles) {
+    for (const file of kcheckGateFiles) {
       const plan = selectPlan({ files: [file], triggers, context: ctx });
       assert.deepStrictEqual(
         [...plan.ids],
-        hasFormal
-          ? ["formal", "lean", "packages", "core-mbt"]
-          : ["lean", "packages", "core-mbt"],
+        ["formal", "lean", "packages", "core-mbt"],
         file
       );
       assert.isFalse(plan.fullFormal, file);
