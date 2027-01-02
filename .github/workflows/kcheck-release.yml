@@ -57,7 +57,7 @@ jobs:
       - name: Build release proofseam-kcheck
         run: |
           set -euo pipefail
-          cargo build --config rust/.cargo/config.toml --manifest-path rust/Cargo.toml --release --locked --target "$TARGET" -p proofseam-kcheck
+          cargo build --config rust/.cargo/release.toml --manifest-path rust/Cargo.toml --release --locked --target "$TARGET" -p proofseam-kcheck
       - name: Smoke-test proofseam-kcheck binary
         run: |
           set -euo pipefail

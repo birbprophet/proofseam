@@ -207,7 +207,7 @@
         "rust/Cargo.lock",
         "rust-toolchain.toml",
         "rust/proofseam-kcheck-core/Cargo.toml",
-        "rust/.cargo/config.toml"
+        "rust/.cargo/release.toml"
       ],
       "breaks": [
         {
