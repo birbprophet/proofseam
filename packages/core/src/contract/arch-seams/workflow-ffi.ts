@@ -1,10 +1,16 @@
 import { parse } from "@babel/parser";
 import * as Arr from "effect/Array";
+import * as Num from "effect/Number";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import { rustLexOps, type RustToken } from "../config-parity-seam/rust-lex.ts";
+import {
+  analyzeRustScopes,
+  rustScopeOps,
+} from "../config-parity-seam/rust-scope.ts";
 import type { SeamRec } from "../seam-value.ts";
 import { matchesSourceGlob } from "../source-glob.ts";
 import { parseStrictJson } from "../strict-json.ts";
@@ -79,20 +85,57 @@ const stringArray = (val: unknown): ReadonlyArray<string> | undefined => {
 
 const extractTriggerMap = (
   onNode: unknown
-): ReadonlyMap<string, SeamRec | null> => {
+): R.Result<ReadonlyMap<string, SeamRec | null>, string> => {
   const map = new Map<string, SeamRec | null>();
+  if (onNode === undefined) {
+    return R.fail("Workflow is missing 'on' trigger declaration");
+  }
   if (typeof onNode === "string") {
+    if (Str.trim(onNode) === "") {
+      return R.fail("Workflow 'on' trigger name must be non-empty");
+    }
     map.set(onNode, null);
-  } else if (Arr.isArray(onNode)) {
-    for (const item of onNode)
-      if (typeof item === "string") map.set(item, null);
-  } else if (isRec(onNode)) {
+    return R.succeed(map);
+  }
+  if (Arr.isArray(onNode)) {
+    if (onNode.length === 0) {
+      return R.fail("Workflow 'on' trigger array must not be empty");
+    }
+    for (const item of onNode) {
+      if (typeof item !== "string" || Str.trim(item) === "") {
+        return R.fail(
+          "Workflow 'on' trigger array must contain only non-empty strings"
+        );
+      }
+      map.set(item, null);
+    }
+    return R.succeed(map);
+  }
+  if (isRec(onNode)) {
     for (const key of Rec.keys(onNode)) {
       const v = onNode[key];
-      map.set(key, isRec(v) ? v : null);
+      if (v === null || v === undefined) {
+        map.set(key, null);
+      } else if (isRec(v)) {
+        map.set(key, v);
+      } else if (
+        key === "schedule" &&
+        Arr.isArray(v) &&
+        v.length > 0 &&
+        Arr.every(v, (item) => isRec(item))
+      ) {
+        map.set(key, null);
+      } else {
+        return R.fail(
+          `Workflow trigger 'on.${key}' must be a mapping object or null`
+        );
+      }
     }
+    return R.succeed(map);
   }
-  return map;
+  return R.fail(
+    "Workflow 'on' must be a trigger name, array of trigger names, or trigger mapping"
+  );
 };
 
 interface ExtractedFfiSignature {
@@ -126,71 +169,559 @@ const mapRustFfiType = (raw: string): string => {
   return t;
 };
 
-const stripRustComments = (source: string): R.Result<string, string> => {
-  let out = "";
-  let i = 0;
-  const len = source.length;
-  while (i < len) {
-    const ch = source[i] ?? "";
-    if (ch === "/" && source[i + 1] === "/") {
-      i += 2;
-      while (i < len && source[i] !== "\n") i += 1;
-      out += "\n";
-      continue;
-    }
-    if (ch === "/" && source[i + 1] === "*") {
-      i += 2;
-      let depth = 1;
-      while (i + 1 < len && depth > 0) {
-        if (source[i] === "/" && source[i + 1] === "*") {
-          depth += 1;
-          i += 2;
-        } else if (source[i] === "*" && source[i + 1] === "/") {
-          depth -= 1;
-          i += 2;
-        } else {
-          i += 1;
-        }
+const isRustSym = (
+  tokens: ReadonlyArray<RustToken>,
+  idx: number,
+  text: string
+): boolean => {
+  const tok = tokens[idx];
+  return tok?.kind === "symbol" && tok.text === text;
+};
+
+const isRustIdent = (
+  tokens: ReadonlyArray<RustToken>,
+  idx: number,
+  text?: string
+): boolean => {
+  const tok = tokens[idx];
+  return tok?.kind === "ident" && (text === undefined || tok.text === text);
+};
+
+const findBalancedEndInRange = (
+  tokens: ReadonlyArray<RustToken>,
+  openIdx: number,
+  end: number
+): number | undefined => {
+  const found = rustScopeOps.findBalancedRustDelimiterEnd(tokens, openIdx);
+  return Num.between(found, { minimum: 0, maximum: end }) ? found : undefined;
+};
+
+const validateRustDelimiterBalance = (
+  tokens: ReadonlyArray<RustToken>
+): R.Result<void, string> => {
+  const stack: Array<string> = [];
+  for (const tok of tokens) {
+    if (tok.kind !== "symbol") continue;
+    if (tok.text === "(") stack.push(")");
+    else if (tok.text === "[") stack.push("]");
+    else if (tok.text === "{") stack.push("}");
+    else if (tok.text === ")" || tok.text === "]" || tok.text === "}") {
+      const expected = stack.pop();
+      if (expected !== tok.text) {
+        return R.fail(`Unmatched Rust delimiter '${tok.text}'`);
       }
-      if (depth !== 0) return R.fail("Unterminated block comment in Rust FFI");
-      out += " ";
-      continue;
     }
-    out += ch;
+  }
+  if (stack.length > 0) {
+    return R.fail(
+      `Unterminated Rust delimiter, expected '${stack[stack.length - 1] ?? ""}'`
+    );
+  }
+  return R.void;
+};
+
+const parseRustFfiParams = (
+  paramTokens: ReadonlyArray<RustToken>,
+  fnName: string
+): R.Result<ReadonlyArray<string>, string> => {
+  if (paramTokens.length === 0) return R.succeed([]);
+  const groups: Array<Array<RustToken>> = [];
+  let cur: Array<RustToken> = [];
+  let depth = 0;
+  let angle = 0;
+  for (const tok of paramTokens) {
+    if (tok.kind === "symbol") {
+      if (tok.text === "(" || tok.text === "[" || tok.text === "{") depth += 1;
+      else if (
+        (tok.text === ")" || tok.text === "]" || tok.text === "}") &&
+        depth > 0
+      )
+        depth -= 1;
+      else if (tok.text === "<" && depth === 0) angle += 1;
+      else if (tok.text === ">" && depth === 0 && angle > 0) angle -= 1;
+      else if (tok.text === "," && depth === 0 && angle === 0) {
+        groups.push(cur);
+        cur = [];
+        continue;
+      }
+    }
+    cur.push(tok);
+  }
+  if (cur.length > 0) groups.push(cur);
+
+  const params: Array<string> = [];
+  for (const group of groups) {
+    if (group.length === 0) {
+      return R.fail(`Empty Rust FFI parameter in '${fnName}'`);
+    }
+    let idx = 0;
+    while (idx < group.length && isRustSym(group, idx, "#")) {
+      if (!isRustSym(group, idx + 1, "[")) {
+        return R.fail(
+          `Malformed attribute on Rust FFI parameter in '${fnName}'`
+        );
+      }
+      const attrEnd = findBalancedEndInRange(group, idx + 1, group.length);
+      if (attrEnd === undefined) {
+        return R.fail(
+          `Unterminated attribute on Rust FFI parameter in '${fnName}'`
+        );
+      }
+      idx = attrEnd;
+    }
+    if (isRustIdent(group, idx, "mut")) idx += 1;
+    if (!isRustIdent(group, idx)) {
+      return R.fail(
+        `Unparseable Rust FFI parameter in '${fnName}': ${Arr.join(
+          Arr.map(group, (t) => t.text),
+          " "
+        )}`
+      );
+    }
+    idx += 1;
+    if (!isRustSym(group, idx, ":")) {
+      return R.fail(
+        `Missing type annotation in Rust FFI parameter for '${fnName}'`
+      );
+    }
+    const typeToks = group.slice(idx + 1);
+    if (typeToks.length === 0) {
+      return R.fail(`Empty parameter type in Rust FFI function '${fnName}'`);
+    }
+    params.push(
+      mapRustFfiType(
+        Arr.join(
+          Arr.map(typeToks, (t) => t.text),
+          ""
+        )
+      )
+    );
+  }
+  return R.succeed(params);
+};
+
+const advanceToItemTerminator = (
+  tokens: ReadonlyArray<RustToken>,
+  start: number,
+  end: number,
+  allowBrace: boolean
+): R.Result<number, string> => {
+  let i = start;
+  while (i < end) {
+    const tok = tokens[i];
+    if (tok === undefined) break;
+    if (tok.kind === "symbol") {
+      if (tok.text === ";") return R.succeed(i + 1);
+      if (tok.text === "{") {
+        const blockEnd = findBalancedEndInRange(tokens, i, end);
+        if (blockEnd === undefined) {
+          return R.fail("Unterminated Rust block in FFI binding");
+        }
+        if (allowBrace) return R.succeed(blockEnd);
+        i = blockEnd;
+        continue;
+      }
+      if (tok.text === "(" || tok.text === "[") {
+        const grpEnd = findBalancedEndInRange(tokens, i, end);
+        if (grpEnd === undefined) {
+          return R.fail("Unterminated Rust delimiter group in FFI binding");
+        }
+        i = grpEnd;
+        continue;
+      }
+    }
     i += 1;
   }
-  return R.succeed(out);
+  return R.fail("Unterminated Rust item in FFI binding");
 };
 
 const extractRustFfiFunctions = (
   source: string
 ): R.Result<ReadonlyMap<string, ExtractedFfiSignature>, string> => {
-  const cleanRes = stripRustComments(source);
-  if (R.isFailure(cleanRes)) return R.fail(cleanRes.failure);
-  const clean = cleanRes.success;
+  const tokRes = rustLexOps.tokenizeRust(
+    source,
+    (c, src, idx) => c === 0x2f && src.charCodeAt(idx + 1) === 0x2a
+  );
+  if (R.isFailure(tokRes)) return R.fail(tokRes.failure.message);
+  const tokens = tokRes.success;
+  const balRes = validateRustDelimiterBalance(tokens);
+  if (R.isFailure(balRes)) return R.fail(balRes.failure);
+  const scopeRes = analyzeRustScopes(tokens);
+  if (R.isFailure(scopeRes)) return R.fail(scopeRes.failure.message);
+  const scopes = scopeRes.success;
+
   const map = new Map<string, ExtractedFfiSignature>();
-  const fnRe =
-    /(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?extern\s+"C"\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)\s*(?:->\s*([^{;]+))?[{;]/gu;
-  for (const m of clean.matchAll(fnRe)) {
-    const name = m[1];
-    if (name === undefined) continue;
-    const rawParams = Str.trim(m[2] ?? "");
-    const rawRet = Str.trim(m[3] ?? "");
-    const params: Array<string> = [];
-    if (rawParams !== "") {
-      for (const part of Str.split(",")(rawParams)) {
-        const trimmed = Str.trim(part);
-        if (trimmed === "") continue;
-        const colonIdx = trimmed.indexOf(":");
-        if (colonIdx < 0)
+
+  const parseExternCFn = (
+    fnStart: number,
+    end: number,
+    requireSemicolon: boolean
+  ): R.Result<number, string> => {
+    let idx = fnStart;
+    if (scopes[idx]?.hasCfg === true) {
+      return R.fail("Rust FFI function uses conditional compilation #[cfg]");
+    }
+    const nameTok = tokens[idx];
+    if (nameTok === undefined || nameTok.kind !== "ident") {
+      return R.fail("Expected function name after 'fn' in Rust FFI binding");
+    }
+    const fnName = nameTok.text;
+    idx += 1;
+    if (isRustSym(tokens, idx, "<")) {
+      return R.fail(`Generic Rust FFI function '${fnName}' is unsupported`);
+    }
+    if (!isRustSym(tokens, idx, "(")) {
+      return R.fail(
+        `Expected parameter list '(' for Rust FFI function '${fnName}'`
+      );
+    }
+    const paramsEnd = findBalancedEndInRange(tokens, idx, end);
+    if (paramsEnd === undefined) {
+      return R.fail(
+        `Unterminated parameter list for Rust FFI function '${fnName}'`
+      );
+    }
+    const paramsRes = parseRustFfiParams(
+      tokens.slice(idx + 1, paramsEnd - 1),
+      fnName
+    );
+    if (R.isFailure(paramsRes)) return R.fail(paramsRes.failure);
+    idx = paramsEnd;
+
+    const retToks: Array<RustToken> = [];
+    if (isRustSym(tokens, idx, "-") && isRustSym(tokens, idx + 1, ">")) {
+      idx += 2;
+      while (idx < end) {
+        if (isRustSym(tokens, idx, "{") || isRustSym(tokens, idx, ";")) break;
+        if (isRustIdent(tokens, idx, "where")) {
           return R.fail(
-            `Unparseable Rust FFI parameter in '${name}': ${trimmed}`
+            `Generic where clause unsupported on Rust FFI function '${fnName}'`
           );
-        params.push(mapRustFfiType(Str.slice(colonIdx + 1)(trimmed)));
+        }
+        const curTok = tokens[idx];
+        if (curTok === undefined) break;
+        if (
+          curTok.kind === "symbol" &&
+          (curTok.text === "(" || curTok.text === "[")
+        ) {
+          const grpEnd = findBalancedEndInRange(tokens, idx, end);
+          if (grpEnd === undefined) {
+            return R.fail(
+              `Unterminated return type in Rust FFI function '${fnName}'`
+            );
+          }
+          for (let k = idx; k < grpEnd; k += 1) {
+            const gTok = tokens[k];
+            if (gTok !== undefined) retToks.push(gTok);
+          }
+          idx = grpEnd;
+          continue;
+        }
+        retToks.push(curTok);
+        idx += 1;
+      }
+      if (retToks.length === 0) {
+        return R.fail(
+          `Missing return type after '->' in Rust FFI function '${fnName}'`
+        );
       }
     }
-    map.set(name, { name, params, returns: mapRustFfiType(rawRet) });
-  }
+
+    let nextIdx: number;
+    if (requireSemicolon) {
+      if (!isRustSym(tokens, idx, ";")) {
+        return R.fail(
+          `Expected ';' after extern Rust FFI declaration '${fnName}'`
+        );
+      }
+      nextIdx = idx + 1;
+    } else {
+      if (!isRustSym(tokens, idx, "{")) {
+        return R.fail(`Expected '{' body for Rust FFI function '${fnName}'`);
+      }
+      const bodyEnd = findBalancedEndInRange(tokens, idx, end);
+      if (bodyEnd === undefined) {
+        return R.fail(`Unterminated body for Rust FFI function '${fnName}'`);
+      }
+      nextIdx = bodyEnd;
+    }
+
+    if (map.has(fnName)) {
+      return R.fail(`Duplicate Rust FFI symbol '${fnName}'`);
+    }
+    const rawRet = Arr.join(
+      Arr.map(retToks, (t) => t.text),
+      ""
+    );
+    map.set(fnName, {
+      name: fnName,
+      params: paramsRes.success,
+      returns: mapRustFfiType(rawRet),
+    });
+    return R.succeed(nextIdx);
+  };
+
+  const parseRegularFn = (
+    fnStart: number,
+    end: number
+  ): R.Result<number, string> => {
+    let idx = fnStart;
+    if (!isRustIdent(tokens, idx)) {
+      return R.fail("Expected function name after 'fn' in Rust FFI binding");
+    }
+    idx += 1;
+    while (idx < end && !isRustSym(tokens, idx, "(")) {
+      if (isRustSym(tokens, idx, "{") || isRustSym(tokens, idx, ";")) {
+        return R.fail("Malformed Rust function header in FFI binding");
+      }
+      idx += 1;
+    }
+    if (!isRustSym(tokens, idx, "(")) {
+      return R.fail("Missing parameter list in Rust function");
+    }
+    const paramsEnd = findBalancedEndInRange(tokens, idx, end);
+    if (paramsEnd === undefined) {
+      return R.fail("Unterminated parameter list in Rust function");
+    }
+    idx = paramsEnd;
+    while (idx < end && !isRustSym(tokens, idx, "{")) {
+      if (isRustSym(tokens, idx, ";")) {
+        return R.fail(
+          "Unexpected ';' instead of function body in Rust FFI binding"
+        );
+      }
+      if (isRustSym(tokens, idx, "(") || isRustSym(tokens, idx, "[")) {
+        const grpEnd = findBalancedEndInRange(tokens, idx, end);
+        if (grpEnd === undefined) {
+          return R.fail("Unterminated delimiter in Rust function signature");
+        }
+        idx = grpEnd;
+        continue;
+      }
+      idx += 1;
+    }
+    if (!isRustSym(tokens, idx, "{")) {
+      return R.fail("Missing '{' body in Rust function");
+    }
+    const bodyEnd = findBalancedEndInRange(tokens, idx, end);
+    if (bodyEnd === undefined) {
+      return R.fail("Unterminated Rust function body");
+    }
+    return R.succeed(bodyEnd);
+  };
+
+  const parseItems = (
+    start: number,
+    end: number,
+    inExternCBlock: boolean
+  ): R.Result<void, string> => {
+    let i = start;
+    while (i < end) {
+      if (isRustSym(tokens, i, ";")) {
+        i += 1;
+        continue;
+      }
+      while (i < end && isRustSym(tokens, i, "#")) {
+        let j = i + 1;
+        if (isRustSym(tokens, j, "!")) j += 1;
+        if (!isRustSym(tokens, j, "[")) {
+          return R.fail("Malformed Rust attribute in FFI binding");
+        }
+        const attrEnd = findBalancedEndInRange(tokens, j, end);
+        if (attrEnd === undefined) {
+          return R.fail("Unterminated Rust attribute in FFI binding");
+        }
+        i = attrEnd;
+      }
+      if (i >= end) break;
+
+      if (isRustIdent(tokens, i, "pub")) {
+        i += 1;
+        if (isRustSym(tokens, i, "(")) {
+          const visEnd = findBalancedEndInRange(tokens, i, end);
+          if (visEnd === undefined) {
+            return R.fail("Unterminated Rust visibility modifier");
+          }
+          i = visEnd;
+        }
+      }
+
+      while (i < end) {
+        if (
+          isRustIdent(tokens, i, "default") ||
+          isRustIdent(tokens, i, "async") ||
+          isRustIdent(tokens, i, "unsafe")
+        ) {
+          i += 1;
+          continue;
+        }
+        if (
+          isRustIdent(tokens, i, "const") &&
+          (isRustIdent(tokens, i + 1, "fn") ||
+            isRustIdent(tokens, i + 1, "unsafe") ||
+            isRustIdent(tokens, i + 1, "extern"))
+        ) {
+          i += 1;
+          continue;
+        }
+        break;
+      }
+      if (i >= end) {
+        return R.fail("Dangling Rust item modifiers at end of FFI binding");
+      }
+
+      if (inExternCBlock) {
+        if (isRustIdent(tokens, i, "fn")) {
+          const next = parseExternCFn(i + 1, end, true);
+          if (R.isFailure(next)) return R.fail(next.failure);
+          i = next.success;
+          continue;
+        }
+        if (
+          isRustIdent(tokens, i, "static") ||
+          isRustIdent(tokens, i, "type")
+        ) {
+          const next = advanceToItemTerminator(tokens, i + 1, end, false);
+          if (R.isFailure(next)) return R.fail(next.failure);
+          i = next.success;
+          continue;
+        }
+        return R.fail(
+          `Unexpected token '${tokens[i]?.text ?? ""}' inside Rust extern block`
+        );
+      }
+
+      if (isRustIdent(tokens, i, "extern")) {
+        i += 1;
+        if (isRustIdent(tokens, i, "crate")) {
+          const next = advanceToItemTerminator(tokens, i + 1, end, false);
+          if (R.isFailure(next)) return R.fail(next.failure);
+          i = next.success;
+          continue;
+        }
+        let abi = "C";
+        const abiTok = tokens[i];
+        if (abiTok?.kind === "string") {
+          abi = abiTok.text;
+          i += 1;
+        }
+        if (isRustSym(tokens, i, "{")) {
+          const blockEnd = findBalancedEndInRange(tokens, i, end);
+          if (blockEnd === undefined) {
+            return R.fail("Unterminated Rust extern block");
+          }
+          if (abi === "C") {
+            const inner = parseItems(i + 1, blockEnd - 1, true);
+            if (R.isFailure(inner)) return inner;
+          }
+          i = blockEnd;
+          continue;
+        }
+        if (isRustIdent(tokens, i, "fn")) {
+          const next =
+            abi === "C"
+              ? parseExternCFn(i + 1, end, false)
+              : parseRegularFn(i + 1, end);
+          if (R.isFailure(next)) return R.fail(next.failure);
+          i = next.success;
+          continue;
+        }
+        return R.fail("Invalid Rust extern item in FFI binding");
+      }
+
+      if (isRustIdent(tokens, i, "fn")) {
+        const next = parseRegularFn(i + 1, end);
+        if (R.isFailure(next)) return R.fail(next.failure);
+        i = next.success;
+        continue;
+      }
+
+      if (isRustIdent(tokens, i, "mod")) {
+        if (!isRustIdent(tokens, i + 1)) {
+          return R.fail("Expected module name after 'mod' in Rust FFI binding");
+        }
+        if (isRustSym(tokens, i + 2, ";")) {
+          i += 3;
+          continue;
+        }
+        if (isRustSym(tokens, i + 2, "{")) {
+          const modEnd = findBalancedEndInRange(tokens, i + 2, end);
+          if (modEnd === undefined) {
+            return R.fail("Unterminated Rust module block");
+          }
+          const inner = parseItems(i + 3, modEnd - 1, false);
+          if (R.isFailure(inner)) return inner;
+          i = modEnd;
+          continue;
+        }
+        return R.fail("Expected ';' or '{' after Rust module declaration");
+      }
+
+      if (
+        isRustIdent(tokens, i, "use") ||
+        isRustIdent(tokens, i, "type") ||
+        isRustIdent(tokens, i, "const") ||
+        isRustIdent(tokens, i, "static")
+      ) {
+        const next = advanceToItemTerminator(tokens, i + 1, end, false);
+        if (R.isFailure(next)) return R.fail(next.failure);
+        i = next.success;
+        continue;
+      }
+
+      if (
+        isRustIdent(tokens, i, "struct") ||
+        isRustIdent(tokens, i, "enum") ||
+        isRustIdent(tokens, i, "union") ||
+        isRustIdent(tokens, i, "trait") ||
+        isRustIdent(tokens, i, "impl")
+      ) {
+        const next = advanceToItemTerminator(tokens, i + 1, end, true);
+        if (R.isFailure(next)) return R.fail(next.failure);
+        i = next.success;
+        continue;
+      }
+
+      if (
+        isRustIdent(tokens, i) &&
+        isRustSym(tokens, i + 1, "!") &&
+        (isRustSym(tokens, i + 2, "(") ||
+          isRustSym(tokens, i + 2, "[") ||
+          isRustSym(tokens, i + 2, "{") ||
+          (isRustIdent(tokens, i, "macro_rules") &&
+            isRustIdent(tokens, i + 2) &&
+            (isRustSym(tokens, i + 3, "(") ||
+              isRustSym(tokens, i + 3, "[") ||
+              isRustSym(tokens, i + 3, "{"))))
+      ) {
+        const delimIdx =
+          isRustIdent(tokens, i, "macro_rules") && isRustIdent(tokens, i + 2)
+            ? i + 3
+            : i + 2;
+        const macEnd = findBalancedEndInRange(tokens, delimIdx, end);
+        if (macEnd === undefined) {
+          return R.fail("Unterminated Rust macro item in FFI binding");
+        }
+        if (tokens[delimIdx]?.text !== "{") {
+          if (!isRustSym(tokens, macEnd, ";")) {
+            return R.fail("Expected ';' after Rust macro invocation");
+          }
+          i = macEnd + 1;
+        } else {
+          i = macEnd;
+        }
+        continue;
+      }
+
+      return R.fail(
+        `Unexpected top-level Rust token '${tokens[i]?.text ?? ""}' in FFI binding`
+      );
+    }
+    return R.void;
+  };
+
+  const parsedItems = parseItems(0, tokens.length, false);
+  if (R.isFailure(parsedItems)) return R.fail(parsedItems.failure);
   return R.succeed(map);
 };
 
@@ -392,7 +923,16 @@ export const evaluateWorkflowFfiSeam = (input: {
         );
         continue;
       }
-      const triggers = extractTriggerMap(parsed.success["on"]);
+      const triggersRes = extractTriggerMap(parsed.success["on"]);
+      if (R.isFailure(triggersRes)) {
+        push(
+          "invalid-workflow-yaml",
+          `Invalid workflow triggers in ${wfPath}: ${triggersRes.failure}`,
+          wfPath
+        );
+        continue;
+      }
+      const triggers = triggersRes.success;
       for (const trigger of reqTriggers) {
         if (!triggers.has(trigger)) {
           push(

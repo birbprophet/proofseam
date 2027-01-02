@@ -102,6 +102,9 @@ it.live(
         "binary-asset-tampered",
         "symlink-escape",
         "inline-plus-cwd",
+        "observed-assets-plus-cwd",
+        "observed-commits-plus-cwd",
+        "runtime-probes-plus-cwd",
       ] as const;
 
       const result = yield* exhaustive({
@@ -299,6 +302,60 @@ manifest = "assets/manifest.json"
                     ],
                   })
                 );
+              } else if (mode === "observed-assets-plus-cwd") {
+                fs.writeFileSync(
+                  path.join(dir, "assets/lut.bin"),
+                  Uint8Array.from([0x09, 0x08, 0x07, 0x06, 0x05, 0x04])
+                );
+                inputPath = path.join(dir, "envelope.json");
+                fs.writeFileSync(
+                  inputPath,
+                  JSON.stringify({
+                    schemaVersion: C.ARCH_SEAMS_SCHEMA_VERSION,
+                    toml,
+                    observedAssets: [
+                      {
+                        path: "assets/lut.bin",
+                        sha256: binSha,
+                        byteLength: bin.byteLength,
+                      },
+                    ],
+                  })
+                );
+              } else if (mode === "observed-commits-plus-cwd") {
+                inputPath = path.join(dir, "envelope.json");
+                fs.writeFileSync(
+                  inputPath,
+                  JSON.stringify({
+                    schemaVersion: C.ARCH_SEAMS_SCHEMA_VERSION,
+                    toml,
+                    observedCommits: {
+                      "src/tick.ts": "0123456789abcdef0123456789abcdef01234567",
+                    },
+                  })
+                );
+              } else if (mode === "runtime-probes-plus-cwd") {
+                writeFile(
+                  dir,
+                  "src/pure-kernel.ts",
+                  'const g = globalThis as Record<string, unknown>;\nexport const leaked = g["fetch"];\n'
+                );
+                inputPath = path.join(dir, "envelope.json");
+                fs.writeFileSync(
+                  inputPath,
+                  JSON.stringify({
+                    schemaVersion: C.ARCH_SEAMS_SCHEMA_VERSION,
+                    toml,
+                    runtimeProbes: [
+                      {
+                        seamName: "kernel_isolation",
+                        entry: "src/pure-kernel.ts",
+                        ok: true,
+                        blockedCapabilities: [],
+                      },
+                    ],
+                  })
+                );
               }
 
               const res = yield* runGate([
@@ -319,6 +376,27 @@ manifest = "assets/manifest.json"
                 assert.include(
                   rep.verdict.violations[0]?.message ?? "",
                   "Cannot supply inline sources together with --cwd"
+                );
+              } else if (mode === "observed-assets-plus-cwd") {
+                assert.isFalse(rep.ok, mode);
+                assert.strictEqual(res.exitCode, 2);
+                assert.include(
+                  rep.verdict.violations[0]?.message ?? "",
+                  "Cannot supply observedAssets together with --cwd"
+                );
+              } else if (mode === "observed-commits-plus-cwd") {
+                assert.isFalse(rep.ok, mode);
+                assert.strictEqual(res.exitCode, 2);
+                assert.include(
+                  rep.verdict.violations[0]?.message ?? "",
+                  "Cannot supply observedCommits together with --cwd"
+                );
+              } else if (mode === "runtime-probes-plus-cwd") {
+                assert.isFalse(rep.ok, mode);
+                assert.strictEqual(res.exitCode, 2);
+                assert.include(
+                  rep.verdict.violations[0]?.message ?? "",
+                  "Cannot supply runtimeProbes together with --cwd"
                 );
               } else if (
                 mode === "runtime-fetch-blocked" ||

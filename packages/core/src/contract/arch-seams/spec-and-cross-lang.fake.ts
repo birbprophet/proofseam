@@ -369,11 +369,32 @@ schemas:
 
         const cases = [
           { id: "clean", expectedCode: undefined },
+          { id: "wire-extends-clean", expectedCode: undefined },
           { id: "yaml-const-drift", expectedCode: "cross-lang-value-mismatch" },
           { id: "enum-drift", expectedCode: "cross-lang-value-mismatch" },
           {
             id: "wire-field-missing",
             expectedCode: "cross-lang-schema-field-mismatch",
+          },
+          {
+            id: "wire-extends-missing-in-peer",
+            expectedCode: "cross-lang-schema-field-mismatch",
+          },
+          {
+            id: "wire-extends-transitive-missing",
+            expectedCode: "cross-lang-schema-field-mismatch",
+          },
+          {
+            id: "wire-extends-unresolved",
+            expectedCode: "cross-lang-extraction-error",
+          },
+          {
+            id: "wire-extends-cycle",
+            expectedCode: "cross-lang-extraction-error",
+          },
+          {
+            id: "wire-extends-generic",
+            expectedCode: "cross-lang-extraction-error",
           },
           {
             id: "wire-optional-drift",
@@ -393,6 +414,99 @@ schemas:
               const json = baseJson;
               let yaml = baseYaml;
 
+              if (c.id === "wire-extends-clean") {
+                ts = `export const MAX_FRAME = 4096;
+export enum PacketKind {
+  Ping = 1,
+  Pong = 2,
+}
+interface BaseHeader {
+  seq: number;
+}
+export interface FrameHeader extends BaseHeader {
+  tag: string;
+  note?: string;
+}
+`;
+              }
+              if (c.id === "wire-extends-missing-in-peer") {
+                ts = `export const MAX_FRAME = 4096;
+export enum PacketKind {
+  Ping = 1,
+  Pong = 2,
+}
+interface ExtraBase {
+  extra: string;
+}
+export interface FrameHeader extends ExtraBase {
+  seq: number;
+  tag: string;
+  note?: string;
+}
+`;
+              }
+              if (c.id === "wire-extends-transitive-missing") {
+                ts = `export const MAX_FRAME = 4096;
+export enum PacketKind {
+  Ping = 1,
+  Pong = 2,
+}
+interface RootBase {
+  rootId: string;
+}
+interface MidBase extends RootBase {
+  seq: number;
+}
+export interface FrameHeader extends MidBase {
+  tag: string;
+  note?: string;
+}
+`;
+              }
+              if (c.id === "wire-extends-unresolved") {
+                ts = `export const MAX_FRAME = 4096;
+export enum PacketKind {
+  Ping = 1,
+  Pong = 2,
+}
+export interface FrameHeader extends ExternalBase {
+  seq: number;
+  tag: string;
+  note?: string;
+}
+`;
+              }
+              if (c.id === "wire-extends-cycle") {
+                ts = `export const MAX_FRAME = 4096;
+export enum PacketKind {
+  Ping = 1,
+  Pong = 2,
+}
+interface CycleBase extends FrameHeader {
+  extra: string;
+}
+export interface FrameHeader extends CycleBase {
+  seq: number;
+  tag: string;
+  note?: string;
+}
+`;
+              }
+              if (c.id === "wire-extends-generic") {
+                ts = `export const MAX_FRAME = 4096;
+export enum PacketKind {
+  Ping = 1,
+  Pong = 2,
+}
+interface BaseHeader {
+  seq: number;
+}
+export interface FrameHeader extends BaseHeader<string> {
+  tag: string;
+  note?: string;
+}
+`;
+              }
               if (c.id === "yaml-const-drift")
                 yaml = yaml.replace("maxFrame: 4096", "maxFrame: 8192");
               if (c.id === "enum-drift")

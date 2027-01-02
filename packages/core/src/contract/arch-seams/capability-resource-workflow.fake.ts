@@ -217,6 +217,26 @@ adapter_files = ["src/order-adapter.ts"]
           { id: "clean", expectedCode: undefined },
           { id: "unguarded-read", expectedCode: "unguarded-resource-read" },
           {
+            id: "unguarded-read-no-guards",
+            expectedCode: "unguarded-resource-read",
+          },
+          { id: "unused-guard-ref", expectedCode: "unguarded-resource-read" },
+          {
+            id: "unused-guard-ref-scoped",
+            expectedCode: "unguarded-resource-read",
+          },
+          { id: "guard-wrong-arg", expectedCode: "unguarded-resource-read" },
+          { id: "guard-after-read", expectedCode: "unguarded-resource-read" },
+          { id: "conditional-guard", expectedCode: "unguarded-resource-read" },
+          {
+            id: "optional-guard-call",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
+            id: "optional-receiver-guard-call",
+            expectedCode: "unguarded-resource-read",
+          },
+          {
             id: "missing-guard-write",
             expectedCode: "unguarded-resource-write",
           },
@@ -248,6 +268,69 @@ adapter_files = ["src/order-adapter.ts"]
                 read = `export function listOrders(db: { query: (t: string) => unknown }) {
   assertTenant("global");
   return db.query("orders");
+}
+`;
+              }
+              if (c.id === "unguarded-read-no-guards") {
+                toml = baseToml.replace(
+                  'guard_symbols = ["assertTenant"]\n',
+                  ""
+                );
+                read = `export function listOrders(db: { query: (t: string) => unknown }) {
+  return db.query("orders");
+}
+`;
+              }
+              if (c.id === "unused-guard-ref") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string) => unknown }) {
+  void assertTenant;
+  return db.query("orders");
+}
+`;
+              }
+              if (c.id === "unused-guard-ref-scoped") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  const ref = assertTenant;
+  void ref;
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "guard-wrong-arg") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  assertTenant("global");
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "guard-after-read") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  const rows = db.query("orders", tenantId);
+  assertTenant(tenantId);
+  return rows;
+}
+`;
+              }
+              if (c.id === "optional-guard-call") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }) {
+  assertTenant?.(tenantId);
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "optional-receiver-guard-call") {
+                read = `export function listOrders(tenantId: string, ctx: { auth?: { assertTenant: (k: string) => void } } | undefined, db: { query: (t: string, k: string) => unknown }) {
+  ctx?.auth?.assertTenant(tenantId);
+  return db.query("orders", tenantId);
+}
+`;
+              }
+              if (c.id === "conditional-guard") {
+                read = `export function listOrders(tenantId: string, db: { query: (t: string, k: string) => unknown }, ok: boolean) {
+  if (ok) {
+    assertTenant(tenantId);
+  }
+  return db.query("orders", tenantId);
 }
 `;
               }
@@ -405,12 +488,27 @@ pub extern "C" fn ps_step(tick: u64, scale: f64) -> i32 {
         const cases = [
           { id: "clean", expectedCode: undefined },
           { id: "missing-trigger", expectedCode: "workflow-trigger-missing" },
+          { id: "trigger-bool-scalar", expectedCode: "invalid-workflow-yaml" },
+          { id: "trigger-num-scalar", expectedCode: "invalid-workflow-yaml" },
+          { id: "trigger-mixed-array", expectedCode: "invalid-workflow-yaml" },
           { id: "patches-gap", expectedCode: "workflow-path-filter-gap" },
           { id: "patches-negated", expectedCode: "workflow-path-filter-gap" },
           { id: "patches-ignored", expectedCode: "workflow-path-ignored" },
           { id: "ffi-missing", expectedCode: "ffi-missing-symbol" },
           { id: "ffi-arity", expectedCode: "ffi-arity-mismatch" },
           { id: "ffi-type", expectedCode: "ffi-type-mismatch" },
+          {
+            id: "ffi-rust-unterminated-body",
+            expectedCode: "invalid-ffi-manifest",
+          },
+          {
+            id: "ffi-rust-trailing-garbage",
+            expectedCode: "invalid-ffi-manifest",
+          },
+          {
+            id: "ffi-rust-unterminated-str",
+            expectedCode: "invalid-ffi-manifest",
+          },
           { id: "asset-missing", expectedCode: "asset-missing" },
           { id: "asset-digest", expectedCode: "asset-digest-mismatch" },
           { id: "asset-size", expectedCode: "asset-size-mismatch" },
@@ -438,6 +536,31 @@ pub extern "C" fn ps_step(tick: u64, scale: f64) -> i32 {
                   ""
                 );
               }
+              if (c.id === "trigger-bool-scalar") {
+                wf = cleanWorkflow.replace(
+                  '  push:\n    paths-ignore:\n      - "docs/**"\n',
+                  "  push: false\n"
+                );
+              }
+              if (c.id === "trigger-num-scalar") {
+                wf = cleanWorkflow.replace(
+                  '  push:\n    paths-ignore:\n      - "docs/**"\n',
+                  "  push: 1\n"
+                );
+              }
+              if (c.id === "trigger-mixed-array") {
+                wf = `name: ci
+on:
+  - pull_request
+  - push
+  - false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+`;
+              }
               if (c.id === "patches-gap") {
                 wf = cleanWorkflow.replace('      - "patches/**"\n', "");
               }
@@ -459,6 +582,28 @@ pub extern "C" fn ps_step(tick: u64, scale: f64) -> i32 {
               if (c.id === "ffi-type") {
                 tsFfi =
                   'export const FFI_SYMBOLS = { ps_step: { args: ["u32", "f64"], returns: "i32" } } as const;\n';
+              }
+              if (c.id === "ffi-rust-unterminated-body") {
+                rustFfi = `#[no_mangle]
+pub extern "C" fn ps_step(tick: u64, scale: f64) -> i32 {
+  0
+`;
+              }
+              if (c.id === "ffi-rust-trailing-garbage") {
+                rustFfi = `#[no_mangle]
+pub extern "C" fn ps_step(tick: u64, scale: f64) -> i32 {
+  0
+}
+???
+`;
+              }
+              if (c.id === "ffi-rust-unterminated-str") {
+                rustFfi = `#[no_mangle]
+pub extern "C" fn ps_step(tick: u64, scale: f64) -> i32 {
+  let _ = "unterminated;
+  0
+}
+`;
               }
               if (c.id === "asset-missing") {
                 assetContent = null;

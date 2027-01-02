@@ -104,43 +104,254 @@ const collectFunctionUnits = (
 interface UnitFacts {
   readonly touchesResource: boolean;
   readonly hasScopeKey: boolean;
-  readonly identifiers: ReadonlySet<string>;
+  readonly missingGuards: ReadonlyArray<string>;
   readonly hasErasureOp: boolean;
 }
+
+const exprReferencesScopeKey = (node: unknown, scopeKey: string): boolean => {
+  if (Arr.isArray(node)) {
+    return Arr.some(node, (item) => exprReferencesScopeKey(item, scopeKey));
+  }
+  if (!isRec(node)) return false;
+  const t = node["type"];
+  if (
+    t === "TSAsExpression" ||
+    t === "TSTypeAssertion" ||
+    t === "TSNonNullExpression" ||
+    t === "TSSatisfiesExpression"
+  ) {
+    return exprReferencesScopeKey(node["expression"], scopeKey);
+  }
+  if (typeof t === "string" && Str.startsWith("TS")(t)) return false;
+  if (isFunctionNode(node)) return false;
+  if (t === "Identifier") return node["name"] === scopeKey;
+  if (t === "MemberExpression" || t === "OptionalMemberExpression") {
+    if (exprReferencesScopeKey(node["object"], scopeKey)) return true;
+    if (node["computed"] === true) {
+      return exprReferencesScopeKey(node["property"], scopeKey);
+    }
+    return (
+      isRec(node["property"]) &&
+      node["property"]["type"] === "Identifier" &&
+      node["property"]["name"] === scopeKey
+    );
+  }
+  if (t === "ObjectProperty") {
+    if (
+      node["computed"] === true &&
+      exprReferencesScopeKey(node["key"], scopeKey)
+    ) {
+      return true;
+    }
+    return exprReferencesScopeKey(node["value"], scopeKey);
+  }
+  for (const key of Rec.keys(node)) {
+    if (key === "loc" || key === "start" || key === "end") continue;
+    if (exprReferencesScopeKey(node[key], scopeKey)) return true;
+  }
+  return false;
+};
+
+const hasOptionalChain = (node: unknown): boolean => {
+  if (!isRec(node)) return false;
+  const t = node["type"];
+  if (
+    t === "ChainExpression" ||
+    t === "OptionalMemberExpression" ||
+    t === "OptionalCallExpression" ||
+    node["optional"] === true
+  ) {
+    return true;
+  }
+  if (t === "MemberExpression") return hasOptionalChain(node["object"]);
+  if (t === "CallExpression") return hasOptionalChain(node["callee"]);
+  if (
+    t === "TSAsExpression" ||
+    t === "TSTypeAssertion" ||
+    t === "TSNonNullExpression" ||
+    t === "TSSatisfiesExpression"
+  ) {
+    return hasOptionalChain(node["expression"]);
+  }
+  return false;
+};
+
+const extractGuardCallSymbol = (
+  node: unknown,
+  guardSet: ReadonlySet<string>,
+  scopeKey: string
+): string | undefined => {
+  if (!isRec(node) || node["type"] !== "CallExpression") return undefined;
+  if (node["optional"] === true) return undefined;
+  const callee = node["callee"];
+  if (!isRec(callee) || hasOptionalChain(callee)) return undefined;
+  let matched: string | undefined;
+  if (
+    callee["type"] === "Identifier" &&
+    typeof callee["name"] === "string" &&
+    guardSet.has(callee["name"])
+  ) {
+    matched = callee["name"];
+  } else if (
+    callee["type"] === "MemberExpression" &&
+    callee["computed"] !== true &&
+    callee["optional"] !== true &&
+    isRec(callee["property"]) &&
+    callee["property"]["type"] === "Identifier" &&
+    typeof callee["property"]["name"] === "string" &&
+    guardSet.has(callee["property"]["name"])
+  ) {
+    matched = callee["property"]["name"];
+  }
+  if (matched === undefined) return undefined;
+  const args = Arr.isArray(node["arguments"]) ? node["arguments"] : [];
+  if (!Arr.some(args, (arg) => exprReferencesScopeKey(arg, scopeKey))) {
+    return undefined;
+  }
+  return matched;
+};
+
+const intersectGuards = (
+  a: ReadonlySet<string>,
+  b: ReadonlySet<string>
+): ReadonlySet<string> => {
+  const out = new Set<string>();
+  for (const sym of a) {
+    if (b.has(sym)) out.add(sym);
+  }
+  return out;
+};
 
 const analyzeUnit = (
   root: SeamRec,
   resourceName: string,
-  scopeKey: string
+  scopeKey: string,
+  guardSymbols: ReadonlyArray<string>
 ): UnitFacts => {
   let touchesResource = false;
   let hasScopeKey = false;
   let hasErasureOp = false;
-  const identifiers = new Set<string>();
+  const guardSet = new Set<string>(guardSymbols);
+  const missingSet = new Set<string>();
   const resourceWordRe = new RegExp(`\\b${resourceName}\\b`, "u");
 
-  const walk = (node: unknown): void => {
-    if (Arr.isArray(node)) {
-      for (const item of node) walk(item);
-      return;
+  const recordResourceTouch = (activeGuards: ReadonlySet<string>): void => {
+    touchesResource = true;
+    for (const sym of guardSymbols) {
+      if (!activeGuards.has(sym)) missingSet.add(sym);
     }
-    if (!isRec(node)) return;
+  };
+
+  const inspectList = (
+    items: ReadonlyArray<unknown>,
+    activeGuards: ReadonlySet<string>,
+    isStmt: boolean
+  ): ReadonlySet<string> => {
+    let cur = activeGuards;
+    for (const item of items) {
+      cur = isStmt ? inspectStmt(item, cur) : inspectExpr(item, cur);
+    }
+    return cur;
+  };
+
+  const inspectExpr = (
+    node: unknown,
+    activeGuards: ReadonlySet<string>
+  ): ReadonlySet<string> => {
+    if (Arr.isArray(node)) return inspectList(node, activeGuards, false);
+    if (!isRec(node)) return activeGuards;
     const t = node["type"];
-    if (typeof t === "string" && Str.startsWith("TS")(t)) return;
+    if (
+      t === "TSAsExpression" ||
+      t === "TSTypeAssertion" ||
+      t === "TSNonNullExpression" ||
+      t === "TSSatisfiesExpression" ||
+      t === "ParenthesizedExpression"
+    ) {
+      return inspectExpr(node["expression"], activeGuards);
+    }
+    if (typeof t === "string" && Str.startsWith("TS")(t)) return activeGuards;
+    if (isFunctionNode(node)) {
+      const innerInit: ReadonlySet<string> =
+        t === "FunctionDeclaration" ? new Set<string>() : activeGuards;
+      if (isRec(node["body"])) {
+        if (node["body"]["type"] === "BlockStatement") {
+          inspectStmt(node["body"], innerInit);
+        } else {
+          inspectExpr(node["body"], innerInit);
+        }
+      }
+      return activeGuards;
+    }
     if (t === "Identifier" && typeof node["name"] === "string") {
       const name = node["name"];
-      identifiers.add(name);
-      if (name === resourceName) touchesResource = true;
+      if (name === resourceName) recordResourceTouch(activeGuards);
       if (name === scopeKey) hasScopeKey = true;
+      return activeGuards;
     }
     const lit = staticString(node);
     if (lit !== undefined) {
       if (lit === resourceName || resourceWordRe.test(lit)) {
-        touchesResource = true;
+        recordResourceTouch(activeGuards);
       }
       if (ERASURE_SQL_RE.test(lit)) {
         hasErasureOp = true;
       }
+      return activeGuards;
+    }
+    if (
+      t === "AwaitExpression" ||
+      t === "YieldExpression" ||
+      t === "UnaryExpression"
+    ) {
+      return inspectExpr(node["argument"], activeGuards);
+    }
+    if (t === "SequenceExpression" && Arr.isArray(node["expressions"])) {
+      return inspectList(node["expressions"], activeGuards, false);
+    }
+    if (t === "LogicalExpression") {
+      const afterLeft = inspectExpr(node["left"], activeGuards);
+      inspectExpr(node["right"], afterLeft);
+      return afterLeft;
+    }
+    if (t === "ConditionalExpression") {
+      const afterTest = inspectExpr(node["test"], activeGuards);
+      const afterCons = inspectExpr(node["consequent"], afterTest);
+      const afterAlt = inspectExpr(node["alternate"], afterTest);
+      return intersectGuards(afterCons, afterAlt);
+    }
+    if (t === "AssignmentExpression") {
+      const afterLeft = inspectExpr(node["left"], activeGuards);
+      const afterRight = inspectExpr(node["right"], afterLeft);
+      const op = node["operator"];
+      return op === "&&=" || op === "||=" || op === "??="
+        ? afterLeft
+        : afterRight;
+    }
+    if (t === "MemberExpression" || t === "OptionalMemberExpression") {
+      const afterObj = inspectExpr(node["object"], activeGuards);
+      if (node["computed"] === true) {
+        return inspectExpr(node["property"], afterObj);
+      }
+      if (
+        isRec(node["property"]) &&
+        node["property"]["type"] === "Identifier" &&
+        typeof node["property"]["name"] === "string"
+      ) {
+        const propName = node["property"]["name"];
+        if (propName === resourceName) recordResourceTouch(afterObj);
+        if (propName === scopeKey) hasScopeKey = true;
+      }
+      return afterObj;
+    }
+    if (t === "ObjectProperty") {
+      let cur = activeGuards;
+      if (node["computed"] === true) cur = inspectExpr(node["key"], cur);
+      return inspectExpr(node["value"], cur);
+    }
+    if (t === "ChainExpression") {
+      inspectExpr(node["expression"], activeGuards);
+      return activeGuards;
     }
     if (t === "CallExpression") {
       const callee = node["callee"];
@@ -161,15 +372,140 @@ const analyzeUnit = (
           hasErasureOp = true;
         }
       }
+      let cur = inspectExpr(callee, activeGuards);
+      if (Arr.isArray(node["arguments"])) {
+        cur = inspectList(node["arguments"], cur, false);
+      }
+      const guardSym = extractGuardCallSymbol(node, guardSet, scopeKey);
+      if (guardSym !== undefined) {
+        const next = new Set<string>(cur);
+        next.add(guardSym);
+        return next;
+      }
+      return cur;
     }
+    let cur = activeGuards;
     for (const key of Rec.keys(node)) {
       if (key === "loc" || key === "start" || key === "end") continue;
-      walk(node[key]);
+      cur = inspectExpr(node[key], cur);
     }
+    return cur;
   };
 
-  walk(root);
-  return { touchesResource, hasScopeKey, identifiers, hasErasureOp };
+  const inspectStmt = (
+    node: unknown,
+    activeGuards: ReadonlySet<string>
+  ): ReadonlySet<string> => {
+    if (!isRec(node)) return activeGuards;
+    const t = node["type"];
+    if (typeof t === "string" && Str.startsWith("TS")(t)) return activeGuards;
+    if (t === "BlockStatement" && Arr.isArray(node["body"])) {
+      return inspectList(node["body"], activeGuards, true);
+    }
+    if (t === "ExpressionStatement") {
+      return inspectExpr(node["expression"], activeGuards);
+    }
+    if (t === "VariableDeclaration" && Arr.isArray(node["declarations"])) {
+      let cur = activeGuards;
+      for (const decl of node["declarations"]) {
+        if (
+          isRec(decl) &&
+          decl["init"] !== undefined &&
+          decl["init"] !== null
+        ) {
+          cur = inspectExpr(decl["init"], cur);
+        }
+      }
+      return cur;
+    }
+    if (t === "ReturnStatement" || t === "ThrowStatement") {
+      inspectExpr(node["argument"], activeGuards);
+      return activeGuards;
+    }
+    if (t === "IfStatement") {
+      const afterTest = inspectExpr(node["test"], activeGuards);
+      const afterCons = inspectStmt(node["consequent"], afterTest);
+      if (node["alternate"] !== undefined && node["alternate"] !== null) {
+        const afterAlt = inspectStmt(node["alternate"], afterTest);
+        return intersectGuards(afterCons, afterAlt);
+      }
+      return afterTest;
+    }
+    if (t === "TryStatement") {
+      inspectStmt(node["block"], activeGuards);
+      if (isRec(node["handler"])) {
+        inspectStmt(node["handler"]["body"], activeGuards);
+      }
+      if (node["finalizer"] !== undefined && node["finalizer"] !== null) {
+        inspectStmt(node["finalizer"], activeGuards);
+      }
+      return activeGuards;
+    }
+    if (t === "SwitchStatement") {
+      const afterDisc = inspectExpr(node["discriminant"], activeGuards);
+      if (Arr.isArray(node["cases"])) {
+        for (const c of node["cases"]) {
+          if (!isRec(c)) continue;
+          const afterCaseTest =
+            c["test"] !== undefined && c["test"] !== null
+              ? inspectExpr(c["test"], afterDisc)
+              : afterDisc;
+          if (Arr.isArray(c["consequent"])) {
+            inspectList(c["consequent"], afterCaseTest, true);
+          }
+        }
+      }
+      return afterDisc;
+    }
+    if (
+      t === "ForStatement" ||
+      t === "WhileStatement" ||
+      t === "DoWhileStatement" ||
+      t === "ForInStatement" ||
+      t === "ForOfStatement"
+    ) {
+      let cur = activeGuards;
+      if (node["init"] !== undefined && node["init"] !== null) {
+        cur =
+          isRec(node["init"]) && node["init"]["type"] === "VariableDeclaration"
+            ? inspectStmt(node["init"], cur)
+            : inspectExpr(node["init"], cur);
+      }
+      if (node["right"] !== undefined && node["right"] !== null) {
+        cur = inspectExpr(node["right"], cur);
+      }
+      if (node["test"] !== undefined && node["test"] !== null) {
+        cur = inspectExpr(node["test"], cur);
+      }
+      inspectStmt(node["body"], cur);
+      if (node["update"] !== undefined && node["update"] !== null) {
+        inspectExpr(node["update"], cur);
+      }
+      return cur;
+    }
+    if (t === "FunctionDeclaration") {
+      inspectExpr(node, activeGuards);
+      return activeGuards;
+    }
+    if (t === "ExportNamedDeclaration" || t === "ExportDefaultDeclaration") {
+      return inspectStmt(node["declaration"], activeGuards);
+    }
+    inspectExpr(node, activeGuards);
+    return activeGuards;
+  };
+
+  const emptyGuards = new Set<string>();
+  if (root["type"] === "Program" && Arr.isArray(root["body"])) {
+    inspectList(root["body"], emptyGuards, true);
+  } else if (isRec(root["body"])) {
+    if (root["body"]["type"] === "BlockStatement") {
+      inspectStmt(root["body"], emptyGuards);
+    } else {
+      inspectExpr(root["body"], emptyGuards);
+    }
+  }
+  const missingGuards = Arr.filter(guardSymbols, (sym) => missingSet.has(sym));
+  return { touchesResource, hasScopeKey, missingGuards, hasErasureOp };
 };
 
 const evaluateResourceAccessFile = (input: {
@@ -199,14 +535,12 @@ const evaluateResourceAccessFile = (input: {
     const facts = analyzeUnit(
       unit.node,
       input.resource.resource_name,
-      input.scopeKey
+      input.scopeKey,
+      guardSymbols
     );
     if (!facts.touchesResource) continue;
     touchedCount += 1;
-    const missingGuards = Arr.filter(
-      guardSymbols,
-      (sym) => !facts.identifiers.has(sym)
-    );
+    const missingGuards = facts.missingGuards;
     if (input.mode === "erasure") {
       if (
         facts.hasScopeKey &&

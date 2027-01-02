@@ -22,8 +22,26 @@
         },
         {
           "file": "packages/cli/src/arch-seams-gate.ts",
-          "find": "if (suppliedProbeNames.has(capSeam.name)) continue;\n    runtimeProbes.push(runLiveCapabilityProbe({ cwd: rootCwd, decl: capSeam }));",
-          "replace": "if (suppliedProbeNames.has(capSeam.name)) continue;",
+          "find": "if (suppliedEnv.observedAssets !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "if (suppliedEnv.observedCommits !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "if (suppliedEnv.runtimeProbes !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "runtimeProbes.push(runLiveCapabilityProbe({ cwd: rootCwd, decl: capSeam }));",
+          "replace": "void capSeam;",
           "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
         },
         {

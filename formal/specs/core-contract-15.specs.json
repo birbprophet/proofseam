@@ -386,6 +386,24 @@
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "find": "if (rawExtends !== undefined && rawExtends !== null) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "find": "if (visiting.has(name)) {",
+          "replace": "if (false) {",
+          "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "find": "hasTypeArgs(ext) ||",
+          "replace": "false ||",
+          "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
+        },
+        {
           "file": "packages/core/src/contract/arch-seams/capability-isolation.ts",
           "find": "const cap = matchForbiddenImport(spec, forbidSet);\n      if (cap !== undefined) {",
           "replace": "const cap = matchForbiddenImport(spec, forbidSet);\n      if (false && cap !== undefined) {",
@@ -411,6 +429,18 @@
         },
         {
           "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (!Arr.some(args, (arg) => exprReferencesScopeKey(arg, scopeKey))) {",
+          "replace": "if (false) {",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
+          "find": "if (!activeGuards.has(sym)) missingSet.add(sym);",
+          "replace": "if (false) missingSet.add(sym);",
+          "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/resource-registry.ts",
           "find": "if (res.erasure_files.length === 0) {",
           "replace": "if (false) {",
           "killedBy": "resource-registry seam enforces scoped read/write guards, erasure coverage, and exhaustive domain union handling"
@@ -429,8 +459,26 @@
         },
         {
           "file": "packages/core/src/contract/arch-seams/workflow-ffi.ts",
+          "find": "if (typeof item !== \"string\" || Str.trim(item) === \"\") {",
+          "replace": "if (false) {",
+          "killedBy": "workflow-ffi seam enforces CI path filters covering seam-mutating paths plus typed FFI and asset manifests"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/workflow-ffi.ts",
+          "find": "return R.fail(\n          `Workflow trigger 'on.${key}' must be a mapping object or null`\n        );",
+          "replace": "map.set(key, null);",
+          "killedBy": "workflow-ffi seam enforces CI path filters covering seam-mutating paths plus typed FFI and asset manifests"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/workflow-ffi.ts",
           "find": "if (paths !== undefined && !evaluateFilterList(paths, mutPath)) {",
           "replace": "if (false) {",
+          "killedBy": "workflow-ffi seam enforces CI path filters covering seam-mutating paths plus typed FFI and asset manifests"
+        },
+        {
+          "file": "packages/core/src/contract/arch-seams/workflow-ffi.ts",
+          "find": "const parsedItems = parseItems(0, tokens.length, false);\n  if (R.isFailure(parsedItems)) return R.fail(parsedItems.failure);",
+          "replace": "const parsedItems = parseItems(0, tokens.length, false);\n  if (false && R.isFailure(parsedItems)) return R.fail(parsedItems.failure);",
           "killedBy": "workflow-ffi seam enforces CI path filters covering seam-mutating paths plus typed FFI and asset manifests"
         },
         {

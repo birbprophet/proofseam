@@ -241,6 +241,24 @@ export const evaluateArchSeamsOnDisk = ({
           "Cannot supply inline sources together with --cwd disk sources",
       });
     }
+    if (suppliedEnv.observedAssets !== undefined) {
+      return C.refuseArchSeams({
+        message:
+          "Cannot supply observedAssets together with --cwd disk verification",
+      });
+    }
+    if (suppliedEnv.observedCommits !== undefined) {
+      return C.refuseArchSeams({
+        message:
+          "Cannot supply observedCommits together with --cwd disk verification",
+      });
+    }
+    if (suppliedEnv.runtimeProbes !== undefined) {
+      return C.refuseArchSeams({
+        message:
+          "Cannot supply runtimeProbes together with --cwd disk verification",
+      });
+    }
     toml = suppliedEnv.toml;
   }
 
@@ -279,10 +297,8 @@ export const evaluateArchSeamsOnDisk = ({
     sources.push({ path: file, content });
   }
 
-  const observedAssets: Array<C.ObservedAssetFile> = [
-    ...(suppliedEnv?.observedAssets ?? []),
-  ];
-  const seenAssets = new Set<string>(Arr.map(observedAssets, (a) => a.path));
+  const observedAssets: Array<C.ObservedAssetFile> = [];
+  const seenAssets = new Set<string>();
   for (const wf of manifest.workflowFfis) {
     if (wf.assets === undefined || wf.assets.verify_files === false) continue;
     const manifestText = sourceContentByPath.get(wf.assets.manifest);
@@ -313,9 +329,7 @@ export const evaluateArchSeamsOnDisk = ({
     }
   }
 
-  const commitEntries = new Map<string, string>(
-    Rec.toEntries(suppliedEnv?.observedCommits ?? {})
-  );
+  const commitEntries = new Map<string, string>();
   for (const twin of manifest.specCodeTwins) {
     if (twin.synced_commit !== undefined && !commitEntries.has(twin.code)) {
       const sha = resolveGitFileCommit(rootCwd, twin.code);
@@ -323,14 +337,8 @@ export const evaluateArchSeamsOnDisk = ({
     }
   }
 
-  const suppliedProbeNames = new Set(
-    Arr.map(suppliedEnv?.runtimeProbes ?? [], (p) => p.seamName)
-  );
-  const runtimeProbes: Array<C.CapabilityRuntimeProbeResult> = [
-    ...(suppliedEnv?.runtimeProbes ?? []),
-  ];
+  const runtimeProbes: Array<C.CapabilityRuntimeProbeResult> = [];
   for (const capSeam of manifest.capabilityIsolations) {
-    if (suppliedProbeNames.has(capSeam.name)) continue;
     runtimeProbes.push(runLiveCapabilityProbe({ cwd: rootCwd, decl: capSeam }));
   }
 
