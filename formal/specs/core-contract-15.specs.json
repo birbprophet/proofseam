@@ -1,0 +1,320 @@
+{
+  "mbt": {
+    "packages/core/src/contract/mutation-uniqueness.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/mutation-uniqueness.ts",
+        "packages/core/src/contract/mutation-uniqueness/schema.ts",
+        "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+        "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+        "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+        "packages/core/src/contract/index-seams.ts",
+        "packages/core/src/contract/index.ts",
+        "packages/core/src/realize/trace-declaration.ts",
+        "packages/core/src/realize/config-pair.ts"
+      ],
+      "timeoutSeconds": 90,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "  if (find === replace || Str.trim(find) === Str.trim(replace)) {",
+          "replace": "  if (false) {",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "    if (matchCount > 1) {",
+          "replace": "    if (false) {",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "    if (prevOut !== undefined) {",
+          "replace": "    if (false) {",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "    if (prevSpec !== undefined) {",
+          "replace": "    if (false) {",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "    faults.length === 0 &&\n    proofs.length === 0 &&\n    seamMutations.length === 0",
+          "replace": "    false",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "  if (found.size > 0) {\n    return Result.fail(\n      refuseMutationUniquenessWithCode({",
+          "replace": "  if (false) {\n    return Result.fail(\n      refuseMutationUniquenessWithCode({",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "  const accepted = finalViolations.length === 0;",
+          "replace": "  const accepted = true;",
+          "killedBy": "rejects no-op, byte-identical, duplicate, missing, and ambiguous planted faults deterministically"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "      p.claimedScope === \"universal\" &&\n      analysis.scope === \"ground-example\"",
+          "replace": "      false",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "      input.requireUniversal === true &&\n      analysis.scope === \"ground-example\"",
+          "replace": "      false",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "    if (ESCAPE_TOKENS.has(tok.text)) {",
+          "replace": "    if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "    if (isExFalsoHypothesis(b.typeTokens)) {",
+          "replace": "    if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "  if (isSyntacticallyVacuousBody(bodyTokens)) {",
+          "replace": "  if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "    if (isSingletonType(b.typeTokens)) {",
+          "replace": "    if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "      if (bodyIdents.has(name)) {",
+          "replace": "      if (true) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "      if (qualifiedName === targetName) {",
+          "replace": "      if (qualifiedName === targetName || next.text === Str.split(\".\")(targetName).at(-1)) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "  if (foundKind === \"axiom\") {",
+          "replace": "  if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "    if (!statementMatchesDecl(stmtTexts, input.theorem, extracted)) {",
+          "replace": "    if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "    if (!tokensEqual(bodyTexts, sourceProofTexts)) {",
+          "replace": "    if (false) {",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "  for (const p of input.proofs ?? []) {\n    paths.add(p.file);\n  }",
+          "replace": "  for (const p of input.proofs ?? []) {\n    if (p.statement === undefined) paths.add(p.file);\n  }",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "      sm.referenceFile !== undefined &&\n      sm.candidateFile !== undefined &&\n      sm.referenceFile === sm.candidateFile",
+          "replace": "      false",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "      sm.side === \"candidate\" &&\n      sm.candidateFile !== undefined &&\n      sm.file !== sm.candidateFile",
+          "replace": "      false",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "    if (prevSide !== undefined && prevSide.side !== sm.side) {",
+          "replace": "    if (false) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness.ts",
+          "find": "      oracleVerified: oracleCheck.ok && obsRes.ok,",
+          "replace": "      oracleVerified: oracleCheck.ok,",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (\n    !isOracleTargetValidForKind({ kind: oracle.kind, target: oracle.target })\n  ) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (oracleSource === undefined || oracleSource === null) {",
+          "replace": "  if (oracleSource === undefined) return { ok: true };\n  if (oracleSource === null) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (observation === undefined) {\n    return {\n      ok: false,\n      code: \"observation-missing\",\n      message: `Seam mutation ${id} is missing explicit kill observation for oracle ${oracle.target}`,\n    };\n  }",
+          "replace": "  if (observation === undefined) {\n    return { ok: true };\n  }",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "    if (FUNCTION_NODE_TYPES.has(node.type)) return false;",
+          "replace": "    if (false) return false;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "      if (containsDirectExit(stmt)) return true;",
+          "replace": "      if (false) return true;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "    if (SUITE_ROOTS.has(chain.root)) {\n      const optionsSkipped = hasSuiteSkippedOptions(args, 1);\n      const nextSkipped = inSkippedSuite || isSkippedCall || optionsSkipped;",
+          "replace": "    if (SUITE_ROOTS.has(chain.root)) {\n      const optionsSkipped = hasSuiteSkippedOptions(args, 1);\n      const nextSkipped = false;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (args.length < 2) return \"skipped\";",
+          "replace": "  if (args.length < 2) return \"active\";",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "      if (!isStaticFalseOrNullish(prop.value)) return true;",
+          "replace": "      if (false) return true;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "    if (hasSkippedOrUnknownOptions(arg)) return true;",
+          "replace": "    if (false) return true;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (state.matchedSkipped && !state.matchedActive) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (!bound) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (observation.timedOut === true) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (observation.exitCode === 0 || !observation.killed) {",
+          "replace": "  if (false) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "    observation.killedBy !== undefined &&\n    observation.killedBy !== oracle.check",
+          "replace": "    false",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "  if (!Arr.isArray(entries) || entries.length === 0) {\n    return Result.fail(\"expected non-empty [[trace-diff]] declarations\");",
+          "replace": "  if (!Arr.isArray(entries)) {\n    return Result.fail(\"expected non-empty [[trace-diff]] declarations\");",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "    const issue = traceDiffProblem(item);\n    if (issue !== undefined) {",
+          "replace": "    const issue = traceDiffProblem(item);\n    if (false) {",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "    if (\n      !isComparatorValid(item) ||\n      /^(?:constructor|prototype)$/u.test(item.name)\n    )",
+          "replace": "    if (false)",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "  return maxDist > binaryFloat(f.epsilon);",
+          "replace": "  return true;",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "  return maxDist > binaryFloat(f.epsilon);",
+          "replace": "  return maxDist >= binaryFloat(f.epsilon);",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "    if (declaredTraceSeams !== undefined) {\n      for (const sm of decoded.success) {\n        if (!declaredTraceSeams.has(sm.seam)) {",
+          "replace": "    if (declaredTraceSeams !== undefined) {\n      for (const sm of decoded.success) {\n        if (false) {",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "    if (JSON_OWNED_SETTINGS.has(key)) {",
+          "replace": "    if (false) {",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/realize/trace-declaration.ts",
+          "find": "        if (!declaredSeams.has(sm.seam)) {",
+          "replace": "        if (false) {",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "find": "const isIdentCont = (ch: string): boolean =>\n  /[\\p{L}\\p{M}\\p{N}_'!?′″‴\\u208A-\\u208E\\u207A-\\u207E]/u.test(ch);",
+          "replace": "const isIdentCont = (ch: string): boolean => /[A-Za-z0-9_'α-ωΑ-Ω]/u.test(ch);",
+          "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "      if (TERMINATING_STATEMENT_TYPES.has(stmt.type)) return true;\n      if (stmt.type === \"BlockStatement\" && Arr.isArray(stmt.body)) {",
+          "replace": "      if (stmt.type === \"LabeledStatement\" && isAstNode(stmt.body) && stmt.body.type === \"BlockStatement\" && Arr.isArray(stmt.body.body)) { if (walkStatementList(stmt.body.body, depth + 1, inSkippedSuite)) return true; continue; }\n      if (stmt.type === \"BlockStatement\" && Arr.isArray(stmt.body)) {",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
+          "find": "  const bounds = effectiveAbsFloatBounds(f, mustHits, maxRows);",
+          "replace": "  const range = f.range ?? TRACE_BOUNDS.float;\n  const bounds = typeof range.min === \"number\" && typeof range.max === \"number\" ? { min: binaryFloat(range.min), max: binaryFloat(range.max) } : undefined;",
+          "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "  if (depth > 64) return true;",
+          "replace": "  if (depth > 64) return false;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        },
+        {
+          "file": "packages/core/src/contract/mutation-uniqueness/oracle.ts",
+          "find": "    if (depth > 96) return true;",
+          "replace": "    if (depth > 96) return false;",
+          "killedBy": "enforces one-sided seam mutations with mandatory MBT, property, and Spock oracle bindings"
+        }
+      ]
+    }
+  }
+}

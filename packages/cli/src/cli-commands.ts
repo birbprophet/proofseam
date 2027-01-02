@@ -32,6 +32,7 @@ import {
   evaluateCacheScopeKeyOnDisk,
   evaluateEnvBindingOnDisk,
   evaluateHostPremiseWitnessOnDisk,
+  evaluateMutationUniquenessOnDisk,
   evaluateRefinementPreconditionOnDisk,
   evaluateTargetedMutationOnDisk,
   evaluateTestReceiptIntegrityOnDisk,
@@ -437,6 +438,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "cache-scope-key": new Set(["cwd"]),
   "config-parity": new Set(["cwd"]),
   "targeted-mutation": new Set(["cwd"]),
+  "mutation-uniqueness": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -584,6 +586,24 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
               cwd: mode.cwd,
               raw: raw.success,
             });
+      return yield* finishGate(gateRep(name, verdict.accepted, verdict));
+    }
+    if (mode.gate === "mutation-uniqueness") {
+      let verdict: C.MutationUniquenessVerdict;
+      if (mode.cwd !== undefined) {
+        verdict = evaluateMutationUniquenessOnDisk({
+          cwd: mode.cwd,
+          raw: raw.success,
+          inputPath: mode.input,
+        });
+      } else if (C.isTomlPath(mode.input)) {
+        verdict = C.evaluateMutationUniquenessTomlWithSources({
+          toml: raw.success,
+          sources: [],
+        });
+      } else {
+        verdict = C.evaluateMutationUniquenessJson(raw.success);
+      }
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
     if (mode.gate === "stateful-drift") {
