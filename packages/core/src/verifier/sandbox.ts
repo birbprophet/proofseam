@@ -1,11 +1,4 @@
-export {
-  compileCachedLeanBin,
-  DRIVER_CACHES,
-  getProcessBinCache,
-  getSpawnerProbeCache,
-  makeGetDrv,
-  makeLeanDriverCache,
-} from "./sandbox/driver-cache.ts";
+export * from "./sandbox/driver-cache.ts";
 export {
   buildSandboxInvocation,
   execP,
