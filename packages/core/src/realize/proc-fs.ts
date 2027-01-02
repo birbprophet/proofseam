@@ -10,6 +10,7 @@ import {
   isAbsolute,
   join,
   relative,
+  resolve,
   sep,
 } from "node:path";
 
@@ -18,11 +19,14 @@ import * as E from "effect/Effect";
 import { dual } from "effect/Function";
 import * as Order from "effect/Order";
 import type * as PE from "effect/PlatformError";
+import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
+import * as Toml from "smol-toml";
 
 import { parseStrictJson } from "../contract/index.ts";
+import { readUtf8Strict } from "../strict-utf8.ts";
 
 export type RecVal =
   | undefined
@@ -297,10 +301,230 @@ const readRecord = <A, I>(schema: S.Codec<A, I>, text: string) =>
     )
   );
 
+const MAX_ELAN_PROXY_BYTES = 64 * 1024 * 1024;
+
+const readElanSettings = (
+  elanHome: string
+): {
+  readonly defaultToolchain?: string | undefined;
+  readonly overrides: ReadonlyMap<string, string>;
+} => {
+  const realFile = realOf(join(elanHome, "settings.toml"));
+  if (realFile === undefined) return { overrides: new Map() };
+  const st = fs.statSync(realFile, { throwIfNoEntry: false });
+  if (st?.isFile() !== true) return { overrides: new Map() };
+  const parsed = R.try(() => Toml.parse(readUtf8Strict(realFile)));
+  if (R.isFailure(parsed) || !isRec(parsed.success))
+    return { overrides: new Map() };
+  const root = parsed.success;
+  const defRaw = root["default_toolchain"];
+  const defaultToolchain =
+    typeof defRaw === "string" && Str.trim(defRaw) !== ""
+      ? Str.trim(defRaw)
+      : undefined;
+  const overrides = new Map<string, string>();
+  const rawOv = root["overrides"];
+  if (isRec(rawOv)) {
+    for (const [k, v] of Rec.toEntries(rawOv)) {
+      if (typeof v !== "string") continue;
+      const tc = Str.trim(v);
+      if (tc === "") continue;
+      const norm = resolve(k);
+      overrides.set(norm, tc);
+      const realKey = realOf(norm);
+      if (realKey !== undefined) overrides.set(realKey, tc);
+    }
+  }
+  return { defaultToolchain, overrides };
+};
+
+const findOverrideToolchain = (
+  cwd: string,
+  overrides: ReadonlyMap<string, string>
+): string | undefined => {
+  if (overrides.size === 0) return undefined;
+  const starts = A.dedupe(
+    A.filter([realOf(cwd), resolve(cwd)], (d): d is string => d !== undefined)
+  );
+  for (const start of starts) {
+    let cur = start;
+    for (;;) {
+      const hit = overrides.get(cur);
+      if (hit !== undefined) return hit;
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  return undefined;
+};
+
+const findLeanToolchainFile = (
+  cwd: string
+):
+  | { readonly found: true; readonly value: string | undefined }
+  | { readonly found: false } => {
+  let cur = realOf(cwd) ?? resolve(cwd);
+  for (;;) {
+    const file = join(cur, "lean-toolchain");
+    const st = fs.statSync(file, { throwIfNoEntry: false });
+    if (st?.isFile() === true) {
+      const realFile = realOf(file);
+      if (realFile === undefined) return { found: true, value: undefined };
+      const text = R.getOrUndefined(R.try(() => readUtf8Strict(realFile)));
+      if (text === undefined) return { found: true, value: undefined };
+      const trimmed = Str.trim(text);
+      return { found: true, value: trimmed === "" ? undefined : trimmed };
+    }
+    const parent = dirname(cur);
+    if (parent === cur) return { found: false };
+    cur = parent;
+  }
+};
+
+const elanToolchainDirs = (toolchain: string): ReadonlyArray<string> => {
+  if (
+    toolchain === "" ||
+    /[\0\r\n\\]/u.test(toolchain) ||
+    Str.startsWith("/")(toolchain) ||
+    Str.startsWith(".")(toolchain) ||
+    Str.includes("..")(toolchain)
+  )
+    return [];
+  const encoded = Str.replaceAll(":", "---")(
+    Str.replaceAll("/", "--")(toolchain)
+  );
+  const candidates: Array<string> = [encoded];
+  if (!Str.includes("/")(toolchain) && !Str.includes(":")(toolchain)) {
+    candidates.push(`leanprover--lean4---${toolchain}`);
+    if (/^\d+\.\d+\.\d+/u.test(toolchain))
+      candidates.push(`leanprover--lean4---v${toolchain}`);
+  }
+  return A.filter(
+    A.dedupe(candidates),
+    (dir) =>
+      dir !== "" &&
+      dir !== "." &&
+      dir !== ".." &&
+      basename(dir) === dir &&
+      !/[/\\\0\r\n]/u.test(dir)
+  );
+};
+
+const isProxyCandidate = (tool: string): boolean =>
+  tool !== "" &&
+  tool !== "." &&
+  tool !== ".." &&
+  tool !== "elan" &&
+  tool !== "elan-init" &&
+  !Str.startsWith("elan-setup")(tool) &&
+  !Str.startsWith("elan-gc-")(tool) &&
+  !/[/\\\0\r\n]/u.test(tool);
+
+const sameBytes = (a: string, b: string): boolean =>
+  R.getOrElse(
+    R.try(() => Buffer.compare(fs.readFileSync(a), fs.readFileSync(b)) === 0),
+    () => false
+  );
+
+const resolveElanProxy = (i: {
+  readonly path: string;
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string;
+  readonly env: NodeJS.ProcessEnv;
+}): {
+  readonly path: string;
+  readonly args: ReadonlyArray<string>;
+  readonly resolved: boolean;
+} => {
+  const passthrough = { path: i.path, args: i.args, resolved: false };
+  if (!isAbsolute(i.path)) return passthrough;
+  const tool = basename(i.path);
+  if (!isProxyCandidate(tool)) return passthrough;
+  const realCmd = realOf(i.path);
+  if (realCmd === undefined) return passthrough;
+  const binDir = dirname(realCmd);
+  if (basename(binDir) !== "bin") return passthrough;
+  const realElan = realOf(join(binDir, "elan"));
+  if (realElan === undefined) return passthrough;
+  const cmdStat = fs.statSync(realCmd, { throwIfNoEntry: false });
+  const elanStat = fs.statSync(realElan, { throwIfNoEntry: false });
+  if (
+    cmdStat?.isFile() !== true ||
+    elanStat?.isFile() !== true ||
+    (cmdStat.mode & 0o111) === 0 ||
+    R.isFailure(R.try(() => fs.accessSync(realCmd, fs.constants.X_OK)))
+  )
+    return passthrough;
+  const sameBinary =
+    realCmd === realElan ||
+    (cmdStat.dev === elanStat.dev && cmdStat.ino === elanStat.ino) ||
+    (cmdStat.size === elanStat.size &&
+      cmdStat.size > 0 &&
+      cmdStat.size <= MAX_ELAN_PROXY_BYTES &&
+      sameBytes(realCmd, realElan));
+  if (!sameBinary) return passthrough;
+  const envElanHome = i.env["ELAN_HOME"];
+  const envHome = i.env["HOME"];
+  let elanHome = dirname(binDir);
+  if (envElanHome !== undefined && Str.trim(envElanHome) !== "")
+    elanHome = resolve(i.cwd, envElanHome);
+  else if (envHome !== undefined && Str.trim(envHome) !== "")
+    elanHome = join(envHome, ".elan");
+  const firstArg = i.args[0];
+  let toolchain: string | undefined;
+  let forwardedArgs = i.args;
+  if (
+    firstArg !== undefined &&
+    Str.startsWith("+")(firstArg) &&
+    firstArg.length > 1
+  ) {
+    toolchain = Str.trim(Str.slice(1)(firstArg));
+    forwardedArgs = A.drop(i.args, 1);
+  } else {
+    const envTc = i.env["ELAN_TOOLCHAIN"];
+    if (envTc !== undefined && Str.trim(envTc) !== "") {
+      toolchain = Str.trim(envTc);
+    } else {
+      const settings = readElanSettings(elanHome);
+      const override = findOverrideToolchain(i.cwd, settings.overrides);
+      if (override !== undefined) {
+        toolchain = override;
+      } else {
+        const fileTc = findLeanToolchainFile(i.cwd);
+        toolchain = fileTc.found ? fileTc.value : settings.defaultToolchain;
+      }
+    }
+  }
+  if (toolchain === undefined || toolchain === "") return passthrough;
+  const toolchainsDir = join(elanHome, "toolchains");
+  for (const dir of elanToolchainDirs(toolchain)) {
+    const candidate = join(toolchainsDir, dir, "bin", tool);
+    const st = fs.statSync(candidate, { throwIfNoEntry: false });
+    if (
+      st?.isFile() !== true ||
+      (st.mode & 0o111) === 0 ||
+      R.isFailure(R.try(() => fs.accessSync(candidate, fs.constants.X_OK)))
+    )
+      continue;
+    const realCandidate = realOf(candidate);
+    if (realCandidate === undefined || realCandidate === realElan) continue;
+    const candStat = fs.statSync(realCandidate, { throwIfNoEntry: false });
+    if (
+      candStat === undefined ||
+      (candStat.dev === elanStat.dev && candStat.ino === elanStat.ino)
+    )
+      continue;
+    return { path: candidate, args: forwardedArgs, resolved: true };
+  }
+  return passthrough;
+};
+
 export const procFsOps = {
   fmtSpawn,
   groupAlive,
   stopProcessGroup,
   procEnv,
   readRecord,
+  resolveElanProxy,
 };

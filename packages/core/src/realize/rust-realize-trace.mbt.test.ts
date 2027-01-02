@@ -26,19 +26,6 @@ const requireTool = (cmd: string): string => {
   return bin;
 };
 
-const requireLean = (): string => {
-  const elan = requireTool("elan");
-  const probe = spawnSync(elan, ["which", "lean"], {
-    cwd: path.join(REPO_ROOT, "lean"),
-    encoding: "utf8",
-  });
-  if (probe.status !== 0)
-    throw new Error(`elan which lean failed: ${probe.stderr}`);
-  const bin = S.trim(probe.stdout);
-  if (bin === "") throw new Error("elan which lean returned empty path");
-  return bin;
-};
-
 const withTempDir = <X, Err>(fn: (dir: string) => E.Effect<X, Err>) =>
   E.acquireUseRelease(
     E.sync(() => fs.mkdtempSync(path.join(os.tmpdir(), "proofseam-lang-"))),
@@ -134,10 +121,15 @@ it.live(
     withTempDir((dir) =>
       E.gen(function* () {
         const rustc = requireTool("rustc");
-        const lean = requireLean();
+        const lean = requireTool("lean");
         const python3 = requireTool("python3");
         const node = requireTool("node");
         const bun = requireTool("bun");
+
+        fs.copyFileSync(
+          path.join(REPO_ROOT, "lean", "lean-toolchain"),
+          path.join(dir, "lean-toolchain")
+        );
 
         const rsFile = path.join(dir, "producer.rs");
         const rsBin = path.join(dir, "producer_rs");

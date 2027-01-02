@@ -88,8 +88,14 @@ export {
 };
 export type { EphemeralStagedFile, ProcInput, ProcResult, RecVal };
 
-const { fmtSpawn, groupAlive, stopProcessGroup, procEnv, readRecord } =
-  procFsOps;
+const {
+  fmtSpawn,
+  groupAlive,
+  stopProcessGroup,
+  procEnv,
+  readRecord,
+  resolveElanProxy,
+} = procFsOps;
 const { diagnoseFillFailure, readStatusFd, runWatchdog } = procWatchdogOps;
 
 const MAX_BUF = 16 * 1024 * 1024;
@@ -173,6 +179,7 @@ const readCommand = (
 interface StagePin {
   readonly path: string;
   readonly identity: StagedIdentity;
+  readonly input?: ProcInput | undefined;
 }
 interface StageRequest {
   readonly input: ProcInput;
@@ -234,24 +241,55 @@ export const stagePlan = ({
     run: [target, ...input.args],
   };
 };
+const verifyPinnedProxy = (
+  input: ProcInput,
+  located: string
+): R.Result<void, StagedExecError> => {
+  if (input.identity === "fresh") return R.succeed(undefined);
+  return R.flatMap(pinnedIdentity(located), (known) =>
+    known === undefined
+      ? R.succeed(undefined)
+      : R.map(readStagedExec(known), () => undefined)
+  );
+};
 export const stageProc = ({ input, env, pin }: StageRequest) => {
-  const path = pin?.path ?? locateCommand(input, env);
-  const exec =
-    pin === undefined ? readCommand(input, path) : readStagedExec(pin.identity);
-  return R.flatMap(exec, ({ path: target, sha256, bytes }) =>
-    R.map(
-      packStage({
-        plan: stagePlan({ input, env, path, target }),
-        path: target,
-        argsFd: ARGS_FD,
-        infoFd: INFO_FD,
-      }),
-      (packed) => ({
-        ...packed,
-        bytes,
-        pin: { path, identity: { path: target, sha256 } },
-      })
-    )
+  const pack = (
+    effective: ProcInput,
+    path: string,
+    exec: R.Result<StagedExec, StagedExecError>
+  ) =>
+    R.flatMap(exec, ({ path: target, sha256, bytes }) =>
+      R.map(
+        packStage({
+          plan: stagePlan({ input: effective, env, path, target }),
+          path: target,
+          argsFd: ARGS_FD,
+          infoFd: INFO_FD,
+        }),
+        (packed) => ({
+          ...packed,
+          bytes,
+          pin: { path, input: effective, identity: { path: target, sha256 } },
+        })
+      )
+    );
+  if (pin !== undefined)
+    return pack(pin.input ?? input, pin.path, readStagedExec(pin.identity));
+  const located = locateCommand(input, env);
+  const elan = resolveElanProxy({
+    path: located,
+    args: input.args,
+    cwd: input.cwd,
+    env,
+  });
+  const checked = elan.resolved
+    ? verifyPinnedProxy(input, located)
+    : R.succeed(undefined);
+  const effective = elan.resolved
+    ? { ...input, cmd: elan.path, args: elan.args }
+    : input;
+  return R.flatMap(checked, () =>
+    pack(effective, elan.path, readCommand(effective, elan.path))
   );
 };
 
