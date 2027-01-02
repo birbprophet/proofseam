@@ -23,7 +23,7 @@ mod pool;
 mod records;
 mod store;
 
-use codec::{is_json_whitespace, map_kernel_err, skip_binder_info, total};
+use codec::{is_json_whitespace, map_kernel_err, total};
 
 pub use error::{CheckError, CheckErrorKind, StreamSummary};
 pub use pool::{Pool, stack_for};

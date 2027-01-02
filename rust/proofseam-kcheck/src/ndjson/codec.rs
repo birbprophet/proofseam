@@ -2,7 +2,9 @@ use proofseam_kcheck_core::check::KernelError;
 use proofseam_kcheck_core::env::{EnvCounts, EnvError, QuotKind, ReducibilityHint, Safety};
 
 use super::error::{CheckError, CheckErrorKind};
-use crate::json::{Cursor, Decimal, JsonObject, JsonValue, number_in, plain_bytes_end};
+use crate::json::{
+    Cursor, Decimal, JsonObject, JsonValue, after, digits_in, number_in, plain_bytes_end,
+};
 use proofseam_kcheck_core::level::LevelId;
 
 pub enum FastName<'a> {
@@ -13,56 +15,43 @@ pub enum FastName<'a> {
     },
     Num {
         pre: usize,
-        part: u64,
+        part: &'a str,
         end: usize,
     },
 }
 
 pub fn parse_fast_name(bytes: &[u8], expected_id: usize) -> Option<FastName<'_>> {
     let chunk = bytes.first_chunk::<72>()?;
-    if chunk.get(..6) != Some(b"{\"in\":") {
+    let at = after(chunk, 0, b"{\"in\":")?;
+    let (id, width) = number_in(chunk, at)?;
+    if usize::try_from(id).ok()? != expected_id {
         return None;
     }
-    let (id_raw, id_w) = number_in(chunk, 6)?;
-    if usize::try_from(id_raw).ok()? != expected_id {
+    let at = at.wrapping_add(width);
+    if let Some(at) = after(chunk, at, b",\"num\":{\"i\":") {
+        let end = at.wrapping_add(digits_in(chunk, at)?);
+        let part = std::str::from_utf8(chunk.get(at..end)?).ok()?;
+        let at = after(chunk, end, b",\"pre\":")?;
+        let (pre, width) = number_in(chunk, at)?;
+        return Some(FastName::Num {
+            pre: usize::try_from(pre).ok()?,
+            part,
+            end: after(chunk, at.wrapping_add(width), b"}}\n")?,
+        });
+    }
+    let at = after(chunk, at, b",\"str\":{\"pre\":")?;
+    let (pre, width) = number_in(chunk, at)?;
+    let at = after(chunk, at.wrapping_add(width), b",\"str\":\"")?;
+    let tail = bytes.get(at..)?;
+    let len = plain_bytes_end(tail);
+    if tail.get(len..)?.first_chunk() != Some(b"\"}}\n") {
         return None;
     }
-    let pos = 6_usize.wrapping_add(id_w);
-    if chunk.get(pos..pos.wrapping_add(12)) == Some(b",\"num\":{\"i\":")
-        && let Some((part_raw, part_w)) = number_in(chunk, pos.wrapping_add(12))
-    {
-        let p2 = pos.wrapping_add(12).wrapping_add(part_w);
-        if chunk.get(p2..p2.wrapping_add(7)) == Some(b",\"pre\":")
-            && let Some((pre_raw, pre_w)) = number_in(chunk, p2.wrapping_add(7))
-        {
-            let p3 = p2.wrapping_add(7).wrapping_add(pre_w);
-            if chunk.get(p3..p3.wrapping_add(3)) == Some(b"}}\n") {
-                return Some(FastName::Num {
-                    pre: usize::try_from(pre_raw).ok()?,
-                    part: u64::from(part_raw),
-                    end: p3.wrapping_add(3),
-                });
-            }
-        }
-    } else if chunk.get(pos..pos.wrapping_add(14)) == Some(b",\"str\":{\"pre\":")
-        && let Some((pre_raw, pre_w)) = number_in(chunk, pos.wrapping_add(14))
-    {
-        let p2 = pos.wrapping_add(14).wrapping_add(pre_w);
-        if chunk.get(p2..p2.wrapping_add(8)) == Some(b",\"str\":\"") {
-            let s_start = p2.wrapping_add(8);
-            let tail = bytes.get(s_start..)?;
-            let end_rel = plain_bytes_end(tail);
-            if tail.get(end_rel..end_rel.wrapping_add(4)) == Some(b"\"}}\n") {
-                let part = std::str::from_utf8(tail.get(..end_rel)?).ok()?;
-                return Some(FastName::Str {
-                    pre: usize::try_from(pre_raw).ok()?,
-                    part,
-                    end: s_start.wrapping_add(end_rel).wrapping_add(4),
-                });
-            }
-        }
-    }
-    None
+    Some(FastName::Str {
+        pre: usize::try_from(pre).ok()?,
+        part: std::str::from_utf8(tail.get(..len)?).ok()?,
+        end: at.wrapping_add(len).wrapping_add(4),
+    })
 }
 
 pub fn parse_fast_const(
@@ -72,10 +61,8 @@ pub fn parse_fast_const(
     level_args: &mut Vec<LevelId>,
 ) -> Option<(usize, bool, usize)> {
     let chunk = bytes.first_chunk::<72>()?;
-    if chunk.get(..17) != Some(b"{\"const\":{\"name\":") {
-        return None;
-    }
-    let (name_raw, width) = number_in(chunk, 17)?;
+    let at = after(chunk, 0, b"{\"const\":{\"name\":")?;
+    let (name_raw, width) = number_in(chunk, at)?;
     let mut pos = 17_usize.wrapping_add(width);
     if chunk.get(pos..).and_then(<[u8]>::first_chunk::<8>) == Some(b",\"us\":[]")
         && let Some(end) = next_expr.ends(chunk, pos.wrapping_add(8))
@@ -187,6 +174,17 @@ pub fn extend_name_into<'a>(buf: &'a mut String, prefix: &str, part: &'a str) ->
         buf.push_str(part);
     }
     Some(buf.as_str())
+}
+
+pub fn join_name_into<'a>(buf: &'a mut String, prefix: &str, part: &'a str) -> &'a str {
+    if prefix.is_empty() {
+        return part;
+    }
+    buf.clear();
+    buf.push_str(prefix);
+    buf.push('.');
+    buf.push_str(part);
+    buf.as_str()
 }
 
 pub fn number_name_into<'a>(buf: &'a mut String, prefix: &str, mut part: u64) -> &'a str {

@@ -380,7 +380,16 @@ pub struct Application {
 }
 
 #[inline]
-fn word_in<const N: usize>(window: &[u8; N], at: usize) -> Option<u64> {
+pub fn after<const N: usize, const M: usize>(
+    window: &[u8; N],
+    at: usize,
+    text: &[u8; M],
+) -> Option<usize> {
+    (window.get(at..)?.first_chunk::<M>()? == text).then(|| at.wrapping_add(M))
+}
+
+#[inline]
+pub fn word_in<const N: usize>(window: &[u8; N], at: usize) -> Option<u64> {
     let chunk = window.get(at..)?.first_chunk()?;
     Some(u64::from_le_bytes(*chunk))
 }
@@ -405,6 +414,21 @@ pub fn number_in<const N: usize>(window: &[u8; N], at: usize) -> Option<(u32, us
         }
     }
     Some((value, len))
+}
+
+#[inline]
+pub fn digits_in<const N: usize>(window: &[u8; N], at: usize) -> Option<usize> {
+    let count = |at| {
+        Some(leading_bytes(digit_ends(
+            word_in(window, at)? ^ (ONES * 0x30),
+        )))
+    };
+    let mut len = count(at)?;
+    if len == 8 {
+        len = count(at.wrapping_add(8))?.wrapping_add(8);
+    }
+    let zero = window.get(at) == Some(&b'0');
+    (len != 0 && (!zero || len == 1)).then_some(len)
 }
 
 #[inline]

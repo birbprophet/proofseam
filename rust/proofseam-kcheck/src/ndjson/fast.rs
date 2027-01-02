@@ -3,8 +3,8 @@ use proofseam_kcheck_core::level::NameId;
 use proofseam_kcheck_core::nbe::Records;
 
 use super::codec::{
-    FastName, extend_name_into, extend_plain_name_into, number_name_into, parse_fast_const,
-    parse_fast_name, skip_binder_info,
+    FastName, extend_name_into, extend_plain_name_into, join_name_into, number_name_into,
+    parse_fast_const, parse_fast_name, skip_binder_info,
 };
 use super::error::CheckError;
 use super::store::Store;
@@ -236,7 +236,7 @@ impl<S: Store> StreamState<S> {
                 FastName::Num { pre, part, end } => {
                     let &pre_id = self.name_ids.get(pre)?;
                     let prefix = self.store.name(pre_id)?;
-                    let full = number_name_into(&mut self.name_buf, prefix, part);
+                    let full = join_name_into(&mut self.name_buf, prefix, part);
                     (self.store.intern_name(full)?, end)
                 }
                 FastName::Str { pre, part, end } if part.len() <= MAX_PLAIN_NAME => {

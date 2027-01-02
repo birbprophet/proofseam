@@ -4,7 +4,10 @@ use proofseam_kcheck_core::limits::Limits;
 
 use super::super::handle_bytes;
 use super::super::tests::META;
-use super::{NAME, direct_reads, read_raw_bytes, read_stream, reading, shared_reading, tree};
+use super::{
+    NAME, direct_reads, read_generic, read_raw_bytes, read_stream, reading, shared, shared_reading,
+    tree,
+};
 use crate::json::JsonBuffers;
 use crate::json::model::Generator;
 
@@ -35,8 +38,12 @@ fn numeric_and_escaped_names_agree_across_direct_and_json_lanes() {
         10,
         99,
         100,
+        12_345_678,
         999_999_999,
         1_000_000_000,
+        123_456_789_012_345,
+        1_234_567_890_123_456,
+        12_345_678_901_234_567,
         u64::from(u32::MAX),
         u64::MAX.saturating_sub(1),
         u64::MAX,
@@ -78,6 +85,68 @@ fn numeric_and_escaped_names_agree_across_direct_and_json_lanes() {
     let padded = format!("{stream}{:16}", "");
     let direct = direct_reads(tree(Limits::DEFAULT), padded.as_bytes());
     assert_eq!(direct, next_id.saturating_sub(2));
+}
+
+#[test]
+fn every_name_and_constant_byte_mutation_agrees_with_the_json_reader() {
+    let compare = |line: &[u8]| {
+        let level = br#"{"il":1,"param":1}"#.as_slice();
+        let next = br#"{"in":3,"num":{"i":7,"pre":2}}"#.as_slice();
+        let pad = [b' '; 200];
+        let lines = [META.as_bytes(), NAME.as_bytes(), level, line, next, &pad];
+        let bytes = lines.join(&b'\n');
+        let mut fast = shared(Limits::DEFAULT);
+        let read = read_stream(&mut bytes.as_slice(), &mut fast);
+        let mut slow = shared(Limits::DEFAULT);
+        let wanted = read_generic(&bytes, &mut slow);
+        let text = String::from_utf8_lossy(line);
+        assert_eq!(read, wanted, "{text}");
+        assert_eq!(fast.counts(), slow.counts(), "{text}");
+        assert_eq!(fast.free_ids, slow.free_ids, "{text}");
+        assert_eq!(fast.store.contents(), slow.store.contents(), "{text}");
+        read.is_ok()
+    };
+    let (mut accepted, mut refused) = (0_usize, 0_usize);
+    for line in [
+        r#"{"in":2,"num":{"i":0,"pre":1}}"#,
+        r#"{"in":2,"num":{"i":01,"pre":1}}"#,
+        r#"{"in":2,"num":{"i":12345678,"pre":1}}"#,
+        r#"{"in":2,"num":{"i":1595704765,"pre":0}}"#,
+        r#"{"in":2,"num":{"i":123456789012345,"pre":1}}"#,
+        r#"{"in":2,"num":{"i":1234567890123456,"pre":1}}"#,
+        r#"{"in":2,"num":{"i":18446744073709551615,"pre":1}}"#,
+        r#"{"in":2,"num":{"i":18446744073709551616,"pre":1}}"#,
+        r#"{"in":2,"str":{"pre":1,"str":"plain"}}"#,
+        r#"{"in":2,"str":{"pre":1,"str":"αβ😀.x"}}"#,
+        r#"{"in":2,"str":{"pre":0,"str":"\ud83d\ude00\n"}}"#,
+        r#"{"in":2,"str":{"pre":0,"str":"\ud83d"}}"#,
+        r#"{"in":2,"str":{"pre":0,"pre":0,"str":"x"}}"#,
+        r#"{"const":{"name":1,"us":[]},"ie":0}"#,
+        r#"{"const":{"name":1,"us":[0,1]},"ie":0}"#,
+    ] {
+        let mut bytes = line.as_bytes().to_vec();
+        let mut count = |ok: bool| {
+            let slot = if ok { &mut accepted } else { &mut refused };
+            *slot = slot.saturating_add(1);
+        };
+        count(compare(&bytes));
+        for pos in 0..bytes.len() {
+            count(compare(bytes.get(..pos).unwrap_or_default()));
+            let Some(&old) = bytes.get(pos) else { continue };
+            for value in [
+                0xff, 0xc0, 0x80, 0, b'0', b'1', b'9', b',', b'"', b'\\', b' ', b'\n',
+            ] {
+                if let Some(slot) = bytes.get_mut(pos) {
+                    *slot = value;
+                }
+                count(compare(&bytes));
+            }
+            if let Some(slot) = bytes.get_mut(pos) {
+                *slot = old;
+            }
+        }
+    }
+    assert!(accepted > 300 && refused > 3_000, "{accepted} {refused}");
 }
 
 fn shuffled_object(generator: &mut Generator, mut fields: Vec<String>) -> String {
