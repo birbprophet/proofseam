@@ -1,0 +1,240 @@
+{
+  "mbt": {
+    "packages/ops/src/select-shards-imports.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "packages/ops/src/select-shards-lib/routing.ts",
+        "packages/ops/src/select-shards-lib/matrix.ts",
+        "packages/ops/src/select-shards-lib/cli.ts",
+        "specs.json",
+        "packages/ops/src/select-shards-lib/imports.ts",
+        "packages/ops/src/select-shards-lib/imports-parse.ts",
+        "packages/ops/src/select-shards-lib/specs.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "for (const file of closure)\n",
+          "replace": "for (const file of [...closure])\n",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    throw new Error(`unresolved local import ${specifier} in ${importer}`);",
+          "replace": "    return undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "throw new Error(`missing source file: ${importer}`);",
+          "replace": "return [];",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/matrix.ts",
+          "find": "formal_scoped: scoped,",
+          "replace": "formal_scoped: !fullFormal,",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/matrix.ts",
+          "find": "const numbered = scoped ? affected : suites;",
+          "replace": "const numbered = affected;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "const aliased = resolveAlias(specifier, aliases);",
+          "replace": "const aliased: string | undefined = undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "      !PRODUCTION_SOURCE.test(file) &&\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (!PRODUCTION_SOURCE.test(target)) closure.add(target);",
+          "replace": "closure.add(target);",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "localRequire || isPropertyKey(code, index, open)",
+          "replace": "localRequire || code[open] === \":\"",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "localRequire || isPropertyKey(code, index, open)",
+          "replace": "localRequire",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
+          "replace": "const masked = code;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "if (parsed.error !== \"\") throw new Error(`${importer}: ${parsed.error}`);",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "new Set(moduleRequests.map(({ specifier }) => specifier));",
+          "replace": "new Set(moduleRequests.slice(1).map(({ specifier }) => specifier));",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "if (!parsesAsModule(masked)) found.add(callSpecifier(code, open));",
+          "replace": "if (!parsesAsModule(masked) && !/\\/\\s*\\[/u.test(code.slice(0, index)))\n      found.add(callSpecifier(code, open));",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "literal === \"\" || !/[),]/u.test(next)",
+          "replace": "literal === \"\"",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "  /\\/\\*[\\s\\S]*?\\*\\//uy,",
+          "replace": "  /\\/\\*[\\s\\S]*\\*\\//uy,",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "  return request.specifier;\n",
+          "replace": "  return quoted.slice(1, -1);\n",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "if (erased !== undefined) found.add(erased);",
+          "replace": "if (erased !== undefined) continue;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "if (token === \"\") throw new Error(`unsupported type import at ${start}`);",
+          "replace": "if (token === \"\") return undefined;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "/[{*]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
+          "replace": "/[{]/u.test(source[skipGaps(source, at + type)] ?? \"\")",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  return candidates;\n",
+          "replace": "  return candidates.filter((candidate) => files.has(candidate));\n",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  if (files.has(`${base}/package.json`))",
+          "replace": "  if (false)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "(tree.files.has(file) || suite.inputs.has(file))",
+          "replace": "tree.files.has(file)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "if (word === \"require\" && code.startsWith(\"?.\", open))",
+          "replace": "if (word === \"require\" && code.startsWith(\"?.\", open)) continue;\n    if (false)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "(candidate) => files.has(candidate) && !FOLLOWED_FILE.test(candidate)",
+          "replace": "(candidate) =>\n      files.has(candidate) && /\\.(?:txt|css)$/u.test(candidate)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "      throw new Error(`unsupported escaped name at ${index}`);",
+          "replace": "      continue;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  if (/[?#%\\\\]/u.test(specifier))",
+          "replace": "  if (false)",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    PACKAGE_IMPORT.test(specifier) &&",
+          "replace": "    !specifier.startsWith(\"./\") &&\n    !specifier.startsWith(\"../\") &&",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "  for (const candidate of candidates) refuseSymlink(candidate, symlinks);\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    for (const input of suite.inputs) refuseSymlink(input, tree.symlinks);\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "[\\w.+-]+)*$/u;",
+          "replace": "[^\\\\?#%]*)*$/u;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/specs.ts",
+          "find": "part === \"\" || part === \".\" || part === \"..\"",
+          "replace": "part === \"..\"",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "    throw new Error(`unsupported package path ${specifier} in ${importer}`);\n",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports.ts",
+          "find": "/^\\.{1,2}\\//u",
+          "replace": "/^\\.{1,2}(?:\\/|$)/u",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "(?!.*\\.(?:test|fake)\\.)/u;",
+          "replace": "/u;",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "(?!ops\\/)",
+          "replace": "",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/matrix.ts",
+          "find": "reached.length !== declared.length",
+          "replace": "false",
+          "killedBy": "runs every slot for mixed specs and undeclared dependencies"
+        }
+      ]
+    }
+  }
+}

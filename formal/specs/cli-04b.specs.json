@@ -1,0 +1,217 @@
+{
+  "mbt": {
+    "packages/cli/src/env-binding-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"env-binding\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateEnvBindingSeamJson(raw.success)\n          : evaluateEnvBindingOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"env-binding\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateEnvBindingSeamJson(raw.success)\n          : evaluateEnvBindingOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "mode.cwd === undefined\n          ? C.evaluateEnvBindingSeamJson(raw.success)",
+          "replace": "true\n          ? C.evaluateEnvBindingSeamJson(raw.success)",
+          "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "C.evaluateEnvBindingSeamJson(raw.success)",
+          "replace": "C.evaluateEnvBindingSeam(JSON.parse(raw.success))",
+          "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"env-binding\": new Set([\"cwd\"]),",
+          "replace": "\"env-binding\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"env-binding\",\n",
+          "replace": "",
+          "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate env-binding [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|env-binding",
+          "replace": "",
+          "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "if (R.isFailure(verifiedCwd))\n    return C.refuseEnvBindingSeam(verifiedCwd.failure);",
+          "replace": "if (false)\n    return C.refuseEnvBindingSeam(\"\");",
+          "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "const decoded = C.decodeEnvBindingInputJson(raw);\n  if (R.isFailure(decoded)) return C.refuseEnvBindingSeam(decoded.failure);",
+          "replace": "const decoded = C.decodeEnvBindingInput(JSON.parse(raw));\n  if (R.isFailure(decoded)) return C.refuseEnvBindingSeam(decoded.failure);",
+          "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "    const outcome = readBoundedConfinedFile({\n      cwd: rootCwd,\n      file,\n      maxBytes: MAX_ENV_BINDING_SOURCE_BYTES,\n    });",
+          "replace": "    const rawText = R.try(() => fs.readFileSync(path.resolve(rootCwd, file), \"utf8\"));\n    const outcome: BoundedConfinedRead = R.isSuccess(rawText) ? { _tag: \"ok\", content: rawText.success } : { _tag: \"unreadable\" };",
+          "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseEnvBindingSeam(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseEnvBindingSeam(\"\");",
+          "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
+        }
+      ]
+    },
+    "packages/cli/src/test-receipt-integrity-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"test-receipt-integrity\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"test-receipt-integrity\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "  \"test-receipt-integrity\": new Set([\"cwd\"]),",
+          "replace": "  \"test-receipt-integrity\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "        mode.cwd === undefined\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({",
+          "replace": "        true\n          ? C.evaluateTestReceiptIntegritySeamJson(raw.success)\n          : evaluateTestReceiptIntegrityOnDisk({",
+          "killedBy": "scans test source files on disk under --cwd with strict UTF-8 and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"test-receipt-integrity\",\n",
+          "replace": "",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate test-receipt-integrity [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|test-receipt-integrity",
+          "replace": "",
+          "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseTestReceiptIntegrity(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseTestReceiptIntegrity(outcome.message);",
+          "killedBy": "scans test source files on disk under --cwd with strict UTF-8 and symlink checks"
+        }
+      ]
+    },
+    "packages/cli/src/cache-scope-key-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"cache-scope-key\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateCacheScopeKeySeamJson(raw.success)\n          : evaluateCacheScopeKeyOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"cache-scope-key\") {\n      const verdict =\n        mode.cwd === undefined\n          ? C.evaluateCacheScopeKeySeamJson(raw.success)\n          : evaluateCacheScopeKeyOnDisk({\n              cwd: mode.cwd,\n              raw: raw.success,\n            });\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "mode.cwd === undefined\n          ? C.evaluateCacheScopeKeySeamJson(raw.success)",
+          "replace": "true\n          ? C.evaluateCacheScopeKeySeamJson(raw.success)",
+          "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "C.evaluateCacheScopeKeySeamJson(raw.success)",
+          "replace": "C.evaluateCacheScopeKeySeam(JSON.parse(raw.success))",
+          "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"cache-scope-key\": new Set([\"cwd\"]),",
+          "replace": "\"cache-scope-key\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"cache-scope-key\",\n",
+          "replace": "",
+          "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate cache-scope-key [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|cache-scope-key",
+          "replace": "",
+          "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseCacheScopeKey(verifiedCwd.failure);",
+          "replace": "  if (false)\n    return C.refuseCacheScopeKey(\"\");",
+          "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseCacheScopeKey(outcome.message);",
+          "replace": "    if (false)\n      return C.refuseCacheScopeKey(\"\");",
+          "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates-seams.ts",
+          "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateCacheScopeKeySeamWithSources({",
+          "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateCacheScopeKeySeamWithSources({",
+          "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
+        }
+      ]
+    }
+  }
+}

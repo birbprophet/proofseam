@@ -1,0 +1,208 @@
+{
+  "mbt": {
+    "packages/ops/src/dogfood-receipt.mbt.test.ts": {
+      "covers": ["packages/ops/src/dogfood-receipt.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/dogfood-receipt.ts",
+          "find": "receipt === undefined || receipts.length !== 1",
+          "replace": "receipt === undefined",
+          "killedBy": "attributes one fully discharged receipt to its own module"
+        },
+        {
+          "file": "packages/ops/src/dogfood-receipt.ts",
+          "find": "receipt.moduleName !== moduleName",
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
+        },
+        {
+          "file": "packages/ops/src/dogfood-receipt.ts",
+          "find": "open.length > 0",
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
+        },
+        {
+          "file": "packages/ops/src/dogfood-receipt.ts",
+          "find": "bad.length > 0",
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
+        },
+        {
+          "file": "packages/ops/src/dogfood-receipt.ts",
+          "find": "!C.receiptDischargesAll(receipt)",
+          "replace": "false",
+          "killedBy": "attributes one fully discharged receipt to its own module"
+        }
+      ]
+    },
+    "packages/ops/src/dogfood-mint.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/mint-binding.ts",
+        "packages/ops/src/dogfood-mint-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "minted.moduleName !== binding.moduleName ||",
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "minted.target !== binding.target ||",
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "minted.theorem !== binding.theorem ||",
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "minted.entry !== binding.entry ||",
+          "replace": "false ||",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "minted.seed !== binding.seed\n",
+          "replace": "false\n",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "if (receipts.length !== 1)",
+          "replace": "if (receipts.length === 0)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "if (receipts[0]?.specHash !== minted.specHash)",
+          "replace": "if (false)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "if (minted.assay.emission?.artifactDigest !== artifactDigest)",
+          "replace": "if (false)",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        },
+        {
+          "file": "packages/cli/src/mint-binding.ts",
+          "find": "return Result.isFailure(verified)\n    ? Result.fail(`${input.binding.moduleName}: ${verified.failure}`)\n    : bindMint({ ...input, minted: verified.success });",
+          "replace": "return bindMint({ ...input, minted: input.minted as MintedAntiTheaterReceipt });",
+          "killedBy": "attributes a mint only to its binding, kernel receipt, and committed artifact"
+        }
+      ]
+    },
+    "packages/ops/src/dogfood-statements.mbt.test.ts": {
+      "covers": ["packages/ops/src/dogfood-statements.ts"],
+      "breaks": [
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "gitLine(runGit, root, [\"rev-parse\", \"--is-shallow-repository\"]) !== \"false\"",
+          "replace": "false",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (head === undefined || merged === undefined)",
+          "replace": "if (false)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (merged !== head) return Result.succeed(merged);",
+          "replace": "if (false) return Result.succeed(merged);",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "before === undefined || before === \"\" || before === ZERO_SHA",
+          "replace": "before === undefined",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (pushed === undefined)",
+          "replace": "if (false)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (listedFiles === undefined)",
+          "replace": "if (false)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (content === undefined)",
+          "replace": "if (false)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "(p) => p !== \"\" && (Str.endsWith(\".lean\")(p) || isLeanConfigPath(p))",
+          "replace": "(p) => p !== \"\" && Str.endsWith(\".lean\")(p)",
+          "killedBy": "resolves merge-base cleanly and fails closed on shallow or missing git history"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (baseBarrel !== undefined && !W.isImportOnlyLean(baseBarrel))",
+          "replace": "if (false)",
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (headBarrel !== undefined && !W.isImportOnlyLean(headBarrel))",
+          "replace": "if (false)",
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
+          "replace": "    changedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (changedConfigs.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "    [...bfs(affectedModules, (mod) => forward.get(mod) ?? [])],",
+          "replace": "    affectedModules,",
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (affectedModules.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "    report.checkedCount <= 0 ||\n    report.entries.length === 0 ||\n    report.checkedCount !== report.entries.length",
+          "replace": "    false",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (!report.immutable || report.violations.length > 0 || broken.length > 0)",
+          "replace": "if (!report.immutable)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
+        },
+        {
+          "file": "packages/ops/src/dogfood-statements.ts",
+          "find": "if (!report.immutable || report.violations.length > 0 || broken.length > 0)",
+          "replace": "if (report.violations.length > 0)",
+          "killedBy": "judges witness immutability reports fail-closed on changed or removed theorems"
+        }
+      ]
+    }
+  }
+}
