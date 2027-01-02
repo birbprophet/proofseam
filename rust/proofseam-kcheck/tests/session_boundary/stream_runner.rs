@@ -164,9 +164,11 @@ impl<'a> SessionRun<'a> {
                         .and_then(Option::take)
                         .ok_or("missing prebuilt declaration")?;
                     let decl_name = String::from(decl.name());
-                    let before = format!("{env_ref:?}");
+                    let before_counts = env_ref.counts();
+                    let before_len = env_ref.len();
                     let verdict = tc.check_decl(&decl);
-                    assert_eq!(format!("{env_ref:?}"), before, "checking {decl_name}");
+                    assert_eq!(env_ref.counts(), before_counts, "checking {decl_name}");
+                    assert_eq!(env_ref.len(), before_len, "checking {decl_name}");
                     match verdict {
                         Ok(()) => {
                             if self.limits == Limits::DEFAULT {

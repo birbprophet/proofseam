@@ -336,33 +336,58 @@ pub fn assert_all_evicted_miss(tc: &mut TypeChecker<'_>, evicted: &SessionCaches
     }
 }
 
-pub fn exact_steps_for_checker<F>(st: &mut State, cap: u64, mut run: F) -> Result<u64>
+fn probe_budget<F>(st: &mut State, budget: u64, run: &mut F) -> Result<Option<Environment>>
+where
+    F: FnMut(&mut TypeChecker<'_>) -> std::result::Result<(), KernelError>,
+{
+    let tight_env = env_with_budget(&st.env, budget)?;
+    let mut tc = TypeChecker::new(&tight_env, &mut st.names, &mut st.levels, &mut st.exprs);
+    let res = run(&mut tc);
+    drop(tc);
+    match res {
+        Ok(()) => Ok(Some(tight_env)),
+        Err(KernelError::StepLimitExceeded) => Ok(None),
+        Err(other) => Err(other.into()),
+    }
+}
+
+pub fn exact_budget<F>(st: &mut State, cap: u64, hint: u64, mut run: F) -> Result<Environment>
 where
     F: FnMut(&mut TypeChecker<'_>) -> std::result::Result<(), KernelError>,
 {
     let mut lo = 1_u64;
-    let mut hi = cap;
+    let mut bound = hint.clamp(1, cap.max(1));
     let mut found = None;
+    let mut verified_below = false;
+    while bound <= cap {
+        if let Some(env) = probe_budget(st, bound, &mut run)? {
+            found = Some((bound, env));
+            break;
+        }
+        lo = bound.saturating_add(1);
+        verified_below = true;
+        if bound == cap {
+            break;
+        }
+        bound = bound.saturating_mul(2).min(cap);
+    }
+    let (mut exact, mut exact_env) = found.ok_or("failed to find exact step boundary")?;
+    let mut hi = exact.saturating_sub(1);
     while lo <= hi {
         let mid = lo.saturating_add(hi.saturating_sub(lo).wrapping_shr(1));
-        let tight_env = env_with_budget(&st.env, mid)?;
-        let mut tc = TypeChecker::new(&tight_env, &mut st.names, &mut st.levels, &mut st.exprs);
-        match run(&mut tc) {
-            Ok(()) => {
-                found = Some(mid);
-                hi = mid.saturating_sub(1);
-            }
-            Err(KernelError::StepLimitExceeded) => {
-                lo = mid.saturating_add(1);
-            }
-            Err(other) => return Err(other.into()),
+        if let Some(env) = probe_budget(st, mid, &mut run)? {
+            exact = mid;
+            exact_env = env;
+            hi = mid.saturating_sub(1);
+        } else {
+            lo = mid.saturating_add(1);
+            verified_below = true;
         }
     }
-    let exact = found.ok_or("failed to find exact step boundary")?;
-    let below_env = env_with_budget(&st.env, exact.saturating_sub(1))?;
-    let mut below_tc = TypeChecker::new(&below_env, &mut st.names, &mut st.levels, &mut st.exprs);
-    assert_eq!(run(&mut below_tc), Err(KernelError::StepLimitExceeded));
-    Ok(exact)
+    if !verified_below || exact <= 1 {
+        assert!(probe_budget(st, exact.saturating_sub(1), &mut run)?.is_none());
+    }
+    Ok(exact_env)
 }
 
 pub fn verify_selective_eviction_live(
@@ -382,8 +407,7 @@ pub fn verify_selective_eviction_live(
             "selective policy {policy:?} must retain at least one warmed entry"
         );
     }
-    let exact_k = exact_steps_for_checker(fresh, 1024, |tc| populate_cache_entries(tc, &before))?;
-    let tight_env = env_with_budget(&fresh.env, exact_k)?;
+    let tight_env = exact_budget(fresh, 1024, 32, |tc| populate_cache_entries(tc, &before))?;
     let mut tc = TypeChecker::new(
         &tight_env,
         &mut fresh.names,
@@ -426,8 +450,7 @@ where
     F: FnMut(&mut TypeChecker<'_>) -> std::result::Result<(), KernelError>,
     G: FnMut(&mut TypeChecker<'_>) -> Result<()>,
 {
-    let exact_k = exact_steps_for_checker(st, 256, &mut warm)?;
-    let tight_env = env_with_budget(&st.env, exact_k)?;
+    let tight_env = exact_budget(st, 256, 4, &mut warm)?;
     let mut tc = TypeChecker::new(&tight_env, &mut st.names, &mut st.levels, &mut st.exprs);
     warm(&mut tc)?;
     warm(&mut tc)?;

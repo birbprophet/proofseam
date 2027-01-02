@@ -120,6 +120,18 @@ impl State {
         Ok(self.exprs.bvar(idx).ok_or(KernelError::ArenaExhausted)?)
     }
 
+    pub fn insert_accepted(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
+        check_and_insert_decl(
+            &mut self.env,
+            &mut self.names,
+            &mut self.levels,
+            &mut self.exprs,
+            decl.clone(),
+        )?;
+        self.accepted.push(decl);
+        Ok(())
+    }
+
     pub fn check_insert(&mut self, decl: Declaration) -> std::result::Result<(), KernelError> {
         let source = mirror::Source {
             names: &self.names,

@@ -9,9 +9,8 @@ use proofseam_kcheck_core::subst::LocalContext;
 
 use super::Result;
 use super::probes::{
-    ProbeKit, SessionCaches, assert_all_cached_zero_step, env_with_budget, exact_steps_for_checker,
-    is_even_expr_key, is_even_pair_key, populate_cache_entries,
-    verify_single_cache_retention_and_clear,
+    ProbeKit, SessionCaches, assert_all_cached_zero_step, exact_budget, is_even_expr_key,
+    is_even_pair_key, populate_cache_entries, verify_single_cache_retention_and_clear,
 };
 use super::state::{DeclRecipe, State, build_decl};
 
@@ -128,7 +127,7 @@ pub fn assert_seven_caches_after_evict(
 }
 
 pub fn verify_seven_caches_selective_policies(st: &mut State, p: SevenCacheProbes) -> Result<()> {
-    let exact_k = exact_steps_for_checker(st, 512, |tc| warm_all_seven_caches(tc, p))?;
+    let tight_env = exact_budget(st, 512, 32, |tc| warm_all_seven_caches(tc, p))?;
     for policy in [
         CacheEvictionPolicy::WhnfOnly,
         CacheEvictionPolicy::TypeOnly,
@@ -136,7 +135,6 @@ pub fn verify_seven_caches_selective_policies(st: &mut State, p: SevenCacheProbe
         CacheEvictionPolicy::RetainEvenKeys,
         CacheEvictionPolicy::All,
     ] {
-        let tight_env = env_with_budget(&st.env, exact_k)?;
         let mut tc = TypeChecker::new(&tight_env, &mut st.names, &mut st.levels, &mut st.exprs);
         warm_all_seven_caches(&mut tc, p)?;
         warm_all_seven_caches(&mut tc, p)?;
@@ -241,7 +239,7 @@ pub fn build_fresh_state(accepted: &[&DeclRecipe], limits: Limits) -> Result<Sta
     let mut fresh = State::with_limits(limits);
     for prev in accepted {
         let prev_decl = build_decl(&mut fresh, prev)?;
-        fresh.check_insert(prev_decl)?;
+        fresh.insert_accepted(prev_decl)?;
     }
     Ok(fresh)
 }

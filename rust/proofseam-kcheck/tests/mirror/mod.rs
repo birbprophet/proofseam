@@ -151,9 +151,12 @@ pub fn admit(
             tables,
             done: BTreeMap::new(),
         };
-        for decl in accepted {
-            let decl = translation.declaration(decl)?;
-            checker.admit(&mut translation.tables, &[decl])?;
+        if !accepted.is_empty() {
+            let mut prefix = Vec::with_capacity(accepted.len());
+            for decl in accepted {
+                prefix.push(translation.declaration(decl)?);
+            }
+            checker.admit(&mut translation.tables, &prefix)?;
         }
         let decl = translation.declaration(candidate)?;
         Ok(checker.admit(&mut translation.tables, &[decl]))
