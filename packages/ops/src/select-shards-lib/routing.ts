@@ -84,7 +84,14 @@ const leanAuditInputs = new Set([
   "packages/core/src/realize/arith-parity.mbt.test.ts",
   "packages/core/src/realize/aeneas-differential.mbt.test.ts",
   "packages/core/src/realize/lean-root-audit.ts",
+  "packages/core/src/realize/lean-root-audit/axioms.ts",
+  "packages/core/src/realize/lean-root-audit/proc.ts",
+  "packages/core/src/realize/lean-root-audit/scan.ts",
+  "packages/core/src/realize/lean-root-audit/types.ts",
   "packages/core/src/realize/lean-rust-diff.ts",
+  "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+  "packages/core/src/realize/lean-rust-diff/protocol.ts",
+  "packages/core/src/realize/lean-rust-diff/types.ts",
 ]);
 
 const routeFiles = (
