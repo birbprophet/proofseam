@@ -255,6 +255,7 @@
       "covers": [
         "packages/ops/src/specs-anchors.ts",
         "packages/ops/src/specs-anchor-guard.ts",
+        "packages/ops/src/specs-anchors-twin.ts",
         "toolchain.manifest.json",
         "packages/ops/src/specs-anchors-harness.fake.ts",
         "packages/ops/src/specs-anchors-collect.ts",
@@ -454,6 +455,66 @@
           "find": "filtered: this.config.testNamePattern !== undefined",
           "replace": "filtered: true",
           "killedBy": "rejects a nested Formal mutant whose named test skips before a sibling failure"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "Str.replace(/[.*+?^${}()|[\\]\\\\]/gu, \"\\\\$&\")(test)",
+          "replace": "test",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "return `(?:^| )${literal}$`;",
+          "replace": "return `(?:^| )${literal}`;",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "return `(?:^| )${literal}$`;",
+          "replace": "return `${literal}$`;",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "\"--maxWorkers=1\",",
+          "replace": "\"--maxWorkers=4\",",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "twinTestPattern(input.test),",
+          "replace": "\".*\",",
+          "killedBy": "runs only the named twin test in specs-anchor-guard and fails closed on failures or runtime skips"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "suite.name === input.suitePath",
+          "replace": "true",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "matches.length === 1 && matches[0]?.status === \"passed\"",
+          "replace": "matches.length >= 1 && matches[0]?.status === \"passed\"",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchors-twin.ts",
+          "find": "matches.length === 1 && matches[0]?.status === \"passed\"",
+          "replace": "matches.length === 1 && matches[0]?.status !== \"failed\"",
+          "killedBy": "builds exact escaped single-worker Vitest arguments and verifies single passing twin reports"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "FORMAL_MUTANT_PLAN: undefined",
+          "replace": "FORMAL_MUTANT_PLAN: process.env[\"FORMAL_MUTANT_PLAN\"]",
+          "killedBy": "runs only the named twin test in specs-anchor-guard and fails closed on failures or runtime skips"
+        },
+        {
+          "file": "packages/ops/src/specs-anchor-guard.ts",
+          "find": "twinVitestArgs({\n            path: twin.path,\n            test: twin.test,\n            outputFile: file,\n          })",
+          "replace": "[\"test\", \"run\", twin.path, \"--reporter=json\", \"--outputFile=\" + file]",
+          "killedBy": "runs only the named twin test in specs-anchor-guard and fails closed on failures or runtime skips"
         }
       ],
       "timeoutSeconds": 120

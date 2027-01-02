@@ -1,6 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
 import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
-import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
@@ -12,8 +11,13 @@ import {
   assertReceiptHmacCase,
   genReceiptHmacCase,
 } from "./contract/receipt-hmac.fake.ts";
+import { CandidateId, GATE_EXIT_CODES, VacuityReport } from "./receipt.ts";
+import { CegisTrajectoryRecord } from "./trajectory.ts";
 
-const candidateId = S.decodeSync(C.CandidateId);
+const candidateId = S.decodeSync(CandidateId);
+const decodeTrajectory = S.decodeResult(
+  S.fromJsonString(CegisTrajectoryRecord)
+);
 
 describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
   it.effect(
@@ -21,9 +25,6 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
     () =>
       Effect.gen(function* () {
         let completed = 0;
-        const decodeTrajectory = S.decodeResult(
-          S.fromJsonString(C.CegisTrajectoryRecord)
-        );
         const reached = new Set<string>();
         const verdict = yield* checkTape({
           seed: 0x7a_ce01,
@@ -164,9 +165,9 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
                 mutantsTotal: total,
                 mutantsKilled: clampedKilled,
               };
-              assert.isTrue(S.is(C.VacuityReport)(vac));
+              assert.isTrue(S.is(VacuityReport)(vac));
               assert.isFalse(
-                S.is(C.VacuityReport)({ ...vac, mutantsKilled: total + 1 })
+                S.is(VacuityReport)({ ...vac, mutantsKilled: total + 1 })
               );
               const tr = JSON.stringify({
                 schemaVersion: "trajectory/1",
@@ -192,9 +193,7 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
                 recordedAtIso: "2026-12-10T05:00:00Z",
               });
               const decodeTr = (raw: string) =>
-                Result.isSuccess(
-                  S.decodeResult(S.fromJsonString(C.CegisTrajectoryRecord))(raw)
-                );
+                Result.isSuccess(decodeTrajectory(raw));
               assert.isTrue(decodeTr(tr));
               assert.isFalse(
                 decodeTr(
@@ -211,7 +210,7 @@ describe("@proofseam/core/contract CEGIS trajectory/1 MBT", () => {
                 )
               );
               for (const mutantsKilled of Arr.range(0, total))
-                assert.isTrue(S.is(C.VacuityReport)({ ...vac, mutantsKilled }));
+                assert.isTrue(S.is(VacuityReport)({ ...vac, mutantsKilled }));
               pending.delete(drawn);
               completed += 1;
             }),
@@ -264,7 +263,7 @@ describe("VerificationReceipt provenance and HMAC MBT", () => {
           },
           prop: ({ code }) =>
             Effect.sync(() => {
-              const actual = C.GATE_EXIT_CODES[code];
+              const actual = GATE_EXIT_CODES[code];
               assert.strictEqual(actual, expected[code], code);
               assert.strictEqual(actual === 0, code === "PASS_SEALED", code);
             }),

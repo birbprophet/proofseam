@@ -2,7 +2,6 @@ import { Buffer } from "node:buffer";
 import { createHmac } from "node:crypto";
 
 import { assert } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
@@ -10,11 +9,26 @@ import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
 import type { Tape } from "../../tape-replay.fake.ts";
+import { makeVerificationPolicy } from "../policy.ts";
 import {
   type Receipt,
   referenceDigest,
   referencePremiseTag,
 } from "../receipt-reference.fake.ts";
+import {
+  HmacSha256Tag,
+  receiptDigest,
+  type ReceiptHmacError,
+  type ReceiptProvenance,
+  signReceiptHmac,
+  type SurfaceClaim,
+  type SurfaceStatus,
+  type TheoremVacuityOutcome,
+  type ToolBinaryDigests,
+  type VerificationReceipt,
+  verifyReceiptHmac,
+} from "../receipt.ts";
+import { sha256Digest } from "../text.ts";
 
 const flipFirstHex = (tag: string): string => {
   const prefix = "hmac-sha256:";
@@ -42,30 +56,30 @@ const failureOf = <A, E>(r: Result.Result<A, E>): E | undefined =>
   Result.isFailure(r) ? r.failure : undefined;
 
 const signBoth = (
-  receipt: C.VerificationReceipt,
+  receipt: VerificationReceipt,
   secret: string | Uint8Array
 ) => {
-  const direct = C.signReceiptHmac(receipt, secret);
-  assert.deepStrictEqual(C.signReceiptHmac(secret)(receipt), direct);
+  const direct = signReceiptHmac(receipt, secret);
+  assert.deepStrictEqual(signReceiptHmac(secret)(receipt), direct);
   return direct;
 };
 
 const verifyBoth = (receipt: unknown, secret: string | Uint8Array) => {
-  const direct = C.verifyReceiptHmac(receipt, secret);
-  assert.deepStrictEqual(C.verifyReceiptHmac(secret)(receipt), direct);
+  const direct = verifyReceiptHmac(receipt, secret);
+  assert.deepStrictEqual(verifyReceiptHmac(secret)(receipt), direct);
   return direct;
 };
 
 export const genReceiptHmacCase = (t: Tape) => {
   const id = String(t.int(1, 50_000));
-  const hash = (label: string) => C.sha256Digest(`${label}-${id}`);
-  const tools: Required<C.ToolBinaryDigests> = {
+  const hash = (label: string) => sha256Digest(`${label}-${id}`);
+  const tools: Required<ToolBinaryDigests> = {
     "proofseam-kcheck": hash("kcheck"),
     nanoda: hash("nanoda"),
     "con-leche": hash("con-leche"),
     lean: hash("lean"),
   };
-  const provenance: Required<C.ReceiptProvenance> = {
+  const provenance: Required<ReceiptProvenance> = {
     gitSha: Str.slice(7)(hash("git")),
     gitDirty: t.int(0, 1) === 1,
     cliFlags: ["--verify", `--run=${id}`],
@@ -76,9 +90,9 @@ export const genReceiptHmacCase = (t: Tape) => {
   };
   const claim = (
     name: string,
-    status: C.SurfaceStatus,
+    status: SurfaceStatus,
     evidence: string
-  ): C.SurfaceClaim => ({ name, status, evidence });
+  ): SurfaceClaim => ({ name, status, evidence });
   const premises = Arr.makeBy(t.int(1, 3), (i) => ({
     binder: `h${String(i)}`,
     statement: `${id} < ${String(i)}`,
@@ -115,8 +129,8 @@ export const genReceiptHmacCase = (t: Tape) => {
     forbiddenDecls: [`Seam.a${id}`, `Seam.b${id}`],
     reusedOleans: {
       modules: 2,
-      sha256: C.sha256Digest(`oleans-${id}`),
-      metaRoots: [{ root: "Dep", sha256: C.sha256Digest(`dep-${id}`) }],
+      sha256: sha256Digest(`oleans-${id}`),
+      metaRoots: [{ root: "Dep", sha256: sha256Digest(`dep-${id}`) }],
     },
     provenance,
   };
@@ -138,7 +152,7 @@ export const assertReceiptHmacCase = ({
   turn,
   id,
 }: ReturnType<typeof genReceiptHmacCase>): void => {
-  const other = C.sha256Digest(`other-${id}`);
+  const other = sha256Digest(`other-${id}`);
   const secret = `ext-secret-${id}`;
   const accepts = (canonical: Receipt) => {
     const shuffled: Receipt = {
@@ -149,13 +163,13 @@ export const assertReceiptHmacCase = ({
         : { vacuity: Arr.rotate(canonical.vacuity, turn) }),
     };
     const digest = referenceDigest(canonical);
-    assert.strictEqual(C.receiptDigest(canonical), digest);
-    assert.strictEqual(C.receiptDigest(shuffled), digest);
+    assert.strictEqual(receiptDigest(canonical), digest);
+    assert.strictEqual(receiptDigest(shuffled), digest);
     const mac = createHmac("sha256", secret).update(digest);
     const hmacSha256 = `hmac-sha256:${mac.digest("hex")}`;
-    assert.isTrue(S.is(C.HmacSha256Tag)(hmacSha256));
+    assert.isTrue(S.is(HmacSha256Tag)(hmacSha256));
     const signed = { ...shuffled, hmacSha256 };
-    assert.strictEqual(C.receiptDigest(signed), digest);
+    assert.strictEqual(receiptDigest(signed), digest);
     for (const receipt of [shuffled, signed])
       assert.deepStrictEqual(signBoth(receipt, secret), Result.succeed(signed));
     const tagged = { ...canonical, hmacSha256 };
@@ -166,7 +180,7 @@ export const assertReceiptHmacCase = ({
   };
   const refuses = (
     receipt: unknown,
-    reason: C.ReceiptHmacError,
+    reason: ReceiptHmacError,
     key: string | Uint8Array = secret
   ) => assert.strictEqual(failureOf(verifyBoth(receipt, key)), reason);
 
@@ -225,7 +239,7 @@ export const assertReceiptHmacCase = ({
     ...without(tools, Rec.keys(tools)),
   ];
   const provenanceCases = [
-    ...alter<C.ReceiptProvenance>(provenance, {
+    ...alter<ReceiptProvenance>(provenance, {
       gitSha: [Str.slice(7)(other)],
       gitDirty: [!provenance.gitDirty],
       cliFlags: [[], Arr.reverse(provenance.cliFlags)],
@@ -256,7 +270,7 @@ export const assertReceiptHmacCase = ({
       claims: [
         claims,
         ...Arr.map(
-          alter<C.SurfaceClaim>(first, {
+          alter<SurfaceClaim>(first, {
             name: ["z"],
             status: ["proven"],
             evidence: [`other; ${first.evidence}`],
@@ -276,7 +290,7 @@ export const assertReceiptHmacCase = ({
         [open, ...rest],
         ...Arr.map(
           [
-            ...alter<C.TheoremVacuityOutcome>(witnessed, {
+            ...alter<TheoremVacuityOutcome>(witnessed, {
               name: ["z"],
               hypothesisCount: [witnessed.hypothesisCount + 1],
               status: ["vacuous"],
@@ -309,7 +323,7 @@ export const assertReceiptHmacCase = ({
   ];
   for (const receipt of altered) refuses(receipt, "hmac-mismatch");
   const policyAt = (axiom: string) =>
-    C.makeVerificationPolicy({
+    makeVerificationPolicy({
       maxTcbLoc: compatible.deBruijnBudgetLoc,
       leanDeps: [],
       sandboxMode: "strict",
