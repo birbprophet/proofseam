@@ -197,7 +197,7 @@ const findSpockOnPath = (input: {
   for (const rawDir of T.split(path.delimiter)(envPath)) {
     const dir = T.trim(rawDir);
     if (dir === "") continue;
-    const candidate = path.join(dir, binName);
+    const candidate = path.resolve(dir, binName);
     const stat = fs.statSync(candidate, { throwIfNoEntry: false });
     if (stat?.isFile() !== true) continue;
     if (platform === "win32") return candidate;
@@ -290,8 +290,9 @@ export const resolveSpockBinary = (input?: {
   const env = input?.env ?? process.env;
   const override = T.trim(env["SPOCK_BIN"] ?? "");
   if (override !== "") {
-    const version = verifySpockBinary(override);
-    return { binary: override, version, source: "env" };
+    const binary = path.resolve(override);
+    const version = verifySpockBinary(binary);
+    return { binary, version, source: "env" };
   }
   if (!native) {
     const manifestFile = resolveSpockManifest(input?.installRoot);
@@ -435,7 +436,7 @@ export const checkFormalSpock = (input: {
   const env = input.env ?? process.env;
   const override = T.trim(env["SPOCK_BIN"] ?? "");
   if (override !== "") {
-    verifySpockBinary(override);
+    verifySpockBinary(path.resolve(override));
     return;
   }
   let found = "missing or malformed";

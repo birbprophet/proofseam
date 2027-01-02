@@ -445,6 +445,100 @@ it.live(
 );
 
 it.live(
+  "relative SPOCK_BIN and PATH run only the caller binary from the drift spec directory",
+  () =>
+    withConsumer((dir) =>
+      Effect.gen(function* () {
+        const { consumer, name, bin } = installPacked(
+          dir,
+          new Set(["z3-solver"])
+        );
+        const cliBin = path.join(consumer, "node_modules", name, bin.proofseam);
+        const model = {
+          invariant: { min: 0, max: 2 },
+          transitions: [{ from: 0, to: 1, event: "step" }],
+        };
+        putFile(consumer)(
+          "input.json",
+          JSON.stringify({
+            kind: "aggregate",
+            seamId: "relative",
+            initial: 0,
+            depth: 2,
+            base: model,
+            head: model,
+          })
+        );
+        const verdict = yield* exhaustive({
+          axes: { source: ["env", "path"] as const },
+          prop: ({ source }) =>
+            Effect.sync(() => {
+              const tmp = path.join(dir, source);
+              fs.mkdirSync(tmp);
+              const marker = path.join(dir, source + ".marker");
+              const decoy = makeFakeBin(
+                dir,
+                source + "-decoy",
+                'printf executed > "$MARKER"\nexit 1'
+              );
+              const log = path.join(dir, source + ".log");
+              const trusted = makeFakeBin(
+                path.join(consumer, "tools"),
+                "spock",
+                `set -eu
+if [ "$1" = "--version" ]; then
+  for spec in "$TMPDIR"/*/drift.spock; do
+    /bin/mkdir "\${spec%/*}/tools"
+    /bin/ln -s "$DECOY" "\${spec%/*}/tools/spock"
+  done
+else
+  test -L tools/spock
+  test -f ./drift.spock
+fi
+echo "$0 $1" >> "$LOG"
+exec "$REAL_SPOCK" "$@"`
+              );
+              const result = spawnSync(
+                process.execPath,
+                [cliBin, "gate", "stateful-drift", "input.json", "--json"],
+                {
+                  ...options(consumer),
+                  env: {
+                    ...process.env,
+                    TMPDIR: tmp,
+                    MARKER: marker,
+                    LOG: log,
+                    DECOY: decoy,
+                    REAL_SPOCK: realSpockBin,
+                    SPOCK_BIN: source === "env" ? "tools/spock" : "",
+                    PATH:
+                      source === "path"
+                        ? "tools"
+                        : path.dirname(process.execPath),
+                  },
+                }
+              );
+              assert.isUndefined(result.error);
+              assert.isFalse(fs.existsSync(marker), source);
+              assert.strictEqual(
+                result.status,
+                0,
+                result.stderr + result.stdout
+              );
+              assert.include(result.stdout, '"verdict":"PASS_SEALED"');
+              assert.strictEqual(
+                fs.readFileSync(log, "utf8"),
+                `${trusted} --version\n${trusted} check\n`
+              );
+            }),
+        });
+        assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      })
+    ),
+  { timeout: 120_000 }
+);
+
+it.live(
   "aggregate stateful-drift runs with peer z3-solver and spock-cli without @milkenjoyer/formal and refuses missing or mismatched spock-cli",
   () =>
     withConsumer((dir) =>

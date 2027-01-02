@@ -204,7 +204,25 @@
       "breaks": [
         {
           "file": "packages/cli/src/runtime.ts",
-          "find": "  if (override !== \"\") {\n    const version = verifySpockBinary(override);\n    return { binary: override, version, source: \"env\" };\n  }\n",
+          "find": "const binary = path.resolve(override);",
+          "replace": "const binary = override;",
+          "killedBy": "relative SPOCK_BIN and PATH run only the caller binary from the drift spec directory"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "const candidate = path.resolve(dir, binName);",
+          "replace": "const candidate = path.join(dir, binName);",
+          "killedBy": "relative SPOCK_BIN and PATH run only the caller binary from the drift spec directory"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "ChildProcess.make(resolved.binary, args, {",
+          "replace": "ChildProcess.make(path.relative(process.cwd(), resolved.binary), args, {",
+          "killedBy": "relative SPOCK_BIN and PATH run only the caller binary from the drift spec directory"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "  if (override !== \"\") {\n    const binary = path.resolve(override);\n    const version = verifySpockBinary(binary);\n    return { binary, version, source: \"env\" };\n  }\n",
           "replace": "",
           "killedBy": "spock binary discovery resolves SPOCK_BIN, peer packages, formal-shared spock-cli, and PATH while refusing mismatches fail-closed"
         },
@@ -222,7 +240,7 @@
         },
         {
           "file": "packages/cli/src/runtime.ts",
-          "find": "  if (override !== \"\") {\n    verifySpockBinary(override);\n    return;\n  }",
+          "find": "  if (override !== \"\") {\n    verifySpockBinary(path.resolve(override));\n    return;\n  }",
           "replace": "  if (override !== \"\") {\n    return;\n  }",
           "killedBy": "formal preflight refuses mismatched SPOCK_BIN and missing or mismatched formal spock-cli"
         },
