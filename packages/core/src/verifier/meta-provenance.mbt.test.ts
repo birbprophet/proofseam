@@ -1,31 +1,49 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
-import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 
+import { sha256Digest } from "../contract/text.ts";
 import { exhaustive } from "../exhaustive.fake.ts";
-import { it } from "../split-suite.fake.ts";
+import { partitionControls } from "../split-suite.fake.ts";
+import { reusedOleanDigest } from "./olean-deps.ts";
 import {
   accepted,
   audit,
+  compile,
   type Dep,
   project,
   refused,
+  rel,
   withFixture,
 } from "./olean-harness.fake.ts";
+import { compareStatementImmutability } from "./statement-immutability.ts";
 
 const TIMEOUT = 120_000;
+const CONCURRENT_AUDITS = 4;
+const DELEGATED = [
+  "refuses a real plain library that reaches Lean through a pinned meta library",
+] as const;
+const it = partitionControls(DELEGATED);
 const BODIES = {
   definitions: "def Main.value : Nat := Dep.twice 2",
   axiom: "axiom Main.gift : Dep.twice 2 = 5",
 } as const;
 const SHAPES = ["definitions", "axiom"] as const;
-const SIDES = ["honest", "swapped", "relabelled"] as const;
+const DEP_MODULES = ["Dep", "Dep.Base"] as const;
 const digestIn = (message: string) =>
-  C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
+  /sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "";
+
+const pinOf = (depDir: string) =>
+  reusedOleanDigest(
+    Arr.map(DEP_MODULES, (moduleName) => {
+      const file = path.join(depDir, rel({ m: moduleName, ext: "olean" }));
+      return { moduleName, sha256: sha256Digest(fs.readFileSync(file)) };
+    })
+  );
 
 it.live(
   "refuses a real plain library that reaches Lean through a pinned meta library",
@@ -72,10 +90,7 @@ it.live(
                   (result) => [label, result] as const
                 );
               },
-              {
-                concurrency:
-                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
-              }
+              { concurrency: CONCURRENT_AUDITS }
             )
           );
           const verdict = yield* exhaustive({
@@ -108,7 +123,7 @@ it.live(
   "records a changed or relabelled library in receipts that claim no theorem",
   () =>
     withFixture({
-      deps: ["honest", "swapped"],
+      deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
           const dirs = new Map(
@@ -121,66 +136,86 @@ it.live(
               }),
             ])
           );
-          const attempt = (
-            shape: (typeof SHAPES)[number],
+          const permits = yield* Semaphore.make(CONCURRENT_AUDITS);
+          const runDep = (
             dep: Dep,
-            pin: Omit<V.LeanDependency, "root">
+            sides: ReadonlyArray<"honest" | "swapped" | "relabelled">
           ) =>
-            audit({
-              dir: dirs.get(shape) ?? root,
-              cache,
-              expectedAxioms: ["Main.gift"],
-              config: {
-                leanPaths: [path.join(root, "deps", dep)],
-                leanDeps: [{ root: "Dep", ...pin }],
-              },
-            });
-          const pins = new Map(
-            yield* Effect.forEach(
-              ["honest", "swapped"] as const,
-              (dep) =>
-                Effect.map(
-                  attempt("definitions", dep, { meta: true }),
-                  (result) =>
-                    [
-                      dep,
-                      digestIn(
-                        refused({
-                          result,
-                          code: "unaudited-import",
-                          message: /Unpinned external root/,
-                          label: dep,
-                        })
-                      ),
-                    ] as const
+            Effect.gen(function* () {
+              yield* compile({ root, dep });
+              const depDir = path.join(root, "deps", dep);
+              const pin = pinOf(depDir);
+              const pinned = Effect.forEach(
+                Arr.flatMap(SHAPES, (shape) =>
+                  Arr.map(sides, (side) => ({ shape, side }))
                 ),
-              { concurrency: 2 }
-            )
+                ({ shape, side }) =>
+                  permits.withPermit(
+                    Effect.gen(function* () {
+                      const label = `${shape} ${side}`;
+                      const receipt = yield* accepted({
+                        result: yield* audit({
+                          dir: dirs.get(shape) ?? root,
+                          cache,
+                          expectedAxioms: ["Main.gift"],
+                          config: {
+                            leanPaths: [depDir],
+                            leanDeps: [
+                              {
+                                root: "Dep",
+                                sha256: pin,
+                                meta: side !== "relabelled",
+                              },
+                            ],
+                          },
+                        }),
+                        label,
+                      });
+                      return [label, receipt] as const;
+                    })
+                  ),
+                { concurrency: CONCURRENT_AUDITS }
+              );
+              const probe = permits.withPermit(
+                Effect.map(
+                  audit({
+                    dir: dirs.get("definitions") ?? root,
+                    cache,
+                    expectedAxioms: ["Main.gift"],
+                    config: {
+                      leanPaths: [depDir],
+                      leanDeps: [{ root: "Dep", meta: true }],
+                    },
+                  }),
+                  (result) => {
+                    const message = refused({
+                      result,
+                      code: "unaudited-import",
+                      message: /Unpinned external root/,
+                      label: dep,
+                    });
+                    assert.strictEqual(digestIn(message), pin, dep);
+                  }
+                )
+              );
+              const [entries] = yield* Effect.all([pinned, probe], {
+                concurrency: 2,
+              });
+              return { pin, entries };
+            });
+          const [honestRun, swappedRun] = yield* Effect.all(
+            [
+              runDep("honest", ["honest", "relabelled"]),
+              runDep("swapped", ["swapped"]),
+            ],
+            { concurrency: 2 }
           );
-          const receipts = new Map<string, C.VerificationReceipt>(
-            yield* Effect.forEach(
-              Arr.flatMap(SHAPES, (shape) =>
-                Arr.map(SIDES, (side) => ({ shape, side }))
-              ),
-              ({ shape, side }) =>
-                Effect.gen(function* () {
-                  const label = `${shape} ${side}`;
-                  const dep = side === "swapped" ? "swapped" : "honest";
-                  const receipt = yield* accepted({
-                    result: yield* attempt(shape, dep, {
-                      sha256: pins.get(dep),
-                      meta: side !== "relabelled",
-                    }),
-                    label,
-                  });
-                  return [label, receipt] as const;
-                }),
-              {
-                concurrency:
-                  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 3 : 4,
-              }
-            )
-          );
+          const pins = {
+            honest: honestRun.pin,
+            swapped: swappedRun.pin,
+          } as const;
+          const allEntries = [...honestRun.entries, ...swappedRun.entries];
+          const receipts = new Map(allEntries);
           const verdict = yield* exhaustive({
             axes: {
               shape: SHAPES,
@@ -202,19 +237,17 @@ it.live(
                   shape === "axiom" ? ["expected axiom"] : [],
                   label
                 );
-                const sha256 = pins.get(base);
+                const sha256 = pins[base];
                 assert.deepStrictEqual(
                   before.reusedOleans,
-                  sha256 === undefined
-                    ? undefined
-                    : {
-                        modules: 2,
-                        sha256,
-                        metaRoots: [{ root: "Dep", sha256 }],
-                      },
+                  {
+                    modules: 2,
+                    sha256,
+                    metaRoots: [{ root: "Dep", sha256 }],
+                  },
                   label
                 );
-                const result = V.compareStatementImmutability({
+                const result = compareStatementImmutability({
                   baseReceipt: before,
                   headReceipt: after,
                 });
