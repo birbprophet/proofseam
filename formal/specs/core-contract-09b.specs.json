@@ -1,0 +1,157 @@
+{
+  "mbt": {
+    "packages/core/src/contract/refinement-precondition-seam.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/refinement-precondition-seam.ts",
+        "packages/core/src/contract/refinement-precondition-seam-2.mbt.test.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "v.accepted === (v.violations.length === 0)",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "decodeStrict(\n  RefinementPreconditionInput\n)",
+          "replace": "S.decodeUnknownResult(\n  RefinementPreconditionInput\n)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "s.length <= MAX_REFINEMENT_SYMBOL_LENGTH",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "(isConfinedPath(p) &&\n        Arr.every(Str.split(\"/\")(p), (part) => PATH_PART.test(part)))",
+          "replace": "true",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "requiredChecks: sortStrings(ob.requiredChecks),",
+          "replace": "requiredChecks: ob.requiredChecks,",
+          "killedBy": "accepts fully discharged transitions and preserves canonical digests under permutation"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "dischargedChecks: sortStrings(d.dischargedChecks),",
+          "replace": "dischargedChecks: d.dischargedChecks,",
+          "killedBy": "accepts fully discharged transitions and preserves canonical digests under permutation"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "canonicalJson([d.obligationId, canonicalJson(d)])",
+          "replace": "canonicalJson([d.obligationId, d.kind, d.status])",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (verifiedPairKeys.size === req.totalPairs) return [];",
+          "replace": "if (true) return [];",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "return collectMissingImplicitPairs(\n    req.uniqueAccounts,\n    verifiedPairKeys,\n    MAX_MISSING_DISJOINT_PAIRS\n  );",
+          "replace": "return collectMissingImplicitPairs(\n    req.uniqueAccounts,\n    verifiedPairKeys,\n    req.totalPairs\n  );",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (input.transitions.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (input.entrypoints.length === 0)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (group.length > 1) {\n      duplicateTransitionIds.add(transitionName);",
+          "replace": "if (false) {\n      duplicateTransitionIds.add(transitionName);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (obGroup.length > 1) {\n        duplicateObligationIds.add(obId);",
+          "replace": "if (false) {\n        duplicateObligationIds.add(obId);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(ob.requiredChecks, (c) => c))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (ob.accounts !== undefined && !kit.uniqueBy(ob.accounts, (a) => a))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "ob.accounts === undefined || new Set(ob.accounts).size < 2",
+          "replace": "false",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(ob.disjointPairs, ([a, b]) => a === b))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!kit.uniqueBy(ob.disjointPairs, pairKey))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (epGroup.length > 1) {\n      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);",
+          "replace": "if (false) {\n      for (const dupEp of epGroup) handledTransitions.add(dupEp.transition);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (formal === undefined)",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (Arr.some(d.verifiedAccounts, (a) => !declaredAccounts.has(a)))",
+          "replace": "if (false)",
+          "killedBy": "enforces complete structural pairwise disjointness and permutation-invariant digests on conflicting duplicates"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingAccounts.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "replace": "d.status === \"partial\" ||\n          missingChecks.length > 0 ||\n          missingDisjointPairs.length > 0 ||\n          pdaSeedsMismatch ||\n          programIdMismatch",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "if (!handledTransitions.has(t.record.transition))",
+          "replace": "if (false)",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        },
+        {
+          "file": "packages/core/src/contract/refinement-precondition-seam.ts",
+          "find": "const parsed = parseStrictJson(raw);\n  if (Result.isFailure(parsed))\n    return refuseRefinementPrecondition(parsed.failure.message);",
+          "replace": "const parsed = Result.try({\n    try: () => JSON.parse(raw),\n    catch: (e) => ({ message: String(e) }),\n  });\n  if (Result.isFailure(parsed))\n    return refuseRefinementPrecondition(parsed.failure.message);",
+          "killedBy": "fails closed on vacuous, duplicate, unmatched, aliasing, and malformed inputs"
+        }
+      ]
+    }
+  }
+}
