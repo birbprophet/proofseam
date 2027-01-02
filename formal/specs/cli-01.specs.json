@@ -762,11 +762,12 @@
       "covers": [
         "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/cli-commands.ts"
       ],
       "breaks": [
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "fs.lstatSync(cur, { throwIfNoEntry: false })",
           "replace": "fs.statSync(cur, { throwIfNoEntry: false })",
           "killedBy": "CLI gate contract-lock enforces workflow confinement, manifest monotonicity, and exit codes 0 and 2"

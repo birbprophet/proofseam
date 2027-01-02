@@ -3,6 +3,7 @@
     "packages/cli/src/config-parity-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
@@ -24,19 +25,19 @@
           "killedBy": "evaluates config-parity in inline mode for passing and drifting manifests"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseConfigParitySeam(verifiedCwd.failure);",
           "replace": "  if (false)\n    return C.refuseConfigParitySeam(\"\");",
           "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseConfigParitySeam(outcome.message);",
           "replace": "    if (false)\n      return C.refuseConfigParitySeam(\"\");",
           "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateConfigParitySeamWithSources({",
           "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateConfigParitySeamWithSources({",
           "killedBy": "reads source files on disk under --cwd with strict UTF-8, oversized, inline-mix, and symlink checks"
@@ -48,6 +49,7 @@
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
@@ -84,7 +86,7 @@
           "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseTargetedMutationWithCode({\n        message: outcome.message,\n        code: \"oversized-input\",\n      });",
           "replace": "    if (false && outcome._tag === \"oversized\")\n      return C.refuseTargetedMutationWithCode({\n        message: outcome.message,\n        code: \"oversized-input\",\n      });",
           "killedBy": "gates targeted-mutation requests with exact verdict parity and fail-closed symlink/size checks"
@@ -543,6 +545,7 @@
         "packages/cli/src/cli-commands-support.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
@@ -580,19 +583,19 @@
           "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  const decoded = C.isTomlPath(inputPath)\n    ? C.decodeMutationUniquenessToml(raw)\n    : C.decodeMutationUniquenessInputJson(raw);",
           "replace": "  const decoded = C.decodeMutationUniquenessInputJson(raw);",
           "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseMutationUniquenessWithCode({\n        code: \"oversized-input\",\n        target: file,\n        message: outcome.message,\n      });",
           "replace": "    if (false)\n      return C.refuseMutationUniquenessWithCode({\n        code: \"oversized-input\",\n        target: file,\n        message: \"\",\n      });",
           "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateMutationUniquenessWithSources({",
           "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateMutationUniquenessWithSources({",
           "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"

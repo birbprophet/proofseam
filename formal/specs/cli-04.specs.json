@@ -6,6 +6,7 @@
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "timeoutSeconds": 120,
@@ -53,19 +54,19 @@
           "killedBy": "gates refinement preconditions fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseRefinementPrecondition(verifiedCwd.failure);",
           "replace": "  if (false)\n    return C.refuseRefinementPrecondition(\"\");",
           "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  const decoded = C.decodeRefinementPreconditionInputJson(raw);\n  if (R.isFailure(decoded))\n    return C.refuseRefinementPrecondition(decoded.failure);",
           "replace": "  const decoded = C.decodeRefinementPreconditionInput(JSON.parse(raw));\n  if (R.isFailure(decoded))\n    return C.refuseRefinementPrecondition(decoded.failure.message);",
           "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "readConfinedFile({ cwd: verifiedCwd.success, file })",
           "replace": "R.try(() => fs.readFileSync(path.resolve(verifiedCwd.success, file), \"utf8\"))",
           "killedBy": "verifies declared source files and guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
@@ -78,6 +79,7 @@
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "timeoutSeconds": 120,
@@ -125,31 +127,31 @@
           "killedBy": "gates adversarial revert cost fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseAdversarialRevertCost(verifiedCwd.failure);",
           "replace": "  if (false)\n    return C.refuseAdversarialRevertCost(\"\");",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  const decoded = C.decodeAdversarialRevertCostInputJson(raw);\n  if (R.isFailure(decoded))\n    return C.refuseAdversarialRevertCost(decoded.failure);",
           "replace": "  const decoded = C.decodeAdversarialRevertCostInput(JSON.parse(raw));\n  if (R.isFailure(decoded))\n    return C.refuseAdversarialRevertCost(decoded.failure.message);",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    const outcome = readBoundedConfinedFile({\n      cwd: rootCwd,\n      file,\n      maxBytes: MAX_REVERT_COST_SOURCE_BYTES,\n    });",
           "replace": "    const rawText = R.try(() => fs.readFileSync(path.resolve(rootCwd, file), \"utf8\"));\n    const outcome: BoundedConfinedRead = R.isSuccess(rawText) ? { _tag: \"ok\", content: rawText.success } : { _tag: \"unreadable\" };",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  const buf = readConfinedBuffer(cwd, file, maxBytes);",
           "replace": "  const buf = readConfinedBuffer(cwd, file);",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseAdversarialRevertCost(outcome.message);",
           "replace": "    if (false)\n      return C.refuseAdversarialRevertCost(\"\");",
           "killedBy": "verifies optional revert-cost source guard symbols on disk under --cwd with strict UTF-8 and symlink checks"
@@ -187,6 +189,7 @@
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
@@ -224,19 +227,19 @@
           "killedBy": "gates host premise witnesses fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseHostPremiseWitness(verifiedCwd.failure);",
           "replace": "  if (false)\n    return C.refuseHostPremiseWitness(\"\");",
           "killedBy": "verifies declared Lean source theorem symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  const decoded = C.decodeHostPremiseWitnessInputJson(raw);\n  if (R.isFailure(decoded)) return C.refuseHostPremiseWitness(decoded.failure);",
           "replace": "  const decoded = C.decodeHostPremiseWitnessInput(JSON.parse(raw));\n  if (R.isFailure(decoded)) return C.refuseHostPremiseWitness(decoded.failure.message);",
           "killedBy": "verifies declared Lean source theorem symbols on disk under --cwd with strict UTF-8 and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    const outcome = readBoundedConfinedFile({\n      cwd: rootCwd,\n      file,\n      maxBytes: MAX_HOST_PREMISE_SOURCE_BYTES,\n    });",
           "replace": "    const rawText = R.try(() => fs.readFileSync(path.resolve(rootCwd, file), \"utf8\"));\n    const outcome: BoundedConfinedRead = R.isSuccess(rawText) ? { _tag: \"ok\", content: rawText.success } : { _tag: \"unreadable\" };",
           "killedBy": "verifies declared Lean source theorem symbols on disk under --cwd with strict UTF-8 and symlink checks"
@@ -250,6 +253,7 @@
         "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "timeoutSeconds": 120,
@@ -297,25 +301,25 @@
           "killedBy": "gates env bindings fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "if (R.isFailure(verifiedCwd))\n    return C.refuseEnvBindingSeam(verifiedCwd.failure);",
           "replace": "if (false)\n    return C.refuseEnvBindingSeam(\"\");",
           "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "const decoded = C.decodeEnvBindingInputJson(raw);\n  if (R.isFailure(decoded)) return C.refuseEnvBindingSeam(decoded.failure);",
           "replace": "const decoded = C.decodeEnvBindingInput(JSON.parse(raw));\n  if (R.isFailure(decoded)) return C.refuseEnvBindingSeam(decoded.failure);",
           "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    const outcome = readBoundedConfinedFile({\n      cwd: rootCwd,\n      file,\n      maxBytes: MAX_ENV_BINDING_SOURCE_BYTES,\n    });",
           "replace": "    const rawText = R.try(() => fs.readFileSync(path.resolve(rootCwd, file), \"utf8\"));\n    const outcome: BoundedConfinedRead = R.isSuccess(rawText) ? { _tag: \"ok\", content: rawText.success } : { _tag: \"unreadable\" };",
           "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseEnvBindingSeam(outcome.message);",
           "replace": "    if (false)\n      return C.refuseEnvBindingSeam(\"\");",
           "killedBy": "verifies declared env-binding sources, symbols, and shell unset directives on disk under --cwd"
@@ -328,6 +332,7 @@
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
@@ -370,7 +375,7 @@
           "killedBy": "gates test receipt integrity fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseTestReceiptIntegrity(outcome.message);",
           "replace": "    if (false)\n      return C.refuseTestReceiptIntegrity(outcome.message);",
           "killedBy": "scans test source files on disk under --cwd with strict UTF-8 and symlink checks"
@@ -383,6 +388,7 @@
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
@@ -431,19 +437,19 @@
           "killedBy": "gates cache scope keys fail-closed via CLI and enforces strict UTF-8 and unlinked inputs"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "  if (R.isFailure(verifiedCwd))\n    return C.refuseCacheScopeKey(verifiedCwd.failure);",
           "replace": "  if (false)\n    return C.refuseCacheScopeKey(\"\");",
           "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseCacheScopeKey(outcome.message);",
           "replace": "    if (false)\n      return C.refuseCacheScopeKey(\"\");",
           "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"
         },
         {
-          "file": "packages/cli/src/contract-gates.ts",
+          "file": "packages/cli/src/contract-gates-seams.ts",
           "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateCacheScopeKeySeamWithSources({",
           "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateCacheScopeKeySeamWithSources({",
           "killedBy": "verifies declared cache source builders on disk under --cwd with strict UTF-8, size cap, and symlink checks"

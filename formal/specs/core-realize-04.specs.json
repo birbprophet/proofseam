@@ -228,7 +228,14 @@
         "packages/core/src/realize/trace-distance.ts",
         "packages/core/src/realize/trace-declared.ts",
         "packages/core/src/realize/lean-root-audit.ts",
+        "packages/core/src/realize/lean-root-audit/axioms.ts",
+        "packages/core/src/realize/lean-root-audit/proc.ts",
+        "packages/core/src/realize/lean-root-audit/scan.ts",
+        "packages/core/src/realize/lean-root-audit/types.ts",
         "packages/core/src/realize/lean-rust-diff.ts",
+        "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+        "packages/core/src/realize/lean-rust-diff/protocol.ts",
+        "packages/core/src/realize/lean-rust-diff/types.ts",
         "packages/core/src/realize/index.ts"
       ],
       "timeoutSeconds": 60,
@@ -270,73 +277,73 @@
           "killedBy": "bounded ±1-unit rounding tolerance validates scalar integer seams and fails closed on drift"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
           "find": "return R.succeed([\"--wfail\", \"build\", ...targets]);",
           "replace": "return R.succeed([\"build\", ...targets]);",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
           "find": "if (/\\bwarning:/iu.test(combined))",
           "replace": "if (false && /\\bwarning:/iu.test(combined))",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
           "find": "if (isForbiddenCrateAxiom(ax))",
           "replace": "if (false && isForbiddenCrateAxiom(ax))",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
           "find": "if (!allowed.has(ax))",
           "replace": "if (false && !allowed.has(ax))",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/scan.ts",
           "find": "if (st.isSymbolicLink())\n        return {\n          code: \"symlink-rejected\",",
           "replace": "if (false && st.isSymbolicLink())\n        return {\n          code: \"symlink-rejected\",",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/scan.ts",
           "find": "if (scannedFiles === 0 || localModulesSet.size === 0)",
           "replace": "if (false && (scannedFiles === 0 || localModulesSet.size === 0))",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
           "find": "if (!localSet.has(definingMod))",
           "replace": "if (false && !localSet.has(definingMod))",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-root-audit.ts",
+          "file": "packages/core/src/realize/lean-root-audit/axioms.ts",
           "find": "if (kind === \"non-theorem\")",
           "replace": "if (false && kind === \"non-theorem\")",
           "killedBy": "strict lean-root-audit lexical scanner, lake --wfail checks, and #print axioms parser fail closed"
         },
         {
-          "file": "packages/core/src/realize/lean-rust-diff.ts",
+          "file": "packages/core/src/realize/lean-rust-diff/evaluate.ts",
           "find": "(leanIsDec && BigInt(leanValue) > max) ||\n    (rustIsDec && BigInt(rustValue) > max)",
           "replace": "false",
           "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
         },
         {
-          "file": "packages/core/src/realize/lean-rust-diff.ts",
+          "file": "packages/core/src/realize/lean-rust-diff/evaluate.ts",
           "find": "const bothInRange = leanInRange && rustInRange;",
           "replace": "const bothInRange = leanInRange;",
           "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
         },
         {
-          "file": "packages/core/src/realize/lean-rust-diff.ts",
+          "file": "packages/core/src/realize/lean-rust-diff/evaluate.ts",
           "find": "const exactMatch = bothInRange && leanValue === rustValue;",
           "replace": "const exactMatch = leanValue === rustValue;",
           "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
         },
         {
-          "file": "packages/core/src/realize/lean-rust-diff.ts",
+          "file": "packages/core/src/realize/lean-rust-diff/protocol.ts",
           "find": "if (executables.length !== 1)",
           "replace": "if (executables.length === 0)",
           "killedBy": "evaluateArithDiff and framed parsers classify overflow, underflow, div-by-zero, and ±1 tolerance deterministically"
@@ -358,7 +365,14 @@
     "packages/core/src/realize/aeneas-differential.mbt.test.ts": {
       "covers": [
         "packages/core/src/realize/lean-root-audit.ts",
+        "packages/core/src/realize/lean-root-audit/axioms.ts",
+        "packages/core/src/realize/lean-root-audit/proc.ts",
+        "packages/core/src/realize/lean-root-audit/scan.ts",
+        "packages/core/src/realize/lean-root-audit/types.ts",
         "packages/core/src/realize/lean-rust-diff.ts",
+        "packages/core/src/realize/lean-rust-diff/evaluate.ts",
+        "packages/core/src/realize/lean-rust-diff/protocol.ts",
+        "packages/core/src/realize/lean-rust-diff/types.ts",
         "rust/proofseam-core/examples/arith_eval.rs",
         "rust/proofseam-core/src/lib.rs",
         "lean/proofseam/arith.lean",
