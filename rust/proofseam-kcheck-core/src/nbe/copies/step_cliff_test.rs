@@ -8,9 +8,11 @@ use core::fmt::Write as _;
 use super::super::model::script::{
     LIMITS, Made, Random, Script, Session, Setup, Shape, Verdict, renewed, roots,
 };
+use super::super::state::Switches;
 use super::super::table::{Kept, index};
 use crate::limits::Limits;
 
+const PRIOR: Switches = Switches(Switches::ALL.0 ^ (1 << 13));
 const DEPTH: usize = 12;
 const CLIFFS: [u64; 4] = [151_754, 152_172, 151_461, 151_669];
 
@@ -113,7 +115,7 @@ fn nest(random: &mut Random, pool: &[String], goal: &str, depth: usize, out: &mu
     }
 }
 
-fn folded(script: &Script) -> Made<Script> {
+pub(super) fn folded(script: &Script) -> Made<Script> {
     let mut made = Script {
         levels: script.levels.clone(),
         ..Script::default()
@@ -158,20 +160,25 @@ fn nested(seed: u64, depth: usize) -> Made<Script> {
     Script::parse(&text)
 }
 
-fn attempted(script: &Script, max_steps: u64, kept: Option<Kept>) -> Made<(u64, Verdict)> {
+fn attempted(
+    script: &Script,
+    max_steps: u64,
+    kept: Option<(Kept, Switches)>,
+) -> Made<(u64, Verdict)> {
     let limits = Limits {
         max_steps,
         ..LIMITS
     };
     let setup = Setup {
         limits,
+        switches: kept.map_or(Switches::ALL, |(_, switches)| switches),
         ..Setup::PLAIN
     };
     let mut session = Session::open(script, setup).map_err(|err| format!("{err:?}"))?;
     session.enlist(script).map_err(|err| format!("{err:?}"))?;
     let (checker, tables) = (&session.checker, &session.own.store);
     let mut worker = checker.worker(tables).map_err(|err| format!("{err:?}"))?;
-    let (steps, found) = if let Some(kept) = kept {
+    let (steps, found) = if let Some((kept, _)) = kept {
         worker.attempt(kept)
     } else {
         let found = worker.verify(0..checker.len()).map(|_| ());
@@ -185,11 +192,15 @@ fn replay_accepts_at_the_lower_cliff_of_both_rules() -> Made<()> {
     let (mut saved, mut raised) = (0_usize, 0_usize);
     for seed in 1_800..2_300 {
         let script = folded(&nested(seed, 4)?)?;
-        let [latest, every] = [Kept::Latest, Kept::Every]
-            .map(|kept| attempted(&script, LIMITS.max_steps, Some(kept)));
-        let ((latest, first), (every, second)) = (latest?, every?);
-        assert_eq!([first, second], [Verdict::Accept; 2], "seed {seed}");
-        let least = latest.min(every);
+        let [latest, every, vast] = [
+            (Kept::Latest, PRIOR),
+            (Kept::Every, PRIOR),
+            (Kept::Every, Switches::ALL),
+        ]
+        .map(|rule| attempted(&script, LIMITS.max_steps, Some(rule)));
+        let ((latest, first), (every, second), (vast, third)) = (latest?, every?, vast?);
+        assert_eq!([first, second, third], [Verdict::Accept; 3], "seed {seed}");
+        let least = latest.min(every).min(vast);
         let (_, found) = attempted(&script, least, None)?;
         assert_eq!(found, Verdict::Accept, "seed {seed}");
         let (_, short) = attempted(&script, least.saturating_sub(1), None)?;
@@ -218,7 +229,6 @@ fn verify_with(
 
 #[test]
 fn replay_gates_on_switch_and_resource_limits() -> Made<()> {
-    use super::super::state::Switches;
     use crate::check::KernelError;
 
     let step_script = workload(1)?;

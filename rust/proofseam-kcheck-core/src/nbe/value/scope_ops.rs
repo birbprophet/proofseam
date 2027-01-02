@@ -4,6 +4,7 @@ use super::super::table::{PairMap, Val, hash_tagged_pair, hash1, hash2, index, p
 use super::super::term::{Term, TermId};
 #[cfg(test)]
 use super::heap_reserve_probe;
+use super::spread::nearest;
 use super::{
     ANCHOR_BIT, CTX_MOST_KEPT, Cell, Context, FAR, Heap, ID_LIMIT, LANE, NEAR, Reach, Scope, Shape,
     UNKNOWN, is_deep, lane_at, make_slot, push_slot_and_one, push_slot_and_slice, reserve_buffer,
@@ -140,6 +141,7 @@ impl Heap<'_> {
                 root,
                 context: UNKNOWN,
                 chain: rewound,
+                spread: 0,
                 epoch: self.epoch,
             }
         };
@@ -218,12 +220,18 @@ impl Heap<'_> {
         let info = self.terms.get(term);
         let range = self.terms.range(term, info);
         let deep = is_deep(range);
+        let spread = self.terms.spread(term, info);
         let first = index(env).wrapping_add(1);
         Ok(Scope {
             top: self.vars.len(),
             count: 0,
             env,
-            mask: if deep { 0 } else { info.mask },
+            mask: match spread {
+                Some(own) => nearest(own.mask) | FAR,
+                None if deep => 0,
+                None => info.mask,
+            },
+            spread: spread.map_or(0, |own| own.at),
             extent: range,
             root,
             context: if env == 0 { 0 } else { UNKNOWN },
@@ -342,6 +350,14 @@ impl Heap<'_> {
     ) -> u64 {
         let rest_count = index(far_end.wrapping_sub(rest_start));
         let offset = rest_start.wrapping_sub(scope.count);
+        if scope.spread != 0 {
+            for (idx, slot) in (offset..).zip(tail.iter_mut().take(rest_count)) {
+                let value = self.peek_env(scope, idx).0;
+                *slot = value;
+                state = Self::mix_far(state, u64::from(value));
+            }
+            return state;
+        }
         if scope.chain != 0 {
             let live_chain = index(scope.extent.saturating_sub(offset)).min(rest_count);
             let mut chain = if live_chain != 0 {
@@ -588,6 +604,12 @@ impl Heap<'_> {
             }
             let below = 1_u32.wrapping_shl(idx).wrapping_sub(1);
             (scope.mask & below).count_ones()
+        } else if scope.spread != 0 {
+            let (own, bit) = (self.terms.spread_at(scope.spread), 1_u128.wrapping_shl(idx));
+            if own & bit == 0 {
+                return Val::NONE;
+            }
+            (own & bit.wrapping_sub(1)).count_ones()
         } else {
             if scope.mask & FAR == 0 {
                 return Val::NONE;
@@ -769,6 +791,10 @@ impl Heap<'_> {
             let wanted = stack.get(..used).ok_or(Fail::Invalid)?;
             return self.intern_close_span(shape, first, wanted, state, level, false);
         }
+        if let Some(own) = self.terms.spread(term, info) {
+            let root = if info.params() == 0 { 0 } else { scope.root };
+            return self.close_spread((shape, first, level), own.mask, root, scope);
+        }
         let range = self.terms.range(term, info);
         if is_deep(range) {
             let chain = self.chain(range, scope)?;
@@ -924,6 +950,10 @@ impl Heap<'_> {
         scope: &Scope,
     ) -> Option<Val> {
         let info = self.usable(term, scope).ok()?;
+        if let Some(own) = self.terms.spread(term, &info) {
+            let root = if info.params() == 0 { 0 } else { scope.root };
+            return self.known_spread(first, own.mask, root, scope);
+        }
         let range = self.terms.range(term, &info);
         let mut words = [0; 32];
         let (used, state, end) = if is_deep(range) {
@@ -951,12 +981,20 @@ impl Heap<'_> {
             (used, state, range)
         };
         let far = (NEAR..end).map(|idx| self.read(scope, idx).0);
-        let hash = hash2(
-            pair(Shape::Thunk.tag(), first.0),
-            far.clone().fold(state, step),
-        );
+        let state = far.clone().fold(state, step);
         let len = used.checked_add(far.len())?;
         let wanted = words.get(..used)?.iter().copied().chain(far);
+        self.seek_thunk(first, state, len, &wanted)
+    }
+
+    pub(super) fn seek_thunk(
+        &self,
+        first: TermId,
+        state: u64,
+        len: usize,
+        wanted: &(impl Iterator<Item = u32> + Clone),
+    ) -> Option<Val> {
+        let hash = hash2(pair(Shape::Thunk.tag(), first.0), state);
         self.known
             .seek(hash, |id| {
                 let Cell::Thunk { term: own, env } = self.cell(Val(id)) else {
@@ -988,7 +1026,7 @@ impl Heap<'_> {
     ) -> Result<(), Code> {
         self.live(scope)?;
         let first = self.terms.first_copy(term, info);
-        if !self.fill(info, first, scope, key) {
+        if !self.fill((term, first), info, scope, key) {
             key.used = 0;
             key.cell = self.close_with_info(Shape::Thunk, term, info, first, scope)?;
         }
@@ -1011,14 +1049,23 @@ impl Heap<'_> {
     ) -> Result<bool, Code> {
         self.live(scope)?;
         let first = self.terms.first_copy(term, info);
-        Ok(self.fill(info, first, scope, key))
+        Ok(self.fill((term, first), info, scope, key))
     }
 
     #[inline]
-    pub(super) fn fill(&self, info: &Term, first: TermId, scope: &Scope, key: &mut Key) -> bool {
+    pub(super) fn fill(
+        &self,
+        (term, first): (TermId, TermId),
+        info: &Term,
+        scope: &Scope,
+        key: &mut Key,
+    ) -> bool {
         let mask = info.mask;
         let captures = index(mask.count_ones());
-        if mask & FAR != 0 || captures > WIDE.saturating_sub(2) {
+        if mask & FAR != 0 {
+            return self.fill_spread((term, first), info, scope, key);
+        }
+        if captures > WIDE.saturating_sub(2) {
             return false;
         }
         let root = if info.params() == 0 { 0 } else { scope.root };
@@ -1105,6 +1152,9 @@ impl Heap<'_> {
                 return Ok(level.max(self.context_level(scope.chain)));
             }
         }
+        if let Some(own) = self.terms.spread(term, &info) {
+            return Ok(self.spread_reach(own.mask, scope, level));
+        }
         let mut mask = info.mask & !FAR;
         while mask != 0 {
             let value = self.read(scope, mask.trailing_zeros());
@@ -1140,6 +1190,9 @@ impl Heap<'_> {
         let root = if info.params() == 0 { 0 } else { scope.root };
         if self.pool.get(at) != Some(&root) {
             return false;
+        }
+        if let Some(own) = self.terms.spread(term, &info) {
+            return self.covers_spread(own.mask, scope, at);
         }
         let mut mask = info.mask & !FAR;
         while mask != 0 {

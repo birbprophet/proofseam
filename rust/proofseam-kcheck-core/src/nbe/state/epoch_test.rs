@@ -247,3 +247,43 @@ fn a_retained_heap_still_refuses_the_first_wrong_claim() -> Made<()> {
     }
     Ok(())
 }
+
+#[test]
+fn remembered_levels_answer_like_fresh_ones() -> Made<()> {
+    let tables = Tables::new(Limits::DEFAULT, 1);
+    let library = Library::new(Vec::new());
+    let on = |switches| Core::new(&tables, &library, Limits::DEFAULT, switches, true, None);
+    let (mut vast, mut prior) = (on(Switches::ALL), on(PRIOR));
+    for core in [&mut vast, &mut prior] {
+        core.renew(0..0, Kept::Every);
+        core.levels.refuel(u64::MAX);
+    }
+    let mut random = Random::new(17);
+    let mut made = Vec::from([vast.levels.zero()]);
+    let (mut equal, mut apart) = (0_usize, 0_usize);
+    for step in 0..6_000 {
+        let [a, b] = [0, 1].map(|_| made.get(random.below(made.len())).copied());
+        let (a, b) = (a.ok_or("a")?, b.ok_or("b")?);
+        let next = [&mut vast, &mut prior].map(|core| match step % 5 {
+            0 if made.len() < 80 => core.levels.succ(a),
+            1 if made.len() < 80 => core.levels.max(a, b),
+            2 if made.len() < 80 => core
+                .levels
+                .param(crate::level::NameId(u32::from(step % 7 < 3) + 1)),
+            _ => core.level_imax(a, b).ok(),
+        });
+        assert_eq!(next[0], next[1], "{step}");
+        if made.len() < 80 {
+            made.extend(next[0]);
+        }
+        for (a, b) in [(a, b), (b, a), (a, b)] {
+            let [left, right] =
+                [&mut vast, &mut prior].map(|core| core.levels_equal(a, b).map_err(|_| "fuel"));
+            assert_eq!(left, right, "{step} {a:?} {b:?}");
+            equal += usize::from(a != b && left == Ok(true));
+            apart += usize::from(left == Ok(false));
+        }
+    }
+    assert!(equal > 20 && apart > 1_000, "{equal} {apart}");
+    Ok(())
+}

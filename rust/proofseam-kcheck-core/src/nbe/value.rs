@@ -1,6 +1,7 @@
 mod app_and_local;
 mod eta;
 mod scope_ops;
+mod spread;
 
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -259,6 +260,7 @@ pub struct Scope {
     root: u32,
     context: u32,
     chain: u32,
+    spread: u32,
     epoch: u64,
 }
 
@@ -274,6 +276,7 @@ impl Scope {
             root: 0,
             context: 0,
             chain: 0,
+            spread: 0,
             epoch: UNOPENED,
         }
     }
@@ -372,13 +375,13 @@ pub struct Heap<'a> {
 }
 
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1424);
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 1520);
 #[cfg(all(not(test), target_pointer_width = "64"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5456);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 5656);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 752);
+const _: () = assert!(core::mem::size_of::<Heap<'_>>() == 800);
 #[cfg(all(not(test), target_pointer_width = "32"))]
-const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 2920);
+const _: () = assert!(core::mem::size_of::<super::state::Core<'_>>() == 3024);
 
 #[inline]
 const fn is_deep(range: u32) -> bool {

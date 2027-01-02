@@ -34,9 +34,11 @@ pub(super) fn eligible_as(core: &Core<'_>, term: TermId, info: &Term) -> bool {
 }
 
 #[inline]
-pub(super) fn fits_inline(info: &Term) -> bool {
-    !info.uses_far()
-        && usize::try_from(info.mask.count_ones()).is_ok_and(|n| n <= WIDE.saturating_sub(2))
+pub(super) fn fits_inline(heap: &Heap<'_>, term: TermId, info: &Term) -> bool {
+    if info.uses_far() {
+        return heap.terms.narrow(term);
+    }
+    index(info.mask.count_ones()) <= WIDE.saturating_sub(2)
 }
 
 #[inline]
@@ -537,7 +539,11 @@ fn probe_far(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return Ok(Probe::Miss(Memo::Skip));
     }
     let key = FarKey {
-        first: heap.terms.first_copy(term, &info),
+        first: if info.uses_far() {
+            term
+        } else {
+            heap.terms.first_copy(term, &info)
+        },
         root: if info.params() == 0 { 0 } else { scope.root() },
         near: info.mask & !FAR_BIT,
         far_end: if info.uses_far() { range } else { 0 },
@@ -642,7 +648,7 @@ fn probe(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Probe> {
         return Ok(Probe::Miss(Memo::Skip));
     }
     hit(Event::EvalShared);
-    if !fits_inline(core.heap.terms.get(term)) {
+    if !fits_inline(&core.heap, term, core.heap.terms.get(term)) {
         return probe_far(core, term, scope);
     }
     let (heap, recall) = (&mut core.heap, &mut core.caches.recall);

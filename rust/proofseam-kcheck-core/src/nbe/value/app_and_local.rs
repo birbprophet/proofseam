@@ -391,6 +391,14 @@ impl Heap<'_> {
     }
 
     #[inline]
+    pub(in crate::nbe) const fn context_of(&self, scope: &Scope) -> Option<u32> {
+        if scope.env != 0 || scope.context == UNKNOWN || !self.current(scope) {
+            return None;
+        }
+        Some(scope.context)
+    }
+
+    #[inline]
     pub(super) fn live(&self, scope: &Scope) -> Result<(), Code> {
         let rooted = index(scope.root) < self.roots.len();
         let linked = index(scope.context.wrapping_add(1)) <= self.contexts.len();

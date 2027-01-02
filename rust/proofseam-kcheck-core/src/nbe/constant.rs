@@ -258,6 +258,7 @@ pub(super) trait TelHost<'a> {
     fn tel_codomain(&mut self, ty: Val, arg: Val) -> Res<Val>;
     fn tel_walk(&mut self, count: usize) -> Res<()>;
     fn tel_infer(&mut self, at: Val) -> Res<Val>;
+    fn tel_hurried(&self) -> bool;
 }
 
 #[inline]
@@ -424,6 +425,7 @@ pub(super) fn expect_tel<'a, H: TelHost<'a>>(
         fits_small(host, param.domain, scope, actual)?
     } else {
         param.has(TelParam::SMALL_FIT)
+            && !host.tel_hurried()
             && fits_mixed_guarded(host, param.domain, scope, actual, FIT_SIZE)?
     };
     if fits {

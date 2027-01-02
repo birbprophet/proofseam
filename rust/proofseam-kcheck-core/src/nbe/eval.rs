@@ -189,7 +189,7 @@ impl Core<'_> {
         self.tick()?;
         hit(Event::EvalApp);
         hit(Event::EvalShared);
-        if !shared::fits_inline(info) {
+        if !shared::fits_inline(&self.heap, term, info) {
             return shared::eval_far_app(self, term, f, x, scope);
         }
         let mut key = Key::EMPTY;

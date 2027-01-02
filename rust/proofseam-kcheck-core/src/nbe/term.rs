@@ -6,9 +6,10 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use self::level_params::{LevelCache, Resolved};
-use super::copies::Copies;
+use super::copies::{Copies, Spread};
 use super::fail::{Code, Fail};
 use super::layer::Layer;
+use super::recall::WIDE;
 use super::source::{Source, hash_nat};
 use super::table::{Interner, Kept, Memo, hash2, index, pair};
 pub use super::value::Reach;
@@ -101,7 +102,8 @@ const INVALID: Term = Term {
 pub struct Base {
     terms: Vec<Term>,
     far: Vec<u32>,
-    marks: Vec<(u64, u32)>,
+    marks: Vec<u64>,
+    starts: Vec<u32>,
 }
 
 impl Base {
@@ -143,8 +145,9 @@ impl Base {
 
     #[inline(never)]
     fn reach(&self, at: u32) -> u32 {
-        let mark = self.marks.get(index(at.wrapping_shr(6)));
-        let far = mark.and_then(|&(marks, start)| {
+        let block = index(at.wrapping_shr(6));
+        let mark = self.marks.get(block).zip(self.starts.get(block));
+        let far = mark.and_then(|(&marks, &start)| {
             let own = 1_u64.wrapping_shl(at);
             let before = (marks & own.wrapping_sub(1)).count_ones();
             self.far.get(index(start.wrapping_add(before)))
@@ -157,9 +160,12 @@ impl Base {
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
         if self.marks.len() <= block {
-            self.marks.resize(block.saturating_add(1), (0, start));
+            let missing = block.saturating_add(1).saturating_sub(self.starts.len());
+            self.starts.try_reserve(missing).ok()?;
+            self.starts.resize(block.saturating_add(1), start);
+            self.marks.resize(block.saturating_add(1), 0);
         }
-        self.marks.get_mut(block)?.0 |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
+        *self.marks.get_mut(block)? |= 1_u64.wrapping_shl(u32::try_from(at).ok()?);
         self.far.push(range);
         Some(())
     }
@@ -183,6 +189,7 @@ impl Base {
         self.terms.clear();
         self.far.clear();
         self.marks.clear();
+        self.starts.clear();
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
@@ -757,8 +764,28 @@ impl<'a> Terms<'a> {
         info.shared() || self.copies.copied(term)
     }
 
-    pub fn note_copies(&mut self, range: Range<usize>, kept: Kept) {
-        self.copies.note(self.base, range, kept);
+    #[inline]
+    pub(super) fn spread(&self, term: TermId, info: &Term) -> Option<Spread> {
+        if info.uses_far() {
+            self.copies.spread(term)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(super) fn spread_at(&self, at: u32) -> u128 {
+        self.copies.spread_at(at)
+    }
+
+    #[inline(never)]
+    pub(super) fn narrow(&self, term: TermId) -> bool {
+        let own = self.copies.spread(term);
+        own.is_some_and(|own| index(own.mask.count_ones()) <= WIDE.saturating_sub(2))
+    }
+
+    pub fn note_copies(&mut self, range: Range<usize>, kept: Kept, exact: bool) {
+        self.copies.note(self.base, range, kept, exact);
     }
 
     pub fn clear_scratch(&mut self) {

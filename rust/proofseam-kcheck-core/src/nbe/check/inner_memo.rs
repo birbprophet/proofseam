@@ -64,6 +64,7 @@ pub(super) enum Op<'s> {
     Eval(TermId, &'s Scope),
     Expect(Val, TermId, &'s Scope),
     Check(TermId, &'s Scope, bool),
+    Imax(LevelId, LevelId),
     CheckSort(TermId, &'s Scope, bool),
     CheckVal(TermId, &'s Scope, Val, bool),
     Recalled(&'s Key),
@@ -418,7 +419,7 @@ fn try_push_with<T>(
 }
 
 fn build_pi_ready_with(
-    levels: &mut LevelArena,
+    mut imax: impl FnMut(LevelId, LevelId) -> Res<LevelId>,
     domains: &[LevelId],
     mut level: LevelId,
     missed: &mut Vec<(usize, Key)>,
@@ -431,7 +432,7 @@ fn build_pi_ready_with(
         missed.clear();
     }
     for (idx, &domain) in domains.iter().enumerate().rev() {
-        level = levels.mk_imax(domain, level).ok_or(Fail::Nodes)?;
+        level = imax(domain, level)?;
         if can_record
             && missed.last().is_some_and(|&(at, _)| at == idx)
             && let Some((_, key)) = missed.pop()
@@ -463,7 +464,11 @@ fn probe_body<'a>(
     if !heap.terms.shared(term, info) {
         return Ok(false);
     }
-    let wide = info.uses_far() || index(info.mask.count_ones()) > WIDE.saturating_sub(2);
+    let wide = if info.uses_far() {
+        !heap.terms.narrow(term)
+    } else {
+        index(info.mask.count_ones()) > WIDE.saturating_sub(2)
+    };
     if wide {
         let info = *info;
         let (heap, _) = host.parts();
@@ -553,8 +558,11 @@ pub(super) fn check_pi<'a>(
         Some(level) => level,
         None => LevelId(host.op(Op::CheckSort(term, &scope, false))?.0.0),
     };
-    let (_, levels) = host.parts();
-    build_pi_ready_with(levels, &domains, level, &mut missed, |ready, need| {
+    let imax = |domain, level| {
+        let (found, _) = host.op(Op::Imax(domain, level))?;
+        Ok(LevelId(found.0))
+    };
+    build_pi_ready_with(imax, &domains, level, &mut missed, |ready, need| {
         ready.try_reserve_exact(need).is_ok()
     })
 }
@@ -899,26 +907,35 @@ mod alloc_refusal_tests {
             ..Key::EMPTY
         };
         let mut missed_refused = alloc::vec![(0_usize, k0), (2_usize, k2)];
-        let (lvl_refused, ready_refused) =
-            build_pi_ready_with(&mut levels, &domains, one, &mut missed_refused, |_, _| {
-                false
-            })?;
+        let (lvl_refused, ready_refused) = build_pi_ready_with(
+            |a, b| levels.mk_imax(a, b).ok_or_else(|| Fail::Nodes.into()),
+            &domains,
+            one,
+            &mut missed_refused,
+            |_, _| false,
+        )?;
         assert!(ready_refused.is_empty());
         assert!(missed_refused.is_empty());
 
         let mut missed_short = alloc::vec![(0_usize, k0), (2_usize, k2)];
-        let (lvl_short, ready_short) =
-            build_pi_ready_with(&mut levels, &domains, one, &mut missed_short, |buf, _| {
-                buf.try_reserve_exact(1).is_ok()
-            })?;
+        let (lvl_short, ready_short) = build_pi_ready_with(
+            |a, b| levels.mk_imax(a, b).ok_or_else(|| Fail::Nodes.into()),
+            &domains,
+            one,
+            &mut missed_short,
+            |buf, _| buf.try_reserve_exact(1).is_ok(),
+        )?;
         assert_eq!(lvl_short, lvl_refused);
         assert!(ready_short.is_empty());
 
         let mut missed_ok = alloc::vec![(0_usize, k0), (2_usize, k2)];
-        let (lvl_ok, ready_ok) =
-            build_pi_ready_with(&mut levels, &domains, one, &mut missed_ok, |buf, n| {
-                buf.try_reserve_exact(n).is_ok()
-            })?;
+        let (lvl_ok, ready_ok) = build_pi_ready_with(
+            |a, b| levels.mk_imax(a, b).ok_or_else(|| Fail::Nodes.into()),
+            &domains,
+            one,
+            &mut missed_ok,
+            |buf, n| buf.try_reserve_exact(n).is_ok(),
+        )?;
         assert_eq!(lvl_ok, lvl_refused);
         assert_eq!(ready_ok.len(), 2);
         assert_eq!(ready_ok.first().map(|(_, k)| k.cell), Some(Val(22)));

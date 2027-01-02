@@ -87,6 +87,7 @@ struct StreamState<S> {
     store: S,
     env: Environment,
     name_ids: Vec<NameId>,
+    names: usize,
     level_ids: Vec<LevelId>,
     level_args: Vec<LevelId>,
     entry_names: Vec<NameId>,
@@ -114,6 +115,7 @@ impl<S: Store> StreamState<S> {
         Self {
             env: Environment::with_limits(policy, limits),
             name_ids: vec![NameId(0)],
+            names: 0,
             level_ids: store.push_level(Level::Zero).into_iter().collect(),
             level_args: Vec::new(),
             entry_names: Vec::new(),
@@ -190,6 +192,11 @@ impl<S: Store> StreamState<S> {
         }
     }
 
+    fn forget_names(&mut self) {
+        self.names = self.name_ids.len().saturating_sub(1);
+        self.name_ids = Vec::new();
+    }
+
     fn finish(self) -> Result<StreamSummary, CheckError> {
         let format_version = self
             .format_version
@@ -205,7 +212,7 @@ impl<S: Store> StreamState<S> {
         Ok(StreamSummary {
             format_version: format_version.to_string(),
             lean_version,
-            names_count: self.name_ids.len().saturating_sub(1),
+            names_count: self.names.max(self.name_ids.len().saturating_sub(1)),
             levels_count: self.level_ids.len().saturating_sub(1),
             exprs_count: self.store.export_len(),
             total_decls: total(counts),
@@ -307,6 +314,7 @@ fn read_stream<R: Read + Send>(
     pool: Pool,
 ) -> Result<(), CheckError> {
     let read = read_blocks(reader, state, pool.readers, pool.block);
+    state.forget_names();
     state.settle(read)
 }
 

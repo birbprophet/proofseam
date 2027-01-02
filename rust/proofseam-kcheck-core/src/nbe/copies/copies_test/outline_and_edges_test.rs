@@ -41,7 +41,7 @@ fn small_scopes_match_the_reference_and_report_only_order_preserving_copies() {
             for kept in [Kept::Latest, Kept::Every] {
                 let mut copies = Copies::default();
                 copies.fit(terms.len());
-                copies.note(&terms, start..terms.len(), kept);
+                copies.note(&terms, start..terms.len(), kept, false);
                 let mut reference = ReferenceCopies::default();
                 reference.fit(terms.len());
                 reference.note(&terms, start..terms.len(), kept);
@@ -101,7 +101,7 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     );
 
     let mut terms = Terms::new(&source, 1 << 10, true, Spare::default());
-    terms.note_copies(2..3, Kept::Every);
+    terms.note_copies(2..3, Kept::Every, false);
 
     let base_lam = TermId(1);
     let base_lam_info = *source.base().get(1).ok_or("missing base lambda")?;
@@ -118,7 +118,7 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     );
 
     let mut direct = Copies::default();
-    direct.note(source.base().all(), 2..3, Kept::Every);
+    direct.note(source.base().all(), 2..3, Kept::Every, false);
     assert_eq!(
         direct.first_known(source.base().all(), base_lam, &base_lam_info),
         base_lam
@@ -232,7 +232,7 @@ fn outline_table_retained_bytes_match_budget_after_clear() {
         ));
     }
     let mut copies = Copies::default();
-    copies.note(&proj_terms, 0..proj_terms.len(), Kept::Every);
+    copies.note(&proj_terms, 0..proj_terms.len(), Kept::Every, false);
     copies.fit(proj_terms.len());
     assert!(
         copies.slots.retained_bytes() <= 41_472,

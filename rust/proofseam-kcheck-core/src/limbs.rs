@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use crate::nat::{Nat, NatError};
 
+const LANES: usize = 4;
 const SMALL: usize = 40;
 const SMALL_COST: u64 = 40;
 const SPARSE: usize = 160;
@@ -99,16 +100,29 @@ fn schoolbook(a: &[u64], b: &[u64]) -> Vec<u64> {
         if factor == 0 {
             continue;
         }
-        let mut carry = 0;
-        let mut slots = out.iter_mut().skip(offset);
-        for (&limb, slot) in a.iter().zip(slots.by_ref()) {
-            (*slot, carry) = factor.carrying_mul_add(limb, *slot, carry);
-        }
-        if let Some(slot) = slots.next() {
-            *slot = carry;
-        }
+        add_row(out.get_mut(offset..).unwrap_or_default(), a, factor);
     }
     out
+}
+
+#[inline]
+fn add_row(out: &mut [u64], a: &[u64], factor: u64) {
+    let (blocks, rest) = a.as_chunks::<LANES>();
+    let (slots, _) = out.as_chunks_mut::<LANES>();
+    let mut carry = 0;
+    for (block, own) in blocks.iter().zip(slots) {
+        for (&limb, slot) in block.iter().zip(own) {
+            (*slot, carry) = factor.carrying_mul_add(limb, *slot, carry);
+        }
+    }
+    let done = a.len().wrapping_sub(rest.len());
+    let mut slots = out.iter_mut().skip(done);
+    for (&limb, slot) in rest.iter().zip(slots.by_ref()) {
+        (*slot, carry) = factor.carrying_mul_add(limb, *slot, carry);
+    }
+    if let Some(slot) = slots.next() {
+        *slot = carry;
+    }
 }
 
 fn sum(a: &[u64], b: &[u64]) -> Vec<u64> {
@@ -120,9 +134,17 @@ fn sum(a: &[u64], b: &[u64]) -> Vec<u64> {
 }
 
 fn add_at(out: &mut [u64], offset: usize, value: &[u64]) {
+    let out = out.get_mut(offset..).unwrap_or_default();
+    let (blocks, rest) = value.as_chunks::<LANES>();
     let mut carry = false;
-    let mut slots = out.iter_mut().skip(offset);
-    for (&limb, slot) in value.iter().zip(slots.by_ref()) {
+    for (block, own) in blocks.iter().zip(out.as_chunks_mut::<LANES>().0) {
+        for (&limb, slot) in block.iter().zip(own) {
+            (*slot, carry) = slot.carrying_add(limb, carry);
+        }
+    }
+    let done = value.len().wrapping_sub(rest.len());
+    let mut slots = out.iter_mut().skip(done);
+    for (&limb, slot) in rest.iter().zip(slots.by_ref()) {
         (*slot, carry) = slot.carrying_add(limb, carry);
     }
     for slot in slots {
@@ -134,9 +156,16 @@ fn add_at(out: &mut [u64], offset: usize, value: &[u64]) {
 }
 
 fn subtract(out: &mut [u64], value: &[u64]) {
+    let (blocks, rest) = value.as_chunks::<LANES>();
     let mut borrow = false;
-    let mut slots = out.iter_mut();
-    for (&limb, slot) in value.iter().zip(slots.by_ref()) {
+    for (block, own) in blocks.iter().zip(out.as_chunks_mut::<LANES>().0) {
+        for (&limb, slot) in block.iter().zip(own) {
+            (*slot, borrow) = slot.borrowing_sub(limb, borrow);
+        }
+    }
+    let done = value.len().wrapping_sub(rest.len());
+    let mut slots = out.iter_mut().skip(done);
+    for (&limb, slot) in rest.iter().zip(slots.by_ref()) {
         (*slot, borrow) = slot.borrowing_sub(limb, borrow);
     }
     for slot in slots {
