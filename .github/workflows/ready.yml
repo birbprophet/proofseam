@@ -456,12 +456,28 @@ jobs:
         run: |
           set -euo pipefail
           cargo test --manifest-path rust/Cargo.toml --workspace --exclude proofseam-kcheck-core
+      - name: Prebuild kcheck session_boundary mutant target
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/rust/target/kcheck-mutants/opt0/session_boundary"
+          export CARGO_BUILD_BUILD_DIR="$PWD/rust/target/kcheck-mutants/opt0/session_boundary"
+          export CARGO_PROFILE_DEV_OPT_LEVEL=0
+          export CARGO_PROFILE_DEV_DEBUG=0
+          export RUSTFLAGS="${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS:-} -D warnings"
+          cargo test --locked --offline --manifest-path rust/Cargo.toml --target-dir "$PWD/rust/target/kcheck-mutants/opt0/session_boundary" -p proofseam-kcheck --test session_boundary --no-run
       - name: Save Rust target cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: rust/target
           key: cargo-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+      - name: Save kcheck-mutants target cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust/target/kcheck-mutants
+          key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
   shards:
     name: shard (${{ matrix.shard.id }})
     needs: [select]
@@ -580,6 +596,15 @@ jobs:
           restore-keys: |
             cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
+      - name: Restore kcheck-mutants target cache
+        if: matrix.shard.formal == true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: rust/target/kcheck-mutants
+          key: kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}-
+            kcheck-mutants-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
       - name: Use restored mold linker
         if: matrix.shard.lean == true || matrix.shard.formal == true
         run: |

@@ -223,7 +223,7 @@
     {
       "id": "job:rust-cli",
       "category": "workflow",
-      "oracleDigest": "sha256:83c33a6d15a67ed656b9de8fa4b97762b43d6459bd424b4f430c2d85d7846833",
+      "oracleDigest": "sha256:a315d3d2a3af30bc929978ad142e5a58df85e45af63052c94f60c128c3960493",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job rust-cli keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -239,7 +239,7 @@
     {
       "id": "job:shards",
       "category": "workflow",
-      "oracleDigest": "sha256:4c3201c9429e418e8aba9a0b137e2e18eeea47d3adde4abe3e77973e5a977713",
+      "oracleDigest": "sha256:60e81dda98fca3b2956c7df54f2e22ea21b6e5f22dea96a0d08bccf7a65ae7cd",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job shards keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -475,5 +475,5 @@
       "sha256": "81e9022122ceb230f09d73e01dbccad7214660a53e6ffd2818276ceb7684600b"
     }
   ],
-  "manifestDigest": "sha256:99ba13607acc79f2de18f0facdbfa6efb6190deef0923846520d8413fa3e59ac"
+  "manifestDigest": "sha256:51679eda427c2467738690e8cf1f7a20b2dbeb7091187ac1149d4312c57d0527"
 }
