@@ -350,6 +350,9 @@ const buildLock = (
         continue;
       }
       if (governanceEdit && !replaced && !Arr.contains(requested, rule.path)) {
+        notes.push(
+          `Skipped unpinned workflow ${rule.id}. Pass ${rule.path} to --update to add its first pins.`
+        );
         workflows.push(rule);
         continue;
       }

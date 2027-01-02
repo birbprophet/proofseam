@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import * as C from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Str from "effect/String";
 
 import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { makeContractLockManifest } from "../index.ts";
@@ -103,6 +104,8 @@ export const registerGovernanceEditTests = (): void => {
               "add",
               "replace",
               "mixed",
+              "pin",
+              "multiple",
               "missing",
               "linked",
               "large",
@@ -121,6 +124,8 @@ export const registerGovernanceEditTests = (): void => {
                   ready,
                   "name: ready\non: [push, pull_request]\npermissions: { contents: read }\njobs:\n  ready:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
                 );
+                if (edit === "multiple")
+                  fs.copyFileSync(path.join(root, ready), path.join(root, CI));
                 put(root, security, "old");
                 put(root, GOV_AGENTS, "stable");
                 const created = yield* lock(
@@ -145,7 +150,7 @@ export const registerGovernanceEditTests = (): void => {
                   makeContractLockManifest({
                     ...initial,
                     workflows: Arr.map(initial.workflows, ({ pins, ...rule }) =>
-                      rule.id === "ready" && !pinned
+                      !pinned && (rule.id === "ready" || edit === "multiple")
                         ? rule
                         : { ...rule, ...(pins === undefined ? {} : { pins }) }
                     ),
@@ -177,6 +182,7 @@ export const registerGovernanceEditTests = (): void => {
                 if (edit === "mixed") tamper(root, "condition");
                 const args = [
                   "--update",
+                  ...(edit === "pin" ? [ready] : []),
                   "--observed",
                   path.join(root, "observed.json"),
                   ...(edit === "add"
@@ -199,10 +205,29 @@ export const registerGovernanceEditTests = (): void => {
                   const report = yield* lock(root, ...args);
                   assert.strictEqual(
                     report.ok,
-                    edit === "add" || edit === "replace" || edit === "mixed",
+                    edit === "add" ||
+                      edit === "replace" ||
+                      edit === "mixed" ||
+                      edit === "pin" ||
+                      edit === "multiple",
                     JSON.stringify(report)
                   );
                   if (report.ok) {
+                    const skipped = Arr.filter(
+                      before.workflows,
+                      (rule) => rule.pins === undefined && edit !== "pin"
+                    );
+                    assert.deepStrictEqual(
+                      Arr.filter(
+                        report.notes,
+                        Str.startsWith("Skipped unpinned workflow")
+                      ),
+                      Arr.map(
+                        skipped,
+                        (rule) =>
+                          `Skipped unpinned workflow ${rule.id}. Pass ${rule.path} to --update to add its first pins.`
+                      )
+                    );
                     const after = lockOf(root);
                     if (edit === "mixed")
                       assert.notDeepEqual(
@@ -212,11 +237,13 @@ export const registerGovernanceEditTests = (): void => {
                     const expected = yield* Effect.fromResult(
                       makeContractLockManifest({
                         ...before,
-                        workflows: Arr.map(before.workflows, (rule, i) =>
-                          edit === "mixed" && rule.id === "ci"
+                        workflows: Arr.map(before.workflows, (rule, i) => {
+                          if (edit === "pin" && rule.id === "ready")
+                            return initial.workflows[i] ?? rule;
+                          return edit === "mixed" && rule.id === "ci"
                             ? (after.workflows[i] ?? rule)
-                            : rule
-                        ),
+                            : rule;
+                        }),
                         governanceFiles: [
                           ...Arr.filter(
                             before.governanceFiles ?? [],

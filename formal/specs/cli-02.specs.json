@@ -650,6 +650,12 @@
         },
         {
           "file": "packages/cli/src/lock-command.ts",
+          "find": "Skipped unpinned workflow ${rule.id}. Pass ${rule.path} to --update to add its first pins.",
+          "replace": "Skipped unpinned workflow ${rule.path}.",
+          "killedBy": "governance edits preserve every unrelated workflow and invariant"
+        },
+        {
+          "file": "packages/cli/src/lock-command.ts",
           "find": "governanceEdit && !replaced &&",
           "replace": "false &&",
           "killedBy": "governance edits preserve every unrelated workflow and invariant"
