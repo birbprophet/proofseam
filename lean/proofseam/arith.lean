@@ -31,4 +31,75 @@ theorem checkedAddInt_spec {lo hi a b r : Int} : checkedAddInt lo hi a b = some 
   unfold checkedAddInt; split <;> first | (simp [eq_comm, *]; done) | (simp; omega)
 theorem saturatingAddInt_bounds {lo hi : Int} (h : lo ≤ hi) (a b : Int) : lo ≤ saturatingAddInt lo hi a b ∧ saturatingAddInt lo hi a b ≤ hi := by
   unfold saturatingAddInt; split <;> first | omega | (split <;> omega)
+def wrappingAdd (bound a b : Nat) : Nat := (a + b) % (bound + 1)
+def wrappingSub (bound a b : Nat) : Nat := (a + (bound + 1) - (b % (bound + 1))) % (bound + 1)
+def wrappingMul (bound a b : Nat) : Nat := (a * b) % (bound + 1)
+def natDist (a b : Nat) : Nat := (a - b) + (b - a)
+def withinTolerance (bound a b : Nat) : Prop := natDist a b ≤ bound
+def withinToleranceInt (bound : Nat) (a b : Int) : Prop := Int.natAbs (a - b) ≤ bound
+def ceilDiv (n d : Nat) : Nat := if d = 0 then 0 else (n + d - 1) / d
+def checkedCeilDiv (bound n d : Nat) : Option Nat := if d = 0 then none else let q := (n + d - 1) / d; if q ≤ bound then some q else none
+def bpsScale : Nat := 10000
+def bpsMulFloor (amount bps : Nat) : Nat := (amount * bps) / bpsScale
+def bpsMulCeil (amount bps : Nat) : Nat := ceilDiv (amount * bps) bpsScale
+def bpsMulRound (amount bps : Nat) : Nat := (amount * bps + bpsScale / 2) / bpsScale
+def checkedBpsMulFloor (bound amount bps : Nat) : Option Nat := let q := bpsMulFloor amount bps; if q ≤ bound then some q else none
+def checkedBpsMulCeil (bound amount bps : Nat) : Option Nat := let q := bpsMulCeil amount bps; if q ≤ bound then some q else none
+def checkedBpsMulRound (bound amount bps : Nat) : Option Nat := let q := bpsMulRound amount bps; if q ≤ bound then some q else none
+theorem wrappingAdd_le_bound (bound a b : Nat) : wrappingAdd bound a b ≤ bound := by
+  unfold wrappingAdd
+  have h : (a + b) % (bound + 1) < bound + 1 := Nat.mod_lt (a + b) (Nat.succ_pos bound)
+  omega
+theorem wrappingSub_le_bound (bound a b : Nat) : wrappingSub bound a b ≤ bound := by
+  unfold wrappingSub
+  have h : (a + (bound + 1) - b % (bound + 1)) % (bound + 1) < bound + 1 := Nat.mod_lt _ (Nat.succ_pos bound)
+  omega
+theorem wrappingMul_le_bound (bound a b : Nat) : wrappingMul bound a b ≤ bound := by
+  unfold wrappingMul
+  have h : (a * b) % (bound + 1) < bound + 1 := Nat.mod_lt (a * b) (Nat.succ_pos bound)
+  omega
+theorem withinTolerance_refl (bound a : Nat) : withinTolerance bound a a := by
+  unfold withinTolerance natDist
+  rw [Nat.sub_self]
+  exact Nat.zero_le bound
+theorem withinTolerance_symm {bound a b : Nat} (h : withinTolerance bound a b) : withinTolerance bound b a := by
+  unfold withinTolerance natDist at *; omega
+theorem withinTolerance_zero_iff {a b : Nat} : withinTolerance 0 a b ↔ a = b := by
+  unfold withinTolerance natDist; omega
+theorem withinTolerance_trans {b1 b2 a x c : Nat} (h1 : withinTolerance b1 a x) (h2 : withinTolerance b2 x c) : withinTolerance (b1 + b2) a c := by
+  unfold withinTolerance natDist at *; omega
+theorem withinToleranceInt_refl (bound : Nat) (a : Int) : withinToleranceInt bound a a := by
+  unfold withinToleranceInt; omega
+theorem withinToleranceInt_symm {bound : Nat} {a b : Int} (h : withinToleranceInt bound a b) : withinToleranceInt bound b a := by
+  unfold withinToleranceInt at *; omega
+theorem withinToleranceInt_zero_iff {a b : Int} : withinToleranceInt 0 a b ↔ a = b := by
+  unfold withinToleranceInt; omega
+theorem ceilDiv_within_one_of_floor (n d : Nat) (hd : d ≠ 0) : withinTolerance 1 (n / d) (ceilDiv n d) := by
+  have hd_pos : 0 < d := Nat.pos_of_ne_zero hd
+  have h1 : n / d ≤ (n + d - 1) / d := Nat.div_le_div_right (by omega)
+  have h2 : (n + d - 1) / d ≤ (n + d) / d := Nat.div_le_div_right (by omega)
+  have h3 : (n + d) / d = n / d + 1 := Nat.add_div_right n hd_pos
+  unfold withinTolerance natDist ceilDiv
+  simp [hd]
+  omega
+theorem bpsMulFloor_within_one_of_ceil (amount bps : Nat) : withinTolerance 1 (bpsMulFloor amount bps) (bpsMulCeil amount bps) :=
+  ceilDiv_within_one_of_floor (amount * bps) bpsScale (by decide)
+theorem bpsMulFloor_within_one_of_round (amount bps : Nat) : withinTolerance 1 (bpsMulFloor amount bps) (bpsMulRound amount bps) := by
+  have h1 : (amount * bps) / bpsScale ≤ (amount * bps + bpsScale / 2) / bpsScale := Nat.div_le_div_right (by omega)
+  have h2 : (amount * bps + bpsScale / 2) / bpsScale ≤ (amount * bps + bpsScale) / bpsScale := Nat.div_le_div_right (by unfold bpsScale; omega)
+  have h3 : (amount * bps + bpsScale) / bpsScale = (amount * bps) / bpsScale + 1 := Nat.add_div_right (amount * bps) (by decide)
+  unfold withinTolerance natDist bpsMulFloor bpsMulRound
+  omega
+theorem bpsMulRound_within_one_of_ceil (amount bps : Nat) : withinTolerance 1 (bpsMulRound amount bps) (bpsMulCeil amount bps) := by
+  have h1 : (amount * bps + bpsScale / 2) / bpsScale ≤ (amount * bps + bpsScale - 1) / bpsScale := Nat.div_le_div_right (by unfold bpsScale; omega)
+  have h2 : (amount * bps) / bpsScale ≤ (amount * bps + bpsScale / 2) / bpsScale := Nat.div_le_div_right (by omega)
+  have h3 : (amount * bps + bpsScale - 1) / bpsScale ≤ (amount * bps + bpsScale) / bpsScale := Nat.div_le_div_right (by unfold bpsScale; omega)
+  have h4 : (amount * bps + bpsScale) / bpsScale = (amount * bps) / bpsScale + 1 := Nat.add_div_right (amount * bps) (by decide)
+  unfold withinTolerance natDist bpsMulRound bpsMulCeil ceilDiv
+  simp [bpsScale] at h1 h2 h3 h4 ⊢
+  omega
+theorem saturatingAdd_diverges_from_nat {bound a b : Nat} (h : bound < a + b) : saturatingAdd bound a b ≠ a + b := by
+  unfold saturatingAdd; omega
+theorem saturatingMul_diverges_from_nat {bound a b : Nat} (h : bound < a * b) : saturatingMul bound a b ≠ a * b := by
+  unfold saturatingMul; omega
 end Proofseam.Arith

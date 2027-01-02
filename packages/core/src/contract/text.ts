@@ -433,6 +433,21 @@ export const GovernedModule = NE.check(
       "governed module must be a package, repo path, or Rust path, never a relative specifier"
   )
 );
+const RESERVED_LEAN_DEP_ROOTS = new Set(["Init", "Lean", "Std", "Lake"]);
+const LeanDepRoot = NE.check(
+  F(
+    (s: string) =>
+      (/^[A-Za-z_][A-Za-z0-9_']*$/u.test(s) &&
+        !RESERVED_LEAN_DEP_ROOTS.has(s)) ||
+      "invalid or reserved Lean dependency root"
+  )
+);
+export const VerifierLeanDep = St({
+  root: LeanDepRoot,
+  sha256: Sha256Digest,
+  meta: Opt(B),
+});
+export type VerifierLeanDep = typeof VerifierLeanDep.Type;
 const ProofseamConfigRaw = St({
   version: L(1),
   mode: ProofseamMode.pipe(
@@ -455,6 +470,21 @@ const ProofseamConfigRaw = St({
   verifier: Opt(
     St({
       leanRoots: Opt(S.NonEmptyArray(RepoPath)),
+      leanPaths: Opt(
+        S.NonEmptyArray(StrictRepoPath).check(
+          F((ps) => isUnique(ps) || "duplicate verifier.leanPaths entry")
+        )
+      ),
+      leanDeps: Opt(
+        S.NonEmptyArray(VerifierLeanDep).check(
+          F(
+            (ds) =>
+              isUnique(Arr.map(ds, (d) => d.root)) ||
+              "duplicate verifier.leanDeps root"
+          )
+        )
+      ),
+      maxTcbLoc: Opt(Pos),
       checkEmitters: Opt(B),
       assayTargets: Opt(S.NonEmptyArray(AssayTargetName)),
       assaySamples: Opt(
@@ -469,7 +499,13 @@ const ProofseamConfigRaw = St({
           )
         )
       ),
-    })
+    }).check(
+      F(
+        (v) =>
+          (v.leanDeps === undefined) === (v.leanPaths === undefined) ||
+          "verifier.leanPaths and verifier.leanDeps must be configured together"
+      )
+    )
   ),
   gates: Opt(
     S.NonEmptyArray(ConfiguredGate).check(

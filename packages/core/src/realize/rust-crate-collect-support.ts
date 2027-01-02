@@ -144,6 +144,15 @@ const cd = (code: Code, message: string, p?: string, sym?: string) =>
     ...(sym ? { symbol: sym } : {}),
   });
 
+const isAllowedLeanImport = (
+  mod: string,
+  allowed: ReadonlySet<string>
+): boolean => {
+  if (!MR.test(mod) || !A.every(S.split(".")(mod), noK(LK))) return false;
+  if (allowed.has(mod)) return true;
+  return allowed.has("Aeneas") && S.startsWith("Aeneas.")(mod);
+};
+
 export const validateLeanBundleSource = (i: {
   readonly src: string;
   readonly allowedImports: ReadonlySet<string>;
@@ -156,7 +165,8 @@ export const validateLeanBundleSource = (i: {
   const tail = S.slice(lead.length)(i.src);
   if (/^\s*(?:prelude|module|public|meta)\b|\bimport\b/u.test(tail))
     return "Imp";
-  if (A.some([...seen], (m) => !i.allowedImports.has(m))) return "Imp";
+  if (A.some([...seen], (m) => !isAllowedLeanImport(m, i.allowedImports)))
+    return "Imp";
   return A.every(i.requiredImports ?? [], (r) => seen.has(r)) ? undefined : "M";
 };
 

@@ -185,6 +185,7 @@ export type ValVec = {
   readonly kernel: KernelVector;
   readonly returnType: string;
   readonly fnName: string;
+  readonly maxToleranceUnits?: number | undefined;
 };
 
 export interface PreparedCrateRealization {

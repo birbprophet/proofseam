@@ -183,12 +183,17 @@ export interface KernelVector {
   readonly renderedArgs: ReadonlyArray<string>;
   readonly renderedExpected: string;
   readonly returnType: string;
+  readonly maxToleranceUnits?: number | undefined;
 }
 
 export const KERNEL_VECTOR_MODULE = "KernelVectorRun";
 
-const kernelVectorStatement = (v: KernelVector): string =>
-  `(${A.join([`_root_.${v.leanName}`, ...v.renderedArgs], " ")} : ${v.returnType}) = (${v.renderedExpected} : ${v.returnType})`;
+const kernelVectorStatement = (v: KernelVector): string => {
+  const call = A.join([`_root_.${v.leanName}`, ...v.renderedArgs], " ");
+  return v.maxToleranceUnits === undefined
+    ? `(${call} : ${v.returnType}) = (${v.renderedExpected} : ${v.returnType})`
+    : `_root_.Int.natAbs (((${call} : ${v.returnType}).val : _root_.Int) - ((${v.renderedExpected} : ${v.returnType}).val : _root_.Int)) ≤ ${String(v.maxToleranceUnits)}`;
+};
 
 export const kernelVectorModule = (i: {
   readonly imports: ReadonlyArray<string>;
@@ -197,10 +202,10 @@ export const kernelVectorModule = (i: {
   `${A.join(
     [
       ...A.map(i.imports, (m) => `import ${m}`),
-      ...A.map(
-        i.vectors,
-        (v, idx) =>
-          `theorem psVec${String(idx)} : ${kernelVectorStatement(v)} := _root_.rfl`
+      ...A.map(i.vectors, (v, idx) =>
+        v.maxToleranceUnits === undefined
+          ? `theorem psVec${String(idx)} : ${kernelVectorStatement(v)} := _root_.rfl`
+          : `theorem psVec${String(idx)} : ${kernelVectorStatement(v)} := by decide`
       ),
     ],
     "\n"
@@ -275,6 +280,15 @@ export const kernelVectorFailure = (i: {
     return `Kernel vector replay failed: ${output(i.replayed.chk)}`;
   if (i.audited.code !== 0 || i.audited.timedOut === true)
     return `Kernel vector audit failed: ${output(i.audited)}`;
+  if (
+    Str.includes("\0")(i.audited.stdout) ||
+    Str.includes("\0")(i.audited.stderr)
+  )
+    return "Kernel vector audit output contained NUL byte";
+  if (Str.trim(i.audited.stderr) !== "")
+    return `Kernel vector audit emitted stderr output: ${Str.trim(i.audited.stderr)}`;
+  if (/\bwarning:/iu.test(i.audited.stdout))
+    return "Kernel vector audit emitted a warning";
   if (i.compiledDigest === undefined || i.compiledDigest !== i.checkedDigest)
     return "Kernel vector module changed between compilation, replay, and audit";
   const markers = A.filter(

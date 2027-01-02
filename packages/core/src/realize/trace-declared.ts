@@ -315,19 +315,24 @@ export const compareDeclaredTrace = (input: {
         if (!boundDivergence({ div, tick, field }))
           return yield* reject(`undetected fault ${name} at ${field}`);
         const f = fields.get(field);
+        const absDelta =
+          f?.comparator === "abs"
+            ? measure({
+                f,
+                a: expected.state[field],
+                b: value,
+              }).delta
+            : undefined;
         killed.push({
           name,
           tick,
           field,
-          ...(f?.comparator === "abs"
-            ? {
-                detectedAbsoluteDifference: measure({
-                  f,
-                  a: expected.state[field],
-                  b: value,
-                }).delta,
-              }
-            : {}),
+          ...(absDelta === undefined
+            ? {}
+            : {
+                detectedAbsoluteDifference:
+                  typeof absDelta === "bigint" ? String(absDelta) : absDelta,
+              }),
         });
       }
     }

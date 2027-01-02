@@ -31,7 +31,11 @@ export { ProofseamMode, RepairRecipe, Sha256Digest } from "./text.ts";
 export { TaggedValue, ToolchainPin, VerifierBackendKind } from "./text.ts";
 export { WellFormedString, WellFormedText, WorkerReply } from "./text.ts";
 export { WorkerRequest, computeMerkleCacheKey } from "./text.ts";
-export { AntiTheaterBinding, decodeAntiTheaterBindingJson } from "./text.ts";
+export {
+  AntiTheaterBinding,
+  decodeAntiTheaterBindingJson,
+  VerifierLeanDep,
+} from "./text.ts";
 export { decodeProofseamConfig, explainDiagnostic } from "./text.ts";
 export {
   digestOf,

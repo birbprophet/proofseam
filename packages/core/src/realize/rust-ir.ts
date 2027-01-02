@@ -101,6 +101,16 @@ export const RustPrecondition = St({
   rhs: RustPreconditionRhs,
 });
 export type RustPrecondition = typeof RustPrecondition.Type;
+export const MAX_ROUNDING_TOLERANCE_UNITS = 1;
+export const RoundingTolerance = St({
+  maxUnits: S.Int.check(
+    S.isBetween({ minimum: 1, maximum: MAX_ROUNDING_TOLERANCE_UNITS })
+  ),
+  reason: WellFormedString.check(
+    S.makeFilter((s: string) => Str.trim(s) !== "" || "blank reason")
+  ),
+});
+export type RoundingTolerance = typeof RoundingTolerance.Type;
 export const RustFunctionSignature = St({
   rustPath: RustFnPath,
   leanName: LeanQualifiedIdent,
@@ -108,6 +118,7 @@ export const RustFunctionSignature = St({
   returnType: RustType,
   preconditions: S.optionalKey(S.Array(RustPrecondition)),
   pointerWidth: S.optionalKey(S.Literals([32, 64])),
+  roundingTolerance: S.optionalKey(RoundingTolerance),
 });
 export type RustFunctionSignature = typeof RustFunctionSignature.Type;
 export interface ValidatedTypedConformanceVector {
@@ -196,6 +207,11 @@ const checkSig = (raw: unknown): Res<RustFunctionSignature> => {
     return fail("returnType: slice is only valid as a whole parameter type");
   const retErr = checkType(sig.returnType, "returnType", 0);
   if (retErr !== undefined) return fail(retErr);
+  if (
+    sig.roundingTolerance !== undefined &&
+    intOf(sig.returnType) === undefined
+  )
+    return fail("roundingTolerance requires a scalar integer returnType");
   const pw = sig.pointerWidth ?? 32;
   for (const [i, pre] of (sig.preconditions ?? []).entries()) {
     const f = (m: string) => fail(`preconditions[${String(i)}]: ${m}`);

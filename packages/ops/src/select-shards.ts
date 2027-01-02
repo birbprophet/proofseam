@@ -166,6 +166,9 @@ const leanAuditInputs = new Set([
   "packages/core/src/verifier/statement-inspect.ts",
   "lean/lean-toolchain",
   "packages/core/src/realize/arith-parity.mbt.test.ts",
+  "packages/core/src/realize/aeneas-differential.mbt.test.ts",
+  "packages/core/src/realize/lean-root-audit.ts",
+  "packages/core/src/realize/lean-rust-diff.ts",
 ]);
 
 const routeFiles = (

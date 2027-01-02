@@ -138,6 +138,8 @@ const comparatorOk = (f: Field) => {
   if (f.epsilon === undefined || f.epsilon < 0 || Object.is(f.epsilon, -0))
     return false;
   if (mode === "angle") return f.type === "quaternion" && f.epsilon < Math.PI;
+  if (mode === "abs" && (f.type === "u64" || f.type === "i64"))
+    return Number.isSafeInteger(f.epsilon);
   return f.type === "float" && (mode === "abs" || f.epsilon < 1);
 };
 const problem = (d: Declaration) => {
