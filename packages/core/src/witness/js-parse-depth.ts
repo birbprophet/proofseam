@@ -56,8 +56,16 @@ const scanRegex = (src: string, start: number, depth: number): number => {
   const n = src.length;
   let i = start + 1;
   let inClass = false;
-  let regexDepth = 0;
-  let classDepth = 0;
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  const check = (): void => {
+    if (
+      depth + parenDepth + braceDepth + bracketDepth >
+      MAX_PARSE_NESTING_DEPTH
+    )
+      throw new Error("Maximum syntax nesting depth exceeded");
+  };
   while (i < n) {
     const ch = src[i] ?? "";
     if (isLineTerm(ch)) return -1;
@@ -67,30 +75,29 @@ const scanRegex = (src: string, start: number, depth: number): number => {
       i += 2;
       continue;
     }
-    if (inClass) {
-      if (ch === "[") {
-        classDepth += 1;
-        if (depth + regexDepth + classDepth > MAX_PARSE_NESTING_DEPTH)
-          throw new Error("Maximum syntax nesting depth exceeded");
-      } else if (ch === "]") {
-        if (classDepth > 0) classDepth -= 1;
-        inClass = false;
-      }
-    } else if (ch === "[") {
+    if (ch === "[") {
       inClass = true;
-      classDepth = 1;
-      if (depth + regexDepth + classDepth > MAX_PARSE_NESTING_DEPTH)
-        throw new Error("Maximum syntax nesting depth exceeded");
-    } else if (ch === "(" || ch === "{") {
-      regexDepth += 1;
-      if (depth + regexDepth > MAX_PARSE_NESTING_DEPTH)
-        throw new Error("Maximum syntax nesting depth exceeded");
-    } else if (ch === ")" || ch === "}") {
-      if (regexDepth > 0) regexDepth -= 1;
-    } else if (ch === "/") {
-      i += 1;
-      while (i < n && isIdentStart(src[i] ?? "")) i += 1;
-      return i;
+      bracketDepth += 1;
+      check();
+    } else if (ch === "]") {
+      if (bracketDepth > 0) bracketDepth -= 1;
+      inClass = false;
+    } else if (!inClass) {
+      if (ch === "(") {
+        parenDepth += 1;
+        check();
+      } else if (ch === ")") {
+        if (parenDepth > 0) parenDepth -= 1;
+      } else if (ch === "{") {
+        braceDepth += 1;
+        check();
+      } else if (ch === "}") {
+        if (braceDepth > 0) braceDepth -= 1;
+      } else if (ch === "/") {
+        i += 1;
+        while (i < n && isIdentStart(src[i] ?? "")) i += 1;
+        return i;
+      }
     }
     i += 1;
   }
