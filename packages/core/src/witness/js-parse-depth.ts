@@ -306,8 +306,8 @@ export const assertParseDelimiterDepth = (source: string): void => {
       exprBrace =
         !afterDot &&
         (EXPR_BRACE_KEYWORDS.has(word) || (exprBrace && word === "async"));
+      prevWord = afterDot ? "" : word;
       afterDot = false;
-      prevWord = word;
       continue;
     }
     if (ch >= "0" && ch <= "9") {
