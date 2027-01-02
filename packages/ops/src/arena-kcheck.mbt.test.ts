@@ -7,6 +7,11 @@ import {
   testNormalizeAndDiffPerfSamples,
   testParseDiffAndLimitsArgs,
 } from "./arena-kcheck/args-and-perf-diff.fake.ts";
+import {
+  testBuildFlagsAndReuseCli,
+  testParseBuildArgsAndFlags,
+} from "./arena-kcheck/build-flags.fake.ts";
+import { testBuildMissingLlvmToolsCli } from "./arena-kcheck/build-llvm-tools.fake.ts";
 import { testBuildAndRunCli } from "./arena-kcheck/build-run-cli.fake.ts";
 import { testLimitsAndDiffCli } from "./arena-kcheck/cli-limits-and-diff.fake.ts";
 import {
@@ -51,6 +56,24 @@ it.effect(
 it.effect(
   "build CLI applies one checked PGO recipe to both stages and run CLI enables huge pages only on request",
   () => testBuildAndRunCli(SCRIPT),
+  { timeout: 60_000 }
+);
+
+it.effect(
+  "parseBuildArgs and pgoCodegenFlags preserve PGO flags across all flag combinations and fail closed on invalid inputs",
+  testParseBuildArgsAndFlags,
+  { timeout: 60_000 }
+);
+
+it.effect(
+  "build CLI supports --rustflags, --corpus overrides, and --reuse-instrumented end-to-end and fails closed on invalid setups",
+  () => testBuildFlagsAndReuseCli(SCRIPT),
+  { timeout: 60_000 }
+);
+
+it.effect(
+  "build CLI locates sysroot llvm-profdata and fails closed with llvm-tools install hint when missing",
+  () => testBuildMissingLlvmToolsCli(SCRIPT),
   { timeout: 60_000 }
 );
 

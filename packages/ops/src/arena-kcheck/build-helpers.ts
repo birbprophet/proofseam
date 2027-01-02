@@ -1,15 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 
 import { resolveBuildPaths, ROOT, runtimeOps } from "./runtime.ts";
-import type { TargetCpu, TrainerResult } from "./types.ts";
-
-const defaultTargetCpu: TargetCpu = "native";
+import type { TargetCpu, TrainerResult, TrainTask } from "./types.ts";
 
 const targetCpuFlags: Record<TargetCpu, string> = {
   portable: "",
@@ -17,16 +15,19 @@ const targetCpuFlags: Record<TargetCpu, string> = {
   native: "-C target-cpu=native",
 };
 
-const parseTargetCpu = (raw: string): TargetCpu => {
-  if (raw === "portable" || raw === "x86-64-v3" || raw === "native") return raw;
-  return runtimeOps.fail(
-    `invalid --target-cpu value: ${raw} (expected portable, x86-64-v3, or native)`,
-    2
-  );
-};
-
 const runUsage = (): string =>
   "usage: arena-kcheck run [--repo <dir>] [--out-dir <dir>] [--hugetlb] [--] [kcheck-args...]\n";
+
+const LLVM_TOOLS_COMPONENT = "llvm-tools";
+const LLVM_TOOLS_INSTALL_CMD = "rustup component add llvm-tools";
+
+const formatMissingLlvmToolsError = (
+  sysrootProfdata: string,
+  detail = ""
+): string => {
+  const base = `missing Rust toolchain component '${LLVM_TOOLS_COMPONENT}' (${sysrootProfdata} not found); run \`${LLVM_TOOLS_INSTALL_CMD}\` or set LLVM_PROFDATA`;
+  return detail === "" ? base : `${base}\n${detail}`;
+};
 
 const resolveProfdata = (
   host: string,
@@ -38,6 +39,7 @@ const resolveProfdata = (
 } => {
   const override = runtimeOps.readEnv("LLVM_PROFDATA");
   let candidate: string | undefined;
+  let missingSysrootProfdata = "";
   if (override !== "") {
     if (!runtimeOps.isExecutable(override))
       return runtimeOps.fail(`LLVM_PROFDATA is not executable: ${override}`);
@@ -49,6 +51,8 @@ const resolveProfdata = (
         `rustc --print sysroot failed: ${sysrootRes.stderr}`
       );
     const sysroot = Str.trim(sysrootRes.stdout);
+    if (sysroot === "")
+      return runtimeOps.fail("rustc --print sysroot returned empty path");
     const sysrootProfdata = join(
       sysroot,
       "lib",
@@ -57,24 +61,44 @@ const resolveProfdata = (
       "bin",
       "llvm-profdata"
     );
-    candidate = runtimeOps.isExecutable(sysrootProfdata)
-      ? sysrootProfdata
-      : runtimeOps.findOnPath("llvm-profdata");
+    if (runtimeOps.isExecutable(sysrootProfdata)) {
+      candidate = sysrootProfdata;
+    } else {
+      missingSysrootProfdata = sysrootProfdata;
+      candidate = runtimeOps.findOnPath("llvm-profdata");
+    }
   }
-  if (candidate === undefined)
-    return runtimeOps.fail(
-      "llvm-profdata not found (install rustup component llvm-tools or set LLVM_PROFDATA)"
-    );
+  if (candidate === undefined) {
+    return runtimeOps.fail(formatMissingLlvmToolsError(missingSysrootProfdata));
+  }
   const versionRes = runtimeOps.capture(candidate, ["--version"], cwd);
-  if (versionRes.status !== 0)
+  if (versionRes.status !== 0) {
+    if (missingSysrootProfdata !== "") {
+      return runtimeOps.fail(
+        formatMissingLlvmToolsError(
+          missingSysrootProfdata,
+          `fallback llvm-profdata --version failed (${candidate}): ${versionRes.stderr}`
+        )
+      );
+    }
     return runtimeOps.fail(
       `llvm-profdata --version failed: ${versionRes.stderr}`
     );
+  }
   const version = Str.trim(versionRes.stdout);
-  if (!Str.includes(`LLVM version ${expectedLlvm}`)(version))
+  if (!Str.includes(`LLVM version ${expectedLlvm}`)(version)) {
+    if (missingSysrootProfdata !== "") {
+      return runtimeOps.fail(
+        formatMissingLlvmToolsError(
+          missingSysrootProfdata,
+          `fallback llvm-profdata (${candidate}) version does not match rustc LLVM version ${expectedLlvm}: ${version}`
+        )
+      );
+    }
     return runtimeOps.fail(
       `llvm-profdata version does not match rustc LLVM version ${expectedLlvm}:\n${version}`
     );
+  }
   return { path: candidate, version };
 };
 
@@ -91,13 +115,103 @@ const collectProfrawFiles = (
     Str.Order
   );
 
-const joinFlags = (base: string, extra: string): string =>
-  base === "" ? extra : `${base} ${extra}`;
+const joinFlags = (base: string, extra: string): string => {
+  const left = Str.trim(base);
+  const right = Str.trim(extra);
+  if (left === "") return right;
+  if (right === "") return left;
+  return `${left} ${right}`;
+};
 
 const PGO_SELECT_FLAG = "-C llvm-args=-pgo-instr-select=false";
 
-const pgoCodegenFlags = (targetCpu: TargetCpu): string =>
-  joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG);
+const pgoCodegenFlags = (targetCpu: TargetCpu, extraRustflags = ""): string =>
+  joinFlags(
+    joinFlags(targetCpuFlags[targetCpu], PGO_SELECT_FLAG),
+    extraRustflags
+  );
+
+const instrumentedBinaryPath = (outDir: string, host: string): string =>
+  join(outDir, "instrumented", host, "release", "proofseam-kcheck");
+
+const collectNdjsonInDir = (
+  baseDir: string,
+  currentDir = baseDir
+): ReadonlyArray<string> => {
+  const collected: Array<string> = [];
+  for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
+    const full = join(currentDir, entry.name);
+    if (entry.isDirectory()) {
+      for (const child of collectNdjsonInDir(baseDir, full))
+        collected.push(child);
+    } else if (
+      entry.isFile() &&
+      Str.endsWith(".ndjson")(entry.name) &&
+      runtimeOps.isReadableNonEmptyFile(full)
+    ) {
+      collected.push(Str.replaceAll("\\", "/")(relative(baseDir, full)));
+    }
+  }
+  return Arr.sort(collected, Str.Order);
+};
+
+const resolveCustomCorpora = (
+  corpora: ReadonlyArray<string>
+): ReadonlyArray<string> => {
+  const resolved: Array<string> = [];
+  const seen = new Set<string>();
+  const addReal = (real: string): void => {
+    if (seen.has(real)) {
+      return runtimeOps.fail(`duplicate corpus input: ${real}`);
+    }
+    seen.add(real);
+    resolved.push(real);
+  };
+  for (const entry of corpora) {
+    if (runtimeOps.isReadableNonEmptyFile(entry)) {
+      addReal(realpathSync(entry));
+    } else if (runtimeOps.isReadableDir(entry)) {
+      const relFiles = collectNdjsonInDir(entry);
+      if (relFiles.length === 0) {
+        return runtimeOps.fail(
+          `corpus directory contains no readable non-empty .ndjson files: ${entry}`
+        );
+      }
+      for (const rel of relFiles) {
+        addReal(realpathSync(join(entry, rel)));
+      }
+    } else {
+      return runtimeOps.fail(
+        `corpus input must be a readable non-empty file or directory: ${entry}`
+      );
+    }
+  }
+  return resolved;
+};
+
+const buildCustomTrainTasks = (
+  corpusFiles: ReadonlyArray<string>
+): ReadonlyArray<TrainTask> => {
+  const tasks: Array<TrainTask> = [];
+  for (const [idx, inputPath] of corpusFiles.entries()) {
+    const tag = `corpus-${String(idx)}`;
+    tasks.push(
+      {
+        label: `${tag}-serial`,
+        jobs: "1",
+        inputPath,
+        prefix: `${tag}-serial-`,
+      },
+      {
+        label: `${tag}-parallel`,
+        jobs: "4",
+        inputPath,
+        prefix: `${tag}-parallel-`,
+      }
+    );
+  }
+  return tasks;
+};
 
 const HUGETLB_TUNABLE = "glibc.malloc.hugetlb";
 
@@ -122,15 +236,11 @@ const readGitHead = (repoDir: string): string => {
   return Str.trim(res.stdout);
 };
 
-const TRAIN_JOBS = { init: "1", std: "1", parallel: "4" } as const;
-
 const runTrainer = (options: {
-  readonly label: keyof typeof TRAIN_JOBS;
+  readonly task: TrainTask;
   readonly trainer: string;
   readonly trainArgs: ReadonlyArray<string>;
-  readonly inputPath: string;
   readonly rawDir: string;
-  readonly prefix: string;
 }): Promise<TrainerResult> => {
   const baseEnv = { ...process.env };
   return Effect.runPromise(
@@ -148,16 +258,16 @@ const runTrainer = (options: {
           options.trainer,
           [
             "--jobs",
-            TRAIN_JOBS[options.label],
+            options.task.jobs,
             ...options.trainArgs,
-            options.inputPath,
+            options.task.inputPath,
           ],
           {
             env: {
               ...baseEnv,
               LLVM_PROFILE_FILE: join(
                 options.rawDir,
-                `${options.prefix}%p-%m.profraw`
+                `${options.task.prefix}%p-%m.profraw`
               ),
             },
             stdio: ["ignore", "pipe", "pipe"],
@@ -196,7 +306,7 @@ const runTrainer = (options: {
       });
       const finished = runtimeOps.readMonotonicNanos();
       return {
-        label: options.label,
+        label: options.task.label,
         ...result,
         durationMs: runtimeOps.elapsedMs(started, finished),
       };
@@ -273,11 +383,13 @@ const runArena = (args: ReadonlyArray<string>): void => {
 };
 
 export const buildHelperOps = {
-  defaultTargetCpu,
+  formatMissingLlvmToolsError,
   pgoCodegenFlags,
-  parseTargetCpu,
+  instrumentedBinaryPath,
   resolveProfdata,
   collectProfrawFiles,
+  resolveCustomCorpora,
+  buildCustomTrainTasks,
   joinFlags,
   readGitHead,
   runTrainer,

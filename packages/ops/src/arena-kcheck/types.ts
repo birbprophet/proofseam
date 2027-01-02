@@ -127,8 +127,30 @@ export interface ParityCorpusSpec {
   readonly tempRoot: string;
 }
 
+export interface BuildCliOptions {
+  readonly repoFlag: string;
+  readonly outDirFlag: string;
+  readonly initPath: string;
+  readonly stdPath: string;
+  readonly corpora: ReadonlyArray<string>;
+  readonly targetCpu: TargetCpu;
+  readonly extraRustflags: string;
+  readonly reuseInstrumented: boolean;
+  readonly reuseInstrumentedPath: string;
+  readonly parallelTrain: boolean;
+  readonly trainArgs: ReadonlyArray<string>;
+  readonly positional: ReadonlyArray<string>;
+}
+
+export interface TrainTask {
+  readonly label: string;
+  readonly jobs: "1" | "4";
+  readonly inputPath: string;
+  readonly prefix: string;
+}
+
 export interface TrainerResult {
-  readonly label: "init" | "std" | "parallel";
+  readonly label: string;
   readonly status: number;
   readonly stdout: string;
   readonly stderr: string;
