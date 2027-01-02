@@ -306,11 +306,16 @@ it.effect(
   "matches canonical transitive closure hashes across random shared DAGs",
   () =>
     Effect.gen(function* () {
+      let completedRuns = 0;
+      let expectedTheorems = 0;
+      let completedTheorems = 0;
+      let completedMutatedDefs = 0;
       const res = yield* checkTape({
         runs: 60,
         gen: genSharedDag,
         prop: ({ defs, thms }) =>
           Effect.sync(() => {
+            expectedTheorems += thms.length;
             const nonce = "EQV";
             const lines = [
               `${nonce}:START:4.36.0`,
@@ -361,34 +366,40 @@ it.effect(
                 }),
                 expected
               );
+              completedTheorems += 1;
             }
             assert.strictEqual(
               parsed.success.reportDigest,
               V.computeStatementReportDigest(parsed.success)
             );
             const d0 = defs[0];
-            if (d0 !== undefined) {
-              const h1 = V.computeTransitiveClosureHash({
-                toolchain: TOOLCHAIN,
-                name: "Mod.t0",
-                levelParams: [],
-                rawType: "S(0)",
-                axioms: [],
-                definitions: [d0],
-              });
-              const h2 = V.computeTransitiveClosureHash({
-                toolchain: TOOLCHAIN,
-                name: "Mod.t0",
-                levelParams: [],
-                rawType: "S(0)",
-                axioms: [],
-                definitions: [{ ...d0, rawType: `${d0.rawType}!` }],
-              });
-              assert.notStrictEqual(h1, h2);
-            }
+            assert.isDefined(d0);
+            const h1 = V.computeTransitiveClosureHash({
+              toolchain: TOOLCHAIN,
+              name: "Mod.t0",
+              levelParams: [],
+              rawType: "S(0)",
+              axioms: [],
+              definitions: [d0],
+            });
+            const h2 = V.computeTransitiveClosureHash({
+              toolchain: TOOLCHAIN,
+              name: "Mod.t0",
+              levelParams: [],
+              rawType: "S(0)",
+              axioms: [],
+              definitions: [{ ...d0, rawType: `${d0.rawType}!` }],
+            });
+            assert.notStrictEqual(h1, h2);
+            completedMutatedDefs += 1;
+            completedRuns += 1;
           }),
       });
       assert.strictEqual(res._tag, "Passed", JSON.stringify(res));
+      assert.strictEqual(completedRuns, 60);
+      assert.strictEqual(completedMutatedDefs, 60);
+      assert.isAtLeast(expectedTheorems, 120);
+      assert.strictEqual(completedTheorems, expectedTheorems);
     }),
   { timeout: 60_000 }
 );

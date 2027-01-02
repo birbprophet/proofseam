@@ -202,25 +202,39 @@ export const registerBaselineAndGlobTests = () => {
     () =>
       withConsumer((dir) =>
         Effect.gen(function* () {
+          const globs = [
+            "../x/**",
+            "/etc/**",
+            "a/../b",
+            "{a,b}",
+            "a//b",
+          ] as const;
+          const fields = ["include", "exclude"] as const;
+          const vias = ["flag", "config", "mcp", "witness"] as const;
+          const completedMcp = new Set<string>();
+          const completedWitness = new Set<string>();
+          const completedCli = new Set<string>();
           const verdict = yield* exhaustive({
             axes: {
-              glob: ["../x/**", "/etc/**", "a/../b", "{a,b}", "a//b"] as const,
-              field: ["include", "exclude"] as const,
-              via: ["flag", "config", "mcp", "witness"] as const,
+              glob: globs,
+              field: fields,
+              via: vias,
             },
             prop: ({ glob, field, via }) =>
               Effect.gen(function* () {
+                const key = `${glob}:${field}:${via}`;
                 const cwd = plant(dir);
                 if (via === "mcp") {
-                  for (const globs of [[glob], []]) {
+                  for (const list of [[glob], []]) {
                     const called = yield* Effect.fromResult(
                       yield* callMcpTool("proofseam_analyze", {
                         cwd,
-                        [field]: globs,
+                        [field]: list,
                       })
                     );
                     assert.isTrue(called.isError);
                   }
+                  completedMcp.add(key);
                   return;
                 }
                 if (via === "witness") {
@@ -228,6 +242,7 @@ export const registerBaselineAndGlobTests = () => {
                     W.runCli(["analyze", "--cwd", cwd, `--${field}`, glob])
                   );
                   assert.isTrue(Result.isFailure(ran));
+                  completedWitness.add(key);
                   return;
                 }
                 if (via === "config") configure(cwd, { [field]: [glob] });
@@ -239,9 +254,22 @@ export const registerBaselineAndGlobTests = () => {
                   Result.isFailure(ran) ? ran.failure.code : "accepted",
                   via === "flag" ? "usage" : "config"
                 );
+                completedCli.add(key);
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          const expectedFor = (pick: ReadonlyArray<(typeof vias)[number]>) =>
+            Arr.flatMap(globs, (glob) =>
+              Arr.flatMap(fields, (field) =>
+                Arr.map(pick, (via) => `${glob}:${field}:${via}`)
+              )
+            );
+          assert.sameMembers([...completedMcp], expectedFor(["mcp"]));
+          assert.sameMembers([...completedWitness], expectedFor(["witness"]));
+          assert.sameMembers(
+            [...completedCli],
+            expectedFor(["flag", "config"])
+          );
 
           const stray = yield* Effect.result(
             W.runCli(["a.lean", "b.lean", "--include", "src/**"])

@@ -2,6 +2,7 @@
   "mbt": {
     "packages/cli/src/analyze-scope.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/witness/js-parse.ts",
         "packages/core/src/contract/source-glob.ts",
         "packages/core/src/contract/text.ts",
@@ -268,6 +269,24 @@
           "file": "packages/cli/src/cli-check.ts",
           "find": "A.map(cfg.witness?.exclude ?? [], (glob) => `--exclude=${glob}`)",
           "replace": "[]",
+          "killedBy": "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"field\"] === \"include\"\n            ? Effect.void",
+          "killedBy": "check repeats a refused glob or baseline path verbatim"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || (combination[\"tool\"] === \"witness\" && combination[\"action\"] === \"update\")\n            ? Effect.void",
+          "killedBy": "a scoped baseline update keeps out-of-scope entries and a refused scope writes nothing"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"via\"] === \"mcp\"\n            ? Effect.void",
           "killedBy": "flags, config, check, MCP, and the witness command scan the same files and refuse an empty scope"
         }
       ]

@@ -99,6 +99,8 @@ it.live(
           }
         })
       );
+      const completedRan = new Set<string>();
+      const completedRefused = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
           setup: setups,
@@ -118,6 +120,7 @@ it.live(
                 entry.out,
                 Result.succeed({ code, stdout: "", stderr: "" })
               );
+              completedRan.add(label);
               return;
             }
             assert(Result.isFailure(entry.out));
@@ -128,9 +131,32 @@ it.live(
                 ? /cannot fill its staged view: .*stopped before.*: bwrap: /u
                 : /failed to spawn: .*bwrap/u
             );
+            completedRefused.add(label);
           }),
       });
       assert.strictEqual(verdict.runs, 4 * LEGS.length);
+      const allLabels = Arr.flatMap(setups, (setup) =>
+        Arr.flatMap(codes, (code) =>
+          Arr.map(LEGS, (leg) => ({
+            label: `${setup} ${String(code)} ${leg}`,
+            ran: !(setup === "broken" && leg === "staged") && leg !== "refused",
+          }))
+        )
+      );
+      assert.sameMembers(
+        [...completedRan],
+        Arr.map(
+          Arr.filter(allLabels, (c) => c.ran),
+          (c) => c.label
+        )
+      );
+      assert.sameMembers(
+        [...completedRefused],
+        Arr.map(
+          Arr.filter(allLabels, (c) => !c.ran),
+          (c) => c.label
+        )
+      );
     }),
   60_000
 );
@@ -139,13 +165,18 @@ it.live(
   "launches again only a command that bwrap never started",
   () =>
     Effect.gen(function* () {
+      const lostCounts = [0, 1, 2, 8, 9, 20] as const;
+      const outcomes = ["succeeds", "fails"] as const;
+      const completedSucceeded = new Set<string>();
+      const completedFailed = new Set<string>();
       const relaunched = yield* exhaustive({
         axes: {
-          lost: [0, 1, 2, 8, 9, 20] as const,
-          last: ["succeeds", "fails"] as const,
+          lost: lostCounts,
+          last: outcomes,
         },
         prop: ({ lost, last }) =>
           Effect.gen(function* () {
+            const key = `${String(lost)}:${last}`;
             let launches = 0;
             const out = yield* Effect.result(
               relaunchUnstarted(
@@ -166,6 +197,7 @@ it.live(
             assert.strictEqual(launches, Math.min(lost, 8) + 1);
             if (lost <= 8 && last === "succeeds") {
               assert.deepStrictEqual(out, Result.succeed(lost + 1));
+              completedSucceeded.add(key);
               return;
             }
             assert(Result.isFailure(out));
@@ -174,16 +206,41 @@ it.live(
               out.failure.message,
               lost > 8 ? "vanished" : "refused"
             );
+            completedFailed.add(key);
           }),
       });
       assert.strictEqual(relaunched.runs, 12);
+      const retryCells = Arr.flatMap(lostCounts, (lost) =>
+        Arr.map(outcomes, (last) => ({
+          key: `${String(lost)}:${last}`,
+          ok: lost <= 8 && last === "succeeds",
+        }))
+      );
+      assert.sameMembers(
+        [...completedSucceeded],
+        Arr.map(
+          Arr.filter(retryCells, (c) => c.ok),
+          (c) => c.key
+        )
+      );
+      assert.sameMembers(
+        [...completedFailed],
+        Arr.map(
+          Arr.filter(retryCells, (c) => !c.ok),
+          (c) => c.key
+        )
+      );
+      const kinds = ["absent", "forged"] as const;
+      const completedUnstartedRefused = new Set<string>();
+      const completedUnstartedRan = new Set<string>();
       const verdict = yield* exhaustive({
-        axes: { kind: ["absent", "forged"] as const, leg: LEGS },
+        axes: { kind: kinds, leg: LEGS },
         prop: ({ kind, leg }) =>
           withRoot((root) =>
             withLeg(
               leg,
               Effect.gen(function* () {
+                const key = `${kind}:${leg}`;
                 const { script, code } = UNSTARTED[kind];
                 const cmd = path.join(root, "bin", "tool");
                 const cwd = path.join(root, "work");
@@ -202,6 +259,7 @@ it.live(
                       ? /failed to spawn: .*bwrap did not confirm its exit: bwrap: execvp/u
                       : /failed to spawn: /u
                   );
+                  completedUnstartedRefused.add(key);
                   return;
                 }
                 assert.strictEqual(settled(out).code, code);
@@ -211,11 +269,32 @@ it.live(
                   ),
                   "ran\n"
                 );
+                completedUnstartedRan.add(key);
               })
             )
           ),
       });
       assert.strictEqual(verdict.runs, 2 * LEGS.length);
+      const unstartedCells = Arr.flatMap(kinds, (kind) =>
+        Arr.map(LEGS, (leg) => ({
+          key: `${kind}:${leg}`,
+          refused: UNSTARTED[kind].code === undefined || leg === "refused",
+        }))
+      );
+      assert.sameMembers(
+        [...completedUnstartedRefused],
+        Arr.map(
+          Arr.filter(unstartedCells, (c) => c.refused),
+          (c) => c.key
+        )
+      );
+      assert.sameMembers(
+        [...completedUnstartedRan],
+        Arr.map(
+          Arr.filter(unstartedCells, (c) => !c.refused),
+          (c) => c.key
+        )
+      );
     }),
   60_000
 );
@@ -373,6 +452,8 @@ it.live(
         );
         for (const [key, value] of legRuns) runs.set(key, value);
       }
+      const completedRefused = new Set<string>();
+      const completedRan = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
           swap: SWAP_KEYS,
@@ -387,6 +468,7 @@ it.live(
             if (leg === "refused") {
               assert.strictEqual(entry.code, 1);
               assert.isFalse(entry.started);
+              completedRefused.add(label);
               return;
             }
             assert.strictEqual(
@@ -395,9 +477,21 @@ it.live(
               label
             );
             assert.strictEqual(entry.code, 0);
+            completedRan.add(label);
           }),
       });
       assert.strictEqual(verdict.runs, SWAP_KEYS.length * 4 * LEGS.length);
+      const mountLabels = (refused: boolean) =>
+        Arr.flatMap(SWAP_KEYS, (swap) =>
+          Arr.flatMap(lookups, (lookup) =>
+            Arr.map(
+              Arr.filter(LEGS, (leg) => (leg === "refused") === refused),
+              (leg) => `${swap} ${lookup} ${leg}`
+            )
+          )
+        );
+      assert.sameMembers([...completedRefused], mountLabels(true));
+      assert.sameMembers([...completedRan], mountLabels(false));
     }),
   60_000
 );

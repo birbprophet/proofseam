@@ -2,6 +2,7 @@
   "mbt": {
     "packages/core/src/verifier/axiom-rows.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -204,6 +205,18 @@
           "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "...(expectedAxioms === undefined ? {} : { expectedAxioms }),\n",
           "replace": "",
+          "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"fault\"] === \"stated\"\n            ? Effect.void",
+          "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"fault\"] === \"noAxioms\"\n            ? Effect.void",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         }
       ]

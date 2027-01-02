@@ -134,6 +134,8 @@ it.live(
   "pins the tool that toolchain resolution returned until it is resolved again",
   () =>
     Effect.gen(function* () {
+      const completedRebound = new Set<number>();
+      const completedRefused = new Set<number>();
       const verdict = yield* exhaustive({
         axes: { revisions: [1, 2, 3] as const, again: [false, true] as const },
         prop: ({ revisions, again }) =>
@@ -156,16 +158,21 @@ it.live(
               if (again) {
                 assert.strictEqual(resolveExecutable(native), native);
                 assert.strictEqual(settled(plan()).bytes[4], revisions);
+                completedRebound.add(revisions);
                 return;
               }
               const refused = plan();
               assert.isTrue(Result.isFailure(refused));
-              if (Result.isFailure(refused))
+              if (Result.isFailure(refused)) {
                 assert.strictEqual(refused.failure.code, "changed");
+                completedRefused.add(revisions);
+              }
             })
           ),
       });
       assert.strictEqual(verdict.runs, 6);
+      assert.sameMembers([...completedRebound], [1, 2, 3]);
+      assert.sameMembers([...completedRefused], [1, 2, 3]);
     }),
   60_000
 );
