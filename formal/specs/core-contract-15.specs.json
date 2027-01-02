@@ -5,6 +5,9 @@
         "packages/core/src/contract/mutation-uniqueness.ts",
         "packages/core/src/contract/mutation-uniqueness/schema.ts",
         "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+        "packages/core/src/contract/mutation-uniqueness/lean-proof/tokenize.ts",
+        "packages/core/src/contract/mutation-uniqueness/lean-proof/analysis.ts",
+        "packages/core/src/contract/mutation-uniqueness/lean-proof/extract.ts",
         "packages/core/src/contract/mutation-uniqueness/oracle.ts",
         "packages/core/src/contract/mutation-uniqueness/seam-toml.ts",
         "packages/core/src/contract/index-seams.ts",
@@ -69,55 +72,55 @@
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/analysis.ts",
           "find": "    if (ESCAPE_TOKENS.has(tok.text)) {",
           "replace": "    if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/analysis.ts",
           "find": "    if (isExFalsoHypothesis(b.typeTokens)) {",
           "replace": "    if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/analysis.ts",
           "find": "  if (isSyntacticallyVacuousBody(bodyTokens)) {",
           "replace": "  if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/analysis.ts",
           "find": "    if (isSingletonType(b.typeTokens)) {",
           "replace": "    if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/analysis.ts",
           "find": "      if (bodyIdents.has(name)) {",
           "replace": "      if (true) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/extract.ts",
           "find": "      if (qualifiedName === targetName) {",
           "replace": "      if (qualifiedName === targetName || next.text === Str.split(\".\")(targetName).at(-1)) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/extract.ts",
           "find": "  if (foundKind === \"axiom\") {",
           "replace": "  if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/extract.ts",
           "find": "    if (!statementMatchesDecl(stmtTexts, input.theorem, extracted)) {",
           "replace": "    if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/extract.ts",
           "find": "    if (!tokensEqual(bodyTexts, sourceProofTexts)) {",
           "replace": "    if (false) {",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"
@@ -285,7 +288,7 @@
           "killedBy": "decodes declarative proofseam.toml seam-mutation and proof-claim sections fail-closed"
         },
         {
-          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof.ts",
+          "file": "packages/core/src/contract/mutation-uniqueness/lean-proof/tokenize.ts",
           "find": "const isIdentCont = (ch: string): boolean =>\n  /[\\p{L}\\p{M}\\p{N}_'!?′″‴\\u208A-\\u208E\\u207A-\\u207E]/u.test(ch);",
           "replace": "const isIdentCont = (ch: string): boolean => /[A-Za-z0-9_'α-ωΑ-Ω]/u.test(ch);",
           "killedBy": "distinguishes universal forall proofs from ground-example locks and rejects vacuous proofs"

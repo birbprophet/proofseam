@@ -185,11 +185,14 @@
     "packages/core/src/verifier/independent-kernel-receipt-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/src/verifier/independent-kernel/types.ts",
+        "packages/core/src/verifier/independent-kernel/config.ts",
+        "packages/core/src/verifier/independent-kernel/layer.ts",
         "packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "file": "packages/core/src/verifier/independent-kernel/layer.ts",
           "find": "                                maxTcbLoc: vc.budget,\n",
           "replace": "",
           "killedBy": "rebinds the parent policy to the budget the quorum enforced"
