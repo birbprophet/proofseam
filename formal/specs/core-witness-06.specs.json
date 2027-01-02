@@ -10,7 +10,8 @@
         "packages/core/src/contract/text.ts",
         "packages/core/src/witness/zero-magic-harness.fake.ts",
         "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts",
-        "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts"
+        "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant-4.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [

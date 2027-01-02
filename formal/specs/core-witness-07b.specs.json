@@ -1,0 +1,260 @@
+{
+  "mbt": {
+    "packages/core/src/witness/zero-magic-constant-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/zero-magic-constant.ts",
+        "packages/core/src/witness/zero-magic-constant.ts",
+        "packages/core/src/witness/dx.ts",
+        "packages/core/src/witness/zero-magic-provenance.ts",
+        "packages/core/src/witness/ast-walker.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/core/src/witness/zero-magic-harness.fake.ts",
+        "packages/core/src/witness/zero-magic-constant.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts",
+        "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(origin.kind === \"unknown\" && origin.named !== true)",
+          "replace": "origin.kind === \"unknown\"",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return origin.named === true ? 2.5 : 2;",
+          "replace": "return 2 - (origin.named === true ? 0.5 : 0);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "const isNamed = scope.imports.has(name) || scope.declared.has(name);",
+          "replace": "const isNamed = false;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "certainty(throughGlobs(scope, [name], new Set())) >= MIN_CERTAINTY",
+          "replace": "false",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "frame !== undefined && frame > scopes.frameOf(name)",
+          "replace": "frame !== undefined",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      if (isSpent()) return EXHAUSTED;\n      const found = throughGlob",
+          "replace": "      const found = throughGlob",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT bounds resolver work per lookup across globs and members"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    return A.some(members, (source) => {\n      if (isSpent()) return true;",
+          "replace": "    return A.some(members, (source) => {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT bounds resolver work per lookup across globs and members"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    if (origin.kind === \"absent\") return ABSENT;\n",
+          "replace": "    if (origin.kind === \"absent\") return UNKNOWN;\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "(owner === undefined ? undefined : \"derived\")",
+          "replace": "undefined",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT tracks node:module members through unrecognized properties"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "return name === \"require\" || name === \"_load\" ? \"loader\" : undefined;",
+          "replace": "return name === \"require\" ? \"loader\" : undefined;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT tracks node:module members through unrecognized properties"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "const MIN_CERTAINTY = 2;",
+          "replace": "const MIN_CERTAINTY = 1;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT honors visible names, inner block imports, and macro path origins in Rust"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "return isUnclaimed(beyond, path) ? globbed : NAMED_UNKNOWN;",
+          "replace": "return globbed;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves crate paths and prelude names through every enclosing Rust scope"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "(RUST_STANDARD.has(origin.path[0] ?? \"\") ||\n",
+          "replace": "(false ||\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves crate paths and prelude names through every enclosing Rust scope"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "                scopes.get(name) !== undefined ||\n",
+          "replace": "                false ||\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves crate paths and prelude names through every enclosing Rust scope"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        isNamedUnknown(originOf([name]))",
+          "replace": "        false",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves crate paths and prelude names through every enclosing Rust scope"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    if (isFileSpent()) return EXHAUSTED;\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses names read after the resolver has spent its work for the file"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (!isFileSpent() && frames.has(name))",
+          "replace": "if (frames.has(name))",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses names read after the resolver has spent its work for the file"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        isSpent() ||\n        isNamed ||",
+          "replace": "        isNamed ||",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses names read after the resolver has spent its work for the file"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    for (const part of path) {\n      if (isSpent()) return false;\n",
+          "replace": "    for (const part of path) {\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT bounds resolver work per lookup across globs and members"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    if (bound.has(head))\n",
+          "replace": "    if (false)\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves crate paths and prelude names through every enclosing Rust scope"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "env === NO_ENV && path.length > 1 &&",
+          "replace": "path.length > 1 &&",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT resolves crate paths and prelude names through every enclosing Rust scope"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "if (t === \"ArrayPattern\")\n      return A.flatMap(listProp(pat, \"elements\"), (element) =>",
+          "replace": "if (false)\n      return A.flatMap(listProp(pat, \"elements\"), (element) =>",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses opaque array and nested destructuring of node:module"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-constant.ts",
+          "find": "      emitExternalLoad(pat, ctxName);\n      return;",
+          "replace": "      return;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT refuses opaque destructuring of loader namespaces at any depth"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "scope.module ?? scope;",
+          "replace": "scope;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT lets only glob-reachable modules rename a crate in a use path"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "    let best: Origin = ABSENT;\n    if (bound.has(head))",
+          "replace": "    let best: Origin = bound.has(head) ? UNKNOWN : ABSENT;\n    if (bound.has(head))",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT lets only glob-reachable modules rename a crate in a use path"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "          for (const supplier of suppliers.get(head) ?? []) {\n            if (isSpent()) return;\n            pair(task, supplier);\n          }\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      found.add(cur);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT lets only glob-reachable modules rename a crate in a use path"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "hasPrefixIn(origin.path, policy.liveStateModules)",
+          "replace": "true",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT lets only glob-reachable modules rename a crate in a use path"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      budget.spent ||= task.hops >= MAX_HOPS;\n      if (isSpent()) return found;",
+          "replace": "      if (isSpent() || task.hops >= MAX_HOPS) return found;",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "tasks.push({ scope: top, path: rest.slice(k), hops: next });",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "for (let k = 0; k <= rest.length; k += 1)",
+          "replace": "for (let k = 0; k < 1; k += 1)",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        found.add(scope);\n        explore(scope, hops + 1);",
+          "replace": "        found.add(scope);\n        explored.clear();\n        for (const each of [start, ...found]) explore(each, 0);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        for (const task of waiting.get(name) ?? []) {\n          if (isSpent()) return;\n          pair(task, supplier);\n        }\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT lets only glob-reachable modules rename a crate in a use path"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "      if (visited.has(key)) continue;\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "        explore(scope, next);\n",
+          "replace": "",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT searches glob-reachable modules completely, linearly, and up to the hop limit"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "tasks.push({ scope, path: glob, hops });",
+          "replace": "tasks.push({ scope, path: glob, hops: 0 });",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT charges every request and supplier pairing and adds up hops across globs"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "Math.max(task.hops, supplier.hops) + 1",
+          "replace": "task.hops + 1",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT charges every request and supplier pairing and adds up hops across globs"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "if (!awaited.has(request)) {",
+          "replace": "if (true) {",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT charges every request and supplier pairing and adds up hops across globs"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "            if (isSpent()) return;\n            pair(task, supplier);",
+          "replace": "            pair(task, supplier);",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT charges every request and supplier pairing and adds up hops across globs"
+        },
+        {
+          "file": "packages/core/src/witness/zero-magic-provenance.ts",
+          "find": "of waiting.get(name) ?? []) {\n          if (isSpent()) return;\n",
+          "replace": "of waiting.get(name) ?? []) {\n",
+          "killedBy": "@proofseam/core Zero-Magic-Constant Formula Gate MBT charges every request and supplier pairing and adds up hops across globs"
+        }
+      ]
+    }
+  }
+}
