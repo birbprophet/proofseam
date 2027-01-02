@@ -77,7 +77,7 @@ A `realize verify` request uses the same three keys in `crateManifest`. Its sign
 
 `verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`, alongside the full immutability verdict or Assay report when there is one.
 
-Pass `--gate` (or configure gate mode) whenever exit `0` must establish a pass; `analyze --preview`, ungated `witness`, and ungated `realize audit` / `realize verify` exit `0` even when reporting findings, drift, or a failed verdict.
+Run `analyze` without `--preview`, pass `--gate` to `witness`, and pass `--gate` (or configure gate mode) for `realize audit` / `realize verify` whenever exit `0` must establish a pass; `analyze --preview`, ungated `witness`, and ungated `realize audit` / `realize verify` exit `0` even when reporting findings, drift, or a failed verdict.
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
 

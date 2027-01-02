@@ -472,8 +472,8 @@
     },
     {
       "path": "skills/proofseam/SKILL.md",
-      "sha256": "bf01504856777caac942e25b6d5a3df3bf7ffd2c8417eaafef7bf4ff472dd31e"
+      "sha256": "d041a06c6e1be4623d28c8894cfa888d6c6ecea609d22ae5f627cac24323af8f"
     }
   ],
-  "manifestDigest": "sha256:001be26a2dccef4c44b6c538a30cf22ef956807633011361f442801484307131"
+  "manifestDigest": "sha256:a4485e838ed2e8e30022f0222cf529849aa1afbf71715de91248423b57a26abb"
 }
