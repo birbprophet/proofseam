@@ -301,6 +301,9 @@
     "packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/src/verifier/independent-kernel/types.ts",
+        "packages/core/src/verifier/independent-kernel/config.ts",
+        "packages/core/src/verifier/independent-kernel/layer.ts",
         "packages/core/src/contract/receipt.ts",
         "packages/core/src/contract/receipt/verification.ts",
         "packages/core/src/contract/receipt/realization.ts",
@@ -315,19 +318,19 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "file": "packages/core/src/verifier/independent-kernel/layer.ts",
           "find": "                      ...(secret === undefined ? {} : { secret }),\n",
           "replace": "",
           "killedBy": "derives the quorum receipt from an authenticated parent and never copies its tag"
         },
         {
-          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "file": "packages/core/src/verifier/independent-kernel/config.ts",
           "find": "if (c.receiptHmacKey !== undefined && !C.isUsableHmacKey(c.receiptHmacKey))",
           "replace": "if (false)",
           "killedBy": "derives the quorum receipt from an authenticated parent and never copies its tag"
         },
         {
-          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "file": "packages/core/src/verifier/independent-kernel/layer.ts",
           "find": "return host.withReceipt(stage.report, derived.success);",
           "replace": "return host.withReceipt(stage.report, { ...stage.report.receipt, ...derived.success });",
           "killedBy": "derives the quorum receipt from an authenticated parent and never copies its tag"
@@ -338,6 +341,9 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/src/verifier/independent-kernel/types.ts",
+        "packages/core/src/verifier/independent-kernel/config.ts",
+        "packages/core/src/verifier/independent-kernel/layer.ts",
         "packages/core/src/staged-harness.fake.ts"
       ],
       "breaks": [

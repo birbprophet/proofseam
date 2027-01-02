@@ -214,7 +214,11 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-deps.ts",
-        "packages/core/src/verifier/verdict-axioms.ts"
+        "packages/core/src/verifier/verdict-axioms.ts",
+        "packages/core/src/verifier/verdict-axioms/schema.ts",
+        "packages/core/src/verifier/verdict-axioms/ledger.ts",
+        "packages/core/src/verifier/verdict-axioms/extract.ts",
+        "packages/core/src/verifier/verdict-axioms/diff.ts"
       ],
       "breaks": [
         {

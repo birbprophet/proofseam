@@ -105,6 +105,10 @@
         "packages/core/src/verifier/statement-inspect/output.ts",
         "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
+        "packages/core/src/verifier/verdict-axioms/schema.ts",
+        "packages/core/src/verifier/verdict-axioms/ledger.ts",
+        "packages/core/src/verifier/verdict-axioms/extract.ts",
+        "packages/core/src/verifier/verdict-axioms/diff.ts",
         "lean/lean-toolchain"
       ],
       "breaks": [
@@ -115,7 +119,7 @@
           "killedBy": "classifies Lean name components consistently across the three axiom checks"
         },
         {
-          "file": "packages/core/src/verifier/verdict-axioms.ts",
+          "file": "packages/core/src/verifier/verdict-axioms/schema.ts",
           "find": "|(?:^|\\.)sorryAx$",
           "replace": "|^sorryAx$",
           "killedBy": "classifies Lean name components consistently across the three axiom checks"
