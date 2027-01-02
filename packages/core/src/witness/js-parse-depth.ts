@@ -171,6 +171,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
   const templateDepths: Array<number> = [];
   const parenRegexAfter: Array<boolean> = [];
   const braceIsExpr: Array<boolean> = [];
+  const pendingExprBodyDepths: Array<number> = [];
   let inTemplate = false;
   while (i < n) {
     if (inTemplate) {
@@ -255,11 +256,19 @@ export const assertParseDelimiterDepth = (source: string): void => {
       continue;
     }
     if (ch === "(" || ch === "[" || ch === "{") {
+      if (ch === "{") {
+        let isExpr = exprBrace;
+        if (!isExpr && pendingExprBodyDepths.at(-1) === depth) {
+          pendingExprBodyDepths.pop();
+          isExpr = true;
+        }
+        braceIsExpr.push(isExpr);
+      } else if (ch === "(") {
+        parenRegexAfter.push(REGEX_AFTER_PAREN.has(prevWord));
+      }
       depth += 1;
       if (depth > MAX_PARSE_NESTING_DEPTH)
         throw new Error("Maximum syntax nesting depth exceeded");
-      if (ch === "(") parenRegexAfter.push(REGEX_AFTER_PAREN.has(prevWord));
-      else if (ch === "{") braceIsExpr.push(exprBrace);
       canRegex = true;
       exprBrace = ch !== "{";
       afterDot = false;
@@ -269,6 +278,8 @@ export const assertParseDelimiterDepth = (source: string): void => {
     }
     if (ch === ")" || ch === "]" || ch === "}") {
       if (depth > 0) depth -= 1;
+      while ((pendingExprBodyDepths.at(-1) ?? -1) > depth)
+        pendingExprBodyDepths.pop();
       if (ch === "}" && templateDepths.at(-1) === depth) {
         templateDepths.pop();
         inTemplate = true;
@@ -289,8 +300,12 @@ export const assertParseDelimiterDepth = (source: string): void => {
       i += 1;
       while (i < n && isIdentPart(source[i] ?? "")) i += 1;
       const word = Str.slice(start, i)(source);
+      if (!afterDot && exprBrace && (word === "function" || word === "class"))
+        pendingExprBodyDepths.push(depth);
       canRegex = !afterDot && REGEX_KEYWORDS.has(word);
-      exprBrace = !afterDot && EXPR_BRACE_KEYWORDS.has(word);
+      exprBrace =
+        !afterDot &&
+        (EXPR_BRACE_KEYWORDS.has(word) || (exprBrace && word === "async"));
       afterDot = false;
       prevWord = word;
       continue;
@@ -319,6 +334,10 @@ export const assertParseDelimiterDepth = (source: string): void => {
       afterDot = false;
       prevWord = "";
       continue;
+    }
+    if (ch === ";") {
+      while ((pendingExprBodyDepths.at(-1) ?? -1) >= depth)
+        pendingExprBodyDepths.pop();
     }
     afterDot = ch === ".";
     canRegex = !afterDot;
