@@ -1,4 +1,3 @@
-import { stripRustCfgTestItems } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -7,6 +6,7 @@ import * as Str from "effect/String";
 import {
   maskRustSource,
   type RustNode,
+  stripRustCfgTestAst as stripRustCfgTestItems,
 } from "../../../core/src/realize/rust-syntax.ts";
 import {
   CRATE,

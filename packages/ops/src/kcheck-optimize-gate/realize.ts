@@ -1,9 +1,9 @@
-import { validateRustCrateScope } from "@proofseam/core/realize";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { validateRustCrateScope } from "../../../core/src/realize/rust-guard.ts";
 import {
   maskRustSource,
   prepareRustSyntax,

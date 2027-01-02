@@ -1,5 +1,4 @@
-import { it } from "@effect/vitest";
-
+import { partitionControls } from "../../core/src/split-suite.fake.ts";
 import { testTupleEnumConstructors } from "./kcheck-realize/adt-constructors.fake.ts";
 import {
   testPureModuleContract,
@@ -15,6 +14,14 @@ import {
   testSharedIdCategories,
 } from "./kcheck-realize/llbc-bodies-and-categories.fake.ts";
 import { testSharedIdPositions } from "./kcheck-realize/rich-crate.fake.ts";
+
+const DELEGATED = [
+  "binds every LLBC body to one declared source function",
+  "rejects every structural escape from the pure module contract",
+  "accepts only exact pure tuple-enum AdtConstructor entries",
+] as const;
+
+const it = partitionControls(DELEGATED);
 
 it.effect(
   "verifies only when tools, structure, and extraction all hold",

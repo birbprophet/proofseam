@@ -7,7 +7,7 @@ import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import * as L from "../kcheck-optimize-gate/llbc.ts";
 import * as M from "../kcheck-optimize-gate/realize.ts";
 import {
-  corruptedAt,
+  corruptions,
   FREE_TEXT,
   FUNCTIONS,
   isObject,
@@ -48,7 +48,7 @@ import {
 
 const { functionOf, metaOf, statusOf } = llbcCrateOps;
 
-const { endsWithAny, nodesOf, replaceAt } = kcheckCoreOps;
+const { makeSuffixMatcher, nodesOf, replaceAt } = kcheckCoreOps;
 
 const LAYOUT = {
   size: {
@@ -353,22 +353,22 @@ const CRATE_NULLABLE = [
 ] as const;
 const INERT_AT =
   /\.(?:target_information\.0\.value|attributes\.\d+\.(?:Builtin|Unknown))(?:\.|$)/u;
-const INERT_TAGS = [{ Builtin: JUNK }, { Unknown: JUNK }] as const;
-const isFreeEdit = ({ node, path }: Located, next: unknown): boolean =>
-  INERT_AT.test(`.${Arr.join(path, ".")}`) ||
-  Arr.some(INERT_TAGS, (tag) => JSON.stringify(tag) === JSON.stringify(next)) ||
-  (path.at(-2) === "target_information" &&
-    isObject(next) &&
-    next["value"] === JUNK) ||
-  (next === "Junk" && endsWithAny(path, CRATE_TEXT)) ||
-  (next === null && endsWithAny(path, CRATE_NULLABLE)) ||
-  (next === 1_000_000 && typeof node === "number");
-const CORRUPT_CRATES = Arr.flatMap(nodesOf(RICH_CRATE), (located) =>
-  Arr.filter(
-    corruptedAt(RICH_CRATE)(located),
-    ({ next }) => !isFreeEdit(located, next)
-  )
-);
+const matchesCrateText = makeSuffixMatcher(CRATE_TEXT);
+const matchesCrateNullable = makeSuffixMatcher(CRATE_NULLABLE);
+const matchesGenericsTypes = makeSuffixMatcher(["generics.types"]);
+const isJunk = (value: unknown): boolean => {
+  if (value === JUNK) return true;
+  if (!isObject(value)) return false;
+  const keys = Rec.keys(value);
+  return keys.length === 1 && keys[0] === "junk" && value["junk"] === true;
+};
+const isInertTag = (next: unknown): boolean => {
+  if (!isObject(next) || Arr.isArray(next)) return false;
+  const keys = Rec.keys(next);
+  if (keys.length !== 1) return false;
+  const [key] = keys;
+  return (key === "Builtin" || key === "Unknown") && isJunk(next[key]);
+};
 const HIDDEN = 800;
 const HIDDEN_BODY = replaceAt(GOOD_BODY, TYPE_AT, ref(HIDDEN));
 const SMUGGLED = define({ id: HIDDEN, payload: PAYLOADS.type });
@@ -378,7 +378,8 @@ const HOST_CRATE = crateOf({
 });
 const hosts = ({ node, path }: Located): ReadonlyArray<unknown> => {
   if (Arr.isArray(node))
-    return path.at(-1) === "inputs" || endsWithAny(path, ["generics.types"])
+    return path.at(-1) === "inputs" ||
+      matchesGenericsTypes(`.${Arr.join(path, ".")}`)
       ? []
       : [replaceAt(HOST_CRATE, path, [SMUGGLED, ...node])];
   if (isObject(node))
@@ -406,7 +407,6 @@ const ARITIES = {
 export const testSharedIdPositions = () =>
   Effect.gen(function* () {
     assert.isTrue(isHealthy(RICH_CRATE));
-    assert.isAbove(CORRUPT_CRATES.length, 15_000);
     assert.strictEqual(statusOf(HIDDEN_BODY), "malformed");
     for (const target_information of [
       [{ key: "target", value: SMUGGLED }],
@@ -449,25 +449,47 @@ export const testSharedIdPositions = () =>
       })
     );
     assert.strictEqual(forward?.get(5), "malformed");
-    const smuggled = Arr.flatMap(nodesOf(HOST_CRATE), hosts);
-    assert.isAbove(smuggled.length, 500);
     const verdict = yield* exhaustive({
       axes: { sweep: ["smuggled", "corrupt"] },
       prop: ({ sweep }) =>
         Effect.sync(() => {
-          if (sweep === "smuggled")
-            for (const crate of smuggled)
-              assert.notStrictEqual(
-                typeof L.readBodies(crate)?.get(5),
-                "object",
-                JSON.stringify(crate)
-              );
-          else
-            for (const { body, next, path } of CORRUPT_CRATES)
-              assert.isFalse(
-                isHealthy(body),
-                `${Arr.join(path, ".")} = ${JSON.stringify(next)}`
-              );
+          if (sweep === "smuggled") {
+            let smuggledCount = 0;
+            for (const located of nodesOf(HOST_CRATE))
+              for (const crate of hosts(located)) {
+                smuggledCount += 1;
+                if (typeof L.readBodies(crate)?.get(5) === "object")
+                  assert.fail(JSON.stringify(crate));
+              }
+            assert.isAbove(smuggledCount, 500);
+          } else {
+            let corruptCount = 0;
+            for (const located of nodesOf(RICH_CRATE)) {
+              const joined = `.${Arr.join(located.path, ".")}`;
+              if (INERT_AT.test(joined)) continue;
+              const isTargetInfo = located.path.at(-2) === "target_information";
+              const isCrateText = matchesCrateText(joined);
+              const isCrateNullable = matchesCrateNullable(joined);
+              const isNumberNode = typeof located.node === "number";
+              for (const next of corruptions({ ...located, joined })) {
+                if (
+                  isInertTag(next) ||
+                  (isTargetInfo && isObject(next) && next["value"] === JUNK) ||
+                  (next === "Junk" && isCrateText) ||
+                  (next === null && isCrateNullable) ||
+                  (next === 1_000_000 && isNumberNode)
+                )
+                  continue;
+                corruptCount += 1;
+                const body = replaceAt(RICH_CRATE, located.path, next);
+                if (isHealthy(body) !== false)
+                  assert.fail(
+                    `${Arr.join(located.path, ".")} = ${JSON.stringify(next)}`
+                  );
+              }
+            }
+            assert.isAbove(corruptCount, 15_000);
+          }
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
