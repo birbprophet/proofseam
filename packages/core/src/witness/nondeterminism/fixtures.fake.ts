@@ -3,20 +3,10 @@ import * as Arr from "effect/Array";
 import * as Str from "effect/String";
 
 import { collectDiagnostics } from "../dx.ts";
-import type { JsParseResult } from "../js-parse.ts";
 
-const linesOf = (
-  source: string,
-  filename = "src/app.ts",
-  parsed?: JsParseResult
-) =>
-  Arr.flatMap(
-    collectDiagnostics({
-      source,
-      filename,
-      ...(parsed === undefined ? {} : { parsed }),
-    }),
-    (f) => (f.code === "PROOFSEAM_NONDETERMINISM" ? [f.line ?? 0] : [])
+const linesOf = (source: string, filename = "src/app.ts") =>
+  Arr.flatMap(collectDiagnostics({ source, filename }), (f) =>
+    f.code === "PROOFSEAM_NONDETERMINISM" ? [f.line ?? 0] : []
   );
 
 const padded = (pad: number, code: string) =>
