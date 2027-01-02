@@ -3,6 +3,7 @@
     "packages/cli/src/empty-run-2.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -31,12 +32,14 @@
     "packages/cli/src/empty-check.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/index.ts"
       ],
       "breaks": [
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (cfg.show && cfg.allowEmpty)",
           "replace": "if (false)",
           "killedBy": "check and watch refuse a run in which no tier executes"
@@ -75,6 +78,7 @@
     "packages/cli/src/base-statements.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -112,7 +116,9 @@
         "packages/cli/src/witness-cli.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/analyze.ts",
         "packages/cli/src/formal-runner.ts",
         "packages/cli/src/stateful-drift.ts",
@@ -305,6 +311,7 @@
       "covers": [
         "packages/cli/src/formal-runner.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "breaks": [
@@ -332,7 +339,9 @@
       "covers": [
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
@@ -361,7 +370,9 @@
         "packages/core/src/split-suite.fake.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
@@ -389,7 +400,9 @@
       "covers": [
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal-2.mbt.test.ts",
@@ -411,7 +424,9 @@
       "covers": [
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/verify-refusal.mbt.test.ts",
@@ -444,6 +459,7 @@
     "packages/cli/src/check-config.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/core/src/contract/text.ts",
         "packages/cli/vite.config.ts",
         "packages/core/src/verifier/types.ts",

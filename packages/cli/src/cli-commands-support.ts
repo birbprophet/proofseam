@@ -16,6 +16,7 @@ import { evaluateArchSeamsOnDisk } from "./arch-seams-gate.ts";
 import * as B from "./boundary-gate.ts";
 import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
+import { finishVerifyMode } from "./cli-verify-mode.ts";
 import {
   type ContractLockSource,
   evaluateConfigParityOnDisk,
@@ -27,7 +28,6 @@ import {
   loadKnownViolations,
 } from "./known-violations.ts";
 import { statefulDrift } from "./stateful-drift.ts";
-import type { VerifyDepInput } from "./verify-deps.ts";
 
 export const encVerifyAssay = S.encodeEffect(
   S.fromJsonString(Sh.VerifyAssayReport)
@@ -114,41 +114,7 @@ export const renderVerifyAssayText = (rep: Sh.VerifyAssayReport): string => {
   return A.join(lines, "\n");
 };
 
-export interface VerifyModeFlags {
-  readonly source: O.Option<string>;
-  readonly sandbox: O.Option<string>;
-  readonly baseReceipt: O.Option<string>;
-  readonly baseStatements: O.Option<string>;
-  readonly closureDigest: O.Option<string>;
-  readonly patchDigest: O.Option<string>;
-  readonly antiTheater: O.Option<string>;
-  readonly show: boolean;
-  readonly allowEmpty: boolean;
-  readonly theorem: ReadonlyArray<string>;
-  readonly forbidDecl: ReadonlyArray<string>;
-  readonly deps: VerifyDepInput;
-  readonly assay: ReadonlyArray<string>;
-  readonly checkEmitters: boolean;
-  readonly assaySamples: O.Option<string>;
-}
-
-export type VerifyMode =
-  | { readonly _tag: "Standard" }
-  | { readonly _tag: "Show"; readonly theorems: ReadonlyArray<string> }
-  | {
-      readonly _tag: "Assay";
-      readonly assayTargets: ReadonlyArray<string>;
-      readonly checkEmitters: boolean;
-      readonly samples: number | undefined;
-    }
-  | {
-      readonly _tag: "ImmutabilityDiff";
-      readonly baseReceiptPath: string;
-      readonly baseStatementsPath: string | undefined;
-      readonly closureDigest: string | undefined;
-      readonly patchDigest: string | undefined;
-    }
-  | { readonly _tag: "AntiTheater"; readonly bindingPath: string };
+export type { VerifyModeFlags, VerifyMode } from "./cli-verify-mode.ts";
 
 export type GateSpecificOption =
   | "knownViolations"
@@ -403,36 +369,7 @@ export const cliCommandsOps = {
         ? { gate: name, input, knownViolations: g(cfg.knownViolations) }
         : { gate: name, input };
     }),
-  finishVerifyMode: (input: {
-    readonly show: boolean;
-    readonly assayRequested: boolean;
-    readonly assayTargets: ReadonlyArray<string>;
-    readonly checkEmitters: boolean;
-    readonly samples: number | undefined;
-    readonly theorems: ReadonlyArray<string>;
-    readonly baseReceiptPath: string | undefined;
-    readonly baseStatementsPath: string | undefined;
-    readonly closureDigest: string | undefined;
-    readonly patchDigest: string | undefined;
-  }): VerifyMode => {
-    if (input.show) return { _tag: "Show", theorems: input.theorems };
-    if (input.assayRequested)
-      return {
-        _tag: "Assay",
-        assayTargets: input.assayTargets,
-        checkEmitters: input.checkEmitters,
-        samples: input.samples,
-      };
-    return input.baseReceiptPath === undefined
-      ? { _tag: "Standard" }
-      : {
-          _tag: "ImmutabilityDiff",
-          baseReceiptPath: input.baseReceiptPath,
-          baseStatementsPath: input.baseStatementsPath,
-          closureDigest: input.closureDigest,
-          patchDigest: input.patchDigest,
-        };
-  },
+  finishVerifyMode,
   finishStandardVerify: (input: {
     readonly mod: string;
     readonly rec: C.VerificationReceipt;

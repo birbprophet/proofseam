@@ -3,6 +3,7 @@
     "packages/ops/src/kcheck-realize-2.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -46,7 +47,7 @@
           "killedBy": "reconciles Lean declarations with the contract both ways"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "Arr.every(popped, (scope, i) => scope.name === closing[i])",
           "replace": "popped.length > 0",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -98,6 +99,7 @@
     "packages/ops/src/kcheck-realize-3.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -140,7 +142,7 @@
           "killedBy": "reconciles Lean declarations with the contract both ways"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "if (kept === undefined) faults.push(Str.trim(`unmatched end ${name}`));",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -158,7 +160,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "if (!isFilePreamble(opened)) faults.push(\"unexpected file-level scopes\");",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -192,6 +194,7 @@
     "packages/ops/src/kcheck-realize-4.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -252,7 +255,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "scope.opening === FILE_SECTIONS[i]",
           "replace": "true",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -264,7 +267,7 @@
           "killedBy": "tracks Lean scopes through every open and close"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "} else if (lean[i] === \"«\") {",
           "replace": "} else if (i < 0) {",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -280,6 +283,7 @@
     "packages/ops/src/kcheck-realize-5.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -334,7 +338,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "      scope.name === \"\" &&\n",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -352,7 +356,7 @@
           "killedBy": "keeps shared identifiers inside their own category"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "} else if (rawString !== undefined) {",
           "replace": "} else if (rawString !== undefined && i < 0) {",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -368,6 +372,7 @@
     "packages/ops/src/kcheck-realize-6.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -422,7 +427,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "(scope, i) => scope === opened[i]",
           "replace": "(scope, i) => scope.opening === opened[i]?.opening",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -440,7 +445,7 @@
           "killedBy": "registers shared identifiers only from checked crate positions"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "} else if (character !== undefined) {",
           "replace": "} else if (character !== undefined && i < 0) {",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -456,6 +461,7 @@
     "packages/ops/src/kcheck-realize-7.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -516,7 +522,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "if (kept.length < opened.length) faults.push(\"closed file-level section\");",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -534,7 +540,7 @@
           "killedBy": "keeps shared identifiers inside their own category"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "`${inner}»` : inner;",
           "replace": "`${inner}«` : inner;",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -544,6 +550,7 @@
     "packages/ops/src/kcheck-realize-8.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize.mbt.test.ts",
@@ -604,7 +611,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "for (const scope of Arr.drop(stack, kept.length))",
           "replace": "for (const scope of Arr.filter(Arr.drop(stack, kept.length), (each) => each.kind === \"namespace\"))",
           "killedBy": "tracks Lean scopes through every open and close"
@@ -622,7 +629,7 @@
           "killedBy": "binds every LLBC body to one declared source function"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "if (Str.includes(\"«\")(name)) faults.push(`escaped scope ${word}`);",
           "replace": "",
           "killedBy": "tracks Lean scopes through every open and close"

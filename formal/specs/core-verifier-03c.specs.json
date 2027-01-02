@@ -209,6 +209,7 @@
     "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -251,6 +252,7 @@
     "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -287,6 +289,7 @@
     "packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",

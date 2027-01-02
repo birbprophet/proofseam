@@ -186,6 +186,7 @@
       "covers": [
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
@@ -218,6 +219,7 @@
       "covers": [
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
@@ -237,6 +239,7 @@
     "packages/core/src/verifier/assay-external-flags.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",

@@ -6,6 +6,7 @@
         "packages/cli/src/contract-gates-seams.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
@@ -47,6 +48,7 @@
     "packages/cli/src/targeted-mutation-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/contract-gates-seams.ts",
@@ -97,7 +99,9 @@
       "covers": [
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/tui-host.ts",
         "packages/cli/src/mcp.ts",
@@ -139,6 +143,7 @@
         "packages/core/src/contract/index.ts",
         "packages/core/src/realize/cli.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/consumer-harness.fake.ts"
@@ -146,25 +151,25 @@
       "timeoutSeconds": 60,
       "breaks": [
         {
-          "file": "packages/cli/src/cli-check.ts",
+          "file": "packages/cli/src/cli-check-paths.ts",
           "find": "      if (\n        targetCwd !== cwd &&\n        Sh.insideCwd({ cwd, file: targetCwd }) === undefined\n      )",
           "replace": "      if (false)",
           "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
         },
         {
-          "file": "packages/cli/src/cli-check.ts",
+          "file": "packages/cli/src/cli-check-paths.ts",
           "find": "    if (st.isSymbolicLink())\n      return E.fail(\n        cf(\"config\", `Output path must not traverse a symlink: ${rel}`)\n      );",
           "replace": "    if (false)\n      return E.fail(\n        cf(\"config\", `Output path must not traverse a symlink: ${rel}`)\n      );",
           "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
         },
         {
-          "file": "packages/cli/src/cli-check.ts",
+          "file": "packages/cli/src/cli-check-paths.ts",
           "find": "        if (Sh.insideCwd({ cwd, file: abs }) === undefined)\n          return yield* cf(\n            \"config\",\n            `Trace audit entrypoint escapes repo root: ${entry}`\n          );",
           "replace": "        if (false)\n          return yield* cf(\n            \"config\",\n            `Trace audit entrypoint escapes repo root: ${entry}`\n          );",
           "killedBy": "check isolates failing declared checks and fails closed on missing inputs, symlinks, and refusals"
         },
         {
-          "file": "packages/cli/src/cli-check.ts",
+          "file": "packages/cli/src/cli-check-paths.ts",
           "find": "  const timeoutMs = auditTimeoutMs ?? diff.auditTimeoutMs;",
           "replace": "  const timeoutMs = diff.auditTimeoutMs;",
           "killedBy": "check propagates --audit-timeout-ms to traceChecks and reports timeout without skipping other checks"
@@ -212,6 +217,7 @@
         "packages/cli/src/index.ts",
         "packages/cli/src/analyze.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/config.ts",
         "packages/core/src/witness/dx.ts",
@@ -376,6 +382,7 @@
       "covers": [
         "packages/cli/src/analyze.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/strict-zero.ts",
         "packages/cli/src/index.ts"
       ],
@@ -542,6 +549,7 @@
     "packages/cli/src/mutation-uniqueness-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-commands-support.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
@@ -605,6 +613,7 @@
     "packages/cli/src/seam-runner.mbt.test.ts": {
       "covers": [
         "packages/cli/src/seam-artifact-cache.ts",
+        "packages/cli/src/seam-artifact-cache-fs.ts",
         "packages/cli/src/seam-preconditions.ts",
         "packages/cli/src/seam-runner.ts",
         "packages/cli/src/seam-runner/support.ts",
@@ -617,6 +626,7 @@
         "packages/cli/src/index.ts",
         "packages/cli/src/index-exports.ts",
         "packages/cli/src/cli-commands-support.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "timeoutSeconds": 60,

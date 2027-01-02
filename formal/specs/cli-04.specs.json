@@ -3,6 +3,7 @@
     "packages/cli/src/refinement-precondition-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
@@ -76,6 +77,7 @@
     "packages/cli/src/adversarial-revert-cost-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
@@ -162,6 +164,7 @@
       "timeoutSeconds": 120,
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -187,6 +190,7 @@
     "packages/cli/src/host-premise-witness-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/contract-gates-seams.ts",
@@ -249,6 +253,7 @@
     "packages/cli/src/env-binding-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/index.ts",
@@ -329,6 +334,7 @@
     "packages/cli/src/test-receipt-integrity-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
@@ -385,6 +391,7 @@
     "packages/cli/src/cache-scope-key-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/contract.ts",
         "packages/cli/src/contract-gates.ts",
@@ -529,6 +536,7 @@
         "packages/cli/src/coverage.ts",
         "packages/cli/src/config.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/mcp.ts",
@@ -595,7 +603,8 @@
     "packages/cli/src/stateful-drift-kinds.mbt.test.ts": {
       "covers": [
         "packages/cli/src/stateful-drift.ts",
-        "packages/cli/src/cli-commands.ts"
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts"
       ],
       "timeoutSeconds": 60,
       "breaks": [

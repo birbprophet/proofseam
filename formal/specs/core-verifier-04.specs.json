@@ -3,6 +3,7 @@
     "packages/core/src/verifier/assay-emitter-integration-4.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -33,6 +34,7 @@
     "packages/core/src/verifier/assay-universality.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
@@ -106,6 +108,7 @@
     "packages/core/src/verifier/assay-universality-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
@@ -167,6 +170,7 @@
     "packages/core/src/verifier/assay-discovery.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -187,13 +191,13 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/assay-gate.ts",
+          "file": "packages/core/src/verifier/assay-report.ts",
           "find": "else if (untested > 0 || timedOut > 0 || killed === 0 || warnings.length > 0)",
           "replace": "else if (untested > 0 || timedOut > 0 || killed === 0)",
           "killedBy": "rejects any warning, hole, zero-kill, count mismatch, or non-zero exit in Assay output parsing"
         },
         {
-          "file": "packages/core/src/verifier/assay-gate.ts",
+          "file": "packages/core/src/verifier/assay-report.ts",
           "find": "reports.length > 0 && Arr.every(reports, isSoundAssayReport);",
           "replace": "Arr.every(reports, isSoundAssayReport);",
           "killedBy": "rejects any warning, hole, zero-kill, count mismatch, or non-zero exit in Assay output parsing"

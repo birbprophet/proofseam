@@ -6,6 +6,7 @@
         "packages/cli/src/coverage.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/strict-zero.ts",
         "packages/cli/src/analyze.ts",
         "packages/core/src/realize/config-pair.ts",
@@ -549,6 +550,7 @@
       "covers": [
         "packages/cli/src/verify-deps.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -658,7 +660,9 @@
       "covers": [
         "packages/core/src/contract/text.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/index.ts"
       ],
       "breaks": [
@@ -675,25 +679,25 @@
           "killedBy": "validates ProofseamConfig.verifier fail-closed across valid and invalid inputs"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (n === \"\") throw cf(\"usage\", `Empty name in ${flag}`);",
           "replace": "if (n === \"\") continue;",
           "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (samples !== undefined && !assayRequested)",
           "replace": "if (false)",
           "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (!Number.isSafeInteger(n) || n < 1 || n > 100_000)",
           "replace": "if (false)",
           "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (cfg.show && (assayRequested || samples !== undefined))",
           "replace": "if (false)",
           "killedBy": "rejects empty --assay entries, standalone --assay-samples, bad ranges, and missing lakefile fail-closed"
@@ -715,7 +719,9 @@
     "packages/cli/src/verify-assay-integration.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/verify-assay-harness.fake.ts",
         "packages/cli/src/verify-assay-check-integration.mbt.test.ts"
@@ -732,7 +738,9 @@
     "packages/cli/src/verify-assay-check-integration.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/verify-assay-harness.fake.ts",
         "packages/cli/src/verify-assay-integration.mbt.test.ts"
@@ -763,7 +771,8 @@
         "packages/cli/src/stateful-drift.ts",
         "packages/cli/src/contract-gates.ts",
         "packages/cli/src/contract-gates-seams.ts",
-        "packages/cli/src/cli-commands.ts"
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts"
       ],
       "breaks": [
         {
@@ -797,7 +806,7 @@
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (\n      cfg.show &&\n      (baseReceiptPath !== undefined ||\n        baseStatementsPath !== undefined ||\n        closureDigest !== undefined ||\n        patchDigest !== undefined)\n    )",
           "replace": "if (false)",
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
@@ -809,7 +818,7 @@
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "if (assayRequested && baseReceiptPath !== undefined)",
           "replace": "if (false)",
           "killedBy": "CLI gate immutability and verifyAgainstBaseReceipt enforce fail-closed exit codes 0 and 2"
@@ -825,6 +834,7 @@
     "packages/cli/src/empty-run.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
