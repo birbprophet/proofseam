@@ -1,3 +1,6 @@
+use std::fmt::{self, Write as _};
+use std::hash::{DefaultHasher, Hasher as _};
+
 use proofseam_kcheck_core::check::{KernelError, TypeChecker};
 use proofseam_kcheck_core::env::{Declaration, Environment};
 use proofseam_kcheck_core::limits::Limits;
@@ -11,6 +14,21 @@ use super::seven_caches::{
     verify_retained_caches_against_fresh,
 };
 use super::state::{DeclRecipe, EvictPolicy, State, StreamEvent, build_decl};
+
+struct DebugHasher(DefaultHasher);
+
+impl fmt::Write for DebugHasher {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0.write(s.as_bytes());
+        Ok(())
+    }
+}
+
+fn env_digest(env: &Environment) -> Result<u64> {
+    let mut hasher = DebugHasher(DefaultHasher::new());
+    write!(hasher, "{env:?}")?;
+    Ok(hasher.0.finish())
+}
 
 pub struct StreamOutcome {
     pub verdicts: Vec<bool>,
@@ -166,9 +184,11 @@ impl<'a> SessionRun<'a> {
                     let decl_name = String::from(decl.name());
                     let before_counts = env_ref.counts();
                     let before_len = env_ref.len();
+                    let before_digest = env_digest(env_ref)?;
                     let verdict = tc.check_decl(&decl);
                     assert_eq!(env_ref.counts(), before_counts, "checking {decl_name}");
                     assert_eq!(env_ref.len(), before_len, "checking {decl_name}");
+                    assert_eq!(env_digest(env_ref)?, before_digest, "checking {decl_name}");
                     match verdict {
                         Ok(()) => {
                             if self.limits == Limits::DEFAULT {
