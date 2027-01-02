@@ -42,7 +42,7 @@ const scanQuoted = (src: string, start: number, quote: string): number => {
   while (i < n) {
     const ch = src[i] ?? "";
     if (ch === "\\") {
-      i += 2;
+      i += src[i + 1] === "\r" && src[i + 2] === "\n" ? 3 : 2;
       continue;
     }
     if (ch === quote) return i + 1;
@@ -52,10 +52,12 @@ const scanQuoted = (src: string, start: number, quote: string): number => {
   return n;
 };
 
-const scanRegex = (src: string, start: number): number => {
+const scanRegex = (src: string, start: number, depth: number): number => {
   const n = src.length;
   let i = start + 1;
   let inClass = false;
+  let regexDepth = 0;
+  let classDepth = 0;
   while (i < n) {
     const ch = src[i] ?? "";
     if (isLineTerm(ch)) return -1;
@@ -65,9 +67,27 @@ const scanRegex = (src: string, start: number): number => {
       i += 2;
       continue;
     }
-    if (ch === "[") inClass = true;
-    else if (ch === "]") inClass = false;
-    else if (ch === "/" && !inClass) {
+    if (inClass) {
+      if (ch === "[") {
+        classDepth += 1;
+        if (depth + regexDepth + classDepth > MAX_PARSE_NESTING_DEPTH)
+          throw new Error("Maximum syntax nesting depth exceeded");
+      } else if (ch === "]") {
+        if (classDepth > 0) classDepth -= 1;
+        inClass = false;
+      }
+    } else if (ch === "[") {
+      inClass = true;
+      classDepth = 1;
+      if (depth + regexDepth + classDepth > MAX_PARSE_NESTING_DEPTH)
+        throw new Error("Maximum syntax nesting depth exceeded");
+    } else if (ch === "(" || ch === "{") {
+      regexDepth += 1;
+      if (depth + regexDepth > MAX_PARSE_NESTING_DEPTH)
+        throw new Error("Maximum syntax nesting depth exceeded");
+    } else if (ch === ")" || ch === "}") {
+      if (regexDepth > 0) regexDepth -= 1;
+    } else if (ch === "/") {
       i += 1;
       while (i < n && isIdentStart(src[i] ?? "")) i += 1;
       return i;
@@ -94,7 +114,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
     if (inTemplate) {
       const ch = source[i] ?? "";
       if (ch === "\\") {
-        i += 2;
+        i += source[i + 1] === "\r" && source[i + 2] === "\n" ? 3 : 2;
         continue;
       }
       if (ch === "`") {
@@ -140,7 +160,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
         continue;
       }
       if (canRegex) {
-        const end = scanRegex(source, i);
+        const end = scanRegex(source, i, depth);
         if (end !== -1) {
           i = end;
           canRegex = false;
