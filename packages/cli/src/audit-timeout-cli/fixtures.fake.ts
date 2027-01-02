@@ -2,12 +2,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import * as C from "@proofseam/core/contract";
+import * as V from "@proofseam/core/verifier";
 import * as A from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as Str from "effect/String";
 
 import type { runCheck } from "../cli-check.ts";
 import { VerifyStepLimit } from "../cli-shared.ts";
@@ -100,8 +102,12 @@ export const seedTraceAuditFixtures = (dir: string) => {
   );
 };
 
-const makeFakeHandle = (code: number) =>
-  ChildProcessSpawner.makeHandle({
+const makeFakeHandle = (code: number, stdoutText = "") => {
+  const stdout =
+    stdoutText === ""
+      ? Stream.empty
+      : Stream.succeed(Buffer.from(stdoutText, "utf8"));
+  return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
     exitStatus: Effect.succeed({
@@ -111,13 +117,71 @@ const makeFakeHandle = (code: number) =>
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: Sink.drain,
-    stdout: Stream.empty,
+    stdout,
     stderr: Stream.empty,
-    all: Stream.empty,
+    all: stdout,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
     unref: Effect.succeed(Effect.void),
   });
+};
+
+const leanExecIdx = (i: {
+  readonly fakeLean: string;
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}) => {
+  if (i.command === i.fakeLean) return 0;
+  for (let idx = 0; idx < i.args.length; idx += 1)
+    if (i.args[idx] === i.fakeLean && (idx === 0 || i.args[idx - 1] === "--"))
+      return idx + 1;
+  return -1;
+};
+
+const simulateLeanSuccess = (i: {
+  readonly args: ReadonlyArray<string>;
+  readonly cwd: string | undefined;
+}) => {
+  const runIdx = i.args.indexOf("--run");
+  const mode = runIdx >= 0 ? i.args[runIdx + 2] : undefined;
+  const nonce = runIdx >= 0 ? i.args[runIdx + 3] : undefined;
+  const moduleName = runIdx >= 0 ? i.args[i.args.length - 1] : undefined;
+  if (
+    nonce === undefined ||
+    moduleName === undefined ||
+    (mode !== "build" && mode !== "audit")
+  )
+    return makeFakeHandle(1);
+  if (mode === "build") {
+    if (i.cwd === undefined) return makeFakeHandle(1);
+    const oleanPath = path.join(
+      i.cwd,
+      `${Str.replaceAll(".", path.sep)(moduleName)}.olean`
+    );
+    fs.mkdirSync(path.dirname(oleanPath), { recursive: true });
+    fs.writeFileSync(oleanPath, "");
+    return makeFakeHandle(
+      0,
+      `${nonce}:MODLOC:${moduleName}:1:theorem:\n${nonce}:DRV:${V.KERNEL_VERSION}:1\n`
+    );
+  }
+  const theorem = `${moduleName}.ok`;
+  return makeFakeHandle(
+    0,
+    A.join(
+      [
+        `${nonce}:${V.KERNEL_PIN.startMarker}`,
+        `${nonce}:MOD:${moduleName}`,
+        `${nonce}:ROW:${moduleName}:theorem:1:0:'${theorem}':'${theorem}'::::`,
+        `${nonce}:PREM:${theorem}:[]`,
+        `${nonce}:VAC:${theorem}:0:unconditioned::universal:0:0`,
+        `${nonce}:END`,
+        "",
+      ],
+      "\n"
+    )
+  );
+};
 
 const withFakeElanHome = <X, Err, Env>(
   dir: string,
@@ -145,21 +209,43 @@ const withFakeElanHome = <X, Err, Env>(
       })
   );
 
+type LeanSpyAction = "sleep" | "fail" | "succeed";
+
 export const makeLeanSpySpawner = (opts: {
   readonly fakeLean: string;
   readonly observed: Array<number>;
-  readonly onLean: "sleep" | "fail";
+  readonly onLean:
+    | LeanSpyAction
+    | ((args: ReadonlyArray<string>) => LeanSpyAction);
+  readonly observedArgs?: Array<ReadonlyArray<string>>;
 }) =>
   ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
-      const isLean =
-        command._tag === "StandardCommand" &&
-        (command.command === opts.fakeLean ||
-          A.contains(command.args, opts.fakeLean));
-      if (!isLean) return makeFakeHandle(0);
+      if (command._tag !== "StandardCommand") return makeFakeHandle(0);
+      const args = A.filter(
+        command.args,
+        (arg): arg is string => typeof arg === "string"
+      );
+      const leanStart = leanExecIdx({
+        fakeLean: opts.fakeLean,
+        command: command.command,
+        args,
+      });
+      if (leanStart < 0) return makeFakeHandle(0);
+      const leanArgs = A.drop(args, leanStart);
       const limit = yield* VerifyStepLimit;
       opts.observed.push(limit);
-      if (opts.onLean === "sleep") yield* Effect.sleep("5 seconds");
+      opts.observedArgs?.push(leanArgs);
+      const action =
+        typeof opts.onLean === "function" ? opts.onLean(leanArgs) : opts.onLean;
+      if (action === "sleep") yield* Effect.sleep("5 seconds");
+      if (action === "succeed")
+        return yield* Effect.sync(() =>
+          simulateLeanSuccess({
+            args: leanArgs,
+            cwd: command.options.cwd,
+          })
+        );
       return makeFakeHandle(1);
     })
   );
