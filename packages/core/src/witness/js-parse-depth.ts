@@ -90,10 +90,17 @@ const scanRegexMode = (
       continue;
     }
     if (ch === "[") {
-      if (inClass) sawNestedBracket = true;
-      inClass = true;
-      bracketDepth += 1;
-      noteDepth();
+      if (inClass) {
+        sawNestedBracket = true;
+        if (vMode) {
+          bracketDepth += 1;
+          noteDepth();
+        }
+      } else {
+        inClass = true;
+        bracketDepth = 1;
+        noteDepth();
+      }
     } else if (ch === "]") {
       if (vMode) {
         if (bracketDepth > 0) bracketDepth -= 1;
@@ -129,16 +136,22 @@ const scanRegexMode = (
 };
 
 const scanRegex = (src: string, start: number, depth: number): number => {
+  const nonVScan = scanRegexMode(src, start, depth, false);
+  if (nonVScan === null) return -1;
+  if (!nonVScan.hasV || !nonVScan.sawNestedBracket) {
+    if (nonVScan.exceeded)
+      throw new Error("Maximum syntax nesting depth exceeded");
+    return nonVScan.end;
+  }
   const vScan = scanRegexMode(src, start, depth, true);
-  if (vScan !== null && (vScan.hasV || !vScan.sawNestedBracket)) {
+  if (vScan !== null) {
     if (vScan.exceeded)
       throw new Error("Maximum syntax nesting depth exceeded");
     return vScan.end;
   }
-  const base = scanRegexMode(src, start, depth, false);
-  if (base === null) return -1;
-  if (base.exceeded) throw new Error("Maximum syntax nesting depth exceeded");
-  return base.end;
+  if (nonVScan.exceeded)
+    throw new Error("Maximum syntax nesting depth exceeded");
+  return nonVScan.end;
 };
 
 export const assertParseDelimiterDepth = (source: string): void => {
