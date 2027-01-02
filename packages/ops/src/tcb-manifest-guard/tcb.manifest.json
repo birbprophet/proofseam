@@ -80,6 +80,7 @@
     { "path": "packages/core/src/verifier/anti-theater-evidence.ts", "language": "ts", "markers": {} },
     { "path": "packages/core/src/verifier/anti-theater-mint.ts", "language": "ts", "markers": {} },
     { "path": "packages/core/src/verifier/assay-gate.ts", "language": "ts", "markers": {} },
+    { "path": "packages/core/src/verifier/assay-report.ts", "language": "ts", "markers": {} },
     { "path": "packages/core/src/verifier/assay-libs.ts", "language": "ts", "markers": {} },
     { "path": "packages/core/src/verifier/assay-provision.ts", "language": "ts", "markers": {} },
     { "path": "packages/core/src/verifier/forbidden-decls.ts", "language": "ts", "markers": {} },

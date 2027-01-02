@@ -12,6 +12,7 @@
         "packages/cli/src/index.ts",
         "packages/cli/src/mcp.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/analyze-fixes.ts",
         "packages/cli/src/consumer-harness.fake.ts"
@@ -336,6 +337,7 @@
     "packages/cli/src/cli-modes.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cache.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/contract/text.ts",
@@ -343,25 +345,25 @@
       ],
       "breaks": [
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "return conflict === undefined",
           "replace": "return conflict !== \"never\"",
           "killedBy": "runs one verify mode at a time and refuses every mixture before touching the module"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "[\"--sandbox\", O.isSome(cfg.sandbox)],",
           "replace": "",
           "killedBy": "never lets a caller change the policy or evidence that a mint fixes"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "[\"--max-tcb-loc\", O.isSome(deps.maxTcbLoc)],",
           "replace": "",
           "killedBy": "never lets a caller change the policy or evidence that a mint fixes"
         },
         {
-          "file": "packages/cli/src/cli-commands.ts",
+          "file": "packages/cli/src/cli-verify-mode.ts",
           "find": "[\"--base-receipt\", O.isSome(cfg.baseReceipt)],",
           "replace": "",
           "killedBy": "runs one verify mode at a time and refuses every mixture before touching the module"
@@ -413,6 +415,7 @@
     "packages/cli/src/policy-diff-integration.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -433,6 +436,7 @@
     "packages/cli/src/policy-mint-integration.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -455,6 +459,7 @@
     "packages/cli/src/policy-check-integration.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -497,6 +502,7 @@
     "packages/cli/src/policy-check-integration-2.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -521,6 +527,7 @@
       "covers": [
         "packages/cli/src/analyze.ts",
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/mcp.ts",
@@ -637,6 +644,7 @@
     "packages/cli/src/planted-fault-gate.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts",
         "packages/cli/src/contract-gates.ts",
@@ -731,6 +739,7 @@
     "packages/cli/src/check-math-paths.mbt.test.ts": {
       "covers": [
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/cli/src/analyze.ts",
         "packages/cli/src/config.ts",
         "packages/core/src/contract/text.ts",

@@ -113,6 +113,7 @@
       "covers": [
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",

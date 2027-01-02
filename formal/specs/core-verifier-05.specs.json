@@ -3,7 +3,8 @@
     "packages/core/src/verifier/assay-libs.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-libs.ts",
-        "packages/core/src/verifier/assay-gate.ts"
+        "packages/core/src/verifier/assay-gate.ts",
+        "packages/core/src/verifier/assay-report.ts"
       ],
       "breaks": [
         {

@@ -665,6 +665,7 @@
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "rust/proofseam-kcheck-core/src/lib.rs",
         "rust/proofseam-kcheck-core/src/level.rs",
@@ -685,6 +686,7 @@
     "packages/ops/src/kcheck-realize.mbt.test.ts": {
       "covers": [
         "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
         "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
         "packages/ops/src/kcheck-optimize-gate/llbc.ts",
         "packages/ops/src/kcheck-realize-2.mbt.test.ts",
@@ -751,7 +753,7 @@
           "killedBy": "refuses every malformed or unresolved LLBC body"
         },
         {
-          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
           "find": "for (const scope of Arr.drop(stack, kept.length))",
           "replace": "for (const scope of Arr.filter(Arr.drop(stack, kept.length), (each) => each.kind !== \"section\"))",
           "killedBy": "tracks Lean scopes through every open and close"

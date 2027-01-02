@@ -414,6 +414,7 @@
       "covers": [
         "packages/cli/src/cli-check-support.ts",
         "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
         "packages/core/src/contract/text.ts"
       ],
       "timeoutSeconds": 60,
