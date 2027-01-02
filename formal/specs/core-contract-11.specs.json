@@ -3,258 +3,261 @@
     "packages/core/src/contract/adversarial-seam-harness-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/adversarial-seam-harness.ts",
+        "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
+        "packages/core/src/contract/adversarial-seam-harness/explore.ts",
+        "packages/core/src/contract/adversarial-seam-harness/scenarios.ts",
         "packages/core/src/contract/adversarial-seam-harness.mbt.test.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "if (exercised[fault] === 0)",
           "replace": "if (false)",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "if (!acceptedKinds.has(request._tag))",
           "replace": "if (false)",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "r._tag !== \"spend\" || Arr.some(s.pools, (p) => p.pool === r.pool)",
           "replace": "true",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "kit.uniqueBy(s.faults, (f) => f) &&",
           "replace": "",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/scenarios.ts",
           "find": "deliver(10_000, 2, \"invoice\", 1),",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for narrowNonceWindow scenario 2"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "accepted: input.violations.length === 0,",
           "replace": "accepted: true,",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "return attempt.mustAccept\n",
           "replace": "return false\n",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for globalExternalId scenario 1"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "request.version <= attempt.versionFloor",
           "replace": "false",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "request.version <= attempt.versionFloor",
           "replace": "request.version < attempt.versionFloor - 1",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "Math.max(n, e.version)\n        : n",
           "replace": "n\n        : n",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsStale scenario 7"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "if (sources.length === 0) unexplained();",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "if (replies > 1)",
           "replace": "if (false)",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "acceptedOnce(from, identity(g));",
           "replace": "acceptedOnce(() => false, identity(g));",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 1"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "acceptedOnce(from, slot(e));",
           "replace": "acceptedOnce(() => false, slot(e));",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for acceptsTwice scenario 2"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "(b) => a.epoch === b.epoch",
           "replace": "() => false",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for staleCheck scenario 12"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "? ineligible(scenario, a, request, `requests[${String(i)}]`)",
           "replace": "? []",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for checksLast scenario 2"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "lost: a.wrote\n",
           "replace": "lost: true\n",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for inventsOnRecover scenario 5"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "else if (epoch === before.governance.epoch) {",
           "replace": "else if (false) {",
           "killedBy": "adversarial seam harness refuses malformed, vacuous, and unfinished explorations"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "if (bulk[0] !== undefined) return Result.fail(bulk[0]);",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for bulkRecover scenario 1"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "if (rerun.length > 0) return rerun;",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "x.transaction !== true &&",
           "replace": "false &&",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for resumedBulk scenario 1"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "followed !== follow.length ||",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "|| (follow.length === 0 && findings.size === 0)",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "if (allowed(via)) followed = node.depth + 1;",
           "replace": "followed = follow?.length ?? 0;",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "want !== got",
           "replace": "want === undefined && want !== got",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for overwriteSubject scenario 7"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "    if (call.attempt.outcome === \"accepted\") out.push(...halted(call));",
           "replace": "    if (call.attempt.outcome === null) out.push(...halted(call));",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "[[...lost, ...halted(call)]]",
           "replace": "[[...lost]]",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "    attempt.outcome === \"accepted\" ||\n    (attempt.lost !== null &&",
           "replace": "    (attempt.lost !== null &&",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "(isCurrent(r) ||",
           "replace": "(",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "r.epoch < now.governance.epoch",
           "replace": "false",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 15"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "r.epoch < now.governance.epoch",
           "replace": "r.epoch > now.governance.epoch",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "lifts.includes(i) && tookEffect(c)",
           "replace": "lifts.includes(i)",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "lifts.includes(i) && tookEffect(c)",
           "replace": "tookEffect(c)",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "          lost: null,\n          lifts: null,\n",
           "replace": "          lost: null,\n",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for earlyResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "          lost: null,\n          lifts: null,\n",
           "replace": "          lifts: null,\n",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lazyRecovery scenario 13"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "          lifts: a.lifts,\n",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "        lifts: attempt.lifts,\n",
           "replace": "",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for withdrawsResume scenario 6"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "? [...a.lifts, index]",
           "replace": "? a.lifts",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "                ? resuming\n",
           "replace": "                ? []\n",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "request._tag === \"spend\" && current.mode !== \"active\"",
           "replace": "false",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "mustAccept: false,\n              lifts",
           "replace": "mustAccept: a.mustAccept,\n              lifts",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for lateRead scenario 6"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "(breaches) => breaches.length === 0",
           "replace": "() => true",
           "killedBy": "adversarial seam harness names exactly the breaches of each broken seam with a replayable shortest witness for trustsPendingResume scenario 14"

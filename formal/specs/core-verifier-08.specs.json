@@ -4,6 +4,10 @@
       "covers": [
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/types.ts"
       ],
       "breaks": [
@@ -14,13 +18,13 @@
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "INSPECT_ERR_RE.exec(detail)?.[1]",
           "replace": "INSPECT_ERR_RE.exec(c)?.[1]",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "msg: readable(detail), code",
           "replace": "msg: c, code",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
@@ -85,6 +89,10 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -106,6 +114,10 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -117,7 +129,7 @@
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "wrapInspectErr({ mod, lbl, ms, closure: local.closure })",
           "replace": "wrapInspectErr({ mod, lbl, ms })",
           "killedBy": "inspecting statements refuses an unbounded option with the same message"
@@ -209,9 +221,21 @@
       "covers": [
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/types.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/verifier/statement-immutability/helpers.ts"
       ],
       "breaks": [
@@ -282,31 +306,31 @@
           "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (!metaDeps.modules.includes(ms) || audited.has(ms))",
           "replace": "if (false)",
           "killedBy": "requires one axiom row per library module and records each meta root in every claim"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (audited.size !== metaDeps.modules.length)",
           "replace": "if (false)",
           "killedBy": "requires one axiom row per library module and records each meta root in every claim"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (badAx(ax)) axErr(`Library module",
           "replace": "if (false) axErr(`Library module",
           "killedBy": "requires one axiom row per library module and records each meta root in every claim"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (metaDeps.record !== \"\" && !closureSet.has(m) && isLibraryToolchain(m))",
           "replace": "if (!closureSet.has(m) && isLibraryToolchain(m))",
           "killedBy": "requires one axiom row per library module and records each meta root in every claim"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "reused-loc=unmeasured${metaDeps.record}",
           "replace": "reused-loc=unmeasured",
           "killedBy": "requires one axiom row per library module and records each meta root in every claim"
@@ -360,13 +384,13 @@
           "killedBy": "compares the reused oleans of a receipt whatever it claims"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "metaRoots: metaDeps.roots,",
           "replace": "metaRoots: [],",
           "killedBy": "requires one axiom row per library module and records each meta root in every claim"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "r.metaRoots.length === 0 ? \"\" :",
           "replace": "true ? \"\" :",
           "killedBy": "compares the reused oleans of a receipt whatever it claims"
@@ -675,9 +699,16 @@
     "packages/core/src/verifier/meta-compare.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
@@ -701,9 +732,16 @@
     "packages/core/src/verifier/meta-compare-5.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare-2.mbt.test.ts",
@@ -715,7 +753,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "if isMetaModule mn then continue",
           "replace": "if false then continue",
           "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
@@ -726,9 +764,16 @@
     "packages/core/src/verifier/meta-compare-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
@@ -740,7 +785,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "input.metaRoots?.has(Str.split(\".\")(def.module)[0]) !== true",
           "replace": "true",
           "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"
@@ -751,9 +796,16 @@
     "packages/core/src/verifier/meta-compare-3.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
@@ -765,7 +817,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "policy.metaRoots.size === 0 ? STD_ALLOWED : [...STD_ALLOWED, \"Lean\"]",
           "replace": "STD_ALLOWED",
           "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"
@@ -776,9 +828,16 @@
     "packages/core/src/verifier/meta-compare-4.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-compare.mbt.test.ts",
@@ -801,6 +860,10 @@
     "packages/core/src/verifier/meta-provenance.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -808,7 +871,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "...(oleans.length === 0\n        ? {}\n        : {\n            reusedOleans: {",
           "replace": "...(oleans.length === 0 || theoremCount === 0\n        ? {}\n        : {\n            reusedOleans: {",
           "killedBy": "records a changed or relabelled library in receipts that claim no theorem"
@@ -819,6 +882,10 @@
     "packages/core/src/verifier/meta-provenance-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",

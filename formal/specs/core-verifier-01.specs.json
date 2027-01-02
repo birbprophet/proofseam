@@ -3,9 +3,19 @@
     "packages/core/src/verifier/lean-ts-conformance.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/nanoda-quorum.ts",
+        "packages/core/src/verifier/nanoda-quorum/axioms.ts",
+        "packages/core/src/verifier/nanoda-quorum/encoding.ts",
+        "packages/core/src/verifier/nanoda-quorum/artifact.ts",
+        "packages/core/src/verifier/nanoda-quorum/expressions.ts",
+        "packages/core/src/verifier/nanoda-quorum/reader.ts",
+        "packages/core/src/verifier/nanoda-quorum/comparison.ts",
+        "packages/core/src/verifier/nanoda-quorum/quorum.ts",
         "packages/core/src/contract/quorum.ts",
         "packages/core/src/contract/verdict-lattice.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/lean-ts-conformance/part-01.jsonl",
@@ -13,13 +23,13 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/quorum.ts",
           "find": "ids.length < 2 ||",
           "replace": "ids.length < 1 ||",
           "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/quorum.ts",
           "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size !== ids.length",
           "replace": "new Set(Arr.map(required, (k) => k.kernelFamily)).size > ids.length",
           "killedBy": "Lean differential conformance > replays every generated tape"
@@ -55,7 +65,7 @@
           "killedBy": "Lean differential conformance > replays every generated tape"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "if (!seen.has(ref)) todo.push(ref);",
           "replace": "if (seen.has(ref)) todo.push(ref);",
           "killedBy": "Lean differential conformance > replays every generated tape"
@@ -77,6 +87,13 @@
     "packages/core/src/verifier/nanoda-quorum.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/nanoda-quorum.ts",
+        "packages/core/src/verifier/nanoda-quorum/axioms.ts",
+        "packages/core/src/verifier/nanoda-quorum/encoding.ts",
+        "packages/core/src/verifier/nanoda-quorum/artifact.ts",
+        "packages/core/src/verifier/nanoda-quorum/expressions.ts",
+        "packages/core/src/verifier/nanoda-quorum/reader.ts",
+        "packages/core/src/verifier/nanoda-quorum/comparison.ts",
+        "packages/core/src/verifier/nanoda-quorum/quorum.ts",
         "rust/proofseam-kcheck/vectors/bytes320/part-01.ndjson",
         "rust/proofseam-kcheck/vectors/bytes320/part-02.ndjson",
         "rust/proofseam-kcheck/vectors/bytes320/part-03.ndjson",
@@ -109,61 +126,61 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
           "find": "for (const name of natDeps) out.add(name);",
           "replace": "for (const name of natDeps) if (name !== \"Nat.succ\") out.add(name);",
           "killedBy": "nanoda literal closure MBT binds every backing declaration in a nested statement"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
           "find": "for (const name of stringDeps) out.add(name);",
           "replace": "for (const name of stringDeps) if (name !== \"Char.ofNat\") out.add(name);",
           "killedBy": "nanoda literal closure MBT binds every backing declaration in a nested statement"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
           "find": "for (const name of byteDeps) out.add(name);",
           "replace": "for (const name of byteDeps) if (name !== \"UInt8.ofNat\") out.add(name);",
           "killedBy": "nanoda literal closure MBT binds every backing declaration in a nested statement"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/reader.ts",
           "find": "...t.flags,",
           "replace": "...t.flags, isK: false,",
           "killedBy": "nanoda format conformance pins each exported family and its flags"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
           "find": "for (const child of children(node)) stack.push(child);",
           "replace": "for (const child of children(node)) if (!(\"letE\" in node && child === node.letE.value)) stack.push(child);",
           "killedBy": "nanoda format conformance tracks literals through every child position"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/reader.ts",
           "find": "v320 ? pins320 : pins310",
           "replace": "pins310",
           "killedBy": "nanoda format conformance pins each exported family and its flags"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/reader.ts",
           "find": "return exporter.version === format.version;",
           "replace": "return true;",
           "killedBy": "nanoda format conformance requires matching versions and exact Lean releases"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/reader.ts",
           "find": "-rc[1-9]\\d{0,2}",
           "replace": "-rc\\d+",
           "killedBy": "nanoda format conformance requires matching versions and exact Lean releases"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
           "find": "!v320 || typeof v !== \"string\"",
           "replace": "typeof v !== \"string\"",
           "killedBy": "nanoda literal closure MBT admits only lowercase byte pairs in the byte array format"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
           "find": "digest([\"byteArrayVal\", node.byteArrayVal])",
           "replace": "digest([\"byteArrayVal\", \"ff\"])",
           "killedBy": "nanoda literal closure MBT admits only lowercase byte pairs in the byte array format"
@@ -270,6 +287,13 @@
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/verifier/nanoda-quorum.ts",
+        "packages/core/src/verifier/nanoda-quorum/axioms.ts",
+        "packages/core/src/verifier/nanoda-quorum/encoding.ts",
+        "packages/core/src/verifier/nanoda-quorum/artifact.ts",
+        "packages/core/src/verifier/nanoda-quorum/expressions.ts",
+        "packages/core/src/verifier/nanoda-quorum/reader.ts",
+        "packages/core/src/verifier/nanoda-quorum/comparison.ts",
+        "packages/core/src/verifier/nanoda-quorum/quorum.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/tape-replay.fake.ts"
@@ -348,19 +372,19 @@
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle binds the de Bruijn budget to measured TCB LOC rather than checker nominal LOC"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/quorum.ts",
           "find": "!validateLeanExportArtifact(artifact) ||",
           "replace": "false ||",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle rejects forged exports, prohibited axioms, wildcard approvals, and quorum dissent"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/quorum.ts",
           "find": "r.digest !== artifact.expectedDigest || !Arr.every(r.axioms, permitted)",
           "replace": "false",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle maps proofseam-kcheck exits, stdout, stderr, and axiom policy to fail-closed quorum votes"
         },
         {
-          "file": "packages/core/src/verifier/nanoda-quorum.ts",
+          "file": "packages/core/src/verifier/nanoda-quorum/quorum.ts",
           "find": "new Set(Arr.map(required, (k) => k.kernelFamily)).size !== ids.length",
           "replace": "false",
           "killedBy": "@proofseam/core/verifier quorum, export forgery, and vacuity MBT oracle requires one unanimous vote per independent kernel including proofseam-kcheck"

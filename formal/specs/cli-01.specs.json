@@ -549,7 +549,11 @@
       "covers": [
         "packages/cli/src/verify-deps.ts",
         "packages/cli/src/cli-commands.ts",
-        "packages/core/src/verifier/lean-audit.ts"
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts"
       ],
       "breaks": [
         {
@@ -625,7 +629,7 @@
           "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "const policy = yield* sync(() => resolveDepPolicy(c));",
           "replace": "const policy = yield* sync(() => resolveDepPolicy({ ...c, forbiddenDecls: [] }));",
           "killedBy": "rejects malformed verify dependency options as usage errors and documents them"
@@ -821,6 +825,10 @@
       "covers": [
         "packages/cli/src/cli-commands.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/cli/src/empty-run-2.mbt.test.ts"
       ],

@@ -433,6 +433,14 @@
       "covers": [
         "packages/core/src/contract/policy.ts",
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/verifier/statement-immutability.ts"
       ],
@@ -546,13 +554,13 @@
           "killedBy": "refuses a head whose policy is weaker than the base and reports a raised budget on its own"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "r.policy !== undefined && r.policy.maxTcbLoc !== r.deBruijnBudgetLoc",
           "replace": "false",
           "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...(r.policy === undefined ? [] : [[\"policy\", r.policy.policyDigest]]),",
           "replace": "",
           "killedBy": "gives every policy its own digest and carries it into receipt digests and cache keys"

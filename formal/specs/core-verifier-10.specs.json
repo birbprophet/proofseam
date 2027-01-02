@@ -67,7 +67,14 @@
     "packages/core/src/verifier/statement-closure-3.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -77,7 +84,7 @@
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "(mods.filter (· != targetStr)).mapM",
           "replace": "(mods.take 0).mapM",
           "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
@@ -125,6 +132,10 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -146,9 +157,16 @@
     "packages/core/src/verifier/meta-compare-6.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
@@ -160,7 +178,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "if isMetaModule (parseName ms) then return []",
           "replace": "if false then return []",
           "killedBy": "keeps meta theorems out of forbidden seam and imported statement reports"

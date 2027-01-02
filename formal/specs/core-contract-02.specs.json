@@ -358,83 +358,91 @@
     "packages/core/src/contract/receipt-premises.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/receipt-reference.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "if (premises === undefined) return tags.length === 0;",
           "replace": "if (premises === undefined) return true;",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "uniqueBy(premises, (p) => p.digest) &&",
           "replace": "true &&",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "tags.length === 1 &&\n    tags[0] === premisesEvidence(premises)",
           "replace": "tags[0] === premisesEvidence(premises)",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "tags.length === 1 &&\n    tags[0] === premisesEvidence(premises)",
           "replace": "tags.length === 1",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "if (!Arr.every(r.claims, premisesBound))",
           "replace": "if (false)",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...premisesPart(r.claims),",
           "replace": "",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "[[\"forbiddenDecls\", r.forbiddenDecls]]",
           "replace": "[]",
           "killedBy": "accepts a forbidden-declaration list only when it is non-empty, sorted, and unique, and digests it without any claim"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "names.length > 0 && strictlySortedStrings(names)",
           "replace": "names.length > 0",
           "killedBy": "accepts a forbidden-declaration list only when it is non-empty, sorted, and unique, and digests it without any claim"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "names.length > 0 && strictlySortedStrings(names)",
           "replace": "strictlySortedStrings(names)",
           "killedBy": "accepts a forbidden-declaration list only when it is non-empty, sorted, and unique, and digests it without any claim"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "[p.binder, p.statement, p.digest] as const",
           "replace": "[p.binder, \"\", p.digest] as const",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
           "replace": "v !== undefined && (v.hypothesisCount === 0 || v.status === \"unconditioned\")",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
           "replace": "!v || v.status === \"unconditioned\"",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
           "replace": "!v || v.hypothesisCount === 0",
           "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
@@ -444,35 +452,43 @@
     "packages/core/src/contract/receipt-reuse.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/receipt-reference.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "strictlySortedStrings(Arr.map(r.metaRoots, (m) => m.root)) ||",
           "replace": "true ||",
           "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "root: NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_']*$/)),",
           "replace": "root: NE,",
           "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "modules: Pos,\n  sha256: H,",
           "replace": "modules: Nat,\n  sha256: H,",
           "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "            r.reusedOleans.modules,\n",
           "replace": "",
           "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),",
           "replace": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root]),",
           "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"

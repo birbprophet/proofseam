@@ -4,6 +4,9 @@
       "covers": [
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/statement-immutability/helpers.ts"
       ],
       "breaks": [
@@ -685,6 +688,10 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/sandbox.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",

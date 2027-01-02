@@ -5,6 +5,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
@@ -29,6 +33,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
@@ -95,6 +103,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-universality.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
@@ -149,6 +161,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
@@ -191,7 +207,7 @@
           "killedBy": "discovers emitters by metadata and keeps authored instances in compiledDefs"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "(isPubMeta && !isDerived && !isPropMeta && !isType));",
           "replace": "false);",
           "killedBy": "discovers emitters by metadata and keeps authored instances in compiledDefs"
@@ -635,7 +651,11 @@
     "packages/core/src/verifier/assay-external-flags.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/assay-gate.ts",
-        "packages/core/src/verifier/lean-audit.ts"
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts"
       ],
       "breaks": [
         {
@@ -675,7 +695,7 @@
           "killedBy": "refuses supplied external dependency options that no module imports"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
           "find": "wave = Math.max(wave, visit(imp) + 1);",
           "replace": "visit(imp);",
           "killedBy": "schedules every parsed import in an earlier compile wave"
