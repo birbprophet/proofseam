@@ -33,15 +33,23 @@ const decodeManifest = S.decodeUnknownSync(
       type: S.Literal("module"),
       exports: S.Record(S.String, S.Json),
       dependencies: S.Record(S.String, S.NonEmptyString),
+      peerDependencies: S.Record(S.String, S.NonEmptyString),
+      peerDependenciesMeta: S.Record(
+        S.String,
+        S.Struct({ optional: S.Boolean })
+      ),
     })
   )
 );
 
-export const omitted = new Set([
+const OPTIONAL_PEERS = [
   "@effect/ui-opentui",
   "@milkenjoyer/formal",
+  "spock-cli",
   "z3-solver",
-]);
+] as const;
+
+export const omitted = new Set<string>(OPTIONAL_PEERS);
 
 export const options = (cwd: string) => ({
   cwd,
@@ -53,18 +61,37 @@ export const readInstalledPin = (pkg: string) =>
   decodePin(readUtf8(path.join(cli, "node_modules", pkg, "package.json")))
     .version;
 
-const installPacked = (dir: string, exclude: ReadonlySet<string>) => {
+const installPacked = (dir: string, includePeers: ReadonlySet<string>) => {
   const manifest = decodeManifest(readUtf8(path.join(cli, "package.json")));
+  for (const peer of OPTIONAL_PEERS) {
+    assert.isFalse(
+      Rec.has(manifest.dependencies, peer),
+      `${peer} must not be a hard dependency of ${manifest.name}`
+    );
+    assert.isTrue(
+      Rec.has(manifest.peerDependencies, peer),
+      `${peer} must be declared in peerDependencies of ${manifest.name}`
+    );
+    assert.strictEqual(
+      manifest.peerDependenciesMeta[peer]?.optional,
+      true,
+      `${peer} must be marked optional in peerDependenciesMeta`
+    );
+  }
   const stage = path.join(dir, "stage");
   const consumer = path.join(dir, "consumer");
   fs.mkdirSync(consumer);
   const dependencies: Record<string, string> = {};
   for (const name of Rec.keys(manifest.dependencies)) {
-    if (!exclude.has(name))
-      dependencies[name] =
-        `file:${fs.realpathSync(path.join(cli, "node_modules", name))}`;
+    dependencies[name] =
+      `file:${fs.realpathSync(path.join(cli, "node_modules", name))}`;
   }
-  const { name, version, bin, files, type, exports } = manifest;
+  const peerDependencies: Record<string, string> = {};
+  for (const peer of Rec.keys(manifest.peerDependencies)) {
+    peerDependencies[peer] = readInstalledPin(peer);
+  }
+  const { name, version, bin, files, type, exports, peerDependenciesMeta } =
+    manifest;
   putFile(stage)(
     "package.json",
     JSON.stringify({
@@ -75,6 +102,8 @@ const installPacked = (dir: string, exclude: ReadonlySet<string>) => {
       type,
       exports,
       dependencies,
+      peerDependencies,
+      peerDependenciesMeta,
     })
   );
   execFileSync(
@@ -95,6 +124,15 @@ const installPacked = (dir: string, exclude: ReadonlySet<string>) => {
     ],
     options(consumer)
   );
+  for (const peer of includePeers) {
+    const dest = path.join(consumer, "node_modules", peer);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.symlinkSync(
+      fs.realpathSync(path.join(cli, "node_modules", peer)),
+      dest,
+      "dir"
+    );
+  }
   return { consumer, name, version, bin };
 };
 
@@ -110,10 +148,10 @@ export const probeLibrary = ({
   Effect.gen(function* () {
     const body = includeTui
       ? "JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name })"
-      : "JSON.stringify({ packageName: cli.packageName })";
+      : `JSON.stringify({ packageName: cli.packageName, tuiMissing: (() => { try { return String(cli.ProofseamWatchTui.elements?.name); } catch (e) { return String(e); } })().includes("npm install @effect/ui-opentui@") })`;
     const expected = includeTui
       ? JSON.stringify({ packageName: name, tuiElements: "opentui" })
-      : JSON.stringify({ packageName: name });
+      : JSON.stringify({ packageName: name, tuiMissing: true });
     const probes = [
       {
         file: "probe.cjs",
@@ -187,6 +225,11 @@ export const packedScenarios = (input: {
       args: ["analyze", "--include", "value.ts", "--json"],
       code: 0,
       match: '"scannedFiles":1',
+    },
+    {
+      args: ["gate", "stateful-drift", "keyed.json", "--json"],
+      code: 0,
+      match: '"verdict":"PASS_SEALED"',
     },
     {
       args: ["check", "--json"],

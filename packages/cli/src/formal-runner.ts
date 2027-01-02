@@ -2,13 +2,18 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 
-import type { formal, runFormalCli } from "@milkenjoyer/formal/cli";
+import type {
+  formal,
+  parseCliArgs,
+  runFormalCli,
+} from "@milkenjoyer/formal/cli";
 import * as A from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as E from "effect/Effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as R from "effect/Result";
+import * as S from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
@@ -51,16 +56,29 @@ export const withProver = <X, Err, Env>(effect: E.Effect<X, Err, Env>) =>
     )
   );
 
+const decodeFormalCli = S.decodeUnknownSync(
+  S.declare(
+    (
+      value
+    ): value is {
+      readonly formal: typeof formal;
+      readonly parseCliArgs: typeof parseCliArgs;
+      readonly runFormalCli: typeof runFormalCli;
+    } => Runtime.functions(value)(["formal", "parseCliArgs", "runFormalCli"])
+  )
+);
+
 const loadFormal = E.tryPromise({
   try: async () => {
     const { file } = Runtime.resolveRuntime("@milkenjoyer/formal")(
       "@milkenjoyer/formal/cli"
     );
     Runtime.checkFormalSolver(file);
-    const runtime = await import("@milkenjoyer/formal/cli");
+    Runtime.checkFormalSpock({ entry: file });
+    const runtime = await Runtime.importRuntime("@milkenjoyer/formal/cli");
     if (!Runtime.functions(runtime)(["formal", "parseCliArgs", "runFormalCli"]))
       throw Runtime.failure("@milkenjoyer/formal")("invalid cli exports");
-    return runtime;
+    return decodeFormalCli(runtime);
   },
   catch: (cause) => Runtime.failure("@milkenjoyer/formal")(cause),
 });

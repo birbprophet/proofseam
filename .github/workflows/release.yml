@@ -44,6 +44,10 @@ jobs:
             npm init -y >/dev/null
             npm install --ignore-scripts --no-audit --no-fund "$cli_tgz"
             test ! -e ./node_modules/@proofseam/core
+            test ! -e ./node_modules/@effect/ui-opentui
+            test ! -e ./node_modules/@milkenjoyer/formal
+            test ! -e ./node_modules/spock-cli
+            test ! -e ./node_modules/z3-solver
             test -f ./node_modules/@proofseam/cli/dist/driver.lean
             ./node_modules/.bin/proofseam --help >/dev/null
             got_cli_version="$(./node_modules/.bin/proofseam --version)"
@@ -51,9 +55,9 @@ jobs:
             ./node_modules/.bin/proofseam-witness --help >/dev/null
             got_witness_version="$(./node_modules/.bin/proofseam-witness --version)"
             test "$got_witness_version" = "$cli_version"
-            want_probe='{"packageName":"@proofseam/cli","tuiElements":"opentui"}'
-            printf '%s\n' 'const cli = require("@proofseam/cli"); process.stdout.write(JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name }));' > probe.cjs
-            printf '%s\n' 'import * as cli from "@proofseam/cli"; process.stdout.write(JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name }));' > probe.mjs
+            want_probe='{"packageName":"@proofseam/cli"}'
+            printf '%s\n' 'const cli = require("@proofseam/cli"); process.stdout.write(JSON.stringify({ packageName: cli.packageName }));' > probe.cjs
+            printf '%s\n' 'import * as cli from "@proofseam/cli"; process.stdout.write(JSON.stringify({ packageName: cli.packageName }));' > probe.mjs
             got_cjs="$(node probe.cjs)"
             if ! test "$got_cjs" = "$want_probe"; then
               printf 'probe.cjs mismatch: got %s\n' "$got_cjs" >&2
@@ -62,6 +66,23 @@ jobs:
             got_mjs="$(node probe.mjs)"
             if ! test "$got_mjs" = "$want_probe"; then
               printf 'probe.mjs mismatch: got %s\n' "$got_mjs" >&2
+              exit 1
+            fi
+            ui_version="$(node -p "require('./node_modules/@proofseam/cli/package.json').peerDependencies['@effect/ui-opentui']")"
+            test -n "$ui_version"
+            npm install --ignore-scripts --no-audit --no-fund "@effect/ui-opentui@${ui_version}"
+            test -d ./node_modules/@effect/ui-opentui
+            want_tui_probe='{"packageName":"@proofseam/cli","tuiElements":"opentui"}'
+            printf '%s\n' 'const cli = require("@proofseam/cli"); process.stdout.write(JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name }));' > probe-tui.cjs
+            printf '%s\n' 'import * as cli from "@proofseam/cli"; process.stdout.write(JSON.stringify({ packageName: cli.packageName, tuiElements: cli.ProofseamWatchTui.elements?.name }));' > probe-tui.mjs
+            got_tui_cjs="$(node probe-tui.cjs)"
+            if ! test "$got_tui_cjs" = "$want_tui_probe"; then
+              printf 'probe-tui.cjs mismatch: got %s\n' "$got_tui_cjs" >&2
+              exit 1
+            fi
+            got_tui_mjs="$(node probe-tui.mjs)"
+            if ! test "$got_tui_mjs" = "$want_tui_probe"; then
+              printf 'probe-tui.mjs mismatch: got %s\n' "$got_tui_mjs" >&2
               exit 1
             fi
           )

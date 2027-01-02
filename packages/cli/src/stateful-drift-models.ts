@@ -11,7 +11,7 @@ import * as D from "effect/Record";
 import * as S from "effect/Schema";
 
 import { causeMsg, isRec } from "./cli-shared.ts";
-import * as Runtime from "./runtime.ts";
+import { runSpockDriftCheck } from "./spock-drift.ts";
 import { type DriftErr, getTimeout, z3Ops } from "./stateful-drift-z3.ts";
 
 const { err } = z3Ops;
@@ -141,32 +141,11 @@ const solve = E.fnUntraced(function* (
     E.mapError(fail)
   );
   if (spec !== "") {
-    const { runSpockCheck } = yield* E.tryPromise({
-      try: async () => {
-        Runtime.resolveRuntime("@milkenjoyer/formal")(
-          "@milkenjoyer/formal/spock"
-        );
-        const adapter = await import("@milkenjoyer/formal/spock");
-        if (typeof adapter.runSpockCheck !== "function")
-          throw Runtime.failure("@milkenjoyer/formal")("invalid spock exports");
-        return adapter;
-      },
-      catch: (cause) => fail(Runtime.failure("@milkenjoyer/formal")(cause)),
-    });
-    const result = yield* runSpockCheck({
+    const result = yield* runSpockDriftCheck({
       spec,
-      workers: 1,
-      noCache: true,
       timeoutSeconds: 4,
     }).pipe(E.mapError(fail));
-    if (result.status !== "ok" && result.status !== "invariant")
-      return yield* fail(
-        result._tag === "Error" ? result.message : result.status
-      );
-    if (
-      (values?.[0] ?? -1) !==
-      (result.status === "ok" ? -1 : result.trace.length - 1)
-    )
+    if ((values?.[0] ?? -1) !== result.steps)
       return yield* fail("Spock and Z3 disagree");
   }
   return values;

@@ -122,7 +122,7 @@ export const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
 const resetZ3 = (pool: Z3Pool, api: Z3LowLevel) =>
   E.tryPromise({
     try: async () => {
-      const { killThreads } = await import("z3-solver");
+      const { killThreads } = await Runtime.loadSolver();
       if (pool.api === api) pool.api = undefined;
       return killThreads(api.em);
     },

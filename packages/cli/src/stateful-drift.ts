@@ -89,7 +89,7 @@ export const makeZ3Runner = (loadApi: () => Promise<Z3LowLevel>) => {
     };
     const acquire = E.gen(function* () {
       const runtime = yield* E.tryPromise({
-        try: Runtime.loadSolver,
+        try: () => Runtime.loadSolver(),
         catch: fail,
       });
       const { Z3_ast_print_mode } = runtime;
