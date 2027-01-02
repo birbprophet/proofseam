@@ -411,14 +411,14 @@ export const assayRefusalMessage = (i: {
     : `${i.moduleName} failed the Assay gate: ${formatAssaySummary(i.reports)}`;
 
 const VAL_FLAGS = ws(
-  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --audit-timeout-ms --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --governance --replace --include --exclude --math-path --lang --specs --seam-manifest"
+  "--cwd --config --project --source --sandbox --spec-hash --input --known-violations --cache-dir --key --dag --cache-key --receipt --baseline --theorem --assay --assay-samples --audit-timeout-ms --base-receipt --head-receipt --base-statements --head-statements --closure-digest --patch-digest --anti-theater --manifest --base-manifest --observed --script --governance --replace --include --exclude --math-path --lang --specs --seam-manifest --base-dir --changed --jobs --seam-timeout-ms --total-timeout-ms"
 );
 const VERIFY_VAL_FLAGS = ws(
   "--lean-path --lean-dep --lean-meta-dep --olean-dir --max-tcb-loc --forbid-decl"
 );
 for (const flag of VERIFY_VAL_FLAGS) VAL_FLAGS.add(flag);
 const BOOL_FLAGS = ws(
-  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty --check --update --allow-continue-on-error --strict-zero"
+  "--json --preview --fix --dry-run --show --tui --reuse-oleans --check-emitters --allow-empty --check --update --allow-continue-on-error --strict-zero --full --no-cache"
 );
 export const validateCliTokens = (av: ReadonlyArray<string>) => {
   const out: Array<string> = [];

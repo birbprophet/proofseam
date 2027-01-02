@@ -59,6 +59,7 @@ Commands:
   gate stateful-drift [INPUT] [--known-violations FILE]  check persisted states or bounded event traces
   lock [WORKFLOW]... [--check|--update] ...  write, update, or check a contract-lock manifest
   cache key|put|get|verify ...               Merkle content-hash receipt cache
+  seam-run [--manifest PATH] [--cwd DIR] [--base-dir DIR] [--changed PATH]... [--jobs N] [--json]  incremental symbol-anchored parallel seam runner
   env [--cwd DIR] [--json]                   inspect pinned Lean/Cargo/kernel toolchain binaries
   mcp                                        run MCP JSON-RPC 2.0 diagnostics server on stdio
   help                                       print this help
