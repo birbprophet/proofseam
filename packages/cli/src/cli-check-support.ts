@@ -115,6 +115,22 @@ export const cliCheckSupportOps = {
       samples,
     };
   },
+  verifierDepConfig: (
+    cwd: string,
+    cfg: C.ProofseamConfig | undefined
+  ): V.LeanDependencyConfig => ({
+    ...(cfg?.verifier?.leanPaths === undefined
+      ? {}
+      : {
+          leanPaths: A.map(cfg.verifier.leanPaths, (p) => path.resolve(cwd, p)),
+        }),
+    ...(cfg?.verifier?.leanDeps === undefined
+      ? {}
+      : { leanDeps: cfg.verifier.leanDeps }),
+    ...(cfg?.verifier?.maxTcbLoc === undefined
+      ? {}
+      : { maxTcbLoc: cfg.verifier.maxTcbLoc }),
+  }),
   runIsolatedLeanRoot: (
     cwd: string,
     projectDir: string,
@@ -123,6 +139,7 @@ export const cliCheckSupportOps = {
       readonly specHash: typeof Sh.UNPINNED;
       readonly sourcePath: string;
     }>,
+    depConfig: V.LeanDependencyConfig,
     runTier: <X, Err, Env>(
       tier: Sh.Tier,
       failCode: number,
@@ -141,7 +158,7 @@ export const cliCheckSupportOps = {
       "verifier",
       2,
       Sh.verifyModulesIsolated({
-        config: { projectDir, workspaceDir: cwd },
+        config: { projectDir, workspaceDir: cwd, ...depConfig },
         requests,
       }),
       (res) => {
@@ -262,11 +279,7 @@ export const cliCheckSupportOps = {
     tiers: input.tiers,
   }),
   auditAndResolveTargets: (input: {
-    readonly config: {
-      readonly projectDir: string;
-      readonly workspaceDir: string;
-      readonly timeoutMs: number | undefined;
-    };
+    readonly config: V.Lean4VerifierConfig;
     readonly req: {
       readonly moduleName: string;
       readonly specHash: typeof Sh.UNPINNED;

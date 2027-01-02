@@ -122,7 +122,16 @@ export const measure = ({
     (f.type === "i64" || f.type === "u64") &&
     typeof a === "string" &&
     typeof b === "string"
-  )
-    return { equal: false, delta: magnitude(BigInt(a) - BigInt(b)) };
+  ) {
+    const delta = magnitude(BigInt(a) - BigInt(b));
+    return {
+      equal:
+        f.comparator === "abs" &&
+        Number.isSafeInteger(epsilon) &&
+        epsilon >= 0 &&
+        delta <= BigInt(epsilon),
+      delta,
+    };
+  }
   return { equal: false, delta: 1 };
 };

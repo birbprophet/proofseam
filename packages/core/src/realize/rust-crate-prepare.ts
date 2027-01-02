@@ -210,6 +210,7 @@ const validateVecs = (
     if (R.isFailure(re)) return bad(v, `${v.caseId}: ${re.failure}`);
     const le = renderAeneasLeanLiteral(expected);
     if (R.isFailure(le)) return bad(v, `${v.caseId}: ${le.failure}`);
+    const maxToleranceUnits = sig.roundingTolerance?.maxUnits;
     out.push({
       input: v,
       renderedArgs: args,
@@ -219,9 +220,11 @@ const validateVecs = (
         renderedArgs: leanArgs,
         renderedExpected: le.success,
         returnType: renderAeneasLeanType(sig.returnType),
+        ...(maxToleranceUnits === undefined ? {} : { maxToleranceUnits }),
       },
       returnType: renderRustType(sig.returnType),
       fnName: v.fnName,
+      ...(maxToleranceUnits === undefined ? {} : { maxToleranceUnits }),
     });
   }
   return R.succeed(out);

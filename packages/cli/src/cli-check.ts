@@ -209,6 +209,7 @@ const runLeanRoot = (
   }
 ) => {
   const projectDir = path.join(cwd, root);
+  const depConfig = cliCheckSupportOps.verifierDepConfig(cwd, cfg);
   const {
     assayActive,
     assayTargets,
@@ -223,7 +224,12 @@ const runLeanRoot = (
       2,
       E.gen(function* () {
         const timeoutMs = yield* Sh.VerifyStepLimit;
-        const config = { projectDir, workspaceDir: cwd, timeoutMs };
+        const config = {
+          projectDir,
+          workspaceDir: cwd,
+          timeoutMs,
+          ...depConfig,
+        };
         const rootResults = yield* E.forEach(
           roots,
           (moduleName) =>
@@ -297,6 +303,7 @@ const runLeanRoot = (
     cwd,
     projectDir,
     requests,
+    depConfig,
     runTier,
     out
   );

@@ -30,9 +30,40 @@ pub fn bps_mul_floor_u64(amount: u64, bps: u64) -> Option<u64> {
     u64::try_from(scaled).ok()
 }
 
+#[must_use]
+pub const fn within_tolerance_u64(bound: u64, a: u64, b: u64) -> bool {
+    a.abs_diff(b) <= bound
+}
+
+#[must_use]
+pub fn bps_mul_ceil_u64(amount: u64, bps: u64) -> Option<u64> {
+    let scale = u128::from(BPS_SCALE);
+    let product = u128::from(amount).checked_mul(u128::from(bps))?;
+    let quotient = product.checked_div(scale)?;
+    let remainder = product.checked_rem(scale)?;
+    let rounded = if remainder == 0 {
+        quotient
+    } else {
+        quotient.checked_add(1)?
+    };
+    u64::try_from(rounded).ok()
+}
+
+#[must_use]
+pub fn bps_mul_round_u64(amount: u64, bps: u64) -> Option<u64> {
+    let scale = u128::from(BPS_SCALE);
+    let half = scale.checked_div(2)?;
+    let product = u128::from(amount).checked_mul(u128::from(bps))?;
+    let rounded = product.checked_add(half)?.checked_div(scale)?;
+    u64::try_from(rounded).ok()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{BPS_SCALE, bps_mul_floor_u64, ceil_div_u64};
+    use super::{
+        BPS_SCALE, bps_mul_ceil_u64, bps_mul_floor_u64, bps_mul_round_u64, ceil_div_u64,
+        within_tolerance_u64,
+    };
 
     const fn xorshift64(mut x: u64) -> u64 {
         x ^= x.wrapping_shl(13);
@@ -105,6 +136,17 @@ mod tests {
             }
             None => assert!(exact > u128::from(u64::MAX)),
         }
+        let rounded = bps_mul_round_u64(amount, bps);
+        let ceiled = bps_mul_ceil_u64(amount, bps);
+        if let (Some(f), Some(r)) = (forward, rounded) {
+            assert!(f <= r && within_tolerance_u64(1, f, r));
+        }
+        if let (Some(r), Some(c)) = (rounded, ceiled) {
+            assert!(r <= c && within_tolerance_u64(1, r, c));
+        }
+        if let (Some(f), Some(c)) = (forward, ceiled) {
+            assert!(f <= c && within_tolerance_u64(1, f, c));
+        }
         Ok(())
     }
 
@@ -150,6 +192,10 @@ mod tests {
             check_bps_mul_bracket(amount, bps)?;
             assert_eq!(bps_mul_floor_u64(amount, bps), expected);
         }
+        assert_eq!(bps_mul_round_u64(999, 5_000), Some(500));
+        assert_eq!(bps_mul_ceil_u64(999, 5_000), Some(500));
+        assert_eq!(bps_mul_round_u64(999, 4_999), Some(499));
+        assert_eq!(bps_mul_ceil_u64(999, 4_999), Some(500));
         for a in EDGES {
             for b in EDGES {
                 check_bps_mul_bracket(a, b)?;

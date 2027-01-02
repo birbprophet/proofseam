@@ -294,7 +294,9 @@ const stageVec = (
           returnType: v.returnType,
         }),
         `    let expected: ${v.returnType} = ${v.renderedExpected};`,
-        `    if actual != expected { bad.push(${encJ(v.input.caseId)}.to_string()); }`,
+        v.maxToleranceUnits === undefined
+          ? `    if actual != expected { bad.push(${encJ(v.input.caseId)}.to_string()); }`
+          : `    if actual.abs_diff(expected) > ${String(v.maxToleranceUnits)} { bad.push(${encJ(v.input.caseId)}.to_string()); }`,
         "  }",
       ],
       "\n"

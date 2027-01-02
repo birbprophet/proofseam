@@ -58,6 +58,11 @@ export const schemaKeys = (root: AST.AST = configSchema.ast) => {
 
 type Pair = readonly [unknown] | readonly [unknown, unknown];
 const dep = { name: "libm", exactVersion: "=0.2.16" };
+const leanShaA =
+  "sha256:0000000000000000000000000000000000000000000000000000000000000000";
+const leanShaB =
+  "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+const leanDep = { root: "Aeneas", sha256: leanShaA };
 const binding = {
   moduleName: "Example",
   target: "Example",
@@ -104,6 +109,12 @@ export const variants = {
   "realize.toolchainPins.aeneasVersion": ["1", "2"],
   verifier: [{}, { checkEmitters: false }],
   "verifier.leanRoots": [["lean"], ["unused"]],
+  "verifier.leanPaths": [["vendor/aeneas"], ["vendor/other"]],
+  "verifier.leanDeps": [[leanDep], [{ ...leanDep, meta: true }]],
+  "verifier.leanDeps[].root": ["Aeneas", "Other"],
+  "verifier.leanDeps[].sha256": [leanShaA, leanShaB],
+  "verifier.leanDeps[].meta": [false, true],
+  "verifier.maxTcbLoc": [1000, 1],
   "verifier.checkEmitters": [true, false],
   "verifier.assayTargets": [["Example"], ["Other"]],
   "verifier.assaySamples": [1000, 1],
@@ -187,6 +198,7 @@ const buildCase = (key: string, value: unknown) => {
       "realize.crates[]": crate,
       "realize.crates[].allowedNoStdDeps[]": dep,
       "coverage.seams[]": seam,
+      "verifier.leanDeps[]": leanDep,
       "verifier.antiTheater[]": binding,
       "gates[]": input,
       "contractLocks[]": lock,
@@ -194,6 +206,10 @@ const buildCase = (key: string, value: unknown) => {
       "traceChecks.audits[]": audit,
     })
   );
+  if (key === "verifier.leanPaths")
+    defaults.set("verifier", { leanDeps: [leanDep] });
+  if (key === "verifier.leanDeps" || T.startsWith("verifier.leanDeps[].")(key))
+    defaults.set("verifier", { leanPaths: ["vendor/aeneas"] });
   if (key === "realize.check" && value === "verify")
     defaults.set("realize", { crates: [{ ...crate, request: "request" }] });
   if (

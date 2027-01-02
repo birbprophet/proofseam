@@ -95,7 +95,11 @@ export const expectedStatement = (i: {
   );
   const app = (nm: string) =>
     args === "" ? `_root_.${nm}` : `_root_.${nm} ${args}`;
-  const eq = `${app(extracted)} = _root_.Aeneas.Std.Result.ok (${app(sig.leanName)} : ${renderAeneasLeanType(sig.returnType)})`;
+  const retTy = renderAeneasLeanType(sig.returnType);
+  const eq =
+    sig.roundingTolerance === undefined
+      ? `${app(extracted)} = _root_.Aeneas.Std.Result.ok (${app(sig.leanName)} : ${retTy})`
+      : `∃ (r : ${retTy}), ${app(extracted)} = _root_.Aeneas.Std.Result.ok r ∧ _root_.Int.natAbs ((r.val : _root_.Int) - ((${app(sig.leanName)} : ${retTy}).val : _root_.Int)) ≤ ${String(sig.roundingTolerance.maxUnits)}`;
   const pres = sig.preconditions ?? [];
   const body =
     pres.length === 0
