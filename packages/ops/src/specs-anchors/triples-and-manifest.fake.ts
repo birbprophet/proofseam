@@ -2,13 +2,13 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import {
   edit,
   type Edit,
@@ -261,11 +261,13 @@ export const registerTriplesAndManifestTests = () => {
     "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base",
     () =>
       Effect.gen(function* () {
+        const defects = R.keys(MALFORMED);
+        const completedDefects = new Set<string>();
         const verdict = yield* inTempRoot((root) => {
           write({ root, file: "src/a.ts", text: "a0" });
           return exhaustive({
             axes: {
-              defect: R.keys(MALFORMED),
+              defect: defects,
             },
             prop: ({ defect }) =>
               Effect.sync(() => {
@@ -283,13 +285,17 @@ export const registerTriplesAndManifestTests = () => {
                   )(problem),
                   problem
                 );
+                completedDefects.add(defect);
               }),
           });
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.sameMembers([...completedDefects], defects);
 
+        const kinds = ["missing", "linked", "directory"] as const;
+        const completedKinds = new Set<string>();
         const unreadable = yield* exhaustive({
-          axes: { kind: ["missing", "linked", "directory"] as const },
+          axes: { kind: kinds },
           prop: ({ kind }) =>
             withRoot((root) => {
               write({ root, file: "src/a.ts", text: "a0" });
@@ -301,6 +307,7 @@ export const registerTriplesAndManifestTests = () => {
               assert.deepStrictEqual(problemsOf(checkAnchors({ root })), [
                 `specs.json: ${{ missing: MISSING, linked: SYMLINK, directory: "the path is not a regular file" }[kind]}`,
               ]);
+              completedKinds.add(kind);
             }),
         });
         assert.strictEqual(
@@ -308,6 +315,7 @@ export const registerTriplesAndManifestTests = () => {
           "Passed",
           JSON.stringify(unreadable)
         );
+        assert.sameMembers([...completedKinds], [...kinds]);
       }),
     { timeout: 120_000 }
   );
@@ -316,6 +324,10 @@ export const registerTriplesAndManifestTests = () => {
     "audits the proof and security sections like the mutation suites",
     () =>
       Effect.gen(function* () {
+        const sections = ["proofs", "security"] as const;
+        const subjects = ["new", "repeated", "unmatched"] as const;
+        const completedAccepted = new Set<string>();
+        const completedProblem = new Set<string>();
         const verdict = yield* inTempRoot((root) => {
           seed(root);
           const suite = (breaks: ReadonlyArray<Edit>) => ({
@@ -323,11 +335,12 @@ export const registerTriplesAndManifestTests = () => {
           });
           return exhaustive({
             axes: {
-              section: ["proofs", "security"] as const,
-              subject: ["new", "repeated", "unmatched"] as const,
+              section: sections,
+              subject: subjects,
             },
             prop: ({ section, subject }) =>
               Effect.sync(() => {
+                const key = `${section}:${subject}`;
                 const chosen = {
                   new: edit(1),
                   repeated: edit(0),
@@ -354,10 +367,32 @@ export const registerTriplesAndManifestTests = () => {
                         `${section} one breaks[0]: ${problem}: ${JSON.stringify(chosen)}`,
                       ]
                 );
+                if (problem === undefined) completedAccepted.add(key);
+                else completedProblem.add(key);
               }),
           });
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        const cells = Arr.flatMap(sections, (section) =>
+          Arr.map(subjects, (subject) => ({
+            key: `${section}:${subject}`,
+            accepted: subject === "new",
+          }))
+        );
+        assert.sameMembers(
+          [...completedAccepted],
+          Arr.map(
+            Arr.filter(cells, (c) => c.accepted),
+            (c) => c.key
+          )
+        );
+        assert.sameMembers(
+          [...completedProblem],
+          Arr.map(
+            Arr.filter(cells, (c) => !c.accepted),
+            (c) => c.key
+          )
+        );
       }),
     { timeout: 120_000 }
   );

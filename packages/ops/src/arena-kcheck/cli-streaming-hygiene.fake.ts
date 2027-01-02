@@ -320,7 +320,8 @@ export const testPidAliveProbe = () =>
     const completedEsrch = new Set<string>();
     const completedEperm = new Set<string>();
     const completedWin32 = new Set<string>();
-    const completedLinux = new Set<string>();
+    const completedLinuxFailed = new Set<string>();
+    const completedLinuxChecked = new Set<string>();
     const completedUnixAlive = new Set<string>();
     const completedUnixExited = new Set<string>();
     const verdict = yield* exhaustive({
@@ -344,9 +345,10 @@ export const testPidAliveProbe = () =>
           }
           if (liveness === "eperm") {
             assert.isTrue(Result.isFailure(outcome), key);
-            if (Result.isFailure(outcome))
+            if (Result.isFailure(outcome)) {
               assert.include(String(outcome.failure), "EPERM", key);
-            completedEperm.add(key);
+              completedEperm.add(key);
+            }
             return;
           }
           if (platform === "win32") {
@@ -357,13 +359,15 @@ export const testPidAliveProbe = () =>
           if (platform === "linux") {
             if (probe === "spawnError" || probe === "thrown") {
               assert.isTrue(Result.isFailure(outcome), key);
-              if (Result.isFailure(outcome))
+              if (Result.isFailure(outcome)) {
                 assert.include(String(outcome.failure), "EACCES", key);
+                completedLinuxFailed.add(key);
+              }
             } else {
               const expected = probe === "running" || probe === "empty";
               assert.deepStrictEqual(outcome, Result.succeed(expected), key);
+              completedLinuxChecked.add(key);
             }
-            completedLinux.add(key);
             return;
           }
           const certifiedExit =
@@ -380,19 +384,46 @@ export const testPidAliveProbe = () =>
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-    assert.strictEqual(
-      completedEsrch.size,
-      PID_PLATFORMS.length * PID_PROBES.length
-    );
-    assert.strictEqual(
-      completedEperm.size,
-      PID_PLATFORMS.length * PID_PROBES.length
-    );
-    assert.strictEqual(completedWin32.size, 2 * PID_PROBES.length);
-    assert.strictEqual(completedLinux.size, 2 * PID_PROBES.length);
-    assert.strictEqual(completedUnixAlive.size + completedUnixExited.size, 36);
-    assert.strictEqual(completedUnixExited.size, 16);
-    assert.strictEqual(completedUnixAlive.size, 20);
+    const expectedEsrch: Array<string> = [];
+    const expectedEperm: Array<string> = [];
+    const expectedWin32: Array<string> = [];
+    const expectedLinuxFailed: Array<string> = [];
+    const expectedLinuxChecked: Array<string> = [];
+    const expectedUnixAlive: Array<string> = [];
+    const expectedUnixExited: Array<string> = [];
+    for (const platform of PID_PLATFORMS) {
+      for (const liveness of PID_LIVENESS) {
+        for (const probe of PID_PROBES) {
+          const key = `${platform}:${liveness}:${probe}`;
+          if (liveness === "esrch") expectedEsrch.push(key);
+          else if (liveness === "eperm") expectedEperm.push(key);
+          else if (platform === "win32") expectedWin32.push(key);
+          else if (platform === "linux") {
+            if (probe === "spawnError" || probe === "thrown")
+              expectedLinuxFailed.push(key);
+            else expectedLinuxChecked.push(key);
+          } else {
+            const certifiedExit =
+              probe === "zombie" ||
+              probe === "dead" ||
+              (liveness === "racedExit" &&
+                (probe === "empty" ||
+                  probe === "nonzero1" ||
+                  probe === "nonzero2" ||
+                  probe === "signalNull"));
+            if (certifiedExit) expectedUnixExited.push(key);
+            else expectedUnixAlive.push(key);
+          }
+        }
+      }
+    }
+    assert.sameMembers([...completedEsrch], expectedEsrch);
+    assert.sameMembers([...completedEperm], expectedEperm);
+    assert.sameMembers([...completedWin32], expectedWin32);
+    assert.sameMembers([...completedLinuxFailed], expectedLinuxFailed);
+    assert.sameMembers([...completedLinuxChecked], expectedLinuxChecked);
+    assert.sameMembers([...completedUnixExited], expectedUnixExited);
+    assert.sameMembers([...completedUnixAlive], expectedUnixAlive);
     for (const platform of ["darwin", "freebsd"] as const) {
       const thrownAlive = isPidAliveWith(
         42,

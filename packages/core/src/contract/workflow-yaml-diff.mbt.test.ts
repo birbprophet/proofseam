@@ -3,14 +3,16 @@ import * as path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import { checkTape, exhaustive } from "@milkenjoyer/formal/mbt";
+import { checkTape } from "@milkenjoyer/formal/mbt";
 import { parseWorkflowYaml } from "@proofseam/core/contract";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Num from "effect/Number";
 import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import { exhaustive } from "../exhaustive.fake.ts";
 import type { Tape } from "../tape-replay.fake.ts";
 import { decodeReference } from "./workflow-yaml-oracle.fake.ts";
 
@@ -133,20 +135,26 @@ it.effect(
   "documented YAML 1.2 constructs are decoded as the reference parser does or refused",
   () =>
     Effect.gen(function* () {
+      const completedKinds = new Set<string>();
       for (const kind of ["accepted", "refused"] as const) {
+        const completed = new Set<string>();
         const verdict = yield* exhaustive({
           axes: { raw: CASES[kind] },
           prop: ({ raw }) =>
-            Effect.sync(() =>
+            Effect.sync(() => {
               assert.strictEqual(
                 agrees(raw),
                 kind === "accepted",
                 JSON.stringify(raw)
-              )
-            ),
+              );
+              completed.add(raw);
+            }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+        assert.sameMembers([...completed], [...CASES[kind]], kind);
+        completedKinds.add(kind);
       }
+      assert.sameMembers([...completedKinds], ["accepted", "refused"]);
     }),
   30_000
 );
@@ -169,22 +177,46 @@ it.effect(
   "the reference decoder accepts a key or value exactly when it has no anchor and no tag",
   () =>
     Effect.gen(function* () {
+      const anchors = ["", "&key "] as const;
+      const tags = [
+        "",
+        "!!str ",
+        "! ",
+        "!custom ",
+        "!<tag:example.com,2026:x> ",
+      ] as const;
+      const texts = ["name", '"name"', "'name'"] as const;
+      const bareDone = new Set<string>();
+      const refusedDone = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
-          anchor: ["", "&key "],
-          tag: ["", "!!str ", "! ", "!custom ", "!<tag:example.com,2026:x> "],
-          text: ["name", '"name"', "'name'"],
+          anchor: anchors,
+          tag: tags,
+          text: texts,
           position: POSITION_NAMES,
         },
         prop: ({ anchor, tag, text, position }) =>
           Effect.sync(() => {
+            const key = `${anchor}|${tag}|${text}|${position}`;
             const raw = POSITIONS[position](`${anchor}${tag}${text}`);
             const bare = anchor === "" && tag === "";
             assert.strictEqual(decodeReference(raw).ok, bare, raw);
             assert.strictEqual(agrees(raw), bare, raw);
+            (bare ? bareDone : refusedDone).add(key);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      const wantBare: Array<string> = [];
+      const wantRefused: Array<string> = [];
+      for (const a of anchors)
+        for (const t of tags)
+          for (const x of texts)
+            for (const p of POSITION_NAMES)
+              (a === "" && t === "" ? wantBare : wantRefused).push(
+                `${a}|${t}|${x}|${p}`
+              );
+      assert.sameMembers([...bareDone], wantBare);
+      assert.sameMembers([...refusedDone], wantRefused);
     }),
   30_000
 );
@@ -194,6 +226,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const kinds = new Set<string>();
+      let expectedBlock = 0;
+      let expectedFlow = 0;
+      let completedBlock = 0;
+      let completedFlow = 0;
       const verdict = yield* checkTape({
         seed: 0x234_0003,
         runs: 120,
@@ -211,7 +247,8 @@ it.effect(
         },
         prop: ({ kind, key, flow: inFlow }) =>
           Effect.sync(() => {
-            kinds.add(kind);
+            if (inFlow) expectedFlow += 1;
+            else expectedBlock += 1;
             const place = POSITIONS[inFlow ? "flowKey" : "blockKey"];
             assert.isFalse(decodeReference(place(key)).ok, key);
             assert.isFalse(agrees(place(key)), key);
@@ -221,9 +258,17 @@ it.effect(
               value: inFlow ? { jobs: entry } : entry,
             });
             assert.isTrue(agrees(place(`"${key}"`)), key);
+            if (inFlow) completedFlow += 1;
+            else completedBlock += 1;
+            kinds.add(kind);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(expectedBlock, 1);
+      assert.isAtLeast(expectedFlow, 1);
+      assert.strictEqual(completedBlock, expectedBlock);
+      assert.strictEqual(completedFlow, expectedFlow);
+      assert.strictEqual(completedBlock + completedFlow, 120);
       assert.sameMembers([...kinds], ["int", "float", "bool", "null"]);
     }),
   30_000
@@ -441,6 +486,8 @@ it.effect(
       const runs = 900;
       const accepted = new Map<Family, number>();
       const acceptedSlots = new Map<(typeof SLOTS)[number], number>();
+      const completedByFamily = new Map<Family, number>();
+      const completedBySlot = new Map<(typeof SLOTS)[number], number>();
       let completedAccepted = 0;
       let completedRefused = 0;
       const verdict = yield* checkTape({
@@ -470,24 +517,36 @@ it.effect(
             } else {
               completedRefused += 1;
             }
+            completedByFamily.set(
+              family,
+              (completedByFamily.get(family) ?? 0) + 1
+            );
+            completedBySlot.set(slot, (completedBySlot.get(slot) ?? 0) + 1);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
       assert.strictEqual(completedAccepted + completedRefused, runs);
-      assert.isAtLeast(completedAccepted, EXPECTED_WORKFLOW_TOTAL_ACCEPTED);
-      assert.isAbove(completedRefused, 0);
-      for (const family of FAMILY_NAMES)
-        assert.isAtLeast(
-          accepted.get(family) ?? 0,
+      assert.strictEqual(completedAccepted, EXPECTED_WORKFLOW_TOTAL_ACCEPTED);
+      assert.strictEqual(
+        completedRefused,
+        runs - EXPECTED_WORKFLOW_TOTAL_ACCEPTED
+      );
+      for (const family of FAMILY_NAMES) {
+        const famAccepted = accepted.get(family) ?? 0;
+        assert.strictEqual(
+          famAccepted,
           EXPECTED_WORKFLOW_ACCEPTED[family],
           family
         );
-      for (const slot of SLOTS)
-        assert.isAtLeast(
-          acceptedSlots.get(slot) ?? 0,
-          EXPECTED_SLOT_ACCEPTED[slot],
-          slot
-        );
+        assert.isAbove(completedByFamily.get(family) ?? 0, famAccepted, family);
+      }
+      for (const slot of SLOTS) {
+        const slotAccepted = acceptedSlots.get(slot) ?? 0;
+        assert.strictEqual(slotAccepted, EXPECTED_SLOT_ACCEPTED[slot], slot);
+        assert.isAbove(completedBySlot.get(slot) ?? 0, slotAccepted, slot);
+      }
+      assert.strictEqual(Num.sumAll(completedByFamily.values()), runs);
+      assert.strictEqual(Num.sumAll(completedBySlot.values()), runs);
       assert.sameMembers([...acceptedSlots.keys()], [...SLOTS]);
     }),
   30_000
@@ -588,24 +647,52 @@ it.effect(
   () =>
     Effect.gen(function* () {
       assert.isAtLeast(REPOSITORY.length, 1);
-      for (const raw of REPOSITORY) assert.isTrue(agrees(raw));
+      let completedRepo = 0;
+      for (const raw of REPOSITORY) {
+        assert.isTrue(agrees(raw));
+        completedRepo += 1;
+      }
+      assert.strictEqual(completedRepo, REPOSITORY.length);
+      const runs = 3000;
       const accepted = new Map<string, number>();
+      const completedBySource = new Map<string, number>();
+      let completedAccepted = 0;
+      let completedRefused = 0;
       const verdict = yield* checkTape({
         seed: 0x234_0002,
-        runs: 3000,
+        runs,
         gen: (t) => {
           const source = t.pick(SOURCE_NAMES) ?? "soup";
           return { source, raw: SOURCES[source](t) };
         },
         prop: ({ source, raw }) =>
           Effect.sync(() => {
-            if (agrees(raw))
+            if (agrees(raw)) {
               accepted.set(source, (accepted.get(source) ?? 0) + 1);
+              completedAccepted += 1;
+            } else {
+              completedRefused += 1;
+            }
+            completedBySource.set(
+              source,
+              (completedBySource.get(source) ?? 0) + 1
+            );
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-      for (const source of SOURCE_NAMES)
-        assert.isAtLeast(accepted.get(source) ?? 0, 60, source);
+      assert.strictEqual(completedAccepted + completedRefused, runs);
+      assert.isAbove(completedAccepted, 0);
+      assert.isAbove(completedRefused, 0);
+      assert.strictEqual(Num.sumAll(completedBySource.values()), runs);
+      for (const source of SOURCE_NAMES) {
+        const sourceAccepted = accepted.get(source) ?? 0;
+        assert.isAtLeast(sourceAccepted, 60, source);
+        assert.isAbove(
+          completedBySource.get(source) ?? 0,
+          sourceAccepted,
+          source
+        );
+      }
     }),
   30_000
 );

@@ -1,10 +1,10 @@
 import { assert, it } from "@effect/vitest";
-import { exhaustive } from "@milkenjoyer/formal/mbt";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
 
+import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import { edit } from "../specs-anchors-harness.fake.ts";
 import { referenceProblems } from "../specs-anchors-tests.ts";
 import { referencesOf } from "../specs-anchors.ts";
@@ -29,15 +29,21 @@ export const registerProbeTests = () => {
     "resolves a formal probe to exactly one enabled test in its own file",
     () =>
       Effect.gen(function* () {
+        const nameKeys = R.keys(names);
+        const counts = [0, 1, 2] as const;
+        const collectedFlags = [false, true] as const;
+        const completedValid = new Set<string>();
+        const completedInvalid = new Set<string>();
         const result = yield* exhaustive({
           axes: {
-            name: R.keys(names),
+            name: nameKeys,
             state: states,
-            count: [0, 1, 2],
-            collected: [false, true],
+            count: counts,
+            collected: collectedFlags,
           },
           prop: ({ name, state, count, collected }) =>
             Effect.sync(() => {
+              const key = `${name}:${state}:${String(count)}:${String(collected)}`;
               const [query, matches] = names[name];
               const test = {
                 title: "outer > inner > cost ($1) + [x]?",
@@ -60,9 +66,36 @@ export const registerProbeTests = () => {
               const valid =
                 collected && count === 1 && matches && state === "run";
               assert.strictEqual(problems.length, valid ? 0 : 1);
+              if (valid) completedValid.add(key);
+              else completedInvalid.add(key);
             }),
         });
         assert.strictEqual(result._tag, "Passed", JSON.stringify(result));
+        const cells = Arr.flatMap(nameKeys, (name) =>
+          Arr.flatMap(states, (state) =>
+            Arr.flatMap(counts, (count) =>
+              Arr.map(collectedFlags, (collected) => ({
+                key: `${name}:${state}:${String(count)}:${String(collected)}`,
+                valid:
+                  collected && count === 1 && names[name][1] && state === "run",
+              }))
+            )
+          )
+        );
+        assert.sameMembers(
+          [...completedValid],
+          Arr.map(
+            Arr.filter(cells, (c) => c.valid),
+            (c) => c.key
+          )
+        );
+        assert.sameMembers(
+          [...completedInvalid],
+          Arr.map(
+            Arr.filter(cells, (c) => !c.valid),
+            (c) => c.key
+          )
+        );
       })
   );
 

@@ -2,6 +2,7 @@
   "mbt": {
     "packages/ops/src/specs-anchors.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/ops/src/specs-anchors.ts",
         ".github/workflows/ready.yml",
         "packages/ops/src/specs-anchors-harness.fake.ts",
@@ -212,6 +213,36 @@
           "find": "references.push({ file: path, at, name: test });",
           "replace": "references.slice(0);",
           "killedBy": "preserves the file and title of every break and model twin"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"twin\"] === \"valid\"\n            ? Effect.void",
+          "killedBy": "preserves the file and title of every break and model twin"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"edit\"] === \"noop\"\n            ? Effect.void",
+          "killedBy": "accepts a triple only when its find occurs once in a regular file inside the root and no triple repeats"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"kind\"] === \"linked\"\n            ? Effect.void",
+          "killedBy": "refuses a manifest that is malformed, repeats a key, or cannot be read, now or at the base"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"subject\"] === \"repeated\"\n            ? Effect.void",
+          "killedBy": "audits the proof and security sections like the mutation suites"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"state\"] === \"run\"\n            ? Effect.void",
+          "killedBy": "resolves a formal probe to exactly one enabled test in its own file"
         }
       ],
       "timeoutSeconds": 120

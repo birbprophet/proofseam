@@ -75,15 +75,18 @@ export const registerStagingAndClosureTests = () => {
     "reads external oleans without following links and detects staged tampering",
     () =>
       Effect.gen(function* () {
+        const faults = [
+          "intact",
+          "missing",
+          "linkOutside",
+          "linkParent",
+          "directory",
+        ] as const;
+        const completedReadIntact = new Set<string>();
+        const completedReadRefused = new Set<string>();
         const reads = yield* exhaustive({
           axes: {
-            fault: [
-              "intact",
-              "missing",
-              "linkOutside",
-              "linkParent",
-              "directory",
-            ] as const,
+            fault: faults,
           },
           prop: ({ fault }) =>
             withRoot((root) =>
@@ -98,15 +101,29 @@ export const registerStagingAndClosureTests = () => {
                 );
                 if (refusal !== undefined) {
                   assertRefused(result, "unaudited-import", refusal, fault);
+                  completedReadRefused.add(fault);
                   return;
                 }
                 assert.isTrue(Result.isSuccess(result), fault);
-                if (Result.isSuccess(result))
+                if (Result.isSuccess(result)) {
                   assert.strictEqual(decodeUtf8(result.success), "bytes");
+                  completedReadIntact.add(fault);
+                }
               })
             ),
         });
         passed(reads);
+        assert.sameMembers([...completedReadIntact], ["intact"]);
+        assert.sameMembers(
+          [...completedReadRefused],
+          Arr.filter(faults, (f) => f !== "intact")
+        );
+        let expectedTamperLink = 0;
+        let expectedTamperBytes = 0;
+        let expectedTamperClean = 0;
+        let completedTamperLink = 0;
+        let completedTamperBytes = 0;
+        let completedTamperClean = 0;
         const tamper = yield* checkTape({
           seed: 0x218_002,
           runs: 60,
@@ -126,6 +143,9 @@ export const registerStagingAndClosureTests = () => {
                   return { moduleName: `Dep.M${String(i)}`, sha256: sha("ok") };
                 });
                 const changed = hit < size;
+                if (!changed) expectedTamperClean += 1;
+                else if (link) expectedTamperLink += 1;
+                else expectedTamperBytes += 1;
                 const target = path.join(
                   stageDir,
                   "Dep",
@@ -139,7 +159,7 @@ export const registerStagingAndClosureTests = () => {
                 const result = attempt(() =>
                   recheckStagedOleans({ stageDir, oleans })
                 );
-                if (changed)
+                if (changed) {
                   assertRefused(
                     result,
                     link ? "process-failed" : "spoofing",
@@ -148,11 +168,26 @@ export const registerStagingAndClosureTests = () => {
                       : new RegExp(`during verification: Dep.M${String(hit)}`),
                     String(hit)
                   );
-                else assert.isTrue(Result.isSuccess(result));
+                  if (link) completedTamperLink += 1;
+                  else completedTamperBytes += 1;
+                } else {
+                  assert.isTrue(Result.isSuccess(result));
+                  completedTamperClean += 1;
+                }
               })
             ),
         });
         passed(tamper);
+        assert.isAtLeast(expectedTamperLink, 1);
+        assert.isAtLeast(expectedTamperBytes, 1);
+        assert.isAtLeast(expectedTamperClean, 1);
+        assert.strictEqual(completedTamperLink, expectedTamperLink);
+        assert.strictEqual(completedTamperBytes, expectedTamperBytes);
+        assert.strictEqual(completedTamperClean, expectedTamperClean);
+        assert.strictEqual(
+          completedTamperLink + completedTamperBytes + completedTamperClean,
+          60
+        );
       }),
     { timeout: 60_000 }
   );
@@ -162,6 +197,10 @@ export const registerStagingAndClosureTests = () => {
     () =>
       Effect.gen(function* () {
         const seen = new Set<string>();
+        let expectedAllowed = 0;
+        let expectedRefused = 0;
+        let completedAllowed = 0;
+        let completedRefused = 0;
         const rootsFor = (aeneas: boolean) =>
           resolveDepPolicy({
             leanPaths: ["/ext"],
@@ -243,6 +282,8 @@ export const registerStagingAndClosureTests = () => {
                       reachable.has(imp) ||
                       Arr.some(TOOLCHAIN_IMPORTS, (ok) => ok === imp)
                   );
+                if (allowed) expectedAllowed += 1;
+                else expectedRefused += 1;
                 const written = new Map<string, string>();
                 const inspected: Array<string> = [];
                 const result = yield* Effect.result(
@@ -266,9 +307,6 @@ export const registerStagingAndClosureTests = () => {
                 const seedShadow = Arr.some(seeds, (m) =>
                   Str.startsWith(shadow ?? "none")(m)
                 );
-                if (allowed) seen.add("allowed");
-                else if (!shadowed) seen.add("unaudited");
-                else seen.add(seedShadow ? "seed-shadow" : "transitive-shadow");
                 assert.isFalse(
                   Arr.some([...written.values()], Str.startsWith("Hidden"))
                 );
@@ -281,6 +319,10 @@ export const registerStagingAndClosureTests = () => {
                       : /Unaudited external import/,
                     JSON.stringify({ aeneas, shadow, seeds, graph })
                   );
+                  completedRefused += 1;
+                  if (!shadowed) seen.add("unaudited");
+                  else
+                    seen.add(seedShadow ? "seed-shadow" : "transitive-shadow");
                   return;
                 }
                 assert.isTrue(Result.isSuccess(result), JSON.stringify(result));
@@ -293,10 +335,17 @@ export const registerStagingAndClosureTests = () => {
                 assert.sameMembers([...written.values()], [...reachable]);
                 for (const o of result.success)
                   assert.strictEqual(o.sha256, sha(o.moduleName));
+                completedAllowed += 1;
+                seen.add("allowed");
               })
             ),
         });
         passed(verdict);
+        assert.isAtLeast(expectedAllowed, 1);
+        assert.isAtLeast(expectedRefused, 1);
+        assert.strictEqual(completedAllowed, expectedAllowed);
+        assert.strictEqual(completedRefused, expectedRefused);
+        assert.strictEqual(completedAllowed + completedRefused, 400);
         assert.sameMembers(
           [...seen],
           ["allowed", "unaudited", "seed-shadow", "transitive-shadow"]

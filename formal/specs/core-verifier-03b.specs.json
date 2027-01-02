@@ -2,6 +2,8 @@
   "mbt": {
     "packages/core/src/verifier/olean-deps.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/tape-replay.fake.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -292,6 +294,42 @@
           "find": "present(P.join(projectDir, root))",
           "replace": "false",
           "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"hidden\"] === false\n            ? Effect.void",
+          "killedBy": "separates external imports from project source and rejects unlisted external modules"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"fault\"] === \"intact\"\n            ? Effect.void",
+          "killedBy": "reads external oleans without following links and detects staged tampering"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"index\"] === 0\n            ? Effect.void",
+          "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"kind\"] === \"intact\"\n            ? Effect.void",
+          "killedBy": "accepts only complete inspector transcripts for the requested modules"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"a\"] === \"file\"\n            ? Effect.void",
+          "killedBy": "resolves an external root only when exactly one search directory holds it"
+        },
+        {
+          "file": "packages/core/src/tape-replay.fake.ts",
+          "find": "        prop: (value) => o.prop(value, run),\n",
+          "replace": "        prop: (value) => (run === 1 ? Effect.void : o.prop(value, run)),\n",
+          "killedBy": "gives two verifications one spec hash exactly when budget and pin policy agree"
         }
       ]
     }
