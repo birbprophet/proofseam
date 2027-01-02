@@ -70,8 +70,15 @@ it.effect(
       const completedSound = new Set<string>();
       const completedUnsound = new Set<string>();
       const completedNoneSizes = new Set<number>();
+      let expectedSoundRuns = 0;
+      let expectedUnsoundRuns = 0;
       let completedSoundRuns = 0;
       let completedUnsoundRuns = 0;
+      let completedVacuityChecks = 0;
+      let completedVacuityConsistent = 0;
+      let completedVacuityInconsistent = 0;
+      let completedOlderSound = 0;
+      let completedFreshSound = 0;
       const verdict = yield* checkTape({
         seed: 0x243_001,
         runs: 1_200,
@@ -116,6 +123,8 @@ it.effect(
             const sound =
               fault === "none" ||
               (size === 0 && ["stale", "swapped", "repeated"].includes(fault));
+            if (sound) expectedSoundRuns += 1;
+            else expectedUnsoundRuns += 1;
             const label = JSON.stringify({ fault, size, texts });
             const decoded = Schema.decodeResult(C.VerificationReceipt)(receipt);
             assert.strictEqual(Result.isSuccess(decoded), sound, label);
@@ -139,6 +148,9 @@ it.effect(
                       consistent,
                       label
                     );
+                    completedVacuityChecks += 1;
+                    if (consistent) completedVacuityConsistent += 1;
+                    else completedVacuityInconsistent += 1;
                   }
               const digest = C.receiptDigest(receipt);
               assert.strictEqual(digest, referenceDigest(receipt), label);
@@ -158,6 +170,8 @@ it.effect(
               );
               completedSound.add(fault);
               if (fault === "none") completedNoneSizes.add(size);
+              if (older) completedOlderSound += 1;
+              else completedFreshSound += 1;
               completedSoundRuns += 1;
             } else {
               completedUnsound.add(fault);
@@ -187,7 +201,16 @@ it.effect(
         ]
       );
       assert.sameMembers([...completedNoneSizes], [0, 1, 2, 3]);
+      assert.isAtLeast(expectedSoundRuns, 1);
+      assert.isAtLeast(expectedUnsoundRuns, 1);
+      assert.strictEqual(completedSoundRuns, expectedSoundRuns);
+      assert.strictEqual(completedUnsoundRuns, expectedUnsoundRuns);
       assert.strictEqual(completedSoundRuns + completedUnsoundRuns, 1_200);
+      assert.strictEqual(completedVacuityChecks, expectedSoundRuns * 12);
+      assert.isAtLeast(completedVacuityConsistent, 1);
+      assert.isAtLeast(completedVacuityInconsistent, 1);
+      assert.isAtLeast(completedOlderSound, 1);
+      assert.isAtLeast(completedFreshSound, 1);
     }),
   TIMEOUT
 );
@@ -197,6 +220,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
+      let expectedSound = 0;
+      let expectedUnsound = 0;
+      let completedSound = 0;
+      let completedUnsound = 0;
       const verdict = yield* checkTape({
         seed: 0x243_008,
         runs: 600,
@@ -208,6 +235,8 @@ it.effect(
             const sound =
               picks.length > 0 &&
               Arr.every(picks, (n, i) => i === 0 || n > (picks[i - 1] ?? 9));
+            if (sound) expectedSound += 1;
+            else expectedUnsound += 1;
             const empty: C.VerificationReceipt = {
               moduleName: "Main",
               specHash: C.sha256Digest("spec"),
@@ -220,7 +249,6 @@ it.effect(
             };
             const receipt = { ...empty, forbiddenDecls: names };
             const label = JSON.stringify(names);
-            seen.add(String(sound));
             assert.strictEqual(
               Schema.is(C.VerificationReceipt)(receipt),
               sound,
@@ -236,9 +264,17 @@ it.effect(
               C.receiptDigest(empty),
               label
             );
+            if (sound) completedSound += 1;
+            else completedUnsound += 1;
+            seen.add(String(sound));
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(expectedSound, 1);
+      assert.isAtLeast(expectedUnsound, 1);
+      assert.strictEqual(completedSound, expectedSound);
+      assert.strictEqual(completedUnsound, expectedUnsound);
+      assert.strictEqual(completedSound + completedUnsound, 600);
       assert.sameMembers([...seen], ["true", "false"]);
     }),
   TIMEOUT
