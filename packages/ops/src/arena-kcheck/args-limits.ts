@@ -7,6 +7,7 @@ import * as Str from "effect/String";
 import { runtimeOps } from "./runtime.ts";
 import {
   DEFAULT_LIMIT_FLAGS,
+  DEFAULT_SAMPLE_FILE_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   type LimitFlag,
   type LimitsCliOptions,
@@ -55,6 +56,20 @@ const isForwardedJobsArg = (arg: string): boolean =>
   arg === "--jobs" ||
   Str.startsWith("-j")(arg) ||
   Str.startsWith("--jobs=")(arg);
+
+export const resolveLimitsFileTimeoutMs = (options: {
+  readonly fileTimeoutMs: number | undefined;
+  readonly sample: number | undefined;
+  readonly timeoutMs: number;
+}): number | undefined => {
+  if (options.fileTimeoutMs !== undefined) {
+    return options.fileTimeoutMs;
+  }
+  if (options.sample === undefined) {
+    return undefined;
+  }
+  return Math.max(DEFAULT_SAMPLE_FILE_TIMEOUT_MS, options.timeoutMs);
+};
 
 export const parseLimitsArgs = (
   args: ReadonlyArray<string>

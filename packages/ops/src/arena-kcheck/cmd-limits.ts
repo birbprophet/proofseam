@@ -6,7 +6,7 @@ import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-import { parseLimitsArgs } from "./args-limits.ts";
+import { parseLimitsArgs, resolveLimitsFileTimeoutMs } from "./args-limits.ts";
 import { corpusOps } from "./corpus.ts";
 import { compareLimits } from "./limits-compare.ts";
 import { classifyLimitProbe, formatLimitRow } from "./limits-search.ts";
@@ -14,7 +14,6 @@ import { CorpusError, resolveBuildPaths, ROOT, runtimeOps } from "./runtime.ts";
 import { parseSha256Sums } from "./stats-parity.ts";
 import {
   DEFAULT_ROUND_NAME,
-  DEFAULT_SAMPLE_FILE_TIMEOUT_MS,
   type LimitComparisonSummary,
   type LimitFlag,
   PINNED_ARENA_COUNTS,
@@ -207,9 +206,11 @@ const runLimits = async (args: ReadonlyArray<string>): Promise<void> => {
           };
 
     const jobsCount = Number(opts.jobs);
-    const effectiveFileTimeoutMs =
-      opts.fileTimeoutMs ??
-      (opts.sample !== undefined ? DEFAULT_SAMPLE_FILE_TIMEOUT_MS : undefined);
+    const effectiveFileTimeoutMs = resolveLimitsFileTimeoutMs({
+      fileTimeoutMs: opts.fileTimeoutMs,
+      sample: opts.sample,
+      timeoutMs: opts.timeoutMs,
+    });
 
     process.stdout.write(`bin=${bin}\n`);
     process.stdout.write(`ref=${refBin}\n`);

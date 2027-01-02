@@ -85,7 +85,7 @@ it.effect(
 
 it.effect(
   "parseDiffArgs and parseLimitsArgs validate options and fail closed on invalid args",
-  () => Effect.sync(testParseDiffAndLimitsArgs)
+  testParseDiffAndLimitsArgs
 );
 
 it.effect(

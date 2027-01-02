@@ -10,7 +10,10 @@ import { parityCmdOps } from "./arena-kcheck/cmd-parity.ts";
 
 export { parseBuildArgs } from "./arena-kcheck/args-build.ts";
 export { parseDiffArgs } from "./arena-kcheck/args-diff.ts";
-export { parseLimitsArgs } from "./arena-kcheck/args-limits.ts";
+export {
+  parseLimitsArgs,
+  resolveLimitsFileTimeoutMs,
+} from "./arena-kcheck/args-limits.ts";
 export { compareLimits } from "./arena-kcheck/limits-compare.ts";
 export {
   classifyLimitProbe,
@@ -41,6 +44,7 @@ export {
   DEFAULT_LIMIT_CAPS,
   DEFAULT_LIMIT_FLAGS,
   DEFAULT_SAMPLE_FILE_TIMEOUT_MS,
+  DEFAULT_TIMEOUT_MS,
   type DiffCliOptions,
   type InstructionDiffSummary,
   type LimitComparisonRow,
