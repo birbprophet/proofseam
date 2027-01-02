@@ -173,6 +173,7 @@
     },
     "packages/core/src/realize/proc-staging.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/realize/proc.ts",
         "packages/core/src/staged-exec.ts",
         "packages/core/src/realize/trace-diff.ts",
@@ -252,6 +253,18 @@
           "find": "? [\"staged\", \"direct\"] :",
           "replace": "? [\"direct\"] :",
           "killedBy": "holds one executable identity through every launch of an invocation"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"leg\"] === \"staged\"\n            ? Effect.void",
+          "killedBy": "runs a command only when its bytes match the identity the caller asked for"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"swap\"] === \"rename\"\n            ? Effect.void",
+          "killedBy": "runs the verified bytes in one sealed view beside more siblings than bwrap accepts arguments for"
         }
       ],
       "timeoutSeconds": 120

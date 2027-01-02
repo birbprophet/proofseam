@@ -91,6 +91,10 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const seen = new Set<string>();
+      let expectedAccepted = 0;
+      let expectedRefused = 0;
+      let completedAccepted = 0;
+      let completedRefused = 0;
       const verdict = yield* checkTape({
         seed: 0x217_001,
         runs: 1_500,
@@ -109,25 +113,36 @@ it.effect(
         },
         prop: (sample) =>
           Effect.sync(() => {
+            if (sample.fault === "none") expectedAccepted += 1;
+            else expectedRefused += 1;
             const name = render(sample);
             const label = JSON.stringify(name);
-            seen.add(`${sample.fault} ${String(sample.scoped)}`);
             const result = parsed(["first", name, "last"]);
             assert.strictEqual(
               Result.isSuccess(result),
               sample.fault === "none",
               label
             );
-            if (Result.isSuccess(result))
+            if (Result.isSuccess(result)) {
               assert.deepStrictEqual(
                 [...result.success.auxSet],
                 Arr.dedupe(["first", name, "last"]),
                 label
               );
-            else assert.strictEqual(result.failure.code, "spoofing", label);
+              completedAccepted += 1;
+            } else {
+              assert.strictEqual(result.failure.code, "spoofing", label);
+              completedRefused += 1;
+            }
+            seen.add(`${sample.fault} ${String(sample.scoped)}`);
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.isAtLeast(expectedAccepted, 1);
+      assert.isAtLeast(expectedRefused, 1);
+      assert.strictEqual(completedAccepted, expectedAccepted);
+      assert.strictEqual(completedRefused, expectedRefused);
+      assert.strictEqual(completedAccepted + completedRefused, 1_500);
       for (const fault of FAULTS)
         for (const scoped of [true, false])
           assert.isTrue(seen.has(`${fault} ${String(scoped)}`), fault);

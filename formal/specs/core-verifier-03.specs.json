@@ -231,6 +231,12 @@
           "find": "| .thmInfo v => return (c, [], [v.type, v.value])",
           "replace": "| .thmInfo v => return (c, [], [v.type])",
           "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
+        },
+        {
+          "file": "packages/core/src/tape-replay.fake.ts",
+          "find": "          o.prop(replayed, run)\n",
+          "replace": "          (replayed as { readonly kind?: unknown } | null)?.kind === \"theorem\" ? Effect.void : o.prop(replayed, run)\n",
+          "killedBy": "follows opaque values like the reference collector, attributes exactly the reachable axioms, and refuses undeclared ones"
         }
       ]
     },

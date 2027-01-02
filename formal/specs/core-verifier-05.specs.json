@@ -83,6 +83,7 @@
     },
     "packages/core/src/verifier/name-grammar.mbt.test.ts": {
       "covers": [
+        "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/types.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
@@ -126,6 +127,12 @@
           "find": "|'(?!:)",
           "replace": "",
           "killedBy": "accepts compiler hygiene names in driver rows and still refuses every spoofed delimiter"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"axiom\"] !== \"Main.gift\"\n            ? Effect.void",
+          "killedBy": "keeps hygiene names out of caller-supplied axiom lists"
         }
       ]
     },

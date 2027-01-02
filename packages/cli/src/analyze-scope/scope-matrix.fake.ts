@@ -55,14 +55,29 @@ export const registerScopeMatrixTests = () => {
     () =>
       withConsumer((dir) =>
         Effect.gen(function* () {
+          const vias = [
+            "flags",
+            "config",
+            "override",
+            "mcp",
+            "witness",
+          ] as const;
+          const completedMcpRefused = new Set<string>();
+          const completedMcpAccepted = new Set<string>();
+          const completedWitnessRefused = new Set<string>();
+          const completedWitnessAccepted = new Set<string>();
+          const completedConfigCheckAccepted = new Set<string>();
+          const completedCliRefused = new Set<string>();
+          const completedCliAccepted = new Set<string>();
           const verdict = yield* exhaustive({
             axes: {
               include: INCLUDE_KEYS,
               exclude: EXCLUDE_KEYS,
-              via: ["flags", "config", "override", "mcp", "witness"] as const,
+              via: vias,
             },
             prop: ({ include, exclude, via }) =>
               Effect.gen(function* () {
+                const key = `${include}:${exclude}:${via}`;
                 const cwd = plant(dir);
                 const [inc, exc] = [INCLUDES[include], EXCLUDES[exclude]];
                 const scoped =
@@ -86,11 +101,15 @@ export const registerScopeMatrixTests = () => {
                     yield* callMcpTool("proofseam_analyze", { cwd, ...scope })
                   );
                   assert.strictEqual(called.isError, refused);
-                  if (!refused)
+                  if (!refused) {
                     assert.strictEqual(
                       called.structuredContent["scannedFiles"],
                       files.length
                     );
+                    completedMcpAccepted.add(key);
+                  } else {
+                    completedMcpRefused.add(key);
+                  }
                   return;
                 }
                 if (via === "witness") {
@@ -137,6 +156,9 @@ export const registerScopeMatrixTests = () => {
                       Arr.join([analysis.message, ...shown], "\n"),
                       ran.success.output
                     );
+                    completedWitnessAccepted.add(key);
+                  } else {
+                    completedWitnessRefused.add(key);
                   }
                   return;
                 }
@@ -176,12 +198,15 @@ export const registerScopeMatrixTests = () => {
                       cwd,
                     ]);
                     for (const line of shown) assert.include(json.output, line);
+                    completedConfigCheckAccepted.add(key);
                   }
                 }
                 if (refused) {
                   assert.isTrue(Result.isFailure(ran));
-                  if (Result.isFailure(ran))
+                  if (Result.isFailure(ran)) {
                     assert.strictEqual(ran.failure.code, "usage");
+                    completedCliRefused.add(key);
+                  }
                   return;
                 }
                 const report = yield* reportOf(ran);
@@ -204,9 +229,58 @@ export const registerScopeMatrixTests = () => {
                       }
                     : undefined
                 );
+                completedCliAccepted.add(key);
               }),
           });
           assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+          const allCells = Arr.flatMap(INCLUDE_KEYS, (include) =>
+            Arr.flatMap(EXCLUDE_KEYS, (exclude) => {
+              const files = Arr.filter(
+                Arr.fromIterable<string>(INCLUDES[include].files),
+                (f) => !Arr.some(EXCLUDES[exclude].files, (x) => x === f)
+              );
+              const refused = include === "typo" || files.length === 0;
+              return Arr.map(vias, (via) => ({
+                key: `${include}:${exclude}:${via}`,
+                via,
+                refused,
+              }));
+            })
+          );
+          const keysWhere = (pred: (c: (typeof allCells)[number]) => boolean) =>
+            Arr.map(Arr.filter(allCells, pred), (c) => c.key);
+          assert.sameMembers(
+            [...completedMcpRefused],
+            keysWhere((c) => c.via === "mcp" && c.refused)
+          );
+          assert.sameMembers(
+            [...completedMcpAccepted],
+            keysWhere((c) => c.via === "mcp" && !c.refused)
+          );
+          assert.sameMembers(
+            [...completedWitnessRefused],
+            keysWhere((c) => c.via === "witness" && c.refused)
+          );
+          assert.sameMembers(
+            [...completedWitnessAccepted],
+            keysWhere((c) => c.via === "witness" && !c.refused)
+          );
+          assert.sameMembers(
+            [...completedConfigCheckAccepted],
+            keysWhere((c) => c.via === "config" && !c.refused)
+          );
+          assert.sameMembers(
+            [...completedCliRefused],
+            keysWhere(
+              (c) => c.via !== "mcp" && c.via !== "witness" && c.refused
+            )
+          );
+          assert.sameMembers(
+            [...completedCliAccepted],
+            keysWhere(
+              (c) => c.via !== "mcp" && c.via !== "witness" && !c.refused
+            )
+          );
         })
       ).pipe(Effect.provide(NodeServices.layer)),
     { timeout: 60_000 }

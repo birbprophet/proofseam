@@ -192,6 +192,8 @@ it.live(
         for (const item of legRuns) collected.push(item);
       }
       const observed = new Map(collected);
+      const completedRefused = new Set<string>();
+      const completedRan = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
           order: orders,
@@ -216,9 +218,22 @@ it.live(
               } else
                 assert.strictEqual(settled(trace).receipt.ticksChecked, 1, key);
             }
+            if (leg === "refused") completedRefused.add(key);
+            else completedRan.add(key);
           }),
       });
       assert.strictEqual(verdict.runs, 9 * LEGS.length);
+      const traceKeys = (refused: boolean) =>
+        Arr.flatMap(orders, (order) =>
+          Arr.flatMap(starts, (start) =>
+            Arr.map(
+              Arr.filter(LEGS, (leg) => (leg === "refused") === refused),
+              (leg) => `${String(order)} ${String(start)} ${leg}`
+            )
+          )
+        );
+      assert.sameMembers([...completedRefused], traceKeys(true));
+      assert.sameMembers([...completedRan], traceKeys(false));
     }),
   60_000
 );
@@ -363,6 +378,8 @@ it.live(
           ),
       });
       const observed = new Map(collected);
+      const completedRefused = new Set<string>();
+      const completedRan = new Set<string>();
       const verdict = yield* exhaustive({
         axes: {
           siblings: siblingCounts,
@@ -378,6 +395,7 @@ it.live(
               assert.isTrue(entry.refused, key);
               assert.strictEqual(entry.code, 1, key);
               assert.isFalse(entry.made, key);
+              completedRefused.add(key);
               return;
             }
             assert.isFalse(entry.refused, key);
@@ -402,9 +420,21 @@ it.live(
               assert.match(slow.stderr, /timed out after 300ms/u, key);
             }
             assert.isFalse(entry.late, key);
+            completedRan.add(key);
           }),
       });
       assert.strictEqual(verdict.runs, 4 * LEGS.length);
+      const streamKeys = (refused: boolean) =>
+        Arr.flatMap(siblingCounts, (siblings) =>
+          Arr.flatMap(linkedFlags, (linked) =>
+            Arr.map(
+              Arr.filter(LEGS, (leg) => (leg === "refused") === refused),
+              (leg) => `${String(siblings)} ${String(linked)} ${leg}`
+            )
+          )
+        );
+      assert.sameMembers([...completedRefused], streamKeys(true));
+      assert.sameMembers([...completedRan], streamKeys(false));
     }),
   60_000
 );
