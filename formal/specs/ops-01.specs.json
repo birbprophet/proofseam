@@ -138,6 +138,7 @@
         "packages/ops/src/select-shards-lib/specs.ts",
         "packages/ops/src/select-shards-lib/runtime-and-packing.ts"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/ops/src/select-shards-lib/routing.ts",

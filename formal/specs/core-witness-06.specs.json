@@ -12,6 +12,7 @@
         "packages/core/src/witness/zero-magic-constant-2.mbt.test.ts",
         "packages/core/src/witness/zero-magic-constant-3.mbt.test.ts"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/core/src/contract/zero-magic-constant.ts",
