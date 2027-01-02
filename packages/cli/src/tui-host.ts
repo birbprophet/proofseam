@@ -2,6 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { NodeServices } from "@effect/platform-node";
+import type * as OpenTuiHost from "@effect/ui-opentui/OpenTuiHost";
 import * as A from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -13,6 +14,7 @@ import * as Layer from "effect/Layer";
 import { Path } from "effect/Path";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
+import * as S from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as T from "effect/String";
 
@@ -126,19 +128,34 @@ const watchStream = (cwd: string): Stream.Stream<Tui.WatchMsg> =>
     })
   );
 
-export const loadHost = async () => {
-  Runtime.resolveRuntime("@effect/ui-opentui")(
-    "@effect/ui-opentui/OpenTuiHost"
+const decodeOpenTuiHost = S.decodeUnknownSync(
+  S.declare(
+    (value): value is Pick<typeof OpenTuiHost, "run"> =>
+      Sh.isRec(value) && typeof value["run"] === "function"
+  )
+);
+
+export const loadHost = async (fromDir?: string) => {
+  const { file } = Runtime.resolveRuntime("@effect/ui-opentui")(
+    "@effect/ui-opentui/OpenTuiHost",
+    fromDir
   );
-  Tui.prepareTerminal();
-  const host = await import("@effect/ui-opentui/OpenTuiHost");
-  if (typeof host.run !== "function")
+  if (fromDir === undefined) {
+    Tui.prepareTerminal();
+  } else {
+    Tui.prepareTerminal(fromDir);
+  }
+  const host = await Runtime.importResolved({
+    file,
+    loadNative: () => import("@effect/ui-opentui/OpenTuiHost"),
+  });
+  if (!Sh.isRec(host) || typeof host["run"] !== "function")
     throw Runtime.failure("@effect/ui-opentui")("invalid host exports");
-  return host;
+  return decodeOpenTuiHost(host);
 };
 
 export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
-  const OpenTuiHost = await loadHost().catch((cause: unknown) => {
+  const OpenTuiHost = await loadHost(input.cwd).catch((cause: unknown) => {
     process.stderr.write(
       `tui: ${Runtime.failure("@effect/ui-opentui")(cause).message}\n`
     );

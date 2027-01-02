@@ -184,8 +184,80 @@
           "find": "\"default\": \"./dist/index.mjs\"",
           "replace": "\"default\": \"./dist/contract.mjs\"",
           "killedBy": "packed CLI runs lightweight commands and refuses missing formal"
+        },
+        {
+          "file": "packages/cli/package.json",
+          "find": "    \"spock-cli\": {\n      \"optional\": true\n    },",
+          "replace": "    \"spock-cli\": {\n      \"optional\": false\n    },",
+          "killedBy": "packed CLI runs lightweight commands and refuses missing formal"
         }
       ]
+    },
+    "packages/cli/src/spock-drift.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/spock-drift.ts",
+        "packages/cli/src/runtime.ts",
+        "packages/cli/src/stateful-drift-models.ts",
+        "packages/cli/src/formal-runner.ts",
+        "packages/cli/package.json"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "  if (override !== \"\") {\n    const version = verifySpockBinary(override);\n    return { binary: override, version, source: \"env\" };\n  }\n",
+          "replace": "",
+          "killedBy": "spock binary discovery resolves SPOCK_BIN, peer packages, formal-shared spock-cli, and PATH while refusing mismatches fail-closed"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "  checkVersion(\"spock-cli\")(found);\n  return found;",
+          "replace": "  return found;",
+          "killedBy": "spock binary discovery resolves SPOCK_BIN, peer packages, formal-shared spock-cli, and PATH while refusing mismatches fail-closed"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "  if (probe.status !== 0)\n    throw failure(\"spock-cli\")(",
+          "replace": "  if (false)\n    throw failure(\"spock-cli\")(",
+          "killedBy": "spock binary discovery resolves SPOCK_BIN, peer packages, formal-shared spock-cli, and PATH while refusing mismatches fail-closed"
+        },
+        {
+          "file": "packages/cli/src/runtime.ts",
+          "find": "  if (override !== \"\") {\n    verifySpockBinary(override);\n    return;\n  }",
+          "replace": "  if (override !== \"\") {\n    return;\n  }",
+          "killedBy": "formal preflight refuses mismatched SPOCK_BIN and missing or mismatched formal spock-cli"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "  if (report.model !== \"drift\")",
+          "replace": "  if (false)",
+          "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "  if (report.unchecked.length > 0)",
+          "replace": "  if (false)",
+          "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "    if (input.exitCode !== 0 || !report.passed)",
+          "replace": "    if (false)",
+          "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
+        },
+        {
+          "file": "packages/cli/src/spock-drift.ts",
+          "find": "    if (report.trace.length < 1)",
+          "replace": "    if (false)",
+          "killedBy": "spock drift output parser enforces strict schema, model, spec, exit code, and trace invariants"
+        },
+        {
+          "file": "packages/cli/src/stateful-drift-models.ts",
+          "find": "    if ((values?.[0] ?? -1) !== result.steps)",
+          "replace": "    if (false)",
+          "killedBy": "aggregate stateful-drift runs with peer z3-solver and spock-cli without @milkenjoyer/formal and refuses missing or mismatched spock-cli"
+        }
+      ],
+      "timeoutSeconds": 120
     },
     "packages/cli/src/formal-runner.mbt.test.ts": {
       "covers": [

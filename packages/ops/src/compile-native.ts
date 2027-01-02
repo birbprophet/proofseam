@@ -7,7 +7,11 @@ import * as Arr from "effect/Array";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
-import { bunSolverEntry, resolveRuntime } from "../../cli/src/runtime.ts";
+import {
+  bunPackageEntry,
+  bunSolverEntry,
+  resolveRuntime,
+} from "../../cli/src/runtime.ts";
 
 const cliDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../cli");
 const entry = join(cliDir, "src", "cli.ts");
@@ -45,11 +49,17 @@ mkdirSync(dirname(outfile), { recursive: true });
 
 const formal = resolveRuntime("@milkenjoyer/formal")("@milkenjoyer/formal/cli");
 const solver = resolveRuntime("z3-solver")("z3-solver");
+const spock = resolveRuntime("spock-cli")("spock-cli/package.json");
 const terminal = resolveRuntime("@effect/ui-opentui")(
   "@effect/ui-opentui/OpenTui"
 );
 if (realpathSync(bunSolverEntry(formal.file)) !== realpathSync(solver.file))
   throw new Error("Native formal and CLI must bundle the same z3-solver");
+if (
+  realpathSync(bunPackageEntry("spock-cli/package.json")(formal.file)) !==
+  realpathSync(spock.file)
+)
+  throw new Error("Native formal and CLI must resolve the same spock-cli");
 const wasm = join(dirname(solver.file), "z3-built.wasm");
 if (!WebAssembly.validate(readFileSync(wasm)))
   throw new Error("Invalid z3-solver z3-built.wasm");
@@ -58,6 +68,7 @@ const encodeVersions = S.encodeSync(
 );
 const versions = {
   "@milkenjoyer/formal": formal.version,
+  "spock-cli": spock.version,
   "z3-solver": solver.version,
   "@effect/ui-opentui": terminal.version,
 };

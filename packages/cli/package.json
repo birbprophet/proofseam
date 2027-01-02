@@ -51,19 +51,40 @@
   "dependencies": {
     "@babel/parser": "catalog:",
     "@effect/platform-node": "catalog:",
-    "@effect/ui-opentui": "catalog:",
-    "@milkenjoyer/formal": "catalog:",
     "effect": "catalog:",
     "smol-toml": "1.9.1",
     "tree-sitter-rust": "0.24.0",
-    "web-tree-sitter": "0.27.3",
-    "z3-solver": "5.5.0"
+    "web-tree-sitter": "0.27.3"
   },
   "devDependencies": {
     "@effect/language-service": "catalog:",
+    "@effect/ui-opentui": "catalog:",
     "@effect/vitest": "catalog:",
+    "@milkenjoyer/formal": "catalog:",
     "@proofseam/core": "workspace:*",
-    "vite-plus": "catalog:"
+    "spock-cli": "0.21.0",
+    "vite-plus": "catalog:",
+    "z3-solver": "5.5.0"
+  },
+  "peerDependencies": {
+    "@effect/ui-opentui": "catalog:",
+    "@milkenjoyer/formal": "catalog:",
+    "spock-cli": "0.21.0",
+    "z3-solver": "5.5.0"
+  },
+  "peerDependenciesMeta": {
+    "@effect/ui-opentui": {
+      "optional": true
+    },
+    "@milkenjoyer/formal": {
+      "optional": true
+    },
+    "spock-cli": {
+      "optional": true
+    },
+    "z3-solver": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=26.14.0"

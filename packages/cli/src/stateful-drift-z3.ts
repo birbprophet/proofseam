@@ -68,8 +68,8 @@ const getZ3 = async (
   return api;
 };
 
-export const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
-  const { init } = await Runtime.loadSolver();
+export const loadDefaultZ3 = async (fromDir?: string): Promise<Z3LowLevel> => {
+  const { init } = await Runtime.loadSolver(fromDir);
   try {
     const wasm = Runtime.embeddedSolver();
     const api = await init(
@@ -119,10 +119,10 @@ export const loadDefaultZ3 = async (): Promise<Z3LowLevel> => {
   }
 };
 
-const resetZ3 = (pool: Z3Pool, api: Z3LowLevel) =>
+const resetZ3 = (pool: Z3Pool, api: Z3LowLevel, fromDir?: string) =>
   E.tryPromise({
     try: async () => {
-      const { killThreads } = await import("z3-solver");
+      const { killThreads } = await Runtime.loadSolver(fromDir);
       if (pool.api === api) pool.api = undefined;
       return killThreads(api.em);
     },

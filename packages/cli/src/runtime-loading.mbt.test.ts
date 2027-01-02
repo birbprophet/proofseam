@@ -101,7 +101,7 @@ it.live(
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        const { consumer, name, version, bin } = installPacked(dir, omitted);
+        const { consumer, name, version, bin } = installPacked(dir, new Set());
         for (const pkg of omitted)
           assert.isFalse(
             fs.existsSync(path.join(consumer, "node_modules", pkg))
@@ -116,6 +116,15 @@ it.live(
             seamId: "example",
             base: shape,
             head: shape,
+          })
+        );
+        putFile(consumer)(
+          "keyed.json",
+          JSON.stringify({
+            kind: "keyed-isolation",
+            seamId: "slim-keyed",
+            initialState: { a: 1, b: 2 },
+            steps: [{ targetKey: "a", event: {}, state: { a: 2, b: 2 } }],
           })
         );
         const verdict = yield* exhaustive({
@@ -302,6 +311,7 @@ it.live("only the installed pins and documented solver ABI are accepted", () =>
         pkg: [
           "@effect/ui-opentui",
           "@milkenjoyer/formal",
+          "spock-cli",
           "z3-solver",
         ] as const,
         version: ["installed", "0.0.1", "99.0.0", "invalid"],
@@ -340,6 +350,7 @@ it.live("native runtime records require each supported version", () =>
       axes: {
         pkg: [
           "@milkenjoyer/formal",
+          "spock-cli",
           "z3-solver",
           "@effect/ui-opentui",
         ] as const,
@@ -378,7 +389,7 @@ it.live(
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        const { consumer, name, bin, version } = installPacked(dir, new Set());
+        const { consumer, name, bin, version } = installPacked(dir, omitted);
         const packed = path.join(consumer, "node_modules", name, bin.proofseam);
         const native = path.join(dir, "bin", "proofseam");
         const fixture = path.join(dir, "project");
