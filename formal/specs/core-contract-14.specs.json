@@ -3,318 +3,322 @@
     "packages/core/src/contract/config-parity-seam.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/config-parity-seam.ts",
+        "packages/core/src/contract/config-parity-seam/evaluate.ts",
+        "packages/core/src/contract/config-parity-seam/extract.ts",
+        "packages/core/src/contract/config-parity-seam/input.ts",
+        "packages/core/src/contract/config-parity-seam/wire-enum.ts",
         "packages/core/src/contract/index.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/input.ts",
           "find": "v.accepted === (v.violations.length === 0)",
           "replace": "true",
           "killedBy": "accepts cross-language constants, exact BigInt/decimal, enums, and tables with permutation-invariant digests"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/input.ts",
           "find": "if (FORBIDDEN_KEYS.has(key)) found.add(key);",
           "replace": "if (false) found.add(key);",
           "killedBy": "rejects prototype-pollution keys, excess properties, traversal paths, and preserves canonical schema diagnostics"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/input.ts",
           "find": "if (typeof seg === \"number\") return \"[*]\";",
           "replace": "if (typeof seg === \"number\") return `[${String(seg)}]`;",
           "killedBy": "rejects prototype-pollution keys, excess properties, traversal paths, and preserves canonical schema diagnostics"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "if (input.parityTable.length === 0) {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "if (group.length > 1) {\n      violations.push({\n        code: \"duplicate-symbol\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"duplicate-symbol\",",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "if (uniqueBindings.length < 2) {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "  return {\n    ok: false,\n    code: \"type-mismatch\",\n    message: `Type mismatch: expected ${expected.kind}, got ${actual.kind}`,\n  };",
           "replace": "  return { ok: true };",
           "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "if (Result.isFailure(e) || Result.isFailure(a) || e.success !== a.success) {",
           "replace": "if (false) {",
           "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "    const useOrdered =\n      ordered || expected.ordered === true || actual.ordered === true;",
           "replace": "const useOrdered = false;",
           "killedBy": "detects Clonkers-style value, enum, table-order, pinned-expected, BigInt, and type drift with exact diffs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "if (sCode(src, i) === 0x2f && sCode(src, i + 1) === 0x2d) {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "if (rhsStop?.kind === \"ident\" && rhsStop.text === \"where\")",
           "replace": "if (false)",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "    if (c === 0x2f && sCode(src, i + 1) === 0x2a) {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "if (decl[\"kind\"] !== \"const\") {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "if (prop[\"computed\"] === true)",
           "replace": "if (false)",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "        if (seen.has(key))\n          return extFail(\n            \"ambiguous-definition\",\n            `Duplicate key in JSON source: ${key}`\n          );",
           "replace": "        if (false)\n          return extFail(\n            \"ambiguous-definition\",\n            `Duplicate key in JSON source: ${key}`\n          );",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "      if (FORBIDDEN_KEYS.has(key))\n        return extFail(\n          \"invalid-selector\",\n          `Forbidden prototype key in selector: ${key}`\n        );\n      segs.push({ kind: \"key\", key });\n      i += key.length;\n      continue;\n    }\n    if (ch === \"[\") {",
           "replace": "      if (false)\n        return extFail(\n          \"invalid-selector\",\n          `Forbidden prototype key in selector: ${key}`\n        );\n      segs.push({ kind: \"key\", key });\n      i += key.length;\n      continue;\n    }\n    if (ch === \"[\") {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "if (externalSources !== undefined && input.sources !== undefined) {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "if (seenSourcePaths.has(s.path)) {",
           "replace": "if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "    if (\n      s.content !== null &&\n      s.content.length > MAX_CONFIG_PARITY_SOURCE_CHARS\n    ) {",
           "replace": "    if (false) {",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "    if (\n      nextTok?.kind === \"symbol\" &&\n      (nextTok.text === \"(\" || nextTok.text === \"{\")\n    )",
           "replace": "if (false)",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "    if (\n      !Number.isSafeInteger(signedNum) ||\n      BigInt(signedNum) !== parsedInt.success\n    )",
           "replace": "if (false)",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Lean constant defined ${String(matches.length)} times: ${selector}`\n    );",
           "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Lean constant defined ${String(matches.length)} times: ${selector}`\n    );",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "if (matches.length > 1)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "replace": "if (false)\n    return extFail(\n      \"ambiguous-definition\",\n      `Rust const defined ${String(matches.length)} times: ${selector}`\n    );",
           "killedBy": "fails closed on comments-only decoys, ambiguous defs, unparseable expressions, bad selectors, and malformed inputs"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "first.wireEnum ? previous : [undefined]",
           "replace": "first.wireEnum ? Arr.take(previous, 1) : [undefined]",
           "killedBy": "preserves member associations through value only wire enum sources"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "peer !== undefined && !(peer.named && item.named)",
           "replace": "peer !== undefined && !(peer.named && !item.named)",
           "killedBy": "preserves member associations through value only wire enum sources"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "namedCount > 1 ? (\"compared\" as const)",
           "replace": "namedCount > 0 ? (\"compared\" as const)",
           "killedBy": "preserves member associations through value only wire enum sources"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "failed.add(peer.bindingKey);",
           "replace": "failed.add(item.bindingKey);",
           "killedBy": "preserves member associations through value only wire enum sources"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "valuesOnly ? wireValues(item.value) : item.value",
           "replace": "valuesOnly ? wireValues(expected) : item.value",
           "killedBy": "models every wire enum pair under permutations and single source changes"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "call.arguments.length !== 1",
           "replace": "call.arguments.length !== 2",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "call.callee.object.name !== spec.local.name",
           "replace": "call.callee.object.name === spec.local.name",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "program.body.length !== (imported === undefined ? 1 : 2)",
           "replace": "program.body.length !== (imported === undefined ? 2 : 3)",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "canonicalSelectorIdentity(b.extractor, b.selector)",
           "replace": "b.selector",
           "killedBy": "preserves member associations through value only wire enum sources"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH",
           "replace": "depth > MAX_CONFIG_PARITY_VALUE_DEPTH + 1",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "imported?.source.value !== \"effect/Schema\"",
           "replace": "imported === undefined",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "imported.importKind !== \"value\"",
           "replace": "imported.importKind === \"type\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "spec?.type !== \"ImportNamespaceSpecifier\"",
           "replace": "spec === undefined",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "names.has(name) || values.has(value)",
           "replace": "names.has(name) && values.has(value)",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "\"declare\" in decl && decl.declare",
           "replace": "\"declare\" in decl && decl.declare && decl.type !== \"TSTypeAliasDeclaration\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "!decl.const",
           "replace": "decl.type === \"TSEnumDeclaration\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "decl.kind !== \"const\"",
           "replace": "decl.kind === \"var\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "!decl.typeParameters",
           "replace": "decl.id.name === selector",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "binding.id.typeAnnotation",
           "replace": "binding.id.type === \"ObjectPattern\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "call.typeArguments ||",
           "replace": "call.arguments.length === 0 ||",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "call.callee.computed ||",
           "replace": "call.callee.object.type === \"Super\" ||",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "return wireFailure(\"Re-exported wire enum\");",
           "replace": "return stringEnum(String(statement.start), false, [[undefined, selector]]);",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "isWireConst(call.typeAnnotation)",
           "replace": "call.typeAnnotation.type !== \"TSUnknownKeyword\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "query.exprName.left.name === selector",
           "replace": "query.exprName.right.name === \"Type\"",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/extract.ts",
           "find": "wireEnum && extractor !== \"ts:export\"",
           "replace": "wireEnum && extractor !== \"rust:enum\" && extractor !== \"ts:export\"",
           "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "first.expected !== undefined || first.ordered !== undefined",
           "replace": "first.expected !== undefined && first.ordered !== undefined",
           "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/evaluate.ts",
           "find": "wireDiagnostic(cmp.message)",
           "replace": "cmp.message",
           "killedBy": "checks wire symbol options and distinguishes Unicode spellings"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/wire-enum.ts",
           "find": "decl.declarations.length !== 1",
           "replace": "decl.declarations.length === 0",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
         },
         {
-          "file": "packages/core/src/contract/config-parity-seam.ts",
+          "file": "packages/core/src/contract/config-parity-seam/input.ts",
           "find": "...(sym.wireEnum === undefined ? {} : { wireEnum: sym.wireEnum }),",
           "replace": "...{},",
           "killedBy": "checks Effect literal arity and refuses unresolved wire enum declarations"
