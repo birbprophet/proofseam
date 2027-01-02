@@ -31,6 +31,9 @@ it.effect(
   "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows",
   () =>
     Effect.gen(function* () {
+      const completedParsed = new Set<string>();
+      const completedStated = new Set<string>();
+      const completedRefused = new Set<string>();
       const verdict = yield* exhaustive({
         axes: { fault: ROW_KEYS },
         prop: ({ fault }) =>
@@ -131,6 +134,7 @@ it.effect(
                 V.computeStatementReportDigest(body),
                 label
               );
+              completedParsed.add(fault);
               if (fault === "stated") {
                 assert.deepStrictEqual(
                   Arr.map(report.expectedAxioms ?? [], (a) => [
@@ -141,11 +145,20 @@ it.effect(
                   [[GIFT, "Dep", "Main.P"]],
                   label
                 );
+                completedStated.add(fault);
               }
+            } else {
+              completedRefused.add(fault);
             }
           }),
       });
       assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
+      assert.sameMembers([...completedParsed], ["stated", "noAxioms"]);
+      assert.sameMembers([...completedStated], ["stated"]);
+      assert.sameMembers(
+        [...completedRefused],
+        Arr.filter(ROW_KEYS, (key) => ROWS[key] !== "stated")
+      );
     }),
   { timeout: 60_000 }
 );
