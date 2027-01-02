@@ -3,8 +3,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { assert } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
-import * as V from "@proofseam/core/verifier";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,23 +12,41 @@ import * as Rec from "effect/Record";
 import * as Result from "effect/Result";
 import * as Str from "effect/String";
 
+import type { Sha256Digest } from "../contract/text-primitives.ts";
+import { runStrictLeanAudit } from "./lean-runner.ts";
 import * as LeanServices from "./lean-services.fake.ts";
+import { makeLeanDriverCache } from "./sandbox/driver-cache.ts";
+import {
+  KERNEL_PIN,
+  type LeanDriverCache,
+  type LeanPolicyConfig,
+  type SandboxMode,
+  type VerifierDiagnosticCode,
+  type VerifierError,
+} from "./types.ts";
 
 const elan = process.env.ELAN_HOME;
 export const LEAN = path.join(
   elan !== undefined && elan !== "" ? elan : path.join(os.homedir(), ".elan"),
-  V.KERNEL_PIN.elanBinDir,
+  KERNEL_PIN.elanBinDir,
   "lean"
 );
+
+const FORGE_RANGE = ["Lean.DeclarationRange"];
+const FORGE_SIMP = ["Lean.Meta.Tactic.Simp.Attr"];
+const FORGE_INST = ["Lean.Meta.Instances"];
 
 const forger = (
   names: string,
   type: string,
-  value: string
-) => `import Lean.Environment
-import Lean.DeclarationRange
-import Lean.Meta.Instances
-import Lean.Meta.Tactic.Simp.Attr
+  value: string,
+  extraImports: ReadonlyArray<string> = []
+) => {
+  const imports = Arr.join(
+    Arr.map(["Lean.Environment", ...extraImports], (m) => `import ${m}`),
+    "\n"
+  );
+  return `${imports}
 open Lean
 def main (args : List String) : IO Unit := do
   initSearchPath (← findSysroot)
@@ -44,6 +60,7 @@ def main (args : List String) : IO Unit := do
     | .error _ => throw <| IO.userError "forge failed"
   writeModule out args.head!
 `;
+};
 const SCOPED =
   '.num (.str (.str (.num (.str (.str `Dep.helper "_@") "Dep") 7) "_hygCtx") "_hyg") 3';
 const FORGERS = {
@@ -51,14 +68,14 @@ const FORGERS = {
   forged: Str.replace(
     "  writeModule",
     "  out := declRangeExt.insert out `Dep.forged default\n  writeModule"
-  )(forger("`Dep.forged", "False", "True.intro")),
+  )(forger("`Dep.forged", "False", "True.intro", FORGE_RANGE)),
   withoutRange: forger("`Dep.fact", "True", "True.intro"),
   misindexed: Str.replace(
     "  writeModule",
     `  out := Meta.simpExtension.addEntry out (.thm
     { keys := #[.const \`\`Nat 0], proof := mkConst \`Dep.fact, origin := .decl \`Dep.fact, rfl := false })
   writeModule`
-  )(forger("`Dep.fact", "True", "True.intro")),
+  )(forger("`Dep.fact", "True", "True.intro", FORGE_SIMP)),
   misordered: Str.replace(
     "  writeModule",
     `  out := Meta.instanceExtension.addEntry out
@@ -73,7 +90,7 @@ const FORGERS = {
       Str.replace(
         "type := mkConst ``Decidable",
         "type := mkApp (mkConst ``Decidable) (mkConst ``True)"
-      )(forger("`Dep.fact", "Decidable", "instDecidableTrue"))
+      )(forger("`Dep.fact", "Decidable", "instDecidableTrue", FORGE_INST))
     )
   ),
   misnamed: forger(
@@ -199,19 +216,6 @@ theorem Dep.gap : 1 = 2 := sorry
   forgedParent: {},
 } as const satisfies Record<string, Readonly<Record<string, string>>>;
 export type Dep = keyof typeof DEPS;
-export const DEP_KEYS = [
-  "honest",
-  "swapped",
-  "axiomatic",
-  "opaque",
-  "vacuous",
-  "choosing",
-  "initializer",
-  "moduleSystem",
-  "stowaway",
-  "aeneas",
-  "forged",
-] as const satisfies ReadonlyArray<Dep>;
 
 export const rel = ({ m, ext }: { readonly m: string; readonly ext: string }) =>
   `${Str.replaceAll(".", "/")(m)}.${ext}`;
@@ -292,6 +296,10 @@ export const project = ({
   return dir;
 };
 
+const buildHostServices = () => Layer.build(LeanServices.layer);
+type HostServices = Effect.Success<ReturnType<typeof buildHostServices>>;
+const CACHE_SERVICES = new WeakMap<LeanDriverCache, HostServices>();
+
 export const withFixture = <A, E, R>({
   deps,
   run,
@@ -299,7 +307,7 @@ export const withFixture = <A, E, R>({
   readonly deps: ReadonlyArray<Dep>;
   readonly run: (
     root: string,
-    cache: V.LeanDriverCache
+    cache: LeanDriverCache
   ) => Effect.Effect<A, E, R>;
 }) =>
   Effect.scoped(
@@ -313,9 +321,14 @@ export const withFixture = <A, E, R>({
         (d) => Effect.sync(() => fs.rmSync(d, { recursive: true, force: true }))
       );
       const cache = yield* Effect.acquireRelease(
-        Effect.sync(() => V.makeLeanDriverCache()),
-        (c) => Effect.sync(() => c.dispose())
+        Effect.sync(() => makeLeanDriverCache()),
+        (c) =>
+          Effect.sync(() => {
+            CACHE_SERVICES.delete(c);
+            c.dispose();
+          })
       );
+      CACHE_SERVICES.set(cache, yield* buildHostServices());
       yield* Effect.forEach(deps, (dep) => compile({ root, dep }), {
         concurrency: process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4,
         discard: true,
@@ -340,25 +353,17 @@ export const observed = (beforeSpawn: (args: ReadonlyArray<string>) => void) =>
 
 export const auditOnce = (i: {
   readonly dir: string;
-  readonly cache: V.LeanDriverCache;
-  readonly specHash?: C.Sha256Digest;
-  readonly config?: V.LeanPolicyConfig;
-  readonly sandboxMode?: V.SandboxMode;
+  readonly cache: LeanDriverCache;
+  readonly specHash?: Sha256Digest;
+  readonly config?: LeanPolicyConfig;
+  readonly sandboxMode?: SandboxMode;
   readonly memoryMaxMiB?: number;
   readonly expectedAxioms?: ReadonlyArray<string>;
   readonly beforeSpawn?: (args: ReadonlyArray<string>) => void;
-}) =>
-  Effect.gen(function* () {
-    const backend = yield* V.VerifierBackend;
-    const request = {
-      moduleName: "Main",
-      specHash: i.specHash ?? "unpinned",
-      sourcePath: "Main.lean",
-    } as const;
-    return yield* backend.verifyModule(request);
-  }).pipe(
-    Effect.provide(
-      V.makeLean4VerifierLayer({
+}) => {
+  const run = Effect.map(
+    runStrictLeanAudit({
+      config: {
         projectDir: i.dir,
         workspaceDir: i.dir,
         driverCache: i.cache,
@@ -368,16 +373,29 @@ export const auditOnce = (i: {
           : { memoryMaxMiB: i.memoryMaxMiB }),
         expectedAxioms: i.expectedAxioms ?? [],
         ...i.config,
-      }).pipe(
-        Layer.provide(observed(i.beforeSpawn ?? (() => {}))),
-        Layer.provide(LeanServices.layer)
-      )
-    ),
-    Effect.result
+      },
+      request: {
+        moduleName: "Main",
+        specHash: i.specHash ?? "unpinned",
+        sourcePath: "Main.lean",
+      },
+    }),
+    (report) => report.receipt
   );
+  const base =
+    i.beforeSpawn === undefined
+      ? run
+      : run.pipe(Effect.provide(observed(i.beforeSpawn)));
+  const shared = CACHE_SERVICES.get(i.cache);
+  return Effect.result(
+    shared === undefined
+      ? base.pipe(Effect.provide(LeanServices.layer))
+      : Effect.provideContext(base, shared)
+  );
+};
 const CHECKER_CRASH = "leanchecker failed: Exited";
 export const settled = <A, R>(
-  run: Effect.Effect<Result.Result<A, V.VerifierError>, never, R>
+  run: Effect.Effect<Result.Result<A, VerifierError>, never, R>
 ) =>
   run.pipe(
     Effect.repeat({
@@ -397,7 +415,7 @@ export const refused = ({
   label,
 }: {
   readonly result: Audited;
-  readonly code: V.VerifierDiagnosticCode;
+  readonly code: VerifierDiagnosticCode;
   readonly message: RegExp;
   readonly label: string;
 }) => {

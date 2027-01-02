@@ -2,25 +2,24 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import * as C from "@proofseam/core/contract";
-import type * as V from "@proofseam/core/verifier";
 import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
+import * as Fiber from "effect/Fiber";
+import * as Semaphore from "effect/Semaphore";
 
+import { sha256Digest } from "../contract/text.ts";
 import { exhaustive } from "../exhaustive.fake.ts";
-import { COMPANIONS } from "./olean-deps.ts";
+import { COMPANIONS, reusedOleanDigest } from "./olean-deps.ts";
 import {
   audit,
+  compile,
   type Dep,
-  DEP_KEYS,
   project,
   refused,
   withFixture,
 } from "./olean-harness.fake.ts";
+import type { VerifierDiagnosticCode } from "./types.ts";
 
 const TIMEOUT = 120_000;
-const digestIn = (message: string) =>
-  C.Sha256Digest.make(/sha256:[0-9a-f]{64}/u.exec(message)?.[0] ?? "");
 const MAIN = "import Dep\ntheorem Main.ok : 1 = 1 := rfl\n";
 
 const HOSTILE = {
@@ -34,68 +33,87 @@ const HOSTILE = {
   withoutRange: ["olean-extension", /missing declaration range for Dep\.fact/],
   forged: ["process-failed", /leanchecker failed: (?!Exited$)/],
 } as const satisfies Partial<
-  Record<Dep, readonly [V.VerifierDiagnosticCode, RegExp]>
+  Record<Dep, readonly [VerifierDiagnosticCode, RegExp]>
 >;
+
+const DEPS = [
+  "axiomatic",
+  "opaque",
+  "vacuous",
+  "choosing",
+  "forged",
+  "withoutRange",
+  "initializer",
+  "moduleSystem",
+  "stowaway",
+] as const satisfies ReadonlyArray<keyof typeof HOSTILE>;
+
+const CONCURRENT_BUILDS =
+  process.env["FORMAL_MUTANT_PLAN"] !== undefined ? 2 : 4;
+const CONCURRENT_AUDITS = 4;
+
+const pinOf = (depDir: string) =>
+  reusedOleanDigest([
+    {
+      moduleName: "Dep",
+      sha256: sha256Digest(fs.readFileSync(path.join(depDir, "Dep.olean"))),
+    },
+  ]);
 
 it.live(
   "refuses every hostile prebuilt olean even when its digest is the pinned one",
   () =>
     withFixture({
-      deps: [...DEP_KEYS.slice(2), "withoutRange"],
+      deps: [],
       run: (root, cache) =>
         Effect.gen(function* () {
           const dir = project({ root, name: "hostile", files: { Main: MAIN } });
-          for (const suffix of COMPANIONS)
-            fs.rmSync(path.join(root, "deps", "moduleSystem", `Dep${suffix}`));
-          const deps = [
-            "axiomatic",
-            "opaque",
-            "vacuous",
-            "choosing",
-            "initializer",
-            "moduleSystem",
-            "stowaway",
-            "forged",
-            "withoutRange",
-          ] as const;
+          const builds = yield* Semaphore.make(CONCURRENT_BUILDS);
+          const permits = yield* Semaphore.make(CONCURRENT_AUDITS);
+          const prepare = (dep: (typeof DEPS)[number]) =>
+            Effect.tap(compile({ root, dep }), () =>
+              Effect.sync(() => {
+                if (dep !== "moduleSystem") return;
+                for (const suffix of COMPANIONS)
+                  fs.rmSync(path.join(root, "deps", dep, `Dep${suffix}`));
+              })
+            );
+          const audited = (dep: (typeof DEPS)[number]) =>
+            Effect.suspend(() => {
+              const depDir = path.join(root, "deps", dep);
+              return audit({
+                dir,
+                cache,
+                config: {
+                  leanPaths: [depDir],
+                  leanDeps: [{ root: "Dep", sha256: pinOf(depDir) }],
+                },
+              });
+            });
           const runs = new Map(
             yield* Effect.forEach(
-              deps,
+              DEPS,
               (dep) =>
-                Effect.gen(function* () {
-                  const config = {
-                    leanPaths: [path.join(root, "deps", dep)],
-                    leanDeps: [{ root: "Dep" }],
-                  };
-                  const first = yield* audit({ dir, cache, config });
-                  const unpinned =
-                    Result.isFailure(first) &&
-                    /Unpinned external root/u.test(first.failure.message)
-                      ? digestIn(first.failure.message)
-                      : undefined;
-                  const final =
-                    unpinned === undefined
-                      ? first
-                      : yield* audit({
-                          dir,
-                          cache,
-                          config: {
-                            ...config,
-                            leanDeps: [{ root: "Dep", sha256: unpinned }],
-                          },
-                        });
-                  return [dep, final] as const;
-                }),
-              { concurrency: 4 }
+                Effect.map(
+                  Effect.forkScoped(
+                    Effect.andThen(
+                      builds.withPermit(prepare(dep)),
+                      permits.withPermit(audited(dep))
+                    )
+                  ),
+                  (fiber) => [dep, fiber] as const
+                ),
+              { concurrency: 1 }
             )
           );
           const verdict = yield* exhaustive({
-            axes: { dep: deps },
+            axes: { dep: DEPS },
             prop: ({ dep }) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
+                const fiber = runs.get(dep);
+                assert.isDefined(fiber, dep);
+                const final = yield* Fiber.join(fiber);
                 const [code, message] = HOSTILE[dep];
-                const final = runs.get(dep);
-                assert.isDefined(final, dep);
                 refused({ result: final, code, message, label: dep });
               }),
           });

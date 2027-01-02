@@ -166,13 +166,6 @@ export const makeLeanAudit = ({
       };
       yield* Effect.forEach(local.files, put, { concurrency: 1 });
       const e1 = prepareLeanEnv({ lean, env, eh });
-      const [rD, dBin] = yield* getDrv({
-        s: spawner,
-        fs,
-        lean,
-        env: e1,
-        sandbox: s0,
-      });
       const [rS, rT] = [realpathSync(stg), realpathSync(tmpDir)];
       const oleanStage = yield* makeOleanStage({ fs, prefix: "ps-dep-" });
       const { depDir } = oleanStage;
@@ -208,8 +201,15 @@ export const makeLeanAudit = ({
         );
       };
       const rnd = () => randomBytes(8).toString("hex");
-      const oleans: ReadonlyArray<OleanArtifact> = external
-        ? yield* stageExternalOleans({
+      const drv = getDrv({
+        s: spawner,
+        fs,
+        lean,
+        env: e1,
+        sandbox: s0,
+      });
+      const staged = external
+        ? stageExternalOleans({
             spawner,
             fs,
             lean,
@@ -226,7 +226,13 @@ export const makeLeanAudit = ({
             metaRoots: policy.metaRoots,
             seeds: local.externals,
           })
-        : [];
+        : Effect.succeed<ReadonlyArray<OleanArtifact>>([]);
+      const [drvExit, oleansExit] = yield* Effect.all(
+        [Effect.exit(drv), Effect.exit(staged)],
+        { concurrency: 2 }
+      );
+      const [rD, dBin] = yield* drvExit;
+      const oleans = yield* oleansExit;
       const sc = external
         ? {
             ...local,
