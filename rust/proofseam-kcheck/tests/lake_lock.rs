@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::error::Error;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[path = "support/lake_oracle.rs"]
 mod lake_oracle;
 
-use lake_oracle::{LAKE_LOCK_FILE, LakeLockOptions, acquire_lake_lock, run_child_with_stdin};
+use lake_oracle::{
+    LAKE_LOCK_FILE, LakeLockOptions, acquire_lake_lock, acquire_lake_lock_with_hooks,
+    run_child_with_stdin,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -300,6 +304,78 @@ fn refuses_symlinked_lake_dir_and_lock_file() -> Result<()> {
         fs::read_to_string(&decoy)?,
         "pid=1\ntoken=0123456789abcdef\nstarted_ms=1\n"
     );
+    Ok(())
+}
+
+#[test]
+fn rejects_expired_deadline_before_retrying_even_when_lock_becomes_free_after_sleep() -> Result<()>
+{
+    let dir = TempDir::new("lake-lock-expired-retry")?;
+    let ws = dir.path();
+
+    let mut held = Some(acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(1_000),
+            poll: Duration::from_millis(10),
+        },
+    )?);
+    let now = Cell::new(Duration::ZERO);
+    let mut sleeps = Vec::new();
+    let expired = acquire_lake_lock_with_hooks(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(50),
+            poll: Duration::from_millis(20),
+        },
+        || now.get(),
+        |dur| {
+            sleeps.push(dur);
+            let _ = held.take();
+            now.set(Duration::from_millis(50));
+        },
+    );
+    assert!(expired.is_err());
+    if let Err(err) = expired {
+        assert!(err.to_string().contains("timed out after 50ms"));
+    }
+    assert_eq!(sleeps, vec![Duration::from_millis(20)]);
+    assert!(held.is_none());
+
+    let immediate = acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::ZERO,
+            poll: Duration::from_millis(10),
+        },
+    )?;
+    drop(immediate);
+
+    let mut held_again = Some(acquire_lake_lock(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(1_000),
+            poll: Duration::from_millis(10),
+        },
+    )?);
+    let now_before = Cell::new(Duration::ZERO);
+    let mut sleeps_before = Vec::new();
+    let acquired = acquire_lake_lock_with_hooks(
+        ws,
+        LakeLockOptions {
+            timeout: Duration::from_millis(50),
+            poll: Duration::from_millis(20),
+        },
+        || now_before.get(),
+        |dur| {
+            sleeps_before.push(dur);
+            let _ = held_again.take();
+            now_before.set(Duration::from_millis(49));
+        },
+    )?;
+    assert_eq!(sleeps_before, vec![Duration::from_millis(20)]);
+    assert!(held_again.is_none());
+    drop(acquired);
     Ok(())
 }
 

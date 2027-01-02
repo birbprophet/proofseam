@@ -1,10 +1,13 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -78,6 +81,14 @@ it.effect(
     })
 );
 
+const expectFailCode = (
+  res: R.Result<unknown, { readonly code: string }>,
+  code: string
+): void => {
+  expect(R.isFailure(res)).toBe(true);
+  if (R.isFailure(res)) expect(res.failure.code).toBe(code);
+};
+
 it.effect(
   "fails closed on invalid options, missing or symlinked workspace/.lake/lock paths, and non-regular lock entries",
   () =>
@@ -99,41 +110,28 @@ it.effect(
             ...tc,
             effect: E.succeed("ok"),
           }).pipe(E.result);
-          expect(R.isFailure(res)).toBe(true);
-          if (R.isFailure(res)) expect(res.failure.code).toBe(tc.expected);
+          expectFailCode(res, tc.expected);
         }
 
         const fileAsWs = join(tmp, "not-dir");
         writeFileSync(fileAsWs, "x");
-        const notDirRes = resolveLakeLockPaths(fileAsWs);
-        expect(R.isFailure(notDirRes)).toBe(true);
-        if (R.isFailure(notDirRes))
-          expect(notDirRes.failure.code).toBe("missing-workspace");
+        expectFailCode(resolveLakeLockPaths(fileAsWs), "missing-workspace");
 
         const symWs = join(tmp, "sym-ws");
         symlinkSync(ws, symWs);
-        const symWsRes = resolveLakeLockPaths(symWs);
-        expect(R.isFailure(symWsRes)).toBe(true);
-        if (R.isFailure(symWsRes))
-          expect(symWsRes.failure.code).toBe("symlink-rejected");
+        expectFailCode(resolveLakeLockPaths(symWs), "symlink-rejected");
 
         const targetDir = join(tmp, "target");
         mkdirSync(targetDir);
         const wsLakeSym = join(tmp, "ws-lake-sym");
         mkdirSync(wsLakeSym);
         symlinkSync(targetDir, join(wsLakeSym, ".lake"));
-        const symLakeRes = resolveLakeLockPaths(wsLakeSym);
-        expect(R.isFailure(symLakeRes)).toBe(true);
-        if (R.isFailure(symLakeRes))
-          expect(symLakeRes.failure.code).toBe("symlink-rejected");
+        expectFailCode(resolveLakeLockPaths(wsLakeSym), "symlink-rejected");
 
         const wsLakeFile = join(tmp, "ws-lake-file");
         mkdirSync(wsLakeFile);
         writeFileSync(join(wsLakeFile, ".lake"), "not-a-dir");
-        const fileLakeRes = resolveLakeLockPaths(wsLakeFile);
-        expect(R.isFailure(fileLakeRes)).toBe(true);
-        if (R.isFailure(fileLakeRes))
-          expect(fileLakeRes.failure.code).toBe("invalid-lock-file");
+        expectFailCode(resolveLakeLockPaths(wsLakeFile), "invalid-lock-file");
 
         const wsLockSym = join(tmp, "ws-lock-sym");
         mkdirSync(join(wsLockSym, ".lake"), { recursive: true });
@@ -151,9 +149,7 @@ it.effect(
           pollMs: 10,
           effect: E.succeed("ok"),
         }).pipe(E.result);
-        expect(R.isFailure(lockSymRes)).toBe(true);
-        if (R.isFailure(lockSymRes))
-          expect(lockSymRes.failure.code).toBe("symlink-rejected");
+        expectFailCode(lockSymRes, "symlink-rejected");
         expect(readFileSync(decoy, "utf8")).toBe(decoyContent);
 
         const wsLockDir = join(tmp, "ws-lock-dir");
@@ -166,9 +162,7 @@ it.effect(
           pollMs: 10,
           effect: E.succeed("ok"),
         }).pipe(E.result);
-        expect(R.isFailure(lockDirRes)).toBe(true);
-        if (R.isFailure(lockDirRes))
-          expect(lockDirRes.failure.code).toBe("invalid-lock-file");
+        expectFailCode(lockDirRes, "invalid-lock-file");
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
@@ -481,6 +475,97 @@ rm -f "${activeFile}"
         });
         expect(symAudit.ok).toBe(false);
         expect(symAudit.errorCode).toBe("symlink-rejected");
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    })
+);
+
+const holdFlockFd = (lockPath: string): number => {
+  const fd = openSync(lockPath, constants.O_RDWR | constants.O_CREAT, 0o600);
+  const res = spawnSync(
+    "python3",
+    ["-c", "import fcntl; fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)"],
+    { stdio: ["ignore", "ignore", "ignore", fd] }
+  );
+  if (res.status !== 0) closeSync(fd);
+  expect(res.status).toBe(0);
+  return fd;
+};
+
+const runDeadlineCase = (
+  ws: string,
+  lockPath: string,
+  afterSleepDelta: number
+) =>
+  E.gen(function* () {
+    const fd = holdFlockFd(lockPath);
+    const state = { calls: 0, entered: false, released: false };
+    const release = (): void => {
+      if (state.released) return;
+      state.released = true;
+      closeSync(fd);
+    };
+    try {
+      const result = yield* withLakeWorkspaceLock({
+        workspaceDir: ws,
+        timeoutMs: 50,
+        pollMs: 1,
+        nowMs: () => {
+          state.calls += 1;
+          if (state.calls === 1) return 1_000;
+          if (state.calls === 2) {
+            release();
+            return 1_010;
+          }
+          return 1_000 + afterSleepDelta;
+        },
+        effect: E.sync(() => {
+          state.entered = true;
+          return "acquired";
+        }),
+      }).pipe(E.result);
+      return { result, ...state };
+    } finally {
+      release();
+    }
+  });
+
+it.effect(
+  "rejects expired deadlines before retrying after sleep even when the lock becomes free",
+  () =>
+    E.gen(function* () {
+      const tmp = makeTmp("ps-lake-lock-deadline-");
+      try {
+        const ws = join(tmp, "ws");
+        mkdirSync(join(ws, ".lake"), { recursive: true });
+        const lockPath = join(ws, ".lake", LAKE_WORKSPACE_LOCK_FILE);
+
+        const expired = yield* runDeadlineCase(ws, lockPath, 50);
+        expect(R.isFailure(expired.result)).toBe(true);
+        if (R.isFailure(expired.result))
+          expect(expired.result.failure.code).toBe("lock-timeout");
+        expect(expired.entered).toBe(false);
+        expect(expired.calls).toBe(3);
+        expect(expired.released).toBe(true);
+
+        const immediate = yield* withLakeWorkspaceLock({
+          workspaceDir: ws,
+          timeoutMs: 0,
+          pollMs: 1,
+          effect: E.succeed("immediate-ok"),
+        }).pipe(E.result);
+        expect(R.isSuccess(immediate)).toBe(true);
+        if (R.isSuccess(immediate))
+          expect(immediate.success).toBe("immediate-ok");
+
+        const before = yield* runDeadlineCase(ws, lockPath, 49);
+        expect(R.isSuccess(before.result)).toBe(true);
+        if (R.isSuccess(before.result))
+          expect(before.result.success).toBe("acquired");
+        expect(before.entered).toBe(true);
+        expect(before.calls).toBe(3);
+        expect(before.released).toBe(true);
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }

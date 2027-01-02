@@ -629,6 +629,13 @@ const releaseLockHandle = (handle: LockHandle): void => {
   closeFdQuietly(handle.fd);
 };
 
+const makeTimeoutError = (lockPath: string, timeoutMs: number): LakeLockError =>
+  makeError(
+    "lock-timeout",
+    `Timed out after ${String(timeoutMs)}ms waiting for Lake workspace lock ${lockPath} held by ${describeLockHolder(lockPath)}`,
+    lockPath
+  );
+
 const acquireLakeLock = (
   options: LakeLockOptions
 ): E.Effect<LockHandle, LakeLockError> =>
@@ -643,16 +650,13 @@ const acquireLakeLock = (
       if (attempt.kind === "acquired") return attempt.handle;
       if (attempt.kind === "error") return yield* attempt.error;
       const elapsed = Math.max(0, (yield* readNowMs(cfg.nowMs)) - startedAt);
-      if (elapsed >= cfg.timeoutMs) {
-        const holder = describeLockHolder(paths.lockPath);
-        return yield* makeError(
-          "lock-timeout",
-          `Timed out after ${String(cfg.timeoutMs)}ms waiting for Lake workspace lock ${paths.lockPath} held by ${holder}`,
-          paths.lockPath
-        );
-      }
+      if (elapsed >= cfg.timeoutMs)
+        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);
       const remaining = cfg.timeoutMs - elapsed;
       yield* E.sleep(Duration.millis(Math.min(cfg.pollMs, remaining)));
+      const afterSleep = Math.max(0, (yield* readNowMs(cfg.nowMs)) - startedAt);
+      if (afterSleep >= cfg.timeoutMs)
+        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);
     }
   }).pipe(E.provideService(Clock.Clock, LIVE_CLOCK));
 

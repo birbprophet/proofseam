@@ -496,6 +496,12 @@
         },
         {
           "file": "packages/core/src/realize/lake-lock.ts",
+          "find": "      if (afterSleep >= cfg.timeoutMs)\n        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);",
+          "replace": "      if (false && afterSleep >= cfg.timeoutMs)\n        return yield* makeTimeoutError(paths.lockPath, cfg.timeoutMs);",
+          "killedBy": "rejects expired deadlines before retrying after sleep even when the lock becomes free"
+        },
+        {
+          "file": "packages/core/src/realize/lake-lock.ts",
           "find": "GIT_OPTIONAL_LOCKS: \"0\",",
           "replace": "GIT_OPTIONAL_LOCKS: \"1\",",
           "killedBy": "parses formatted Lake lock records and rejects every malformed, NUL, oversized, or out-of-range record"

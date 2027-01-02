@@ -385,34 +385,59 @@ fn try_acquire_once(lock_path: &Path, token: &str) -> OracleResult<AcquireAttemp
     Ok(AcquireAttempt::Acquired(LakeLockGuard { file }))
 }
 
-pub fn acquire_lake_lock(
+fn timeout_error(lock_path: &Path, timeout_ms: u64) -> Box<dyn Error> {
+    let holder = describe_lock_holder(lock_path);
+    format!(
+        "timed out after {timeout_ms}ms waiting for Lake workspace lock {} held by {holder}",
+        lock_path.display()
+    )
+    .into()
+}
+
+pub fn acquire_lake_lock_with_hooks<FNow, FSleep>(
     workspace_dir: &Path,
     options: LakeLockOptions,
-) -> OracleResult<LakeLockGuard> {
+    mut elapsed_fn: FNow,
+    mut sleep_fn: FSleep,
+) -> OracleResult<LakeLockGuard>
+where
+    FNow: FnMut() -> Duration,
+    FSleep: FnMut(Duration),
+{
     if options.poll < Duration::from_millis(1) {
         return Err("Lake lock poll interval must be >= 1ms".into());
     }
     let timeout_ms = u64::try_from(options.timeout.as_millis()).unwrap_or(u64::MAX);
     let lock_path = resolve_lock_path(workspace_dir)?;
     let token = next_token();
-    let started_at = Instant::now();
     loop {
         match try_acquire_once(&lock_path, &token)? {
             AcquireAttempt::Acquired(guard) => return Ok(guard),
             AcquireAttempt::Busy | AcquireAttempt::Retry => {}
         }
-        let elapsed = started_at.elapsed();
+        let elapsed = elapsed_fn();
         if elapsed >= options.timeout {
-            let holder = describe_lock_holder(&lock_path);
-            return Err(format!(
-                "timed out after {timeout_ms}ms waiting for Lake workspace lock {} held by {holder}",
-                lock_path.display()
-            )
-            .into());
+            return Err(timeout_error(&lock_path, timeout_ms));
         }
         let remaining = options.timeout.saturating_sub(elapsed);
-        thread::sleep(options.poll.min(remaining));
+        sleep_fn(options.poll.min(remaining));
+        if elapsed_fn() >= options.timeout {
+            return Err(timeout_error(&lock_path, timeout_ms));
+        }
     }
+}
+
+pub fn acquire_lake_lock(
+    workspace_dir: &Path,
+    options: LakeLockOptions,
+) -> OracleResult<LakeLockGuard> {
+    let started_at = Instant::now();
+    acquire_lake_lock_with_hooks(
+        workspace_dir,
+        options,
+        || started_at.elapsed(),
+        thread::sleep,
+    )
 }
 
 pub fn run_child_with_stdin(
