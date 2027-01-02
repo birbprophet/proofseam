@@ -3,6 +3,7 @@
     "packages/core/src/verifier/olean-reuse.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -14,13 +15,13 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "if (rawPin !== \"unpinned\" && rawPin !== sc.specHash)",
           "replace": "if (false)",
           "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
         },
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
           "replace": "",
           "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
@@ -31,6 +32,7 @@
     "packages/core/src/verifier/olean-reuse-3.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -53,6 +55,7 @@
     "packages/core/src/verifier/olean-reuse-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -64,13 +67,13 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "checkRootPins({ roots: policy.roots, oleans });",
           "replace": "",
           "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
         },
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "runD(\"audit\", \"audit\", n, sc.closure)",
           "replace": "runD(\"audit\", \"audit\", n, local.closure)",
           "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
@@ -81,12 +84,13 @@
     "packages/core/src/verifier/olean-roots.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/olean-root-pins.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "if (external && !s0[0])",
           "replace": "if (false)",
           "killedBy": "loads an external root only when it is allowed, unambiguous, present, and sandboxed"
@@ -98,12 +102,13 @@
       "covers": [
         "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/olean-roots.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "projectDir: realpathSync(projDir),",
           "replace": "projectDir: \"/nonexistent\",",
           "killedBy": "requires a pin for every transitive root and refuses one that project source also defines"
@@ -120,12 +125,13 @@
     "packages/core/src/verifier/olean-hostile.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "Effect.forEach(sc.closure, lc,",
           "replace": "Effect.forEach(local.closure, lc,",
           "killedBy": "refuses every hostile prebuilt olean even when its digest is the pinned one"
@@ -147,11 +153,12 @@
     "packages/core/src/verifier/closure-budget.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "          expectedMods: nMods,\n          budgetLoc: policy.budgetLoc,",
           "replace": "          expectedMods: nMods,",
           "killedBy": "accepts a closure exactly when its measured lines fit the default or configured budget"
@@ -209,6 +216,8 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts",
         "packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts",
@@ -249,6 +258,8 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/assay-emitter-integration-3.mbt.test.ts",
@@ -283,6 +294,8 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts",

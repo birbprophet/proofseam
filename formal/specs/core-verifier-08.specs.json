@@ -3,6 +3,9 @@
     "packages/core/src/verifier/refusal-message.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/lean-audit/closure.ts",
         "packages/core/src/verifier/lean-audit/receipt.ts",
@@ -12,7 +15,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "SEAM|THM|DEF)",
           "replace": "SEAM)",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
@@ -30,55 +33,55 @@
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "if (done !== undefined) built.add(done);",
           "replace": "",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "    at += line.length;\n",
           "replace": "    at += line.length;\n    break;\n",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "(?:START|MOD|MODLOC|OLEAN|ROW|PREM|VAC|DEFMETA|FORBID|SEAM|THM|DEF)",
           "replace": "(?:MODLOC)",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "PREM|VAC|DEFMETA|FORBID|SEAM",
           "replace": "VAC|DEFMETA",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "const c = typeof raw === \"string\" ? detail : raw;",
           "replace": "const c = raw;",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "detail === \"\" ? \"no diagnostic output\" : detail",
           "replace": "detail",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "msg: readable(c), code: failure.value",
           "replace": "msg: c, code: failure.value",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "Str.slice(-4000)(readable(c))",
           "replace": "Str.slice(-4000)(c)",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
         },
         {
-          "file": "packages/core/src/verifier/sandbox.ts",
+          "file": "packages/core/src/verifier/sandbox/probe.ts",
           "find": "Arr.findFirst(closure, (m) => !built.has(m))",
           "replace": "Arr.head(closure)",
           "killedBy": "refusals keep the whole diagnostic and its code but never the driver protocol"
@@ -94,7 +97,11 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
         "packages/core/src/verifier/decidable-audit-3.mbt.test.ts",
@@ -115,7 +122,11 @@
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit.mbt.test.ts",
         "packages/core/src/verifier/decidable-audit-3.mbt.test.ts",

@@ -327,6 +327,8 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/choice-target-2.mbt.test.ts"
@@ -355,6 +357,8 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
+        "packages/core/src/verifier/vacuity-gate/mutations.ts",
+        "packages/core/src/verifier/vacuity-gate/runner.ts",
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/choice-target.mbt.test.ts"
@@ -362,7 +366,7 @@
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/vacuity-gate.ts",
+          "file": "packages/core/src/verifier/vacuity-gate/runner.ts",
           "find": "if (choiceError !== undefined) return yield* choiceError;",
           "replace": "",
           "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"

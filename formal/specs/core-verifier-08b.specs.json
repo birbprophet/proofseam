@@ -254,6 +254,7 @@
     "packages/core/src/verifier/module-graph.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/module-workers.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -268,7 +269,7 @@
           "killedBy": "refuses a forged module whether or not it has submodules"
         },
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "driver: (nonce, m) => runD(\"kernel replay\", \"replay\", nonce, [m]),",
           "replace": "driver: (nonce, m) => Effect.succeed(`${nonce}:REPLAYED:${m}\\n`),",
           "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
@@ -279,6 +280,7 @@
     "packages/core/src/verifier/meta-deps.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-stage.ts",
@@ -304,6 +306,7 @@
     "packages/core/src/verifier/meta-deps-5.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-stage.ts",

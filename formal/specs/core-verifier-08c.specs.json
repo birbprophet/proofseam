@@ -3,6 +3,7 @@
     "packages/core/src/verifier/meta-deps-3.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-stage.ts",
@@ -28,6 +29,7 @@
     "packages/core/src/verifier/meta-deps-4.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-stage.ts",
@@ -53,6 +55,7 @@
     "packages/core/src/verifier/meta-deps-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/olean-stage.ts",
@@ -113,6 +116,7 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-source-2.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
@@ -139,6 +143,7 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/meta-source.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
@@ -162,6 +167,7 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -195,6 +201,7 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -227,6 +234,7 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -259,6 +267,7 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -291,6 +300,7 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
         "packages/core/src/verifier/statement-inspect/scan.ts",
@@ -307,7 +317,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "metaDeps: metaDepRecord({ metaRoots: policy.metaRoots, oleans }),",
           "replace": "",
           "killedBy": "binds meta roots into the spec hash and refuses to compare across an altered meta library"

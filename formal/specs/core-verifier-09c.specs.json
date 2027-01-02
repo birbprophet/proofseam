@@ -117,7 +117,11 @@
         "packages/core/src/verifier/lean-audit/inspect.ts",
         "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/sandbox.ts",
+        "packages/core/src/verifier/sandbox/driver-cache.ts",
+        "packages/core/src/verifier/sandbox/exec.ts",
+        "packages/core/src/verifier/sandbox/probe.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/decidable-audit-2.mbt.test.ts",
         "packages/core/src/verifier/decidable-audit.mbt.test.ts",
@@ -126,7 +130,7 @@
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/index.ts",
+          "file": "packages/core/src/verifier/lean-runner.ts",
           "find": "wrapErr({ mod, lbl, ms, closure: local.closure })",
           "replace": "wrapErr({ mod, lbl, ms })",
           "killedBy": "wide derived equality and bounded options verify, and refusals name the module and cause"

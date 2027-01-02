@@ -187,6 +187,7 @@
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/anti-theater-mint-2.mbt.test.ts",
         "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts",
         "packages/core/src/verifier/lean-services.fake.ts"
@@ -218,6 +219,7 @@
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-runner.ts",
         "packages/core/src/verifier/anti-theater-mint.mbt.test.ts",
         "packages/core/src/verifier/anti-theater-mint-3.mbt.test.ts",
         "packages/core/src/verifier/lean-services.fake.ts"
