@@ -41,17 +41,22 @@ export const it = {
   },
 };
 
-export const partitionControls = (delegated: ReadonlyArray<string>) => ({
-  effect: (...args: Parameters<typeof vitest.effect>): void => {
-    if (
-      current === undefined &&
-      process.env["FORMAL_MUTANT_PLAN"] !== undefined &&
-      delegated.includes(args[0])
-    )
-      return;
-    it.effect(...args);
-  },
-});
+export const partitionControls = (delegated: ReadonlyArray<string>) => {
+  const skip = (name: string) =>
+    current === undefined &&
+    process.env["FORMAL_MUTANT_PLAN"] !== undefined &&
+    delegated.includes(name);
+  return {
+    effect: (...args: Parameters<typeof vitest.effect>): void => {
+      if (skip(args[0])) return;
+      it.effect(...args);
+    },
+    live: (...args: Parameters<typeof vitest.live>): void => {
+      if (skip(args[0])) return;
+      it.live(...args);
+    },
+  };
+};
 
 export const casesOf = <const K extends string>(
   keys: ReadonlyArray<K>
