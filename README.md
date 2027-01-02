@@ -121,12 +121,12 @@ Proofseam enforces a strict lower-triangular package dependency graph (`.semguar
 - `@proofseam/ops` is private repository tooling: guards, dogfood runs, and CI shard selection. It may import `@proofseam/core` and `@proofseam/cli`, and neither may import it.
 - `lean/` and `rust/` are standalone toolchain surfaces.
 
-Do not add reverse or cross-sibling workspace edges. Keep target-project assumptions and local machine paths out of the repository.
+Maintain the strict downward-only workspace dependency direction, and keep repository code project-agnostic and portable across machines.
 
 ### Code hygiene
 
 - Keep authored source files comment-free across every language.
-- Keep exact runtime, package, and toolchain versions in their manifests (`package.json`, `.node-version`, `rust-toolchain.toml`, `rust/Cargo.toml`, `lean/lean-toolchain`, `lean/lakefile.toml`) instead of copying version lists into prose.
+- Keep exact runtime, package, and toolchain versions solely in their authoritative manifests (`package.json`, `.node-version`, `rust-toolchain.toml`, `rust/Cargo.toml`, `lean/lean-toolchain`, `lean/lakefile.toml`).
 
 ### Local verification
 
@@ -142,6 +142,6 @@ Or run the full local suite with `vp exec toolchain ready`.
 
 ### Pull requests
 
-Keep pull requests focused on one change. GitHub Actions runs the `ready` workflow automatically on pull requests against `main`. Do not weaken guards, kernel replay, or anti-gaming checks to make a test pass.
+Keep pull requests focused on one change. GitHub Actions runs the `ready` workflow automatically on pull requests against `main`. Keep every guard, kernel replay, and anti-gaming check at full strength.
 
 [Website](https://www.proofseam.com) · [Agent skill](skills/proofseam/SKILL.md) · [Trust model](SECURITY.md#trust-model) · [Contributing](#contributing) · [Security](SECURITY.md) · [License](LICENSE)

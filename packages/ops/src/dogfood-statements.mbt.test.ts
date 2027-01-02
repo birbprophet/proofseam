@@ -16,7 +16,6 @@ import {
   planLeanImmutability,
   readBaseLeanTree,
   resolveMergeBase,
-  type RetiredLeanModule,
 } from "./dogfood-statements.ts";
 
 const TIMEOUT = 60_000;
@@ -156,7 +155,7 @@ const LEAN_THEOREM = (name: string, extra = "") =>
   `${extra}theorem ${name} : True := trivial\n`;
 
 it.effect(
-  "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements",
+  "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers",
   () =>
     Effect.gen(function* () {
       const scenarios = [
@@ -166,10 +165,7 @@ it.effect(
         "toolchainChanged",
         "lakefileChanged",
         "manifestChanged",
-        "deletedUnapproved",
-        "deletedApproved",
-        "deletedWrongDigest",
-        "deletedWrongModule",
+        "deletedModule",
         "barrelBaseDecl",
         "barrelHeadDecl",
         "badBasePath",
@@ -196,7 +192,6 @@ it.effect(
               ["lean/proofseam/c.lean", modC],
             ]);
             const headTree = new Map<string, string>(baseTree);
-            let retired: ReadonlyArray<RetiredLeanModule> = [];
 
             if (scenario === "leafChanged") {
               headTree.set(
@@ -214,35 +209,8 @@ it.effect(
               );
             } else if (scenario === "manifestChanged") {
               headTree.set("lean/lake-manifest.json", '{"version":"1.2.0"}\n');
-            } else if (scenario === "deletedUnapproved") {
+            } else if (scenario === "deletedModule") {
               baseTree.set("lean/proofseam/r.lean", modR);
-            } else if (scenario === "deletedApproved") {
-              baseTree.set("lean/proofseam/r.lean", modR);
-              retired = [
-                {
-                  module: "proofseam.r",
-                  path: "lean/proofseam/r.lean",
-                  sha256: C.sha256Digest(modR),
-                },
-              ];
-            } else if (scenario === "deletedWrongDigest") {
-              baseTree.set("lean/proofseam/r.lean", modR);
-              retired = [
-                {
-                  module: "proofseam.r",
-                  path: "lean/proofseam/r.lean",
-                  sha256: C.sha256Digest("different"),
-                },
-              ];
-            } else if (scenario === "deletedWrongModule") {
-              baseTree.set("lean/proofseam/r.lean", modR);
-              retired = [
-                {
-                  module: "proofseam.other",
-                  path: "lean/proofseam/r.lean",
-                  sha256: C.sha256Digest(modR),
-                },
-              ];
             } else if (scenario === "barrelBaseDecl") {
               baseTree.set(
                 LEAN_BARREL_PATH,
@@ -259,7 +227,7 @@ it.effect(
               headTree.set("lean/other/x.lean", modR);
             }
 
-            const res = planLeanImmutability({ baseTree, headTree, retired });
+            const res = planLeanImmutability({ baseTree, headTree });
             if (
               scenario === "toolchainChanged" ||
               scenario === "lakefileChanged" ||
@@ -286,11 +254,6 @@ it.effect(
             if (scenario === "unchanged") {
               assert.strictEqual(plan.kind, "unchanged");
               assert.deepStrictEqual(plan.affectedModules, []);
-              assert.deepStrictEqual(plan.retiredModules, []);
-            } else if (scenario === "deletedApproved") {
-              assert.strictEqual(plan.kind, "unchanged");
-              assert.deepStrictEqual(plan.affectedModules, []);
-              assert.deepStrictEqual(plan.retiredModules, ["proofseam.r"]);
             } else if (scenario === "leafChanged") {
               assert.strictEqual(plan.kind, "compare");
               assert.deepStrictEqual(plan.affectedModules, ["proofseam.c"]);

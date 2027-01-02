@@ -780,43 +780,31 @@
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "if (baseBarrel !== undefined && !W.isImportOnlyLean(baseBarrel))",
           "replace": "if (false)",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "if (headBarrel !== undefined && !W.isImportOnlyLean(headBarrel))",
           "replace": "if (false)",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "      pin.module === input.module &&\n      pin.path === input.path &&\n      pin.sha256 === digest",
-          "replace": "      pin.path === input.path &&\n      pin.sha256 === digest",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
-        },
-        {
-          "file": "packages/ops/src/dogfood-statements.ts",
-          "find": "      pin.module === input.module &&\n      pin.path === input.path &&\n      pin.sha256 === digest",
-          "replace": "      pin.module === input.module &&\n      pin.path === input.path",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "    [...bfs(changedModules, (mod) => reverse.get(mod) ?? [])],",
           "replace": "    changedModules,",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "if (changedConfigs.length > 0)",
           "replace": "if (false)",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",
           "find": "    [...bfs(affectedModules, (mod) => forward.get(mod) ?? [])],",
           "replace": "    affectedModules,",
-          "killedBy": "plans Lean immutability comparisons over changed modules, reverse importers, and approved retirements"
+          "killedBy": "plans Lean immutability comparisons over changed modules, deleted modules, and reverse importers"
         },
         {
           "file": "packages/ops/src/dogfood-statements.ts",

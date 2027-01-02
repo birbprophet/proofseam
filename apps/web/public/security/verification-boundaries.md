@@ -132,31 +132,28 @@ Checked by `toolchain-pins.mbt.test.ts` and `vector-policy.mbt.test.ts`; `rust-r
 
 ## Self-Check Boundary
 
-The contract lock and Lean statement baseline use the merge base of `HEAD` and `origin/main`. If that is `HEAD`, they use the merge base with the supplied `BASE`, falling back to `HEAD^` when `BASE` is absent or the result is still `HEAD`. The static job supplies no `BASE`, so on a multi-commit push this can differ from the pre-push tip. An unreadable comparison commit or listed file fails the check.
-
-Git comparisons require full history. If a comparison commit lacks the contract lock or the Lean statement baseline and fetched `origin/main` contains that file, the check fails and asks you to update from main. If neither tree contains it, that commit contributes no baseline for that file. The working copy and any other applicable comparison commits are still checked.
+Lean statement immutability (`packages/ops/src/dogfood-statements.ts`) compares working-tree `lean/proofseam/` modules directly against the merge base of `HEAD` and `origin/main` (falling back to the supplied `BASE` or `HEAD^` when the merge base equals `HEAD`). Git comparisons require full history; an unreadable comparison commit, shallow clone, or changed Lean toolchain/Lake config fails the check.
 
 **Checked against the merge base, failing closed:**
 
-- A theorem recorded there cannot be altered or dropped, even if the pull request also regenerates `lean/statement-baseline.json`. New theorems, new proofs, and moves between modules are allowed.
-- Nothing locked there can be loosened or removed when compared against a base manifest. New checks, scripts, and tasks are allowed. The lock requires the listed jobs, checks their observed properties and preserves the sequence of step labels within each job. Selected gate steps have separate checks of their definitions. `vp run contract:lock --write` also refuses to change an existing entry unless it is named with `--replace`, including `--replace governance:PATH` for a locked governance file.
+- Every changed or deleted module under `lean/proofseam/` and its reverse-importer closure is elaborated against the merge base through `verifyStatementImmutability`; altered or removed theorems fail the check. New theorems, updated proofs with identical statements, and moves between modules pass.
+- `lean/proofseam.lean` must contain only imports at both merge base and `HEAD`.
 
 **Other repository checks:**
 
+- The workflow contract lock (`.github/contract-lock.json`) is enforced against the working-tree workflow, manifest, scripts, tasks, and locked governance files by `vp exec toolchain guard` and `vp run dogfood`, and `enforceLock` also supports base-manifest comparison. The lock requires the listed jobs, checks their observed properties, preserves the sequence of step labels within each job, and pins selected gate steps. `vp run contract:lock --write` requires explicit `--replace ID` (or `--replace governance:PATH` for a locked governance file) to update an existing entry.
 - `specs.json` (including manifests listed in `includes`) validates every suite's mutation break anchors for unique matches without duplicates, verifies that every `covers` path is a tracked regular file, and resolves every `killedBy` and `twinTestRef` reference. Checked by `specs-anchors.mbt.test.ts`.
 - `lean:check` rejects Lake build warnings and compares the hash of `pbt` with Lake’s recorded link output before running it.
 - `protocols.mbt.test.ts` replays bounded Spock traces for lock approval, crash recovery and trajectory narrowing and sealing.
 
 **Consequences:**
 
-- An intentional change to a recorded statement, to a definition that it uses, or to a locked command is refused as well. A repository owner has to admit it outside these gates.
-- Every change to a Lean source needs `vp run statements:update`, because the baseline must record the exact sources and toolchain. A theorem's digest leaves out the toolchain and the axioms, so a toolchain update passes if the elaborated statements and definitions stay the same. The receipts still limit the axioms.
-- Two pull requests that change related Lean modules can merge cleanly and leave a stale baseline on `main`, which then fails until it is regenerated.
+- An intentional change to a recorded Lean statement, to a definition that it uses, or to a Lean toolchain/Lake config file requires explicit owner review outside these gates.
 
 **Not established:**
 
 - A pull request runs its own copy of the workflow, the scripts, and the gates. One that edits the gates themselves is caught only by review.
-- The lock covers `ready.yml`, the `lint` and `guard` checks in `toolchain.manifest.json`, and the package scripts and `vite.config.ts` tasks listed in the lock. It fixes the order of step labels in each listed job and the definitions of selected gate steps. It does not cover the rest of `vite.config.ts`, or the code that a locked command runs.
+- The lock covers `ready.yml`, the `lint` and `guard` checks in `toolchain.manifest.json`, the package scripts and `vite.config.ts` tasks listed in the lock, and the pinned `governanceFiles`. It fixes the order of step labels in each listed job and the definitions of selected gate steps. It does not cover the rest of `vite.config.ts`, or the code that a locked command runs.
 - The fixture pin records the `.olean` bytes built by the pinned toolchain on Linux x86-64. A platform or toolchain that produces different bytes is refused until the pin is updated.
 
 ## Kernel Stream Boundary
@@ -178,7 +175,7 @@ When comparing Lean statements, the TypeScript verifier includes the declaration
 **Checked, failing closed:**
 
 - `lean:check` regenerates the rows from Lean and requires them to equal `rust/proofseam-kcheck/vectors/whnf-boundary.ndjson` exactly.
-- The Rust replay in `whnf_boundary.rs` checks each committed row with the corresponding legacy reducer, definitional equality, hint or exhaustion check. It additionally submits selected cases directly to the NbE checker, without invoking the CLI. Rows cover beta, nested head redexes, zeta, delta, `mdata`, and stuck terms. `kcheck-whnf-mutants.mbt.test.ts` confirms that selected reducer faults make the replay fail.
+- The Rust replay in `whnf_boundary.rs` checks each committed row with the corresponding `TypeChecker` reducer, definitional equality, hint or exhaustion check. It additionally submits selected cases directly to the NbE checker, without invoking the CLI. Rows cover beta, nested head redexes, zeta, delta, `mdata`, and stuck terms. `kcheck-whnf-mutants.mbt.test.ts` confirms that selected reducer faults make the replay fail.
 
 **Not established:**
 

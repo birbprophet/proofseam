@@ -9,7 +9,6 @@ import {
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
 
-import * as C from "@proofseam/core/contract";
 import * as W from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -31,14 +30,6 @@ const ZERO_SHA = Str.repeat(40)("0");
 
 const isLeanConfigPath = (filePath: string): boolean =>
   Arr.contains(LEAN_CONFIG_PATHS, filePath);
-
-export interface RetiredLeanModule {
-  readonly module: string;
-  readonly path: string;
-  readonly sha256: C.Sha256Digest;
-}
-
-const APPROVED_RETIRED_LEAN_MODULES: ReadonlyArray<RetiredLeanModule> = [];
 
 export type GitRunner = (input: {
   readonly root: string;
@@ -191,26 +182,9 @@ const pathFromModule = (moduleName: string): string =>
 export interface LeanComparisonPlan {
   readonly kind: "unchanged" | "compare";
   readonly affectedModules: ReadonlyArray<string>;
-  readonly retiredModules: ReadonlyArray<string>;
   readonly baseFiles: ReadonlyMap<string, string>;
   readonly headFiles: ReadonlyMap<string, string>;
 }
-
-const isApprovedRetirement = (input: {
-  readonly module: string;
-  readonly path: string;
-  readonly baseSource: string;
-  readonly retired: ReadonlyArray<RetiredLeanModule>;
-}): boolean => {
-  const digest = C.sha256Digest(input.baseSource);
-  return Arr.some(
-    input.retired,
-    (pin) =>
-      pin.module === input.module &&
-      pin.path === input.path &&
-      pin.sha256 === digest
-  );
-};
 
 const bfs = (
   starts: ReadonlyArray<string>,
@@ -230,9 +204,8 @@ const bfs = (
 export const planLeanImmutability = (input: {
   readonly baseTree: ReadonlyMap<string, string>;
   readonly headTree: ReadonlyMap<string, string>;
-  readonly retired?: ReadonlyArray<RetiredLeanModule> | undefined;
 }): Result.Result<LeanComparisonPlan, string> => {
-  const { baseTree, headTree, retired = APPROVED_RETIRED_LEAN_MODULES } = input;
+  const { baseTree, headTree } = input;
   const baseBarrel = baseTree.get(LEAN_BARREL_PATH);
   if (baseBarrel !== undefined && !W.isImportOnlyLean(baseBarrel))
     return Result.fail(
@@ -246,7 +219,6 @@ export const planLeanImmutability = (input: {
 
   const baseByMod = new Map<string, string>();
   const headByMod = new Map<string, string>();
-  const pathByMod = new Map<string, string>();
 
   for (const [filePath, source] of baseTree) {
     if (filePath === LEAN_BARREL_PATH || isLeanConfigPath(filePath)) continue;
@@ -254,7 +226,6 @@ export const planLeanImmutability = (input: {
     if (parsed === undefined)
       return Result.fail(`unexpected Lean path at merge-base: ${filePath}`);
     baseByMod.set(parsed.module, source);
-    pathByMod.set(parsed.module, filePath);
   }
   for (const [filePath, source] of headTree) {
     if (filePath === LEAN_BARREL_PATH || isLeanConfigPath(filePath)) continue;
@@ -262,7 +233,6 @@ export const planLeanImmutability = (input: {
     if (parsed === undefined)
       return Result.fail(`unexpected Lean path at HEAD: ${filePath}`);
     headByMod.set(parsed.module, source);
-    pathByMod.set(parsed.module, filePath);
   }
 
   const allMods = Arr.sort(
@@ -272,25 +242,10 @@ export const planLeanImmutability = (input: {
   const baseSources = new Map<string, string>();
   const headSources = new Map<string, string>();
   const changedModules: Array<string> = [];
-  const retiredModules: Array<string> = [];
 
   for (const mod of allMods) {
     const baseSrc = baseByMod.get(mod);
     const headSrc = headByMod.get(mod);
-    const filePath = pathByMod.get(mod) ?? "";
-    if (
-      baseSrc !== undefined &&
-      headSrc === undefined &&
-      isApprovedRetirement({
-        module: mod,
-        path: filePath,
-        baseSource: baseSrc,
-        retired,
-      })
-    ) {
-      retiredModules.push(mod);
-      continue;
-    }
     if (baseSrc !== undefined) baseSources.set(mod, baseSrc);
     if (headSrc !== undefined) headSources.set(mod, headSrc);
     if (baseSrc !== headSrc) changedModules.push(mod);
@@ -309,7 +264,6 @@ export const planLeanImmutability = (input: {
     return Result.succeed({
       kind: "unchanged",
       affectedModules: [],
-      retiredModules,
       baseFiles: new Map(),
       headFiles: new Map(),
     });
@@ -355,7 +309,6 @@ export const planLeanImmutability = (input: {
   return Result.succeed({
     kind: "compare",
     affectedModules,
-    retiredModules,
     baseFiles,
     headFiles,
   });
@@ -424,7 +377,6 @@ export interface StatementCheckOutcome {
   readonly base: string;
   readonly comparedModules: number;
   readonly checkedTheorems: number;
-  readonly retiredModules: ReadonlyArray<string>;
 }
 
 export const checkLeanStatementImmutability = (input: {
@@ -445,7 +397,6 @@ export const checkLeanStatementImmutability = (input: {
         base,
         comparedModules: 0,
         checkedTheorems: 0,
-        retiredModules: plan.retiredModules,
       };
     const fs = yield* FileSystem.FileSystem;
     const dir = yield* Effect.mapBoth(
@@ -475,6 +426,5 @@ export const checkLeanStatementImmutability = (input: {
       base,
       comparedModules: plan.affectedModules.length,
       checkedTheorems: summary.checkedCount,
-      retiredModules: plan.retiredModules,
     };
   }).pipe(Effect.scoped);

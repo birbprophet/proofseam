@@ -160,7 +160,7 @@ export const SUBPAGES: readonly SubpageDef[] = [
         heading: "CLI and MCP usage",
         paragraphs: [
           "When you run @proofseam/cli or the stdio MCP server, your source code, Lean files, and proof receipts stay on your machine. Nothing is uploaded to www.proofseam.com.",
-          "Do not send credentials, tokens, or private source code to the public read-only replay API or HTTP MCP endpoint.",
+          "Keep credentials, tokens, and private source code strictly local; send only public queries to the read-only replay API and HTTP MCP endpoint.",
         ],
       },
       {
@@ -189,7 +189,7 @@ export const SUBPAGES: readonly SubpageDef[] = [
       {
         heading: "Security vulnerabilities",
         paragraphs: [
-          "Report suspected vulnerabilities privately through GitHub Security Advisories at https://github.com/birbprophet/proofseam/security/advisories. Do not open a public issue for an unremediated vulnerability.",
+          "Report suspected vulnerabilities privately through GitHub Security Advisories at https://github.com/birbprophet/proofseam/security/advisories, keeping unremediated vulnerabilities out of public issues.",
           "Include the affected commit, minimal reproducer, environment, expected versus actual behavior, impact, and whether untrusted proof inputs or generated code ran.",
         ],
       },
