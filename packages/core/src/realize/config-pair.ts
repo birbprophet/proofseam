@@ -4,7 +4,13 @@ import * as A from "effect/Array";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
 
-import { parseStrictJson, PROOFSEAM_CONFIG_FILE } from "../contract/index.ts";
+import {
+  ARCH_SEAM_TOML_SECTIONS,
+  archSeamNamesFromManifest,
+  parseArchSeamsToml,
+  parseStrictJson,
+  PROOFSEAM_CONFIG_FILE,
+} from "../contract/index.ts";
 import { readUtf8Strict } from "../strict-utf8.ts";
 import { errMsg, isRec, lst } from "./proc.ts";
 import {
@@ -13,15 +19,21 @@ import {
 } from "./trace-declaration.ts";
 
 export const PROOFSEAM_TOML_FILE = "proofseam.toml";
-const DECLARED_TOML_SECTIONS = new Set([
+const DECLARED_TOML_SECTIONS = new Set<string>([
   "trace-diff",
   "seam-mutation",
   "proof-claim",
+  ...ARCH_SEAM_TOML_SECTIONS,
 ]);
 
 export interface ConfigPairError {
   readonly code: "config" | "io" | "usage";
   readonly message: string;
+}
+
+export interface ConfigPairDeclarations {
+  readonly traceDiffs: ReadonlyArray<Declaration>;
+  readonly archSeams: ReadonlyArray<string>;
 }
 
 const readRegular = (file: string): R.Result<string, ConfigPairError> => {
@@ -40,11 +52,13 @@ const readRegular = (file: string): R.Result<string, ConfigPairError> => {
   });
 };
 
-export const validateConfigPairTexts = (input: {
+export const inspectConfigPairTexts = (input: {
   readonly tomlText: string;
   readonly jsonText?: string | undefined;
-}): R.Result<ReadonlyArray<Declaration>, ConfigPairError> => {
+}): R.Result<ConfigPairDeclarations, ConfigPairError> => {
   const parsedToml = readTraceDeclarations(input.tomlText);
+  let declarations: ReadonlyArray<Declaration> = [];
+  let archSeams: ReadonlyArray<string> = [];
   if (R.isFailure(parsedToml)) {
     const err = parsedToml.failure;
     if (err.code === "section" && err.field === "coverage")
@@ -56,12 +70,40 @@ export const validateConfigPairTexts = (input: {
       err.code === "section" &&
       (err.reason === "missing [[trace-diff]]" ||
         err.reason === "expected [[trace-diff]] declarations");
-    return R.fail({
-      code: noDecls ? "usage" : "config",
-      message: err.message,
+    if (err.code === "section" && err.reason === "missing [[trace-diff]]") {
+      const archOnly = parseArchSeamsToml({
+        source: input.tomlText,
+        allowTraceDiff: true,
+        allowEmpty: false,
+      });
+      if (R.isSuccess(archOnly)) {
+        archSeams = archSeamNamesFromManifest(archOnly.success);
+      } else if (archOnly.failure.code !== "section") {
+        return R.fail({ code: "config", message: archOnly.failure.message });
+      } else {
+        return R.fail({
+          code: noDecls ? "usage" : "config",
+          message: err.message,
+        });
+      }
+    } else {
+      return R.fail({
+        code: noDecls ? "usage" : "config",
+        message: err.message,
+      });
+    }
+  } else {
+    declarations = parsedToml.success;
+    const archAlso = parseArchSeamsToml({
+      source: input.tomlText,
+      allowTraceDiff: true,
+      allowEmpty: true,
     });
+    if (R.isFailure(archAlso)) {
+      return R.fail({ code: "config", message: archAlso.failure.message });
+    }
+    archSeams = archSeamNamesFromManifest(archAlso.success);
   }
-  const declarations = parsedToml.success;
   if (input.jsonText !== undefined) {
     const parsedJson = parseStrictJson(input.jsonText);
     const jsonVal: unknown = R.isSuccess(parsedJson)
@@ -96,14 +138,20 @@ export const validateConfigPairTexts = (input: {
           : "Invalid proofseam.json: expected JSON object",
       });
   }
-  return R.succeed(declarations);
+  return R.succeed({ traceDiffs: declarations, archSeams });
 };
 
-export const validateConfigPairAt = (input: {
+export const validateConfigPairTexts = (input: {
+  readonly tomlText: string;
+  readonly jsonText?: string | undefined;
+}): R.Result<ReadonlyArray<Declaration>, ConfigPairError> =>
+  R.map(inspectConfigPairTexts(input), (d) => d.traceDiffs);
+
+export const inspectConfigPairAt = (input: {
   readonly cwd: string;
   readonly jsonFile?: string | undefined;
   readonly tomlFile?: string | undefined;
-}): R.Result<ReadonlyArray<Declaration> | undefined, ConfigPairError> => {
+}): R.Result<ConfigPairDeclarations | undefined, ConfigPairError> => {
   const candidates =
     input.tomlFile !== undefined
       ? [path.resolve(input.tomlFile)]
@@ -117,7 +165,8 @@ export const validateConfigPairAt = (input: {
         ]);
   const existing = A.filter(candidates, (p) => lst(p) !== undefined);
   if (existing.length === 0) return R.succeed(undefined);
-  const all: Array<Declaration> = [];
+  const allTraceDiffs: Array<Declaration> = [];
+  const allArchSeams: Array<string> = [];
   for (const tomlPath of existing) {
     const tomlRes = readRegular(tomlPath);
     if (R.isFailure(tomlRes)) return R.fail(tomlRes.failure);
@@ -129,16 +178,16 @@ export const validateConfigPairAt = (input: {
             path.join(path.dirname(tomlPath), PROOFSEAM_CONFIG_FILE),
           ]);
     const existingJson = A.filter(jsonCandidates, (p) => lst(p) !== undefined);
-    let decls: ReadonlyArray<Declaration> = [];
+    let decls: ConfigPairDeclarations = { traceDiffs: [], archSeams: [] };
     if (existingJson.length === 0) {
-      const checked = validateConfigPairTexts({ tomlText: tomlRes.success });
+      const checked = inspectConfigPairTexts({ tomlText: tomlRes.success });
       if (R.isFailure(checked)) return checked;
       decls = checked.success;
     } else {
       for (const jsonPath of existingJson) {
         const jsonRes = readRegular(jsonPath);
         if (R.isFailure(jsonRes)) return R.fail(jsonRes.failure);
-        const checked = validateConfigPairTexts({
+        const checked = inspectConfigPairTexts({
           tomlText: tomlRes.success,
           jsonText: jsonRes.success,
         });
@@ -146,7 +195,15 @@ export const validateConfigPairAt = (input: {
         decls = checked.success;
       }
     }
-    all.push(...decls);
+    allTraceDiffs.push(...decls.traceDiffs);
+    allArchSeams.push(...decls.archSeams);
   }
-  return R.succeed(all);
+  return R.succeed({ traceDiffs: allTraceDiffs, archSeams: allArchSeams });
 };
+
+export const validateConfigPairAt = (input: {
+  readonly cwd: string;
+  readonly jsonFile?: string | undefined;
+  readonly tomlFile?: string | undefined;
+}): R.Result<ReadonlyArray<Declaration> | undefined, ConfigPairError> =>
+  R.map(inspectConfigPairAt(input), (d) => d?.traceDiffs);

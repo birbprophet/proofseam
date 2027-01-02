@@ -19,7 +19,7 @@ import {
   isDir,
   readUtf8Strict,
 } from "./cli-shared.ts";
-import { readConfigSnapshot, readDeclaredTraceDiffNames } from "./config.ts";
+import { readConfigSnapshot, readDeclaredTomlSeams } from "./config.ts";
 import {
   ConfigIdentity,
   DEFAULT_BASELINE_FILE,
@@ -356,13 +356,19 @@ export const inspectStrictZeroEnvironment = E.fnUntraced(function* (
       ? { file: snap.file, config: snap.dec.success }
       : undefined;
   const refusals = configRefusals(raw, command);
-  const declaredTraceDiffs = yield* readDeclaredTraceDiffNames({
+  const declaredToml = yield* readDeclaredTomlSeams({
     cwd: root,
     jsonFile: snap?.file,
   });
+  const declaredTraceDiffs = declaredToml.traceDiffs;
   if (declaredTraceDiffs.length > 0)
     refusals.push(
       `proofseam.toml declares trace-diff comparison(s) (${A.join(declaredTraceDiffs, ", ")}) that ${command} does not run under --strict-zero. Run them separately with proofseam trace-diff --config proofseam.toml`
+    );
+  const declaredArchSeams = declaredToml.archSeams;
+  if (declaredArchSeams.length > 0)
+    refusals.push(
+      `proofseam.toml declares architectural seam(s) (${A.join(declaredArchSeams, ", ")}) that ${command} does not run under --strict-zero. Run them separately with proofseam gate arch-seams --input proofseam.toml --cwd . --json`
     );
   const baseline = yield* E.try({
     try: () => {

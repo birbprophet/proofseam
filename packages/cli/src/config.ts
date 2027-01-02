@@ -14,10 +14,14 @@ const cf = (code: Sh.ProofseamCliError["code"], message: string) =>
   Sh.fail({ code, message });
 const hasToml = (p: string) =>
   fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined;
-export const readDeclaredTraceDiffNames = (input: {
+export interface DeclaredTomlSeams {
+  readonly traceDiffs: ReadonlyArray<string>;
+  readonly archSeams: ReadonlyArray<string>;
+}
+export const readDeclaredTomlSeams = (input: {
   readonly cwd: string;
   readonly jsonFile?: string | undefined;
-}) =>
+}): E.Effect<DeclaredTomlSeams, Sh.ProofseamCliError> =>
   E.gen(function* () {
     const first = path.resolve(input.cwd, "proofseam.toml");
     const second =
@@ -25,9 +29,9 @@ export const readDeclaredTraceDiffNames = (input: {
         ? undefined
         : path.resolve(path.dirname(input.jsonFile), "proofseam.toml");
     if (!hasToml(first) && (second === undefined || !hasToml(second)))
-      return [] as ReadonlyArray<string>;
+      return { traceDiffs: [], archSeams: [] };
     const Rl = yield* E.promise(() => import("@proofseam/core/realize"));
-    const pair = Rl.validateConfigPairAt({
+    const pair = Rl.inspectConfigPairAt({
       cwd: input.cwd,
       ...(input.jsonFile === undefined ? {} : { jsonFile: input.jsonFile }),
     });
@@ -36,10 +40,13 @@ export const readDeclaredTraceDiffNames = (input: {
         pair.failure.code === "io" ? "io" : "config",
         pair.failure.message
       );
-    return A.map(pair.success ?? [], (d) => d.name);
+    return {
+      traceDiffs: A.map(pair.success?.traceDiffs ?? [], (d) => d.name),
+      archSeams: pair.success?.archSeams ?? [],
+    };
   });
 const checkPair = (cwd: string, jsonFile?: string) =>
-  E.asVoid(readDeclaredTraceDiffNames({ cwd, jsonFile }));
+  E.asVoid(readDeclaredTomlSeams({ cwd, jsonFile }));
 
 export interface LoadedConfig {
   readonly file: string;

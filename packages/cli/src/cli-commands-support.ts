@@ -12,6 +12,7 @@ import * as S from "effect/Schema";
 
 import type { AnalyzeReport } from "./analyze.ts";
 import { describeMint, mintEvidence, readBinding } from "./anti-theater.ts";
+import { evaluateArchSeamsOnDisk } from "./arch-seams-gate.ts";
 import * as B from "./boundary-gate.ts";
 import type { CacheReport } from "./cache.ts";
 import * as Sh from "./cli-shared.ts";
@@ -249,6 +250,11 @@ export type GateMode =
       readonly input: string | undefined;
       readonly cwd: string | undefined;
     }
+  | {
+      readonly gate: "arch-seams";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
   | { readonly gate: "immutability"; readonly source: ImmutabilitySource }
   | {
       readonly gate: "contract-lock";
@@ -383,7 +389,8 @@ export const cliCommandsOps = {
         name === "cache-scope-key" ||
         name === "config-parity" ||
         name === "targeted-mutation" ||
-        name === "mutation-uniqueness"
+        name === "mutation-uniqueness" ||
+        name === "arch-seams"
       ) {
         const cwdRaw = g(cfg.cwd);
         return {
@@ -517,6 +524,13 @@ export const cliCommandsOps = {
         ? C.evaluateConfigParitySeamJson(raw)
         : evaluateConfigParityOnDisk({ cwd, raw });
     return finishGate(makeGateRep("config-parity", verdict.accepted, verdict));
+  },
+  runArchSeamsGate: (cwd: string | undefined, raw: string) => {
+    const verdict =
+      cwd === undefined
+        ? C.evaluateArchSeamsJson(raw)
+        : evaluateArchSeamsOnDisk({ cwd, raw });
+    return finishGate(makeGateRep("arch-seams", verdict.accepted, verdict));
   },
   runStatefulDriftLoaded: (
     rawInput: S.Json,
