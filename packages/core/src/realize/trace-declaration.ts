@@ -6,6 +6,7 @@ import * as Issue from "effect/SchemaIssue";
 import * as S from "effect/String";
 
 import {
+  ARCH_SEAM_TOML_SECTIONS,
   decodeProofClaimEntriesUnknown,
   decodeSeamMutationEntriesUnknown,
   encodeTraceJson,
@@ -287,6 +288,9 @@ type DeclaredSection =
   | {
       readonly kind: "proof-claim";
       readonly entries: ReadonlyArray<ProofClaimEntry>;
+    }
+  | {
+      readonly kind: "arch-seam";
     };
 
 const readSeamMutationSection = ({ entries, positions, numbers }: Section) =>
@@ -350,6 +354,11 @@ const readTraceSection = (section: Section) =>
     entries,
   }));
 
+const readArchSeamSection = (): R.Result<
+  DeclaredSection,
+  ReturnType<typeof refusal>
+> => R.succeed({ kind: "arch-seam" } satisfies DeclaredSection);
+
 const sections = new Map<
   string,
   (section: Section) => R.Result<DeclaredSection, ReturnType<typeof refusal>>
@@ -357,6 +366,10 @@ const sections = new Map<
   ["trace-diff", readTraceSection],
   ["seam-mutation", readSeamMutationSection],
   ["proof-claim", readProofClaimSection],
+  ...A.map(
+    ARCH_SEAM_TOML_SECTIONS,
+    (sectionName) => [sectionName, readArchSeamSection] as const
+  ),
 ]);
 export const readTraceDeclarations = (source: string) =>
   R.gen(function* () {

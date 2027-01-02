@@ -24,7 +24,7 @@ import {
 } from "./cli-check-lean.ts";
 import { cliCheckSupportOps } from "./cli-check-support.ts";
 import * as Sh from "./cli-shared.ts";
-import { readConfig, readDeclaredTraceDiffNames } from "./config.ts";
+import { readConfig, readDeclaredTomlSeams } from "./config.ts";
 import { outsideVerdict, scanProfile } from "./profile.ts";
 import {
   describeConfig,
@@ -476,14 +476,21 @@ export const runCheck = E.fn("Proofseam.runCheck")(function* (
     pre === undefined
       ? yield* loadConfig(cwd, input.config, rawCwd)
       : pre.loaded;
-  const declaredTraceDiffs =
+  const declaredToml =
     pre === undefined
-      ? yield* readDeclaredTraceDiffNames({ cwd, jsonFile: loaded?.file })
-      : [];
-  const notRun =
-    declaredTraceDiffs.length > 0
+      ? yield* readDeclaredTomlSeams({ cwd, jsonFile: loaded?.file })
+      : { traceDiffs: [], archSeams: [] };
+  const declaredTraceDiffs = declaredToml.traceDiffs;
+  const declaredArchSeams = declaredToml.archSeams;
+  const notRunItems = [
+    ...(declaredTraceDiffs.length > 0
       ? cliCheckSupportOps.makeNotRun(declaredTraceDiffs)
-      : undefined;
+      : []),
+    ...(declaredArchSeams.length > 0
+      ? cliCheckSupportOps.makeArchSeamsNotRun(declaredArchSeams)
+      : []),
+  ];
+  const notRun = notRunItems.length > 0 ? notRunItems : undefined;
   const cfg = loaded?.config;
   const { formalSpecs, leanRoots, rootSpecs } =
     yield* cliCheckSupportOps.discoverWorkspaceSpecs(cwd, cfg);

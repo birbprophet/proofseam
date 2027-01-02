@@ -106,6 +106,7 @@ proofseam gate cache-scope-key [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate config-parity [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate targeted-mutation [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate mutation-uniqueness [INPUT] [--input PATH] [--cwd DIR] [--json]
+proofseam gate arch-seams [INPUT] [--input PATH] [--cwd DIR] [--json]
 proofseam gate stateful-drift [INPUT] [--input PATH] [--known-violations FILE] [--json]
 coverage-drop takes base and head specs.json manifests with per-file snapshots, and refuses untouched
 code that lost its last covering suite or mutation break. The snapshots are trusted as supplied.
@@ -131,6 +132,7 @@ cache-scope-key verifies multi-scope worker cache keys and alert-dedup fingerpri
 config-parity verifies cross-language parity of constants, enums, and rule-tables across Lean, Rust, TypeScript, and JSON sources with exact numeric/structural comparison and fail-closed diff diagnostics; --cwd DIR reads declared source files on disk with strict UTF-8 and symlink-free path checks.
 targeted-mutation applies AST-safe targeted mutations (mutateFnBody, flipGuard, replaceNumericLiteral, and legacy findReplace) for TypeScript/JS and Rust and enforces distinct-kill attribution (expectedInvariantId/expectedErrorCode), failing closed as WRONG_KILL or MASKED_KILL on unrelated or masking failures; --cwd DIR reads declared source files on disk with strict UTF-8 and symlink-free path checks.
 mutation-uniqueness verifies planted fault byte-output uniqueness and non-vacuity, distinguishes universal (forall) Lean proofs from ground-example locks, and validates declarative one-sided seam mutations with mandatory MBT/property/Spock oracle bindings (accepts mutation-uniqueness/1 JSON or declarative proofseam.toml); --cwd DIR reads declared source and oracle files on disk with strict UTF-8 and symlink-free path checks.
+arch-seams evaluates opt-in declarative architectural seams in proofseam.toml ([[spec-code-twin]], [[cross-lang-schema]], [[capability-isolation]], [[resource-registry]], [[workflow-ffi]]) fail-closed; --cwd DIR reads confined files on disk, hashes assets, resolves git sync commits, and runs isolated runtime capability probes.
 Stateful drift exits 0 sealed, 2 violation or VACUOUS_CHECK, 3 boundary change, 1 infrastructure error.
 --known-violations pins reproducing violations and fails stale entries with STALE_KNOWN_VIOLATION.
 INPUT is a JSON input file. Use - or omit INPUT to read stdin.
@@ -229,6 +231,7 @@ export const GateName = S.Literals([
   "config-parity",
   "targeted-mutation",
   "mutation-uniqueness",
+  "arch-seams",
 ]);
 export type GateName = typeof GateName.Type;
 export const GateError = S.Struct({

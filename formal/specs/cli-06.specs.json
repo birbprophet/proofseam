@@ -1,0 +1,62 @@
+{
+  "mbt": {
+    "packages/cli/src/arch-seams-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/arch-seams-gate.ts",
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-commands-support.ts",
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-support.ts",
+        "packages/cli/src/strict-zero.ts",
+        "packages/cli/src/config.ts",
+        "packages/cli/src/contract.ts",
+        "packages/core/src/realize/config-pair.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "if (suppliedEnv.sources !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "if (suppliedEnv.observedAssets !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "if (suppliedEnv.observedCommits !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "if (suppliedEnv.runtimeProbes !== undefined) {",
+          "replace": "if (false) {",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/arch-seams-gate.ts",
+          "find": "runtimeProbes.push(runLiveCapabilityProbe({ cwd: rootCwd, decl: capSeam }));",
+          "replace": "void capSeam;",
+          "killedBy": "evaluates proofseam.toml on disk with live runtime capability isolation probes, binary asset hashes, and symlink refusal"
+        },
+        {
+          "file": "packages/cli/src/strict-zero.ts",
+          "find": "if (declaredArchSeams.length > 0)",
+          "replace": "if (false)",
+          "killedBy": "two-file config separation, check notRun, strict-zero refusal, and cli/contract exports cover all 5 architectural seam sections"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "declaredArchSeams.length > 0",
+          "replace": "false",
+          "killedBy": "two-file config separation, check notRun, strict-zero refusal, and cli/contract exports cover all 5 architectural seam sections"
+        }
+      ]
+    }
+  }
+}

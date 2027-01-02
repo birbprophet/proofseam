@@ -308,7 +308,10 @@ export {
   type TraceCapture,
 } from "./trace-declared.ts";
 export {
+  type ConfigPairDeclarations,
   type ConfigPairError,
+  inspectConfigPairAt,
+  inspectConfigPairTexts,
   PROOFSEAM_TOML_FILE,
   validateConfigPairAt,
   validateConfigPairTexts,

@@ -351,6 +351,14 @@ export const cliCheckSupportOps = {
       command: "proofseam trace-diff --config proofseam.toml",
     },
   ],
+  makeArchSeamsNotRun: (declaredArchSeams: ReadonlyArray<string>) => [
+    {
+      source: "proofseam.toml",
+      names: declaredArchSeams,
+      command:
+        "proofseam gate arch-seams --input proofseam.toml --cwd . --json",
+    },
+  ],
   withStepLimit: <X, Err, Env>(
     eff: E.Effect<X, Err, Env>,
     ms: number | undefined

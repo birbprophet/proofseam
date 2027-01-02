@@ -439,6 +439,7 @@ const GATE_ALLOWED_OPTIONS: Readonly<
   "config-parity": new Set(["cwd"]),
   "targeted-mutation": new Set(["cwd"]),
   "mutation-uniqueness": new Set(["cwd"]),
+  "arch-seams": new Set(["cwd"]),
 };
 
 const findDisallowedGateOption = (
@@ -606,6 +607,8 @@ export const executeGate = (cfg: GateFlags & { readonly json: boolean }) =>
       }
       return yield* finishGate(gateRep(name, verdict.accepted, verdict));
     }
+    if (mode.gate === "arch-seams")
+      return yield* cliCommandsOps.runArchSeamsGate(mode.cwd, raw.success);
     if (mode.gate === "stateful-drift") {
       const json = C.parseStrictJson(raw.success);
       if (R.isFailure(json))
