@@ -566,7 +566,7 @@ jobs:
           restore-keys: |
             lean-build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lean/lean-toolchain', 'lean/lakefile.toml', 'lean/lake-manifest.json') }}-
       - name: Restore Cargo and mold cache
-        if: matrix.shard.lean == true
+        if: matrix.shard.lean == true || matrix.shard.formal == true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -576,13 +576,12 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            rust/target
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-${{ hashFiles('rust/**/Cargo.toml') }}
+          key: cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-${{ hashFiles('rust/Cargo.lock') }}-
+            cargo-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
             cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-mold-${{ env.MOLD_VERSION }}-deny-${{ env.CARGO_DENY_VERSION }}-machete-${{ env.CARGO_MACHETE_VERSION }}-
       - name: Use restored mold linker
-        if: matrix.shard.lean == true
+        if: matrix.shard.lean == true || matrix.shard.formal == true
         run: |
           set -euo pipefail
           mold_bin="$HOME/.cache/proofseam/mold/${MOLD_VERSION}/bin"
@@ -631,7 +630,7 @@ jobs:
       - name: Check formal models
         if: matrix.shard.formal == true
         env:
-          CARGO_BUILD_JOBS: "1"
+          CARGO_BUILD_JOBS: "2"
           CARGO_INCREMENTAL: "1"
           FORMAL_JOBS: "3"
           FORMAL_SCOPED: ${{ matrix.shard.formal_scoped }}

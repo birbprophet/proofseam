@@ -407,7 +407,7 @@
     {
       "id": "step:shards/Check formal models",
       "category": "workflow",
-      "oracleDigest": "sha256:3733c1ba906d3fbcd25afe3a375bcfdd7a0ceff2e0f8d77325c8c25ad2e1d99b",
+      "oracleDigest": "sha256:acb3ac379a29f11025540905fb3d9656449888ae91d75d2e9faf82c1fd9edc6d",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Step \"Check formal models\" of job shards keeps its exact command, condition, and environment."
@@ -475,5 +475,5 @@
       "sha256": "81e9022122ceb230f09d73e01dbccad7214660a53e6ffd2818276ceb7684600b"
     }
   ],
-  "manifestDigest": "sha256:a67bcf546c338f63ae60025a6d64f1810bdeabdf68218e2f477c99180906d16a"
+  "manifestDigest": "sha256:99ba13607acc79f2de18f0facdbfa6efb6190deef0923846520d8413fa3e59ac"
 }
