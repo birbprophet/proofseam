@@ -101,6 +101,9 @@
         "packages/core/src/realize/rust-crate-lean.ts",
         "packages/core/src/realize/rust-crate-exec.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/verdict-axioms.ts",
         "lean/lean-toolchain"
       ],
@@ -118,7 +121,7 @@
           "killedBy": "classifies Lean name components consistently across the three axiom checks"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "(n matches .str _ \"sorryAx\")",
           "replace": "s.endsWith \"sorryAx\"",
           "killedBy": "classifies Lean name components consistently across the three axiom checks"

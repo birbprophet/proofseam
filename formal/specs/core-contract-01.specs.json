@@ -151,6 +151,14 @@
       "covers": [
         "packages/core/src/contract/trajectory.ts",
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/receipt-reference.fake.ts"
       ],
       "breaks": [
@@ -167,103 +175,103 @@
           "killedBy": "@proofseam/core/contract CEGIS trajectory/1 MBT accepts exactly the legal seam-run traces as trajectory/1"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...(p.vcSetDigest === undefined ? [] : [[\"vcSetDigest\", p.vcSetDigest]]),",
           "replace": "",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "[\"solverVersion\", p.solverVersion]",
           "replace": "[\"vcSetDigest\", p.solverVersion]",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "p.solverVersion === undefined",
           "replace": "true",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "if (r.hmacSha256 === undefined) return Result.fail(\"missing-hmac\");",
           "replace": "if (r.hmacSha256 === undefined) return Result.succeed(r);",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "!timingSafeEqual(actual, expected)",
           "replace": "false",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "key.some((byte) => byte !== 0) ? key : undefined",
           "replace": "key",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "Str.trim(secret).length > 0 && secret.isWellFormed()",
           "replace": "secret.isWellFormed()",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "Str.trim(secret).length > 0 && secret.isWellFormed()",
           "replace": "Str.trim(secret).length > 0",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...(r.rung === undefined ? [] : [[\"rung\", r.rung]]),",
           "replace": "",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...(r.mode === undefined ? [] : [[\"mode\", r.mode]]),",
           "replace": "",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...(r.vacuity === undefined",
           "replace": "...(r.vacuity !== null",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "return digest === undefined ? [] : [[name, digest]];",
           "replace": "return digest === undefined || name !== \"lean\" ? [] : [[name, digest]];",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "c.evidence] as const),\n      claimOrder",
           "replace": "c.evidence] as const),\n      () => 0",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "vacuityOrder\n            )",
           "replace": "() => 0\n            )",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": ".update(receiptDigest(r))",
           "replace": ".update(r.moduleName)",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/digest.ts",
           "find": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]),",
           "replace": "...(r.provenance === undefined ? [] : [provenancePart(r.provenance)]), ...(r.hmacSha256 === undefined ? [] : [r.hmacSha256]),",
           "killedBy": "VerificationReceipt provenance and HMAC MBT binds every receipt field, ignores claim and vacuity order, and fails closed on HMAC verification"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/gate.ts",
           "find": "TRANSLATION_MISMATCH: 4,",
           "replace": "TRANSLATION_MISMATCH: 0,",
           "killedBy": "VerificationReceipt provenance and HMAC MBT > maps every gate verdict to its fail-closed exit code"
@@ -273,6 +281,14 @@
     "packages/core/src/contract/receipt-hmac.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/text.ts",
         "packages/core/src/contract/receipt-reference.fake.ts"
       ],
@@ -284,61 +300,61 @@
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "const { hmacSha256: _, ...unsigned } = { ...base.success, ...patch };",
           "replace": "const unsigned = { ...base.success, ...patch };",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "const { hmacSha256: _, ...unsigned } = { ...base.success, ...patch };",
           "replace": "const { hmacSha256: _, ...rest } = base.success; const unsigned = { ...rest, ...patch };",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": ": verifyReceiptHmac(parent, secret);",
           "replace": ": Result.succeed(parent);",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "if (secret !== undefined) return signReceiptHmac(unsigned, secret);",
           "replace": "",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "if (secret !== undefined) return signReceiptHmac(unsigned, secret);",
           "replace": "if (secret !== undefined) return Result.succeed({ ...base.success, ...patch });",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "S.decodeResult(VerificationReceipt)(unsigned, strict)",
           "replace": "Result.succeed(unsigned)",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "/^hmac-sha256:[0-9a-f]{64}$/",
           "replace": "/^hmac-sha256:[0-9a-f]{64}/",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/verification.ts",
           "find": "/^hmac-sha256:[0-9a-f]{64}$/",
           "replace": "/^hmac-sha256:[0-9a-f]*$/",
           "killedBy": "VerificationReceipt HMAC hardening MBT derived receipts carry a fresh tag or none, never a stale one"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "!timingSafeEqual(actual, expected)",
           "replace": "!timingSafeEqual(actual.subarray(0, 16), expected.subarray(0, 16))",
           "killedBy": "VerificationReceipt HMAC hardening MBT tag comparison covers every nibble and refuses every wrong length"
         },
         {
-          "file": "packages/core/src/contract/receipt.ts",
+          "file": "packages/core/src/contract/receipt/signing.ts",
           "find": "normalizeHmacKey(secret) !== undefined;",
           "replace": "secret.length > 0;",
           "killedBy": "VerificationReceipt HMAC hardening MBT tag comparison covers every nibble and refuses every wrong length"

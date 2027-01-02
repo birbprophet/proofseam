@@ -414,11 +414,15 @@
       "covers": [
         "packages/cli/src/cli-commands.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "        sandboxMode: cfg.sandboxMode ?? \"strict\",\n        allowAxioms",
           "replace": "        sandboxMode: \"strict\",\n        allowAxioms",
           "killedBy": "diffs a module over pinned reused oleans and names every raised budget and weakened policy"
@@ -431,6 +435,10 @@
         "packages/cli/src/cli-commands.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/cli/src/anti-theater-harness.fake.ts",
         "packages/cli/src/consumer-harness.fake.ts"
       ],
@@ -449,6 +457,10 @@
         "packages/cli/src/cli-check.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/cli/src/anti-theater-harness.fake.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/policy-check-integration-2.mbt.test.ts",
@@ -487,6 +499,10 @@
         "packages/cli/src/cli-check.ts",
         "packages/cli/src/anti-theater.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/cli/src/anti-theater-harness.fake.ts",
         "packages/cli/src/consumer-harness.fake.ts",
         "packages/cli/src/policy-check-integration.mbt.test.ts"

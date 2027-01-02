@@ -332,6 +332,46 @@
       "markers": {}
     },
     {
+      "path": "packages/core/src/contract/receipt/digest.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/evidence.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/gate.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/ledgers.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/manifest.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/realization.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/signing.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/contract/receipt/verification.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
       "path": "packages/core/src/realize/rust-guard.ts",
       "language": "ts",
       "markers": {}
@@ -383,6 +423,26 @@
     },
     {
       "path": "packages/core/src/verifier/lean-audit.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-audit/closure.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-audit/inspect.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-audit/olean.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/lean-audit/receipt.ts",
       "language": "ts",
       "markers": {}
     },
@@ -440,6 +500,41 @@
       "markers": {}
     },
     {
+      "path": "packages/core/src/verifier/nanoda-quorum/artifact.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/axioms.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/comparison.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/encoding.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/expressions.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/quorum.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/nanoda-quorum/reader.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
       "path": "packages/core/src/verifier/nanoda-quorum/pins.ts",
       "language": "ts",
       "markers": {}
@@ -476,6 +571,21 @@
     },
     {
       "path": "packages/core/src/verifier/statement-inspect.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/statement-inspect/driver.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/statement-inspect/output.ts",
+      "language": "ts",
+      "markers": {}
+    },
+    {
+      "path": "packages/core/src/verifier/statement-inspect/scan.ts",
       "language": "ts",
       "markers": {}
     },

@@ -4,7 +4,18 @@
       "covers": [
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/verifier/statement-immutability/helpers.ts"
       ],
       "breaks": [
@@ -165,25 +176,25 @@
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "module: t.module,\n                name: t.name,",
           "replace": "name: t.name,",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "(t) => t.module !== input.moduleName",
           "replace": "() => false",
           "killedBy": "states imported theorems apart from the module's own and refuses rows from any other module"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "input.includeImports === true && closureSet.has(thm.module)",
           "replace": "input.includeImports === true",
           "killedBy": "states imported theorems apart from the module's own and refuses rows from any other module"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "input.includeImports === true && closureSet.has(thm.module)",
           "replace": "closureSet.has(thm.module)",
           "killedBy": "states imported theorems apart from the module's own and refuses rows from any other module"
@@ -194,6 +205,10 @@
       "covers": [
         "packages/core/src/verifier/forbidden-decls.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/verdict-axioms.ts"
       ],
@@ -271,31 +286,31 @@
           "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
           "find": "...forbiddenDigests(policy?.forbidden ?? []),",
           "replace": "",
           "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (pm === null || pm[1] !== name)",
           "replace": "if (pm === null)",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (Result.isFailure(rows)) spf(\"Premise provenance spoofing\");",
           "replace": "if (Result.isFailure(rows)) return [];",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "...(forbidden.length === 0 ? {} : { forbiddenDecls: [...forbidden] }),",
           "replace": "",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "digest: C.sha256Digest(exact),",
           "replace": "digest: C.sha256Digest(statement),",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
@@ -307,13 +322,13 @@
           "killedBy": "accepts only well-formed forbidden names and gives each name set its own spec hash"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
           "replace": "outcome.hypothesisCount > 0",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "outcome.hypothesisCount > 0 && vStatusRaw !== \"unconditioned\"",
           "replace": "vStatusRaw !== \"unconditioned\"",
           "killedBy": "records the checked names on every receipt and exactly the driver's premises in the claim, and refuses any other row"
@@ -478,6 +493,10 @@
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/forbidden-decls.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
@@ -501,7 +520,14 @@
       "covers": [
         "packages/core/src/exhaustive.fake.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -510,13 +536,13 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
           "replace": "      checkSpecPin(sc.specHash);",
           "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "      checkRootPins({ roots: policy.roots, oleans });\n      checkSpecPin(sc.specHash);",
           "replace": "      checkRootPins({ roots: policy.roots, oleans });",
           "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"
@@ -533,7 +559,14 @@
     "packages/core/src/verifier/statement-closure-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/olean-stage.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -542,7 +575,7 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "yield* sync(() => recheckStagedOleans({ stageDir: depDir, oleans }));",
           "replace": "",
           "killedBy": "states every theorem a receipt claims, across rebuilt imports and oleans that load only under their own pin"

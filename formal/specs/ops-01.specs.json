@@ -12,7 +12,10 @@
         "packages/ops/src/specs-anchor-spock.ts",
         "packages/ops/src/workflow-lock.ts",
         "packages/core/src/contract/trajectory.ts",
-        "packages/core/src/contract/adversarial-seam-harness.ts"
+        "packages/core/src/contract/adversarial-seam-harness.ts",
+        "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
+        "packages/core/src/contract/adversarial-seam-harness/explore.ts",
+        "packages/core/src/contract/adversarial-seam-harness/scenarios.ts"
       ],
       "breaks": [
         {
@@ -22,13 +25,13 @@
           "killedBy": "replays approval across Git bases and disk changes"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "attempt.wrote || idOf(step.durable) !== idOf(node.durable)",
           "replace": "idOf(step.durable) !== idOf(node.durable)",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "attempt.outcome === \"accepted\" && matches(request)",
           "replace": "attempt.outcome !== null && matches(request)",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"
@@ -40,7 +43,7 @@
           "killedBy": "replays narrowing and sealing against trajectory"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "if (replies > 1)",
           "replace": "if (replies > 1 && now.governance.epoch !== 0)",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"
@@ -70,13 +73,13 @@
           "killedBy": "checks explicit Spock expectations across inheritance"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
           "find": "if (replies > 1)",
           "replace": "if (replies > 2)",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "lost: a.wrote",
           "replace": "lost: false",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"
@@ -118,7 +121,7 @@
           "killedBy": "replays narrowing and sealing against trajectory"
         },
         {
-          "file": "packages/core/src/contract/adversarial-seam-harness.ts",
+          "file": "packages/core/src/contract/adversarial-seam-harness/explore.ts",
           "find": "observationKey(after.success) === observationKey(seen.success)",
           "replace": "observationKey(after.success) === observationKey(after.success)",
           "killedBy": "replays crash recovery and rejects incomplete witnesses"

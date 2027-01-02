@@ -83,7 +83,11 @@
     "packages/core/src/verifier/name-grammar.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/types.ts",
-        "packages/core/src/verifier/lean-audit.ts"
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts"
       ],
       "breaks": [
         {
@@ -312,6 +316,10 @@
     "packages/core/src/verifier/choice-target.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -320,13 +328,13 @@
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "isChoiceSpec: dm[7] === \"1\"",
           "replace": "isChoiceSpec: false",
           "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "(d) => d.isChoiceSpec && targets.includes(d.name)",
           "replace": "(d) => d.isChoiceSpec",
           "killedBy": "refuses a Classical.choice specification as an emitter target on every gate"
@@ -336,6 +344,10 @@
     "packages/core/src/verifier/choice-target-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/anti-theater-mint.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
@@ -361,6 +373,9 @@
       "covers": [
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/lean-option-corpus.fake.ts"
       ],
       "breaks": [
@@ -377,13 +392,13 @@
           "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
           "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.«])",
           "replace": "(?:true|false)",
           "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
           "find": "isSafeLeanOption({ name, value: value === \"true\" })",
           "replace": "true",
           "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
@@ -407,13 +422,13 @@
           "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
           "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.«])/uy",
           "replace": "/[0-9]+/uy",
           "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
           "find": "isBoundedLeanOption({ name, digits })",
           "replace": "true",
           "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
@@ -653,6 +668,14 @@
       "covers": [
         "packages/core/src/verifier/independent-kernel.ts",
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/contract/receipt-reference.fake.ts",
         "packages/core/src/verifier/independent-kernel-receipt-2.mbt.test.ts"
       ],

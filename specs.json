@@ -99,9 +99,17 @@
     },
     "formal/seam-resume-recovery.spock": {
       "mode": "gate",
-      "covers": ["packages/core/src/contract/adversarial-seam-harness.ts"],
+      "covers": [
+        "packages/core/src/contract/adversarial-seam-harness.ts",
+        "packages/core/src/contract/adversarial-seam-harness/judgment.ts",
+        "packages/core/src/contract/adversarial-seam-harness/explore.ts",
+        "packages/core/src/contract/adversarial-seam-harness/scenarios.ts"
+      ],
       "synced": {
-        "packages/core/src/contract/adversarial-seam-harness.ts": "4af25c116918d8da1c4d0da5b86299f279dd00a92aa9e61f21322e6293144c8e"
+        "packages/core/src/contract/adversarial-seam-harness.ts": "b59f8358cd7dd79f079265cc50cef8f95883c85c365f0f6fe5f63ea3963684af",
+        "packages/core/src/contract/adversarial-seam-harness/judgment.ts": "39a01973e56b74d773897798f09aa237a1ca086c2f281315c14d6b68c42d818a",
+        "packages/core/src/contract/adversarial-seam-harness/explore.ts": "c535908555819b3a6fd01f519956a1c4eee129a193aba503492363cf494bc52a",
+        "packages/core/src/contract/adversarial-seam-harness/scenarios.ts": "14c24293abf59379064baf0e23cf0a06604728cc7a11fc56c6d1c96f48e98e44"
       },
       "timeoutSeconds": 6,
       "minStates": 44,

@@ -283,6 +283,10 @@
       "covers": [
         "packages/core/src/verifier/olean-deps.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/types.ts"
       ],
       "breaks": [
@@ -515,13 +519,13 @@
           "killedBy": "stages exactly the reachable closure and refuses any import outside the allowed roots"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
           "find": "refuseProjectShadow({ projectDir: realProj, root });",
           "replace": "",
           "killedBy": "separates external imports from project source and rejects unlisted external modules"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/closure.ts",
           "find": "...(policy === undefined ? [] : policyDigests(policy)),",
           "replace": "",
           "killedBy": "gives two verifications one spec hash exactly when budget and pin policy agree"
@@ -539,19 +543,19 @@
           "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "if (tcbLoc > budgetLoc)",
           "replace": "if (false)",
           "killedBy": "admits only positive safe integer budgets and enforces the configured one everywhere"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "deBruijnBudgetLoc: budgetLoc,",
           "replace": "deBruijnBudgetLoc: C.DEFAULT_DE_BRUIJN_BUDGET_LOC,",
           "killedBy": "separates external imports from project source and rejects unlisted external modules"
         },
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "!closureSet.has(m) && !external &&",
           "replace": "!closureSet.has(m) &&",
           "killedBy": "separates external imports from project source and rejects unlisted external modules"
@@ -574,6 +578,10 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-reuse-2.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/olean-reuse-3.mbt.test.ts"
@@ -598,13 +606,17 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-reuse-2.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/olean-reuse.mbt.test.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
           "find": "sandbox=${sbTag}${reuseTag}`,",
           "replace": "sandbox=${sbTag}`,",
           "killedBy": "reuses real prebuilt oleans only under a matching pin and never uses bytes swapped after hashing"
@@ -616,6 +628,10 @@
       "covers": [
         "packages/core/src/verifier/index.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/olean-reuse.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/olean-reuse-3.mbt.test.ts"
@@ -720,13 +736,17 @@
     "packages/core/src/verifier/closure-budget-show.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/closure-budget-show-2.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "        budgetLoc: policy.budgetLoc,\n",
           "replace": "",
           "killedBy": "shows statements exactly when its measured lines fit the default or configured budget"
@@ -736,13 +756,17 @@
     "packages/core/src/verifier/closure-budget-show-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/closure-budget-show.mbt.test.ts",
         "packages/core/src/verifier/olean-harness.fake.ts"
       ],
       "timeoutSeconds": 120,
       "breaks": [
         {
-          "file": "packages/core/src/verifier/lean-audit.ts",
+          "file": "packages/core/src/verifier/lean-audit/inspect.ts",
           "find": "        dir: P.resolve(c.projectDir),\n        policy,",
           "replace": "        dir: P.resolve(c.projectDir),",
           "killedBy": "shows statements exactly when its measured lines fit the default or configured budget"
@@ -754,6 +778,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
         "packages/core/src/verifier/assay-emitter-integration-2.mbt.test.ts",
@@ -790,6 +818,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",
@@ -820,6 +852,10 @@
         "packages/core/src/verifier/assay-gate.ts",
         "packages/core/src/verifier/lean-driver.ts",
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/vacuity-gate.ts",
         "packages/core/src/verifier/assay-emitter-integration.mbt.test.ts",
         "packages/core/src/verifier/assay-harness.fake.ts",

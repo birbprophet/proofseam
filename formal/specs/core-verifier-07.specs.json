@@ -4,7 +4,18 @@
       "covers": [
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
         "packages/core/src/verifier/statement-immutability/helpers.ts"
       ],
       "breaks": [
@@ -111,85 +122,85 @@
           "killedBy": "requires one unchanged type and closure for every assumed axiom, claimed or not and allowlisted or not, once sources change"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "                t.module,\n                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
           "replace": "                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "                t.module,\n                t.name,\n                t.statementHash,\n                t.transitiveClosureHash,\n",
           "replace": "                t.module,\n                t.name,\n                t.statementHash,\n",
           "killedBy": "refuses axiom entries that contradict their hashes, repeat a name, or escape the report digest"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "if (phase === \"axm\" || phase === \"def\")",
           "replace": "if (phase === \"def\")",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "      if (phase === \"def\")\n        return Result.fail(parseErr(\"spoofing\", \"Out-of-order AXM line\"));\n",
           "replace": "",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "STD_AX.has(axiom.name) ||\n",
           "replace": "",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "!closureSet.has(axiom.module) ||\n",
           "replace": "",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": " ||\n        !axiom.axioms.includes(axiom.name)",
           "replace": "",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "seenThms.has(axiom.name) || seenAxioms.has(axiom.name)",
           "replace": "seenThms.has(axiom.name)",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "seenThms.has(axiom.name) || seenAxioms.has(axiom.name)",
           "replace": "seenAxioms.has(axiom.name)",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "checkAxioms(`Axiom ${axiom.name}`, axiom.axioms)",
           "replace": "undefined",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "if (unstated.length > 0)",
           "replace": "if (false)",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "(ax) => !STD_AX.has(ax) && !seenAxioms.has(ax)",
           "replace": "(ax) => !seenAxioms.has(ax)",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "(t) => !seenAxioms.has(t.name)",
           "replace": "() => true",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "...(expectedAxioms === undefined ? {} : { expectedAxioms }),\n",
           "replace": "",
           "killedBy": "reads a type for every axiom that a theorem uses and refuses missing, misplaced, or inconsistent axiom rows"
@@ -199,26 +210,33 @@
     "packages/core/src/verifier/axiom-types.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/axiom-types-2.mbt.test.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "        if requested.isEmpty || used.contains c then\n",
           "replace": "        if !c.isInternal && !isIndAux env c then\n",
           "killedBy": "reports only the expected axioms that a requested theorem depends on"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "        if requested.isEmpty || used.contains c then\n",
           "replace": "        if requested.isEmpty then\n",
           "killedBy": "reports only the expected axioms that a requested theorem depends on"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": " ++ axioms.map ((\"AXM\", ·))",
           "replace": "",
           "killedBy": "reports only the expected axioms that a requested theorem depends on"
@@ -229,20 +247,27 @@
     "packages/core/src/verifier/axiom-types-2.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
         "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts",
         "packages/core/src/verifier/statement-immutability.ts",
         "packages/core/src/verifier/olean-harness.fake.ts",
         "packages/core/src/verifier/axiom-types.mbt.test.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/driver.ts",
           "find": "  for ms in mods do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
           "replace": "  for ms in [targetStr] do\n    let some idx := env.getModuleIdx? (parseName ms) | dieCode \"spoofing\" s!\"missing module {ms}\"\n    for c in env",
           "killedBy": "refuses a changed expected-axiom type or definition behind it in real Lean and accepts a changed proof"
         },
         {
-          "file": "packages/core/src/verifier/statement-inspect.ts",
+          "file": "packages/core/src/verifier/statement-inspect/output.ts",
           "find": "axiomNames.has(thm.name) ? \"axiom\" : \"theorem\"",
           "replace": "\"theorem\"",
           "killedBy": "reports only the expected axioms that a requested theorem depends on"
