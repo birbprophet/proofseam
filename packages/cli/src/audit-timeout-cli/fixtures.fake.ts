@@ -149,6 +149,7 @@ export const makeLeanSpySpawner = (opts: {
   readonly fakeLean: string;
   readonly observed: Array<number>;
   readonly onLean: "sleep" | "fail";
+  readonly observedArgs?: Array<ReadonlyArray<string>>;
 }) =>
   ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
@@ -159,6 +160,9 @@ export const makeLeanSpySpawner = (opts: {
       if (!isLean) return makeFakeHandle(0);
       const limit = yield* VerifyStepLimit;
       opts.observed.push(limit);
+      opts.observedArgs?.push(
+        A.filter(command.args, (arg): arg is string => typeof arg === "string")
+      );
       if (opts.onLean === "sleep") yield* Effect.sleep("5 seconds");
       return makeFakeHandle(1);
     })
