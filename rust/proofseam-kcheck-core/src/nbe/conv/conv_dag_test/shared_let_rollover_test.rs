@@ -18,7 +18,7 @@ fn compare_tail(core: &mut Core<'_>, tail: TermId, dom: Val, capture: Val, right
     core.heap.extend(&mut scope, capture)?;
     let mut close = |index| {
         let var = core.make(Node::BVar(index))?;
-        let pi = core.make(Node::Pi(var, tail))?;
+        let pi = core.make(Node::pi(var, tail))?;
         core.eval(pi, &scope)
     };
     let (a, b) = (close(1)?, close(right)?);
@@ -95,10 +95,10 @@ fn shared_let_trace(limits: Limits, trace: LetTrace) -> Res<(u64, u64)> {
     let outer = core.make(Node::BVar(4))?;
     let annotation = core.make(Node::Let(sort, ty, var))?;
     let d = core.make(Node::Let(annotation, var, var))?;
-    let inner = core.make(Node::Pi(d, outer))?;
-    let shared = core.make(Node::Pi(ty, inner))?;
-    let u = core.make(Node::Pi(prop, shared))?;
-    let v = core.make(Node::Pi(ty, shared))?;
+    let inner = core.make(Node::pi(d, outer))?;
+    let shared = core.make(Node::pi(ty, inner))?;
+    let u = core.make(Node::pi(prop, shared))?;
+    let v = core.make(Node::pi(ty, shared))?;
     let prop_val = core.sort(zero)?;
     let type_val = core.sort(one)?;
     if matches!(trace, LetTrace::Rollback) {
@@ -128,8 +128,8 @@ fn shared_let_trace(limits: Limits, trace: LetTrace) -> Res<(u64, u64)> {
     assert_eq!(recalled_local(&mut core, d, target)?, target);
     let scope = core.heap.bind(&Scope::empty(), target)?;
     let mut nested = |term| {
-        let domain = core.make(Node::Pi(term, prop))?;
-        let pi = core.make(Node::Pi(domain, prop))?;
+        let domain = core.make(Node::pi(term, prop))?;
+        let pi = core.make(Node::pi(domain, prop))?;
         core.eval(pi, &scope)
     };
     let (left, right) = (nested(d)?, nested(var)?);
@@ -218,7 +218,7 @@ fn open_pair(core: &mut Core<'_>) -> Res<(TermId, Val)> {
     let prop = core.make(Node::Sort(zero))?;
     let mut tail = core.make(Node::BVar(6))?;
     for _ in 0..5 {
-        tail = core.make(Node::Pi(prop, tail))?;
+        tail = core.make(Node::pi(prop, tail))?;
     }
     Ok((tail, core.eval(prop, &Scope::empty())?))
 }
@@ -307,8 +307,8 @@ fn mismatched_erased_captures_never_roll_over_a_full_pool() -> Res<()> {
     let prop = core.make(Node::Sort(zero))?;
     let var = core.make(Node::BVar(2))?;
     let erased = core.make(Node::Let(var, prop, prop))?;
-    let inner = core.make(Node::Pi(prop, erased))?;
-    let term = core.make(Node::Pi(prop, inner))?;
+    let inner = core.make(Node::pi(prop, erased))?;
+    let term = core.make(Node::pi(prop, inner))?;
     let mut close = |value| {
         let scope = core.heap.bind(&Scope::empty(), value)?;
         core.eval(term, &scope)

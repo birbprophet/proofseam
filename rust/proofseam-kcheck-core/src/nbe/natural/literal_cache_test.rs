@@ -122,7 +122,7 @@ fn rec_app(core: &mut Core<'_>, word: Word, lit: TermId) -> Made<TermId> {
         .word_app(Word::Zero, &[])
         .map_err(|e| format!("{e:?}"))?;
     let motive = core
-        .make(Node::Lam(target_ty, nat))
+        .make(Node::lam(target_ty, nat))
         .map_err(|e| format!("{e:?}"))?;
     let elem = core
         .word_app(elem_word, &[])
@@ -135,7 +135,7 @@ fn rec_app(core: &mut Core<'_>, word: Word, lit: TermId) -> Made<TermId> {
         .map_err(|e| format!("{e:?}"))?;
     let field_ty = core.app(wrap_const, elem).map_err(|e| format!("{e:?}"))?;
     let minor = core
-        .make(Node::Lam(field_ty, zero))
+        .make(Node::lam(field_ty, zero))
         .map_err(|e| format!("{e:?}"))?;
     core.apps(rec_term, &[motive, minor, lit])
         .map_err(|e| format!("{e:?}"))

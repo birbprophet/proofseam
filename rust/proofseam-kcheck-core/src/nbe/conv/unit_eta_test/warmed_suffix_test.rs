@@ -21,13 +21,13 @@ fn build_shared_dep_suffix_pair(core: &mut Core<'_>, suffix_len: usize) -> Res<(
     for idx in (0..suffix_len).rev() {
         let shift = u32::try_from(idx.saturating_add(1)).map_err(|_| Fail::Nodes)?;
         let bv = core.make(Node::BVar(shift))?;
-        let dom = core.make(Node::App(p, bv))?;
-        suffix = core.make(Node::Pi(dom, suffix))?;
+        let dom = core.make(Node::app(p, bv))?;
+        suffix = core.make(Node::pi(dom, suffix))?;
     }
-    let t1_inner = core.make(Node::Pi(b, suffix))?;
-    let t1 = core.make(Node::Pi(a, t1_inner))?;
-    let t2_inner = core.make(Node::Pi(c, suffix))?;
-    let t2 = core.make(Node::Pi(a, t2_inner))?;
+    let t1_inner = core.make(Node::pi(b, suffix))?;
+    let t1 = core.make(Node::pi(a, t1_inner))?;
+    let t2_inner = core.make(Node::pi(c, suffix))?;
+    let t2 = core.make(Node::pi(a, t2_inner))?;
     let scope = core.heap.scope(0)?;
     Ok((core.eval(t1, &scope)?, core.eval(t2, &scope)?))
 }
@@ -101,7 +101,7 @@ fn warmed_codomain_succeeds_at_single_remaining_step() -> Made<()> {
             let _ = c.eval(a, &scope)?;
             let u_val = c.eval(u, &scope)?;
             assert!(c.unit_like(u_val)?);
-            let t_term = c.make(Node::Pi(a, u))?;
+            let t_term = c.make(Node::pi(a, u))?;
             c.eval(t_term, &scope)
         };
         for use_ref in [false, true] {
@@ -169,7 +169,7 @@ fn warmed_closed_suffix_succeeds_in_one_step() -> Made<()> {
             let s_val = c.eval(s_term, &scope)?;
             let _ = c.eval(b_term, &scope)?;
             assert!(c.unit_like(s_val)?);
-            let t_term = c.make(Node::Pi(b_term, s_term))?;
+            let t_term = c.make(Node::pi(b_term, s_term))?;
             c.eval(t_term, &scope)
         };
         for use_ref in [false, true] {
@@ -219,10 +219,10 @@ fn shared_closed_suffix_preserves_one_step_hits() -> Made<()> {
                 let cc = lookup_term(c, "C")?;
                 let mut suffix = lookup_term(c, "U")?;
                 for _ in 0..len {
-                    suffix = c.make(Node::Pi(a, suffix))?;
+                    suffix = c.make(Node::pi(a, suffix))?;
                 }
-                let first = c.make(Node::Pi(cc, suffix))?;
-                let second = c.make(Node::Pi(b, suffix))?;
+                let first = c.make(Node::pi(cc, suffix))?;
+                let second = c.make(Node::pi(b, suffix))?;
                 let scope = c.heap.scope(0)?;
                 c.eval(b, &scope)?;
                 Ok((c.eval(first, &scope)?, c.eval(second, &scope)?, suffix))
@@ -335,12 +335,12 @@ fn shared_dependent_suffix_reuses_cache() -> Made<()> {
                 for idx in (0..40_usize).rev() {
                     let shift = u32::try_from(idx).map_err(|_| Fail::Nodes)?;
                     let bv = c.make(Node::BVar(shift))?;
-                    let dom = c.make(Node::App(p, bv))?;
-                    suffix = c.make(Node::Pi(dom, suffix))?;
+                    let dom = c.make(Node::app(p, bv))?;
+                    suffix = c.make(Node::pi(dom, suffix))?;
                 }
-                let ax = c.make(Node::Pi(a, suffix))?;
-                let t1 = c.make(Node::Pi(b, ax))?;
-                let t2 = c.make(Node::Pi(cc, ax))?;
+                let ax = c.make(Node::pi(a, suffix))?;
+                let t1 = c.make(Node::pi(b, ax))?;
+                let t2 = c.make(Node::pi(cc, ax))?;
                 let scope = c.heap.scope(0)?;
                 let _ = c.eval(a, &scope)?;
                 let _ = c.eval(cc, &scope)?;

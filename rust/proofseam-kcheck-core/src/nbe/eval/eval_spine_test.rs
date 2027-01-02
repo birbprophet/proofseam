@@ -157,7 +157,7 @@ fn reference(
     }
     let mut args = Vec::new();
     let mut head = term;
-    while let Node::App(f, x) = core.node(head) {
+    while let Node::App(f, x, _) = core.node(head) {
         args.push(x);
         head = f;
     }
@@ -177,7 +177,7 @@ fn reference(
 }
 
 fn general(core: &mut Core<'_>, term: TermId, scope: &Scope) -> Res<Val> {
-    let Node::App(f, x) = core.node(term) else {
+    let Node::App(f, x, _) = core.node(term) else {
         return core.eval(term, scope);
     };
     core.tick()?;
@@ -233,7 +233,7 @@ fn random_spines_match_one_argument_at_a_time() -> Made<()> {
                 assert_eq!(actual, expected, "round {round} term {term:?}");
                 assert_eq!((core.depth, core.args.len()), (0, 0));
                 let (mut head, mut width) = (term, 0_usize);
-                while let Node::App(f, _) = core.node(head) {
+                while let Node::App(f, _, _) = core.node(head) {
                     head = f;
                     width = width.wrapping_add(1);
                 }
@@ -343,7 +343,7 @@ fn a_spine_costs_one_step_plus_its_strides_and_the_head_it_extends() -> Made<()>
 
 fn reads_variable(core: &Core<'_>, term: TermId) -> bool {
     match core.node(term) {
-        Node::App(f, x) => reads_variable(core, f) || reads_variable(core, x),
+        Node::App(f, x, _) => reads_variable(core, f) || reads_variable(core, x),
         node => matches!(node, Node::BVar(_)),
     }
 }

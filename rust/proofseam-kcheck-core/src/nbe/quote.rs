@@ -334,9 +334,9 @@ impl Core<'_> {
                     let body = self.abstracted(body, &[local.0])?;
                     let ty = self.quote(domain)?;
                     if is_lam {
-                        Node::Lam(ty, body)
+                        Node::lam(ty, body)
                     } else {
-                        Node::Pi(ty, body)
+                        Node::pi(ty, body)
                     }
                 } else {
                     return self.quote_binders(is_lam, domain, local, next);
@@ -491,9 +491,9 @@ impl Core<'_> {
                 None => ty,
             };
             body = self.make(if is_lam {
-                Node::Lam(ty, body)
+                Node::lam(ty, body)
             } else {
-                Node::Pi(ty, body)
+                Node::pi(ty, body)
             })?;
         }
         Ok(body)
@@ -563,7 +563,7 @@ impl Core<'_> {
                 };
                 Ok(AbstractStep::Done(res))
             }
-            Node::App(f, _) => {
+            Node::App(f, _, _) => {
                 frames.push(AbstractFrame {
                     term,
                     next,
@@ -579,7 +579,7 @@ impl Core<'_> {
                 });
                 Ok(AbstractStep::Down(value, depth))
             }
-            Node::Lam(ty, _) | Node::Pi(ty, _) => {
+            Node::Lam(ty, _, _) | Node::Pi(ty, _, _) => {
                 frames.push(AbstractFrame {
                     term,
                     next,
@@ -665,7 +665,7 @@ impl Core<'_> {
         frames: &mut Vec<AbstractFrame>,
     ) -> Res<AbstractStep> {
         match (frame.stage, self.node(frame.term)) {
-            (AbstractStage::AppRight, Node::App(_, x)) => {
+            (AbstractStage::AppRight, Node::App(_, x, _)) => {
                 frames.push(AbstractFrame {
                     term: frame.term,
                     next: frame.next,
@@ -673,7 +673,7 @@ impl Core<'_> {
                 });
                 Ok(AbstractStep::Down(x, depth))
             }
-            (AbstractStage::AppDone { f2 }, Node::App(f, x)) => {
+            (AbstractStage::AppDone { f2 }, Node::App(f, x, _)) => {
                 let res = if f2 == f && result == x {
                     frame.term
                 } else {
@@ -693,7 +693,7 @@ impl Core<'_> {
                 };
                 Ok(AbstractStep::Done(res))
             }
-            (AbstractStage::BindBody, Node::Lam(_, body) | Node::Pi(_, body)) => {
+            (AbstractStage::BindBody, Node::Lam(_, body, _) | Node::Pi(_, body, _)) => {
                 frames.push(AbstractFrame {
                     term: frame.term,
                     next: frame.next,
@@ -701,19 +701,19 @@ impl Core<'_> {
                 });
                 Ok(AbstractStep::Down(body, frame.next))
             }
-            (AbstractStage::BindDone { ty2 }, Node::Lam(ty, body)) => {
+            (AbstractStage::BindDone { ty2 }, Node::Lam(ty, body, _)) => {
                 let res = if ty2 == ty && result == body {
                     frame.term
                 } else {
-                    self.make(Node::Lam(ty2, result))?
+                    self.make(Node::lam(ty2, result))?
                 };
                 Ok(AbstractStep::Done(res))
             }
-            (AbstractStage::BindDone { ty2 }, Node::Pi(ty, body)) => {
+            (AbstractStage::BindDone { ty2 }, Node::Pi(ty, body, _)) => {
                 let res = if ty2 == ty && result == body {
                     frame.term
                 } else {
-                    self.make(Node::Pi(ty2, result))?
+                    self.make(Node::pi(ty2, result))?
                 };
                 Ok(AbstractStep::Done(res))
             }
@@ -792,18 +792,18 @@ impl Core<'_> {
         self.tick()?;
         self.enter()?;
         let result = (|| match self.node(term) {
-            Node::App(a, b) => {
+            Node::App(a, b, _) => {
                 let a = self.import_at(a, persist)?;
                 let b = self.import_at(b, persist)?;
                 self.heap.terms.app(a, b)
             }
-            Node::Lam(a, b) | Node::Pi(a, b) => {
+            Node::Lam(a, b, _) | Node::Pi(a, b, _) => {
                 let a = self.import_at(a, persist)?;
                 let b = self.import_at(b, persist)?;
                 let node = if matches!(self.node(term), Node::Lam(..)) {
-                    Node::Lam(a, b)
+                    Node::lam(a, b)
                 } else {
-                    Node::Pi(a, b)
+                    Node::pi(a, b)
                 };
                 self.make(node)
             }
@@ -964,9 +964,9 @@ impl Core<'_> {
                 None => ty,
             };
             body = self.make(if lambda {
-                Node::Lam(ty, body)
+                Node::lam(ty, body)
             } else {
-                Node::Pi(ty, body)
+                Node::pi(ty, body)
             })?;
         }
         Ok(body)
@@ -995,7 +995,7 @@ impl Core<'_> {
 
     pub(super) fn unwind(&self, mut term: TermId) -> (TermId, Vec<TermId>) {
         let mut args = Vec::new();
-        while let Node::App(f, x) = self.node(term) {
+        while let Node::App(f, x, _) = self.node(term) {
             args.push(x);
             term = f;
         }

@@ -42,7 +42,7 @@ impl Rng {
 fn build_none_far_tail(core: &mut Core<'_>, depth: u32, lam: bool) -> Res<(TermId, TermId)> {
     let zero = core.levels.zero();
     let prop = core.make(Node::Sort(zero))?;
-    let binder = if lam { Node::Lam } else { Node::Pi };
+    let binder = if lam { Node::lam } else { Node::pi };
     let cap_at_dom0 = depth.saturating_add(2);
     let cap_at_leaf = cap_at_dom0.saturating_add(depth);
     let mut tail = core.make(Node::BVar(cap_at_leaf))?;
@@ -61,18 +61,18 @@ fn build_live_far_tail(core: &mut Core<'_>, depth: u32, lam: bool) -> Res<(TermI
     let prop = core.make(Node::Sort(zero))?;
     let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
     let ty = core.make(Node::Sort(one))?;
-    let binder = if lam { Node::Lam } else { Node::Pi };
+    let binder = if lam { Node::lam } else { Node::pi };
     let b1 = core.make(Node::BVar(1))?;
-    let inner_k = core.make(Node::Lam(ty, b1))?;
-    let k = core.make(Node::Lam(prop, inner_k))?;
+    let inner_k = core.make(Node::lam(ty, b1))?;
+    let k = core.make(Node::lam(prop, inner_k))?;
     let prev = core.make(Node::BVar(0))?;
     let cap_at_dom0 = depth.saturating_add(2);
     let mut tail = core.make(Node::BVar(cap_at_dom0.saturating_add(depth)))?;
     let mut step = depth.saturating_sub(1);
     while step > 0 {
         let far = core.make(Node::BVar(cap_at_dom0.saturating_add(step)))?;
-        let app = core.make(Node::App(k, far))?;
-        let dom = core.make(Node::App(app, prev))?;
+        let app = core.make(Node::app(k, far))?;
+        let dom = core.make(Node::app(app, prev))?;
         tail = core.make(binder(dom, tail))?;
         step = step.saturating_sub(1);
     }
@@ -84,7 +84,7 @@ fn build_live_far_tail(core: &mut Core<'_>, depth: u32, lam: bool) -> Res<(TermI
 fn build_sticky_far_tail(core: &mut Core<'_>, depth: u32, lam: bool) -> Res<(TermId, TermId)> {
     let zero = core.levels.zero();
     let prop = core.make(Node::Sort(zero))?;
-    let binder = if lam { Node::Lam } else { Node::Pi };
+    let binder = if lam { Node::lam } else { Node::pi };
     let mut tail = prop;
     let mut step = 0_u32;
     while step.saturating_add(1) < depth {
@@ -143,7 +143,7 @@ struct PairSpec {
 }
 
 fn wrap_pair(core: &mut Core<'_>, spec: PairSpec) -> Res<(Val, Val)> {
-    let binder = if spec.lam { Node::Lam } else { Node::Pi };
+    let binder = if spec.lam { Node::lam } else { Node::pi };
     let left_term = core.make(binder(spec.prop, spec.tail))?;
     let right_dom = distinct_outer_dom(core, spec.prop, spec.tag)?;
     let right_term = core.make(binder(right_dom, spec.tail))?;
@@ -217,18 +217,18 @@ fn build_dense_capture_pair(
     for i in (replace_at.saturating_add(1)..captures).rev() {
         let idx = i.saturating_mul(2).saturating_add(offset);
         let v = core.make(Node::BVar(idx))?;
-        suffix = core.make(Node::Pi(v, suffix))?;
+        suffix = core.make(Node::pi(v, suffix))?;
     }
     let orig_dom = core.make(Node::BVar(
         replace_at.saturating_mul(2).saturating_add(offset),
     ))?;
-    let mut orig = core.make(Node::Pi(orig_dom, suffix))?;
-    let mut changed = core.make(Node::Pi(prop, suffix))?;
+    let mut orig = core.make(Node::pi(orig_dom, suffix))?;
+    let mut changed = core.make(Node::pi(prop, suffix))?;
     for i in (0..replace_at).rev() {
         let idx = i.saturating_mul(2).saturating_add(offset);
         let v = core.make(Node::BVar(idx))?;
-        orig = core.make(Node::Pi(v, orig))?;
-        changed = core.make(Node::Pi(v, changed))?;
+        orig = core.make(Node::pi(v, orig))?;
+        changed = core.make(Node::pi(v, changed))?;
     }
     Ok((prop, orig, changed))
 }

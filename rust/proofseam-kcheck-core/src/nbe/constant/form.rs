@@ -1,5 +1,5 @@
 use super::super::source::Source;
-use super::super::term::{Node, TermId};
+use super::super::term::{Node, Term, TermId};
 use super::super::value::FLAT_APP_LIMIT;
 use crate::level::NameId;
 
@@ -24,16 +24,16 @@ impl Form {
     }
 
     pub(in super::super) fn of(source: &Source, value: TermId) -> Self {
-        let node = |at: TermId| source.base().get(at.0).map(|term| term.node);
+        let node = |at: TermId| source.base().get(at.0).map(Term::node);
         let mut form = Self::plain(value);
-        while let Some(Node::Lam(_, inner)) = node(form.body) {
+        while let Some(Node::Lam(_, inner, _)) = node(form.body) {
             let Some(binders) = form.binders.checked_add(1) else {
                 return Self::plain(value);
             };
             (form.body, form.binders) = (inner, binders);
         }
         let (mut head, mut spine) = (form.body, 0_u16);
-        while let Some(Node::App(f, _)) = node(head) {
+        while let Some(Node::App(f, _, _)) = node(head) {
             if usize::from(spine) >= FLAT_APP_LIMIT {
                 return form;
             }

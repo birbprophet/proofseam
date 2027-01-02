@@ -2,6 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::table::{Interner, hash1, index, pair, stacked};
+use super::term::spare;
 use crate::level::{LevelId, NameId};
 
 pub trait Id: Copy + Eq + 'static {
@@ -36,13 +37,11 @@ fn hash_list<T: Id>(list: &[T]) -> u32 {
 impl<'a, T: Id> Layer<'a, T> {
     #[must_use]
     pub fn new() -> Self {
-        let mut known = Interner::new();
-        known.add(hash_list::<T>(&[]), 0);
         Self {
             below: None,
             start: 0,
             own: vec![Vec::new()],
-            known,
+            known: Interner::new(),
         }
     }
 
@@ -75,6 +74,9 @@ impl<'a, T: Id> Layer<'a, T> {
 
     #[must_use]
     pub fn find(&self, list: &[T]) -> Option<u32> {
+        if list.is_empty() {
+            return Some(0);
+        }
         let hash = hash_list(list);
         let same = |id| self.get(id) == Some(list);
         self.below
@@ -82,9 +84,18 @@ impl<'a, T: Id> Layer<'a, T> {
             .or_else(|| self.known.find(hash, same))
     }
 
-    pub fn add(&mut self, id: u32, list: Vec<T>) {
-        self.known.add(hash_list(&list), id);
+    #[must_use]
+    pub fn ready(&mut self) -> Option<()> {
+        spare(&mut self.own, 1)?;
+        self.known.ready()
+    }
+
+    #[must_use]
+    pub fn add(&mut self, id: u32, list: Vec<T>) -> Option<()> {
+        self.ready()?;
+        self.known.add(hash_list(&list), id)?;
         self.own.push(list);
+        Some(())
     }
 
     pub fn forget(&mut self) {
@@ -121,7 +132,7 @@ mod tests {
                 let known = known.and_then(|at| u32::try_from(at).ok());
                 assert_eq!(layer.find(&list), known);
                 if known.is_none() {
-                    layer.add(id, list.clone());
+                    assert!(layer.add(id, list.clone()).is_some());
                     model.push(list);
                 }
             };

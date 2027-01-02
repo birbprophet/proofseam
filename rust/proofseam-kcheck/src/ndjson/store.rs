@@ -32,6 +32,8 @@ pub trait Store {
     fn settle(&mut self) -> Result<(), Fault>;
 }
 
+const MOST_OUTLINED_JOBS: usize = 2;
+
 pub struct Shared {
     limits: Limits,
     switches: Switches,
@@ -42,17 +44,22 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(limits: Limits, max_export: u32, switches: Switches, pool: Pool) -> Self {
+        let mut tables = Tables::new(limits, max_export);
+        if pool.jobs > MOST_OUTLINED_JOBS {
+            tables.forgo_outlines();
+        }
         Self {
             limits,
             switches,
-            tables: Tables::new(limits, max_export),
+            tables,
             checker: None,
             pool,
         }
     }
 
     #[cfg(test)]
-    pub fn contents(&self) -> String {
+    pub fn contents(&mut self) -> String {
+        self.tables.seal();
         let text = format!("{:?}", self.tables);
         text.split_once("names:")
             .map_or_default(|(_, rest)| rest.into())
@@ -153,6 +160,7 @@ impl Store for Shared {
         let Some(checker) = &mut self.checker else {
             return Ok(());
         };
+        self.tables.seal();
         let found = self.pool.check(checker, &self.tables)?;
         if checker.failed() {
             return Err(Fault::Failed);

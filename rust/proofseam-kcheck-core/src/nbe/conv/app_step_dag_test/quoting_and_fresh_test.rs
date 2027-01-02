@@ -88,7 +88,7 @@ fn quoting_shared_spines_matches_reference_at_every_depth() -> Made<()> {
 fn binders(core: &mut Core<'_>, depth: u32, body: TermId) -> Res<TermId> {
     let ty = konst(core, "A")?;
     let ty = core.quote(ty)?;
-    (0..depth).try_fold(body, |acc, _| core.make(Node::Lam(ty, acc)))
+    (0..depth).try_fold(body, |acc, _| core.make(Node::lam(ty, acc)))
 }
 
 fn open_body(
@@ -110,7 +110,7 @@ fn open_body(
             let leaf = konst(core, leaf(at, edits))?;
             core.quote(leaf)?
         };
-        term = core.make(Node::App(term, arg))?;
+        term = core.make(Node::app(term, arg))?;
     }
     Ok(term)
 }
@@ -130,8 +130,8 @@ fn quoted_binder_spines_round_trip_at_every_depth() -> Made<()> {
                         let ty = core.quote(ty)?;
                         let plain = open_body(&mut core, width, &[], depth, 0)?;
                         let inner = open_body(&mut core, width, &edits, depth, 1)?;
-                        let inner = core.make(Node::Lam(ty, inner))?;
-                        let nested = core.make(Node::App(plain, inner))?;
+                        let inner = core.make(Node::lam(ty, inner))?;
+                        let nested = core.make(Node::app(plain, inner))?;
                         let mut same = true;
                         for body in [plain, nested, plain] {
                             let term = binders(&mut core, depth, body)?;

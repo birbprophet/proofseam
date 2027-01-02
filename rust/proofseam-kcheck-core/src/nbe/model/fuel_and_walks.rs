@@ -318,7 +318,7 @@ fn spine(core: &mut Core<'_>, count: usize) -> Result<Spine, Code> {
     let domain = core.quote(ty)?;
     let mut arrows = domain;
     for _ in 0..=count {
-        arrows = core.make(Node::Pi(domain, arrows))?;
+        arrows = core.make(Node::pi(domain, arrows))?;
     }
     let arrows = core.open_term(arrows)?;
     let head = core.heap.local(0, arrows)?;
@@ -350,7 +350,7 @@ fn fitting(core: &mut Core<'_>, own: &Spine) -> Result<(Val, Val), Code> {
     let (family, last, result) = (core.quote(family)?, core.quote(last)?, core.quote(own.ty)?);
     let subject = core.heap.terms.app(own.arg, last)?;
     let claim = core.heap.terms.app(family, subject)?;
-    let arrow = core.make(Node::Pi(claim, result))?;
+    let arrow = core.make(Node::pi(claim, result))?;
     let scope = core.heap.bind(&Scope::empty(), own.whole)?;
     let arrow = core.eval(arrow, &scope)?;
     Ok((core.heap.local(5, arrow)?, proof))
@@ -887,7 +887,7 @@ fn assert_bit_step_ceilings(core: &mut Core<'_>, switches: Switches) -> Made<()>
         .word_app(Word::Succ, &[k])
         .map_err(|e| format!("{e:?}"))?;
     let closed_lam = core
-        .make(Node::Lam(nat, zero))
+        .make(Node::lam(nat, zero))
         .map_err(|e| format!("{e:?}"))?;
     core.open_term(nat).map_err(|e| format!("{e:?}"))?;
     core.reduce(zero).map_err(|e| format!("{e:?}"))?;

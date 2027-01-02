@@ -82,7 +82,7 @@ fn build_pi_chain(
                 let shift = u32::try_from(idx.saturating_sub(target_idx).saturating_sub(1))
                     .map_err(|_| Fail::Nodes)?;
                 let bv = core.make(Node::BVar(shift))?;
-                core.make(Node::App(p_term, bv))?
+                core.make(Node::app(p_term, bv))?
             }
             2 if !a_positions.is_empty() => {
                 let target_idx = a_positions
@@ -92,7 +92,7 @@ fn build_pi_chain(
                 let shift = u32::try_from(idx.saturating_sub(target_idx).saturating_sub(1))
                     .map_err(|_| Fail::Nodes)?;
                 let bv = core.make(Node::BVar(shift))?;
-                core.make(Node::App(q_term, bv))?
+                core.make(Node::app(q_term, bv))?
             }
             3 => s0_term,
             _ if random.below(4) == 0 => s2_term,
@@ -110,12 +110,12 @@ fn build_pi_chain(
             let shift = u32::try_from(count.saturating_sub(target_idx).saturating_sub(1))
                 .map_err(|_| Fail::Nodes)?;
             let bv = core.make(Node::BVar(shift))?;
-            core.make(Node::App(q_term, bv))?
+            core.make(Node::app(q_term, bv))?
         }
         _ => a_term,
     };
     for &dom in doms.iter().rev() {
-        body = core.make(Node::Pi(dom, body))?;
+        body = core.make(Node::pi(dom, body))?;
     }
     let scope = core.heap.scope(0)?;
     core.eval(body, &scope)
@@ -136,10 +136,10 @@ fn build_pi_of(core: &mut Core<'_>, count: usize) -> Result<Val, Code> {
     for idx in (1..count).rev() {
         let shift = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
         let bv = core.make(Node::BVar(shift))?;
-        let dom = core.make(Node::App(p_term, bv))?;
-        body = core.make(Node::Lam(dom, body))?;
+        let dom = core.make(Node::app(p_term, bv))?;
+        body = core.make(Node::lam(dom, body))?;
     }
-    let lam_term = core.make(Node::Lam(a_term, body))?;
+    let lam_term = core.make(Node::lam(a_term, body))?;
     let scope = core.heap.scope(0)?;
     let lam = core.eval(lam_term, &scope)?;
     core.heap.make(Cell::PiOf(lam))

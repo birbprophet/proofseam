@@ -27,7 +27,7 @@ fn observe(core: &mut Core<'_>, term: TermId, want: bool, at: Bounds, run: Walk)
     (core.steps, core.ceiling, core.fault) = (0, OPEN.steps, 0);
     (core.limits.max_steps, core.limits.max_depth) = (OPEN.steps, OPEN.depth);
     let (body, scope) = opened(core, term).ok()?;
-    let Node::App(f, x) = core.node(body) else {
+    let Node::App(f, x, _) = core.node(body) else {
         return None;
     };
     let vars = core.heap.vars_len();
@@ -51,8 +51,8 @@ fn width(core: &Core<'_>, mut term: TermId) -> (usize, Node) {
     let mut width = 0_usize;
     loop {
         match core.node(term) {
-            Node::Lam(_, body) => term = body,
-            Node::App(f, _) => (term, width) = (f, width.saturating_add(1)),
+            Node::Lam(_, body, _) => term = body,
+            Node::App(f, _, _) => (term, width) = (f, width.saturating_add(1)),
             node => return (width, node),
         }
     }
@@ -63,11 +63,11 @@ fn direct_application_requires_storage_for_every_claimed_argument() -> Made<()> 
     let text = format!("{HEADS}(def full () A (w18{}))", " a0".repeat(18));
     inside(&Script::parse(&text)?, |core| {
         let mut head = *bodies(core).last().ok_or("missing application")?;
-        let Node::App(_, arg) = core.node(head) else {
+        let Node::App(_, arg, _) = core.node(head) else {
             return Err("missing argument".into());
         };
         let mut width = 0_usize;
-        while let Node::App(f, x) = core.node(head) {
+        while let Node::App(f, x, _) = core.node(head) {
             assert_eq!(core.node(x), core.node(arg));
             head = f;
             width = width.saturating_add(1);

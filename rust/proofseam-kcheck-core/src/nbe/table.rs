@@ -68,6 +68,13 @@ pub fn hash1(key: u64) -> u32 {
 #[must_use]
 #[inline]
 pub fn ranks(all: u32, left: u32, right: u32) -> u64 {
+    if (left == 0 || left == all) && (right == 0 || right == all) {
+        let whole = u32::MAX.wrapping_shr(all.count_zeros());
+        return pair(
+            if left == 0 { 0 } else { whole },
+            if right == 0 { 0 } else { whole },
+        );
+    }
     let start = all.trailing_zeros();
     let run = all.wrapping_shr(start);
     if run & run.wrapping_add(1) == 0 {
@@ -1396,36 +1403,38 @@ impl Interner {
         self.seek(hash, |_| false).err().unwrap_or(usize::MAX)
     }
 
+    #[must_use]
     #[inline]
-    pub fn put(&mut self, at: usize, hash: u32, id: u32) {
-        self.len = self.len.saturating_add(1);
-        if self.len <= self.room() {
-            if let Some(slot) = self.slots.get_mut(at) {
-                *slot = InternSlot {
-                    tag: hash,
-                    id,
-                    stamp: self.stamp,
-                };
-            }
+    pub fn ready(&mut self) -> Option<()> {
+        if self.len < self.room() {
+            Some(())
         } else {
-            self.grow(hash, id);
+            self.grow()
         }
     }
 
-    pub fn add(&mut self, hash: u32, id: u32) {
+    #[must_use]
+    #[inline]
+    pub fn add(&mut self, hash: u32, id: u32) -> Option<()> {
+        self.ready()?;
         let at = self.free(hash);
-        self.put(at, hash, id);
-    }
-
-    #[cold]
-    fn grow(&mut self, hash: u32, id: u32) {
-        self.rebuild(self.slots.len().wrapping_mul(2).max(START));
-        self.place(InternSlot {
+        *self.slots.get_mut(at)? = InternSlot {
             tag: hash,
             id,
             stamp: self.stamp,
-        });
+        };
         self.len = self.len.saturating_add(1);
+        Some(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn grow(&mut self) -> Option<()> {
+        #[cfg(test)]
+        if super::term::refusal::due() {
+            return None;
+        }
+        self.rebuild(self.slots.len().wrapping_mul(2).max(START))
     }
 
     #[must_use]
@@ -1442,8 +1451,9 @@ impl Interner {
         }
     }
 
-    fn rebuild(&mut self, size: usize) {
-        let old = core::mem::replace(&mut self.slots, vec![InternSlot::EMPTY; size]);
+    fn rebuild(&mut self, size: usize) -> Option<()> {
+        let fresh = try_vec(size, InternSlot::EMPTY)?;
+        let old = core::mem::replace(&mut self.slots, fresh);
         self.len = 0;
         for slot in old {
             if slot.stamp == self.stamp {
@@ -1451,6 +1461,7 @@ impl Interner {
                 self.len = self.len.saturating_add(1);
             }
         }
+        Some(())
     }
 
     #[inline]

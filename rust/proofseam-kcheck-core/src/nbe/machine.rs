@@ -8,7 +8,7 @@ use super::state::audit::{Claim, Site};
 use super::state::{Core, FrameDepth, Mode, STRIDE_BITS, Side};
 use super::table::{hash1, index};
 use super::tally::{Event, hit};
-use super::term::{Node, TermId, Terms};
+use super::term::{Node, Term, TermId, Terms};
 use super::value::{Cell, FLAT_APP_LIMIT, Frame, Val};
 use super::words::Word;
 use crate::env::QuotKind;
@@ -88,7 +88,7 @@ impl Spines {
     ) -> Res<usize> {
         self.make_room(count)?;
         let (mut args, mut cur) = (Vec::with_capacity(count), term);
-        while let Node::App(f, x) = terms.node(cur) {
+        while let Node::App(f, x, _) = terms.node(cur) {
             args.push(x);
             cur = f;
         }
@@ -587,7 +587,7 @@ impl Core<'_> {
             return self.heap.spines.field(term, slot, at);
         }
         let mut term = term;
-        while let Node::App(f, x) = self.node(term) {
+        while let Node::App(f, x, _) = self.node(term) {
             if at == 0 {
                 return Some(x);
             }
@@ -604,7 +604,7 @@ impl Core<'_> {
             return Ok((head, count, Some(slot)));
         }
         let (mut head, mut count) = (term, 0_usize);
-        while let Node::App(f, _) = self.node(head) {
+        while let Node::App(f, _, _) = self.node(head) {
             count = count.saturating_add(1);
             self.stride(count)?;
             head = f;
@@ -638,13 +638,13 @@ impl Core<'_> {
         let terms = self.heap.terms.base();
         loop {
             let known = terms.get(index(term.0));
-            let node = known.map_or_else(|| self.node(term), |info| info.node);
+            let node = known.map_or_else(|| self.node(term), Term::node);
             if !matches!(node, Node::Lam(..)) {
                 passed = passed.wrapping_add(1);
                 self.stride(passed)?;
             }
             match node {
-                Node::App(f, x) => {
+                Node::App(f, x, _) => {
                     if let Some(pick) = pick
                         && self.args.len() == base
                         && let Some(field) = self.picked_from(term, pick, form)?
@@ -658,7 +658,7 @@ impl Core<'_> {
                     self.args.push(arg);
                     term = f;
                 }
-                Node::Lam(_, body) if self.args.len() > base => {
+                Node::Lam(_, body, _) if self.args.len() > base => {
                     let arg = self.args.pop().ok_or(Fail::Invalid)?;
                     self.heap.grow(&mut frame, arg)?;
                     term = body;

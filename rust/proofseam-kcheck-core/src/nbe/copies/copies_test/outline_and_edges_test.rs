@@ -18,11 +18,11 @@ fn build_small_terms(state: &mut u64, len: u32) -> Vec<Term> {
         let (node, mask) = match kind {
             0 => (Node::BVar(at & 1), 1_u32.wrapping_shl(at & 1)),
             1 => (
-                Node::Lam(TermId(a), TermId(b)),
+                Node::lam(TermId(a), TermId(b)),
                 mask_of(&terms, a, 0) | mask_of(&terms, b, 1),
             ),
             _ => (
-                Node::App(TermId(a), TermId(b)),
+                Node::app(TermId(a), TermId(b)),
                 mask_of(&terms, a, 0) | mask_of(&terms, b, 0),
             ),
         };
@@ -101,14 +101,14 @@ fn scratch_first_copy_never_populates_far_map_across_clear() -> Result<(), &'sta
     );
 
     let mut terms = Terms::new(&source, 1 << 10, true, Spare::default());
-    terms.note_copies(2..3, Kept::Every, false);
+    terms.note_copies(2..3, Kept::Every, false, false);
 
     let base_lam = TermId(1);
     let base_lam_info = *source.base().get(1).ok_or("missing base lambda")?;
     assert_eq!(terms.first_copy(base_lam, &base_lam_info), base_lam);
 
     let scratch_lam = terms
-        .make(&levels, Node::Lam(TermId(0), TermId(0)))
+        .make(&levels, Node::lam(TermId(0), TermId(0)))
         .map_err(|_| "failed to allocate scratch lambda")?;
     assert_eq!(scratch_lam, TermId(SCRATCH));
     let scratch_lam_info = *terms.known(scratch_lam).ok_or("missing scratch lambda")?;

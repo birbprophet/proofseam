@@ -167,7 +167,7 @@ fn peel_eta_pair<'a, E: EtaEnv<'a>>(
     let result: Result<Option<(Val, Val)>, Code> = (|| {
         let (mut scope, mut frame) = (env.heap().opened(a)?, env.heap().opened(pi)?);
         let (mut left, mut right) = (left, right);
-        while let (term::Node::Lam(dom, body), term::Node::Pi(own, inner)) =
+        while let (term::Node::Lam(dom, body, _), term::Node::Pi(own, inner, _)) =
             (env.heap().terms.node(left), env.heap().terms.node(right))
         {
             env.tick()?;
@@ -202,7 +202,7 @@ fn peel_pi_run<'a, E: EtaEnv<'a>>(
     let result: Result<Val, Code> = (|| {
         let (mut frame, mut body) = (env.heap().frame(pi)?, term);
         while limit.is_some_and(|n| n > 0)
-            && let term::Node::Pi(dom, inner) = env.heap().terms.node(body)
+            && let term::Node::Pi(dom, inner, _) = env.heap().terms.node(body)
         {
             env.tick()?;
             let domain = env.eval(dom, frame.scope())?;

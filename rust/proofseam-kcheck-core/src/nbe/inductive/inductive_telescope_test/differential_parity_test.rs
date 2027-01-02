@@ -140,7 +140,7 @@ fn reduced_pi_and_pi_of_fallbacks_preserve_exact_semantics() -> Made<()> {
 
                 let bv0 = core.make(Node::BVar(0))?;
                 let mid_app = core.app(alias_term, bv0)?;
-                let ty = core.make(Node::Pi(a_term, mid_app))?;
+                let ty = core.make(Node::pi(a_term, mid_app))?;
                 let (vars, ret) = telescope_term(core, ty, 0, &[], 3)?;
                 assert_eq!(core.heap.vars_len(), 0);
                 assert_eq!(vars.len(), 3);
@@ -158,7 +158,7 @@ fn reduced_pi_and_pi_of_fallbacks_preserve_exact_semantics() -> Made<()> {
                 );
 
                 let call_tail = core.app(call_alias, a_term)?;
-                let call_ty = core.make(Node::Pi(a_term, call_tail))?;
+                let call_ty = core.make(Node::pi(a_term, call_tail))?;
                 let (call_vars, call_ret) =
                     call_telescope(core, call_ty, &[b_id], &mut BTreeMap::new())?;
                 assert_eq!(core.heap.vars_len(), 0);
@@ -167,8 +167,8 @@ fn reduced_pi_and_pi_of_fallbacks_preserve_exact_semantics() -> Made<()> {
                 assert_eq!(call_ret, core.app(p_term, c1)?);
 
                 let sort1_term = core.make(Node::Sort(sort1))?;
-                let lam_body = core.make(Node::Lam(a_term, b_term))?;
-                let lam_outer = core.make(Node::Lam(a_term, lam_body))?;
+                let lam_body = core.make(Node::lam(a_term, b_term))?;
+                let lam_outer = core.make(Node::lam(a_term, lam_body))?;
                 let lam_val = core.eval(lam_outer, &Scope::empty())?;
                 let pi_of = core.heap.make(Cell::PiOf(lam_val))?;
                 let (pi_vars, pi_ret) = telescope_val(core, pi_of, Vec::new(), 2)?;

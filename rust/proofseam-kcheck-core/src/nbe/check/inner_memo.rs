@@ -261,9 +261,9 @@ fn uses_local_cached(
             }
         };
         let inner = depth.saturating_add(1);
-        match info.node {
+        match info.node() {
             Node::BVar(idx) if idx != depth => {}
-            Node::Lam(t, b) | Node::Pi(t, b) => {
+            Node::Lam(t, b, _) | Node::Pi(t, b, _) => {
                 push(b, inner);
                 push(t, depth);
             }
@@ -272,7 +272,7 @@ fn uses_local_cached(
                 push(v, depth);
                 push(t, depth);
             }
-            Node::App(f, x) => {
+            Node::App(f, x, _) => {
                 push(x, depth);
                 push(f, depth);
             }
@@ -550,7 +550,7 @@ fn check_body_inner<'a>(
     let mut binders = 0_usize;
     let mut newest = Val::NONE;
     let mut hit_tail = false;
-    while let Node::Lam(ty, body) = host.node(term) {
+    while let Node::Lam(ty, body, _) = host.node(term) {
         if binders > 0 && probe_body(host, term, &scope, missed)? {
             hit_tail = true;
             break;
@@ -579,7 +579,7 @@ pub(super) fn check_pi<'a>(
     let mut missed = Vec::new();
     let mut newest = Val::NONE;
     let mut tail_level = None;
-    while let Node::Pi(ty, body) = host.node(term) {
+    while let Node::Pi(ty, body, _) = host.node(term) {
         if domains.len != 0 {
             let mut key = Key::EMPTY;
             match probe(host, term, &scope, &mut key)? {
@@ -841,7 +841,7 @@ fn check_against_inner<'a>(
         expected = host.op(Op::AsPi(expected))?.0;
         let cell = host.parts().0.cell(expected);
         let Cell::Pi { term: goal, .. } = cell else {
-            let Node::Lam(ty, body) = host.node(term) else {
+            let Node::Lam(ty, body, _) = host.node(term) else {
                 return Err(Fail::Invalid.into());
             };
             let _ = host.op(Op::Tick)?;
@@ -864,8 +864,8 @@ fn check_against_inner<'a>(
         let mut frame = host.parts().0.opened(expected)?;
         let (mut own_top, mut goal_top) = (closed, expected);
         closed = Val::NONE;
-        while let Node::Lam(ty, body) = host.node(term)
-            && let Node::Pi(domain, codomain) = host.node(goal)
+        while let Node::Lam(ty, body, _) = host.node(term)
+            && let Node::Pi(domain, codomain, _) = host.node(goal)
         {
             if binders > 0 {
                 match probe_memo(host, term, &scope, Some((goal, &frame))) {

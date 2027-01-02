@@ -168,10 +168,10 @@ fn switches_none_never_shortcuts_identical_inner_pi() -> Made<()> {
             let tail = build_pi_spine(core, a, a, depth)?;
             let &inner = tail.last().ok_or("tail")?;
             let lt = core
-                .make(Node::Pi(a, inner))
+                .make(Node::pi(a, inner))
                 .map_err(|err| format!("{err:?}"))?;
             let rt = core
-                .make(Node::Pi(d, inner))
+                .make(Node::pi(d, inner))
                 .map_err(|err| format!("{err:?}"))?;
             let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
             core.steps = 0;

@@ -208,7 +208,7 @@ impl Family<'_> {
                     todo.extend(args.iter().rev());
                     todo.push(head);
                 }
-                Node::Lam(ty, body) | Node::Pi(ty, body) => todo.extend([body, ty]),
+                Node::Lam(ty, body, _) | Node::Pi(ty, body, _) => todo.extend([body, ty]),
                 Node::Let(ty, value, body) => todo.extend([body, value, ty]),
                 Node::Proj { value, .. } => todo.push(value),
                 _ => {}

@@ -252,9 +252,9 @@ fn phantom_nested_param_preserves_lifo_short_circuit_step_budget() -> Made<()> {
                 for depth in [1_usize, 16, 128, 512] {
                     let mut skipped = prop;
                     for _ in 0..depth {
-                        skipped = core.make(Node::Pi(skipped, prop))?;
+                        skipped = core.make(Node::pi(skipped, prop))?;
                     }
-                    let arrow = core.make(Node::Pi(skipped, t_term))?;
+                    let arrow = core.make(Node::pi(skipped, t_term))?;
                     let p_arrow = core.app(p_term, arrow)?;
                     core.steps = 0;
                     assert!(mentions_cached(
@@ -265,7 +265,7 @@ fn phantom_nested_param_preserves_lifo_short_circuit_step_budget() -> Made<()> {
                     )?);
                     assert_eq!(core.steps, 3, "App+Pi+T short-circuit depth={depth}");
 
-                    let lam = core.make(Node::Lam(skipped, t_term))?;
+                    let lam = core.make(Node::lam(skipped, t_term))?;
                     core.steps = 0;
                     assert!(mentions_cached(core, lam, &[t_id], &mut BTreeMap::new())?);
                     assert_eq!(core.steps, 2, "Lam+T short-circuit depth={depth}");

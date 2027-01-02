@@ -103,7 +103,14 @@ impl Tables {
         self.terms.push_app(function, arg)
     }
 
-    #[inline]
+    pub fn forgo_outlines(&mut self) {
+        self.terms.forgo_outlines();
+    }
+
+    pub fn seal(&mut self) {
+        self.terms.seal();
+    }
+
     pub fn append_run(&mut self, most: usize, records: &mut impl Records) -> Option<usize> {
         self.terms.append_run(most, records)
     }

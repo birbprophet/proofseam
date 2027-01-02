@@ -17,7 +17,7 @@ fn captured_tail(core: &mut Core<'_>, depth: u32, n: u32) -> Res<TermId> {
     let mut tail = core.make(Node::BVar(n.saturating_add(depth.saturating_sub(1))))?;
     for i in (0..n).rev() {
         let dom = core.make(Node::BVar(i.saturating_add(i.min(depth.saturating_sub(1)))))?;
-        tail = core.make(Node::Pi(dom, tail))?;
+        tail = core.make(Node::pi(dom, tail))?;
     }
     Ok(tail)
 }
@@ -170,11 +170,11 @@ fn captured_domain_and_body_mismatches_fail_warm_and_fresh() -> Res<()> {
                 };
                 if !body {
                     let bad = core.make(Node::BVar(idx.saturating_add(15)))?;
-                    term = core.make(Node::Pi(bad, term))?;
+                    term = core.make(Node::pi(bad, term))?;
                 }
                 for i in (0_u32..15).rev() {
                     let dom = core.make(Node::BVar(i.saturating_mul(2)))?;
-                    term = core.make(Node::Pi(dom, term))?;
+                    term = core.make(Node::pi(dom, term))?;
                 }
                 if warm {
                     let scope = captured_scope(&mut core, depth, 0, None)?;
@@ -216,7 +216,7 @@ fn captured_roots_distinguish_sorts_and_reject_the_wrong_goal() -> Made<()> {
             assert_ne!(r1, r2);
             let dom = core.make(Node::BVar(64))?;
             let body = core.make(Node::Sort(param))?;
-            let term = core.make(Node::Pi(dom, body))?;
+            let term = core.make(Node::pi(dom, body))?;
             let goal = core.sort(one)?;
             if warm {
                 let scope = captured_scope(&mut core, 65, r1, None)?;
@@ -236,7 +236,7 @@ fn captured_roots_distinguish_sorts_and_reject_the_wrong_goal() -> Made<()> {
                 assert_eq!(root, r1);
                 let dom = core.make(Node::BVar(64))?;
                 let body = core.make(Node::Sort(param))?;
-                assert_eq!(core.make(Node::Pi(dom, body))?, term);
+                assert_eq!(core.make(Node::pi(dom, body))?, term);
                 assert_eq!(core.sort(one)?, goal);
                 let reused = captured_scope(&mut core, 65, root, None)?;
                 assert_eq!(core.heap.peek(&reused, 64), captured);
@@ -258,11 +258,11 @@ fn mixed_run(core: &mut Core<'_>) -> Res<()> {
     let mut t = s;
     let mut tails = Vec::new();
     for _ in 1..=4 {
-        t = core.make(Node::Pi(s, t))?;
+        t = core.make(Node::pi(s, t))?;
         tails.push(t);
     }
     let far = core.make(Node::BVar(31))?;
-    let a = core.make(Node::Pi(far, t))?;
+    let a = core.make(Node::pi(far, t))?;
     assert_eq!(a.scratch_index(), Some(6));
     let scope = captured_scope(core, 32, 0, None)?;
     let mut next = 7;
@@ -274,7 +274,7 @@ fn mixed_run(core: &mut Core<'_>) -> Res<()> {
         }
         level = core.levels.succ(level).ok_or(Fail::Nodes)?;
         let body = core.make(Node::Sort(level))?;
-        let c = core.make(Node::Pi(s, body))?;
+        let c = core.make(Node::pi(s, body))?;
         assert_eq!(c.scratch_index(), usize::try_from(idx).ok());
         let mut key = Key::EMPTY;
         core.heap.key(c, &scope, &mut key)?;
@@ -318,15 +318,15 @@ fn nested_inline_probes_exclude_far_parents() -> Res<()> {
             let mut core = Core::new(&tables, &library, BIG_LIMITS, Switches::ALL, true, None);
             let scope = captured_scope(&mut core, 32, 0, None)?;
             let s = core.make(Node::Sort(core.levels.zero()))?;
-            let inline = core.make(Node::Pi(s, s))?;
+            let inline = core.make(Node::pi(s, s))?;
             let pi = core.heap.close(Shape::Pi, inline, &scope)?;
             if warm {
                 core.infer_pi(pi)?;
             }
             let node = if domain {
-                Node::Pi(inline, core.make(Node::BVar(32))?)
+                Node::pi(inline, core.make(Node::BVar(32))?)
             } else {
-                Node::Pi(core.make(Node::BVar(31))?, inline)
+                Node::pi(core.make(Node::BVar(31))?, inline)
             };
             let parent = core.make(node)?;
             let at = core.heap.close(Shape::Pi, parent, &scope)?;
@@ -353,7 +353,7 @@ fn colliding_far_window_preserves_committed_sorts_across_rollback() -> Res<()> {
     let high = core.sort(two)?;
     let dom = core.make(Node::BVar(31))?;
     let body = core.make(Node::Sort(zero))?;
-    let term = core.make(Node::Pi(dom, body))?;
+    let term = core.make(Node::pi(dom, body))?;
     for id in 3..=76_543 {
         let (level, ty) = if id == 76_543 {
             (11_816, high)

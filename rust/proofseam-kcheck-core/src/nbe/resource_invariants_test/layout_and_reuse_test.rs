@@ -33,8 +33,8 @@ const MIXED_DECLS: &str = r"
 fn layout_constants_match_expected() {
     #[cfg(target_pointer_width = "64")]
     {
-        assert_eq!(size_of::<Core<'_>>(), 5664);
-        assert_eq!(size_of::<Heap<'_>>(), 1528);
+        assert_eq!(size_of::<Core<'_>>(), 5672);
+        assert_eq!(size_of::<Heap<'_>>(), 1536);
         assert!(size_of::<Recall>() <= 856);
         assert!(size_of::<Caches>() <= 4096);
     }
@@ -53,12 +53,12 @@ fn run_mixed_batch(c: &mut Core<'_>) -> Res<()> {
     let g_term = c.con(named(c, "g")?, &[])?;
     let e0_term = c.con(named(c, "e0")?, &[])?;
     let bv0 = c.make(Node::BVar(0))?;
-    let lam_body = c.make(Node::App(g_term, bv0))?;
-    let lam = c.make(Node::Lam(elem_term, lam_body))?;
-    let pi = c.make(Node::Pi(elem_term, elem_term))?;
+    let lam_body = c.make(Node::app(g_term, bv0))?;
+    let lam = c.make(Node::lam(elem_term, lam_body))?;
+    let pi = c.make(Node::pi(elem_term, elem_term))?;
     let pi_val = c.open_term(pi)?;
     let _ = c.check_goal(lam, &Scope::empty(), pi_val, false)?;
-    let app = c.make(Node::App(lam, e0_term))?;
+    let app = c.make(Node::app(lam, e0_term))?;
     let v_app = c.eval(app, &Scope::empty())?;
     let pair_name = named(c, "Pair2")?;
     let mk = const_val(c, "Pair2.mk")?;

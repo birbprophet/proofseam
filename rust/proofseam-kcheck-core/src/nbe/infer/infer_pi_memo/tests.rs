@@ -153,8 +153,8 @@ fn chain_probes_match_exact_capture_sequences() -> Res<()> {
         let high = core.sort(one)?;
         let domain = core.make(Node::BVar(0))?;
         let body = core.make(Node::BVar(range))?;
-        let term = core.make(Node::Pi(domain, body))?;
-        let _ = core.make(Node::Pi(term, term))?;
+        let term = core.make(Node::pi(domain, body))?;
+        let _ = core.make(Node::pi(term, term))?;
         let info = *core.heap.terms.get(term);
         let mut model = BTreeMap::new();
         for extra in [false, true] {
@@ -235,13 +235,13 @@ fn higher_order_publication_preserves_residents_and_observes_nested_inline_work(
             let s = core.make(Node::Sort(zero))?;
             let far = core.make(Node::BVar(134))?;
             let body = core.make(Node::BVar(135))?;
-            let leaf = core.make(Node::Pi(far, body))?;
-            let inline = core.make(Node::Pi(s, s))?;
-            let nested = core.make(Node::Pi(inline, body))?;
+            let leaf = core.make(Node::pi(far, body))?;
+            let inline = core.make(Node::pi(s, s))?;
+            let nested = core.make(Node::pi(inline, body))?;
             let domain = if mixed { nested } else { leaf };
-            let parent = core.make(Node::Pi(domain, s))?;
+            let parent = core.make(Node::pi(domain, s))?;
             for term in [leaf, inline, nested, parent] {
-                let _ = core.make(Node::Pi(term, term))?;
+                let _ = core.make(Node::pi(term, term))?;
             }
             let mut scope = core.heap.scope(0)?;
             for _ in 0..135 {

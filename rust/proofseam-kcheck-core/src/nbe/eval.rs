@@ -28,10 +28,10 @@ impl Core<'_> {
             outside = self.heap.terms.outside(term);
             &outside
         };
-        match info.node {
+        match info.node() {
             Node::BVar(idx) => Ok(self.heap.lookup(scope, idx)?),
             _ if info.closed() => self.closed_value(term, info, scope),
-            Node::App(f, x) => self.eval_open_app(term, info, f, x, scope),
+            Node::App(f, x, _) => self.eval_open_app(term, info, f, x, scope),
             _ => self.eval_node(term, scope),
         }
     }
@@ -70,12 +70,12 @@ impl Core<'_> {
     #[inline(never)]
     fn eval_closed(&mut self, term: TermId, info: &Term, scope: &Scope) -> Res<Val> {
         let key = Self::known_key(term, info, scope);
-        let value = match info.node {
+        let value = match info.node() {
             Node::Const { name, levels } => {
-                self.charge(info.node)?;
+                self.charge(info.node())?;
                 self.constant_at(name, levels, scope)?
             }
-            Node::App(f, x) => self.eval_spine(f, x, scope, true)?,
+            Node::App(f, x, _) => self.eval_spine(f, x, scope, true)?,
             _ => self.eval_node(term, scope)?,
         };
         self.store_closed(term, key, value);
@@ -111,11 +111,11 @@ impl Core<'_> {
     #[inline(never)]
     fn eval_node(&mut self, term: TermId, scope: &Scope) -> Res<Val> {
         let info = *self.heap.terms.get(term);
-        if let Node::App(f, x) = info.node {
+        if let Node::App(f, x, _) = info.node() {
             return self.eval_open_app(term, &info, f, x, scope);
         }
-        self.charge(info.node)?;
-        let value = match info.node {
+        self.charge(info.node())?;
+        let value = match info.node() {
             Node::App(..) => return Err(Fail::Invalid.into()),
             Node::Lam(..) => self.heap.close_of(Shape::Lam, term, &info, scope)?,
             Node::Pi(..) => self.heap.close_of(Shape::Pi, term, &info, scope)?,
@@ -226,7 +226,7 @@ impl Core<'_> {
 
     #[inline]
     pub(super) fn leaf_of(&self, info: &Term, term: TermId, scope: &Scope) -> Val {
-        if let Node::BVar(idx) = info.node {
+        if let Node::BVar(idx) = info.node() {
             return self.heap.peek(scope, idx);
         }
         if info.closed() && (scope.root() == 0 || info.params() == 0) {
@@ -263,13 +263,13 @@ impl Core<'_> {
         let Some(head_info) = terms.get(index(f.0)) else {
             return self.outside_spine(f, x, scope, charge);
         };
-        if let Node::App(f2, x2) = head_info.node
+        if let Node::App(f2, x2, _) = head_info.node()
             && self.opens(head_info)
         {
             let Some(f2_info) = terms.get(index(f2.0)) else {
                 return self.wide_outside(f2, x2, x, scope, charge);
             };
-            if let Node::App(_, _) = f2_info.node
+            if let Node::App(_, _, _) = f2_info.node()
                 && self.opens(f2_info)
             {
                 return self.wide_spine(f, x, scope, charge);
@@ -291,7 +291,7 @@ impl Core<'_> {
         self.enter()?;
         let result = (|| {
             let terms = self.heap.terms.base();
-            let erased = match head_info.node {
+            let erased = match head_info.node() {
                 Node::Const { name, .. } => bit_set(self.pmask(name), 0),
                 _ => false,
             };
@@ -305,7 +305,7 @@ impl Core<'_> {
                 Cell::Lam { .. } if redex => self.spill(value, &[arg], true),
                 Cell::App { .. } | Cell::AppStep { .. } => self.spill(value, &[arg], false),
                 Cell::Const { name, .. }
-                    if !matches!(head_info.node, Node::Const { .. })
+                    if !matches!(head_info.node(), Node::Const { .. })
                         && bit_set(self.pmask(name), 0) =>
                 {
                     let erased_arg = self.heap.erased()?;
@@ -331,7 +331,7 @@ impl Core<'_> {
         self.enter()?;
         let result = (|| {
             let terms = self.heap.terms.base();
-            let pmask = match f2_info.node {
+            let pmask = match f2_info.node() {
                 Node::Const { name, .. } => self.pmask(name),
                 _ => 0,
             };
@@ -352,7 +352,7 @@ impl Core<'_> {
                     self.spill(value, &[first, second], false)
                 }
                 Cell::Const { name, .. }
-                    if !matches!(f2_info.node, Node::Const { .. }) && self.pmask(name) != 0 =>
+                    if !matches!(f2_info.node(), Node::Const { .. }) && self.pmask(name) != 0 =>
                 {
                     let mask = self.pmask(name);
                     let first = if mask & 2 != 0 {
@@ -390,7 +390,7 @@ impl Core<'_> {
     #[inline]
     fn eval_arg(&mut self, term: TermId, scope: &Scope, terms: &[Term]) -> Res<Val> {
         if let Some(info) = terms.get(index(term.0))
-            && let Node::App(f, x) = info.node
+            && let Node::App(f, x, _) = info.node()
             && !info.closed()
         {
             return self.eval_open_app(term, info, f, x, scope);
@@ -401,7 +401,7 @@ impl Core<'_> {
     #[inline]
     fn eval_live(&mut self, term: TermId, scope: &Scope, terms: &[Term]) -> Res<Val> {
         match terms.get(index(term.0)) {
-            Some(info) => match info.node {
+            Some(info) => match info.node() {
                 Node::BVar(idx) => {
                     let known = self.heap.read(scope, idx);
                     if known == Val::NONE {
@@ -411,7 +411,7 @@ impl Core<'_> {
                     }
                 }
                 _ if info.closed() => self.closed_value(term, info, scope),
-                Node::App(f, x) => self.eval_open_app(term, info, f, x, scope),
+                Node::App(f, x, _) => self.eval_open_app(term, info, f, x, scope),
                 _ => self.eval_node(term, scope),
             },
             None => self.any_value(term, scope),
@@ -420,7 +420,7 @@ impl Core<'_> {
 
     #[inline]
     fn eval_head(&mut self, head: TermId, info: &Term, scope: &Scope) -> Res<(Val, bool)> {
-        match info.node {
+        match info.node() {
             Node::BVar(idx) => {
                 let known = self.heap.read(scope, idx);
                 if known == Val::NONE {
@@ -466,8 +466,8 @@ impl Core<'_> {
             let Some(info) = terms.get(index(head.0)) else {
                 return (0, 0);
             };
-            match info.node {
-                Node::App(f, _) if self.opens(info) => {
+            match info.node() {
+                Node::App(f, _, _) if self.opens(info) => {
                     count = count.wrapping_add(1);
                     head = f;
                 }
@@ -493,8 +493,8 @@ impl Core<'_> {
             *slot = last;
             count = count.wrapping_add(1);
             match terms.get(index(head.0)) {
-                Some(info) => match info.node {
-                    Node::App(f, x) if self.opens(info) => (head, last) = (f, x),
+                Some(info) => match info.node() {
+                    Node::App(f, x, _) if self.opens(info) => (head, last) = (f, x),
                     _ => break Some(info),
                 },
                 None => break None,
@@ -519,7 +519,7 @@ impl Core<'_> {
         scope: &Scope,
     ) -> Res<Val> {
         let terms = self.heap.terms.base();
-        let pmask = match info.node {
+        let pmask = match info.node() {
             Node::Const { name, .. } => self.pmask(name),
             _ => 0,
         };
@@ -540,7 +540,7 @@ impl Core<'_> {
             Cell::Lam { .. } if redex => self.spill(value, own, true),
             Cell::App { .. } | Cell::AppStep { .. } => self.spill(value, own, false),
             Cell::Const { name, .. }
-                if !matches!(info.node, Node::Const { .. }) && self.pmask(name) != 0 =>
+                if !matches!(info.node(), Node::Const { .. }) && self.pmask(name) != 0 =>
             {
                 self.spill(value, own, false)
             }
@@ -561,8 +561,8 @@ impl Core<'_> {
             *slot = last;
             count = count.wrapping_add(1);
             match terms.get(index(head.0)) {
-                Some(info) => match info.node {
-                    Node::App(f, x) if self.opens(info) => (head, last) = (f, x),
+                Some(info) => match info.node() {
+                    Node::App(f, x, _) if self.opens(info) => (head, last) = (f, x),
                     Node::Const { name, .. } => break Some((info, name)),
                     _ => break None,
                 },
@@ -614,7 +614,7 @@ impl Core<'_> {
             *slot = arg;
             count = count.wrapping_add(1);
             let open = terms.get(index(head.0)).filter(|info| self.opens(info));
-            let Some(Node::App(f, x)) = open.map(|info| info.node) else {
+            let Some(Node::App(f, x, _)) = open.map(Term::node) else {
                 let own = args.get(..count).unwrap_or_default();
                 return self.long_spine(own, None, head, scope);
             };
@@ -648,7 +648,7 @@ impl Core<'_> {
                 let mut frame = self.heap.frame(head)?;
                 let mut body = term;
                 while let Some((&arg, before)) = rest.split_last()
-                    && let Node::Lam(_, inner) = self.node(body)
+                    && let Node::Lam(_, inner, _) = self.node(body)
                 {
                     self.heap.grow(&mut frame, arg)?;
                     (body, rest) = (inner, before);
@@ -733,8 +733,8 @@ impl Core<'_> {
             let seen = self.args.len().wrapping_sub(base);
             self.stride(seen)?;
             let info = *self.heap.terms.get(head);
-            match info.node {
-                Node::App(f, x) if self.opens(&info) => {
+            match info.node() {
+                Node::App(f, x, _) if self.opens(&info) => {
                     let arg = if pmask != 0
                         && let Some(param_idx) = total.checked_sub(seen.wrapping_add(1))
                         && bit_set(pmask, param_idx)
@@ -751,8 +751,8 @@ impl Core<'_> {
             }
         };
         let value = self.any_value(head, scope)?;
-        let redex =
-            matches!(info.node, Node::BVar(_)) && matches!(self.heap.cell(value), Cell::Lam { .. });
+        let redex = matches!(info.node(), Node::BVar(_))
+            && matches!(self.heap.cell(value), Cell::Lam { .. });
         self.settle(value, base, redex)
     }
 
@@ -767,7 +767,7 @@ impl Core<'_> {
                 let mut frame = self.heap.frame(head)?;
                 let mut body = term;
                 while self.args.len() > base
-                    && let Node::Lam(_, inner) = self.node(body)
+                    && let Node::Lam(_, inner, _) = self.node(body)
                 {
                     let arg = self.args.pop().ok_or(Fail::Invalid)?;
                     self.heap.grow(&mut frame, arg)?;
@@ -1000,7 +1000,7 @@ impl Core<'_> {
             return Err(Fail::Invalid.into());
         };
         let binder = self.node(term);
-        let (Node::Lam(_, body) | Node::Pi(_, body)) = binder else {
+        let (Node::Lam(_, body, _) | Node::Pi(_, body, _)) = binder else {
             return Err(Fail::Invalid.into());
         };
         let start = self.heap.vars_len();
@@ -1025,7 +1025,7 @@ impl Core<'_> {
         let (Cell::Lam { term, .. } | Cell::Pi { term, .. }) = self.heap.cell(lambda) else {
             return Err(Fail::Invalid.into());
         };
-        let (Node::Lam(ty, _) | Node::Pi(ty, _)) = self.node(term) else {
+        let (Node::Lam(ty, _, _) | Node::Pi(ty, _, _)) = self.node(term) else {
             return Err(Fail::Invalid.into());
         };
         let scope = self.heap.opened(lambda)?;
@@ -1035,7 +1035,9 @@ impl Core<'_> {
     pub(super) fn uses_bound(&self, at: Val) -> bool {
         match self.heap.cell(at) {
             Cell::Lam { term, .. } | Cell::Pi { term, .. } => match self.node(term) {
-                Node::Lam(_, body) | Node::Pi(_, body) => self.heap.terms.get(body).uses_bound(),
+                Node::Lam(_, body, _) | Node::Pi(_, body, _) => {
+                    self.heap.terms.get(body).uses_bound()
+                }
                 _ => true,
             },
             _ => true,

@@ -11,8 +11,8 @@ fn erased(c: &mut Core<'_>, (first, second): Pair) -> Res<Pair> {
     let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
     let prop = c.make(Node::Sort(zero))?;
     let ty = c.make(Node::Sort(one))?;
-    let arrow = c.make(Node::Pi(ty, ty))?;
-    let value = c.make(Node::Lam(ty, prop))?;
+    let arrow = c.make(Node::pi(ty, ty))?;
+    let value = c.make(Node::lam(ty, prop))?;
     let name = NameId(u32::MAX.saturating_sub(1));
     c.own.by_name.insert(name, c.own.constants.len());
     c.own.constants.push(Constant {
@@ -46,8 +46,8 @@ fn ordinary(c: &mut Core<'_>) -> Res<Pair> {
     let mut left = prop;
     let mut right = c.make(Node::Let(ty, prop, var))?;
     for _ in 0..4097 {
-        left = c.make(Node::Pi(prop, left))?;
-        right = c.make(Node::Pi(prop, right))?;
+        left = c.make(Node::pi(prop, left))?;
+        right = c.make(Node::pi(prop, right))?;
     }
     Ok((
         c.eval(left, &Scope::empty())?,

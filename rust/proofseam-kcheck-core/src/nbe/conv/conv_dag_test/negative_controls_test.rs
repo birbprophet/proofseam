@@ -99,23 +99,23 @@ fn check_nonzero_root_controls() -> Made<()> {
             if open {
                 let bound = core.make(Node::BVar(0)).map_err(|err| format!("{err:?}"))?;
                 let shared = core
-                    .make(Node::Pi(bound, body))
+                    .make(Node::pi(bound, body))
                     .map_err(|err| format!("{err:?}"))?;
                 let ty = core
                     .make(Node::Sort(zero))
                     .map_err(|err| format!("{err:?}"))?;
                 body = core
-                    .make(Node::Pi(ty, shared))
+                    .make(Node::pi(ty, shared))
                     .map_err(|err| format!("{err:?}"))?;
             }
             let s1 = core.heap.scope(r1).map_err(|err| format!("{err:?}"))?;
             let s2 = core.heap.scope(r2).map_err(|err| format!("{err:?}"))?;
             let lv = core.eval(body, &s1).map_err(|err| format!("{err:?}"))?;
             let rv = core.eval(body, &s2).map_err(|err| format!("{err:?}"))?;
-            if open && let Node::Pi(ty, shared) = core.node(body) {
+            if open && let Node::Pi(ty, shared, _) = core.node(body) {
                 let warm = (|| -> Res<bool> {
                     let var = core.make(Node::BVar(0))?;
-                    let other = core.make(Node::Pi(var, shared))?;
+                    let other = core.make(Node::pi(var, shared))?;
                     let dom = core.eval(ty, &s1)?;
                     let scope = core.heap.bind(&s1, dom)?;
                     let value = core.eval(other, &scope)?;
@@ -166,16 +166,16 @@ fn check_universe_and_kind_controls(script: &Script) -> Made<()> {
             let d = const_term(core, "D")?;
             let a0 = const_term(core, "a0")?;
             let pi_leaf = core
-                .make(Node::Pi(a, a))
+                .make(Node::pi(a, a))
                 .map_err(|err| format!("{err:?}"))?;
             let lam_leaf = core
-                .make(Node::Lam(a, a0))
+                .make(Node::lam(a, a0))
                 .map_err(|err| format!("{err:?}"))?;
             let lt = core
-                .make(Node::Pi(a, pi_leaf))
+                .make(Node::pi(a, pi_leaf))
                 .map_err(|err| format!("{err:?}"))?;
             let rt = core
-                .make(Node::Pi(d, if mismatch { lam_leaf } else { pi_leaf }))
+                .make(Node::pi(d, if mismatch { lam_leaf } else { pi_leaf }))
                 .map_err(|err| format!("{err:?}"))?;
             let (lv, rv) = (eval_top(core, lt)?, eval_top(core, rt)?);
             core.conv(lv, rv).map_err(|err| format!("{err:?}"))

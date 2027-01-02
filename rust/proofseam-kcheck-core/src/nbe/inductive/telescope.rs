@@ -122,7 +122,7 @@ pub(super) fn instantiate_at(
     }
     core.tick()?;
     core.enter()?;
-    let result = instantiate_node(core, term, info.node, subst, depth, next);
+    let result = instantiate_node(core, term, info.node(), subst, depth, next);
     core.leave();
     let result = result?;
     if closed && let Some(cache) = subst.closed_cache.as_deref_mut() {
@@ -163,7 +163,7 @@ fn instantiate_node(
             }
             Ok(value)
         }
-        Node::App(f, x) => {
+        Node::App(f, x, _) => {
             let f2 = instantiate_at(core, f, subst, depth)?;
             let x2 = instantiate_at(core, x, subst, depth)?;
             if keep && f2 == f && x2 == x {
@@ -189,23 +189,23 @@ fn instantiate_node(
                 keep && inner2 == inner,
             )
         }
-        Node::Lam(ty, body) => {
+        Node::Lam(ty, body, _) => {
             let ty2 = instantiate_at(core, ty, subst, depth)?;
             let body2 = instantiate_at(core, body, subst, next)?;
             reuse_or_make(
                 core,
                 term,
-                Node::Lam(ty2, body2),
+                Node::lam(ty2, body2),
                 keep && ty2 == ty && body2 == body,
             )
         }
-        Node::Pi(ty, body) => {
+        Node::Pi(ty, body, _) => {
             let ty2 = instantiate_at(core, ty, subst, depth)?;
             let body2 = instantiate_at(core, body, subst, next)?;
             reuse_or_make(
                 core,
                 term,
-                Node::Pi(ty2, body2),
+                Node::pi(ty2, body2),
                 keep && ty2 == ty && body2 == body,
             )
         }
@@ -289,7 +289,7 @@ pub(super) fn telescope_term_with(
     let mut used = 0_usize;
     let step: Res<StepState> = (|| {
         while used < prefix.len() {
-            let Node::Pi(_, inner) = core.node(body) else {
+            let Node::Pi(_, inner, _) = core.node(body) else {
                 return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
@@ -302,7 +302,7 @@ pub(super) fn telescope_term_with(
             used = used.saturating_add(1);
         }
         while vars.len() < arity {
-            let Node::Pi(dom, inner) = core.node(body) else {
+            let Node::Pi(dom, inner, _) = core.node(body) else {
                 return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
@@ -344,7 +344,7 @@ fn skip_params_val(core: &mut Core<'_>, mut ty: Val, mut rest: &[TermId]) -> Res
         let result = (|| {
             let mut frame = core.heap.frame(ty)?;
             let mut body = term;
-            while let Node::Pi(_, inner) = core.node(body) {
+            while let Node::Pi(_, inner, _) = core.node(body) {
                 let Some((&param, next)) = rest.split_first() else {
                     break;
                 };
@@ -390,7 +390,7 @@ pub(super) fn telescope_val(
             let mut frame = core.heap.frame(ty)?;
             let mut body = term;
             while vars.len() < arity
-                && let Node::Pi(dom, inner) = core.node(body)
+                && let Node::Pi(dom, inner, _) = core.node(body)
             {
                 core.tick()?;
                 let domain_val = core.eval(dom, frame.scope())?;
@@ -438,7 +438,7 @@ pub(super) fn case_telescope_with(
         let mut body = ty;
         let mut used = 0_usize;
         while used < params.len() {
-            let Node::Pi(dom, inner) = core.node(body) else {
+            let Node::Pi(dom, inner, _) = core.node(body) else {
                 return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
@@ -451,7 +451,7 @@ pub(super) fn case_telescope_with(
             used = used.saturating_add(1);
         }
         while vars.len() < arity {
-            let Node::Pi(dom, inner) = core.node(body) else {
+            let Node::Pi(dom, inner, _) = core.node(body) else {
                 return Ok(StepState::Tail(subst.substitute_tail(core, body)?, used));
             };
             core.tick()?;
@@ -496,7 +496,7 @@ fn check_params_val(core: &mut Core<'_>, mut ty: Val, mut rest: &[TermId]) -> Re
         let result = (|| {
             let mut frame = core.heap.frame(ty)?;
             let mut body = term;
-            while let Node::Pi(dom, inner) = core.node(body) {
+            while let Node::Pi(dom, inner, _) = core.node(body) {
                 let Some((&param, next)) = rest.split_first() else {
                     break;
                 };
@@ -523,7 +523,7 @@ pub(super) fn call_telescope(
 ) -> Res<(Vec<TermId>, TermId)> {
     let mut subst = Subst::new(core, 0, None);
     let mut body = domain;
-    while let Node::Pi(dom, inner) = core.node(body) {
+    while let Node::Pi(dom, inner, _) = core.node(body) {
         core.tick()?;
         let dom_term = subst.instantiate_in_frame(core, dom)?;
         require(
@@ -574,7 +574,7 @@ pub(super) fn call_telescope_val(
         let result = (|| {
             let mut frame = core.heap.frame(ty)?;
             let mut body = term;
-            while let Node::Pi(dom, inner) = core.node(body) {
+            while let Node::Pi(dom, inner, _) = core.node(body) {
                 core.tick()?;
                 let domain_val = core.eval(dom, frame.scope())?;
                 let dom_term = core.quote(domain_val)?;
@@ -631,12 +631,10 @@ fn binder_with_val(core: &mut Core<'_>, mut domain: TermId, mut val: Option<Val>
 const fn mentions_child(node: Node, slot: u8) -> Option<TermId> {
     match (node, slot) {
         (Node::Let(_, _, c), 0) => Some(c),
-        (Node::App(_, b) | Node::Lam(_, b) | Node::Pi(_, b), 0) | (Node::Let(_, b, _), 1) => {
-            Some(b)
-        }
-        (Node::App(a, _) | Node::Lam(a, _) | Node::Pi(a, _), 1) | (Node::Let(a, _, _), 2) => {
-            Some(a)
-        }
+        (Node::App(_, b, _) | Node::Lam(_, b, _) | Node::Pi(_, b, _), 0)
+        | (Node::Let(_, b, _), 1) => Some(b),
+        (Node::App(a, _, _) | Node::Lam(a, _, _) | Node::Pi(a, _, _), 1)
+        | (Node::Let(a, _, _), 2) => Some(a),
         (Node::Proj { value, .. }, 0) => Some(value),
         _ => None,
     }
@@ -818,9 +816,9 @@ impl BoundPrefix {
                 },
             )?;
             body = core.make(if lambda {
-                Node::Lam(ty, body)
+                Node::lam(ty, body)
             } else {
-                Node::Pi(ty, body)
+                Node::pi(ty, body)
             })?;
         }
         Ok(body)
@@ -842,8 +840,8 @@ pub(super) fn peel_prefix(
     for (at, &expected) in domains.iter().enumerate() {
         core.tick()?;
         let (dom, next) = match core.node(cur) {
-            Node::Lam(dom, next) if lambda => (dom, next),
-            Node::Pi(dom, next) if !lambda => (dom, next),
+            Node::Lam(dom, next, _) if lambda => (dom, next),
+            Node::Pi(dom, next, _) if !lambda => (dom, next),
             _ => return Err(Fail::Inductive(reason).into()),
         };
         let seen = verified.get_mut(at).ok_or(Fail::Invalid)?;
@@ -871,9 +869,9 @@ pub(super) fn exact(
         }
         core.tick()?;
         match (core.node(a), core.node(b)) {
-            (Node::Lam(first, second), Node::Lam(third, last))
-            | (Node::Pi(first, second), Node::Pi(third, last))
-            | (Node::App(first, second), Node::App(third, last)) => {
+            (Node::Lam(first, second, _), Node::Lam(third, last, _))
+            | (Node::Pi(first, second, _), Node::Pi(third, last, _))
+            | (Node::App(first, second, _), Node::App(third, last, _)) => {
                 todo.extend([(first, third), (second, last)]);
             }
             (Node::Let(ty, value, body), Node::Let(other, bound, inner)) => {

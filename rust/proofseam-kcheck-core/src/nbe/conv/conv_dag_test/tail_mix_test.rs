@@ -39,7 +39,7 @@ impl TailMix {
         let tables = Tables::new(BIG_LIMITS, BIG_LIMITS.max_nodes);
         let library = Library::new(Vec::new());
         let mut core = Core::new(&tables, &library, limits, switches, true, None);
-        let binder = if self.lam { Node::Lam } else { Node::Pi };
+        let binder = if self.lam { Node::lam } else { Node::pi };
         let zero = core.levels.zero();
         let one = core.levels.succ(zero).ok_or(Fail::Nodes)?;
         let two = core.levels.succ(one).ok_or(Fail::Nodes)?;
@@ -182,7 +182,7 @@ fn chain_spent(core: &mut Core<'_>, length: u32, order: &[u32], warmth: Warmth) 
     let mut chain = alloc::vec![near];
     for _ in 0..length {
         let inner = chain.last().copied().ok_or(Fail::Nodes)?;
-        chain.push(core.make(Node::Pi(near, inner))?);
+        chain.push(core.make(Node::pi(near, inner))?);
     }
     chain.reverse();
     let top = Scope::empty();
@@ -190,8 +190,8 @@ fn chain_spent(core: &mut Core<'_>, length: u32, order: &[u32], warmth: Warmth) 
     let mut pairs = Vec::new();
     for &body in chain.iter().skip(1) {
         let (left, right) = (
-            core.make(Node::Pi(near, body))?,
-            core.make(Node::Pi(far, body))?,
+            core.make(Node::pi(near, body))?,
+            core.make(Node::pi(far, body))?,
         );
         let scope = core.heap.bind(&top, local)?;
         let a = core.eval(left, &scope)?;

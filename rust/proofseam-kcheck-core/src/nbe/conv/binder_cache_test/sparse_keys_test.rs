@@ -298,9 +298,9 @@ fn universe_root_mismatch_misses_deep_far_entries() -> Res<()> {
     let (a1, b1) = wrap_pair(&mut core, spec(r1, 1))?;
     let (eq1, steps1, _) = measure_conv(&mut core, a1, b1)?;
     assert!(eq1 && steps1 > 12);
-    let lt = core.make(Node::Pi(prop, tail))?;
+    let lt = core.make(Node::pi(prop, tail))?;
     let zero_var = core.make(Node::BVar(0))?;
-    let rt = core.make(Node::Pi(zero_var, tail))?;
+    let rt = core.make(Node::pi(zero_var, tail))?;
     let m0 = close_with(&mut core, r0, lt, dom, Val::NONE, dom, depth)?;
     let m1 = close_with(&mut core, r1, rt, dom, Val::NONE, dom, depth)?;
     assert!(!core.conv(m0, m1)?);

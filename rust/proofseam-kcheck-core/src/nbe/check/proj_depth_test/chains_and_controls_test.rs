@@ -94,7 +94,7 @@ fn deep_projection_chains_succeed_with_constant_depth_across_all_passes() -> Mad
                 assert!(core.conv(lhs, rhs)?);
                 assert!(!core.conv(lhs, diff)?);
 
-                let app_term = core.make(Node::App(f_term, a_term))?;
+                let app_term = core.make(Node::app(f_term, a_term))?;
                 let f_chain = proj_term_chain(core, s_name, app_term, depth)?;
                 assert_eq!(core.check(f_chain, &Scope::empty(), false)?.ty, s_ty);
                 Ok(())

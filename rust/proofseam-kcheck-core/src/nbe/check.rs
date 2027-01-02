@@ -76,7 +76,7 @@ impl Core<'_> {
 
     #[inline]
     fn check_term(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
-        match info.node {
+        match info.node() {
             Node::BVar(_)
             | Node::FVar { .. }
             | Node::Sort(_)
@@ -165,10 +165,10 @@ impl Core<'_> {
 
     #[inline(never)]
     fn check_fresh(&mut self, term: TermId, info: &Term, scope: &Scope, want: bool) -> Res<Held> {
-        if let Node::App(f, x) = info.node {
+        if let Node::App(f, x, _) = info.node() {
             self.check_apply(f, x, scope, want)
         } else {
-            self.check_other(term, info.node, scope, want)
+            self.check_other(term, info.node(), scope, want)
         }
     }
 
@@ -256,7 +256,7 @@ impl Core<'_> {
                     name: proj_name,
                     idx: proj_idx,
                     value: inner,
-                } = info.node
+                } = info.node()
                 else {
                     break self.check(cur, scope, true)?;
                 };
@@ -386,7 +386,7 @@ impl Core<'_> {
         want: bool,
     ) -> Res<Val> {
         let info = self.heap.terms.get(term);
-        if !matches!(info.node, Node::Lam(..)) {
+        if !matches!(info.node(), Node::Lam(..)) {
             let found = self.check(term, scope, want)?;
             if !self.conv(found.ty, expected)? {
                 return Err(Fail::Mismatch(found.ty.0).into());

@@ -1,3 +1,5 @@
+pub(super) mod origins;
+
 use alloc::vec::Vec;
 use core::ops::Range;
 
@@ -5,9 +7,9 @@ use super::table::{FarMap, Kept, OutlineTable, hash1, index, pair, ranks, try_sh
 use super::term::{Node, Term, TermId};
 
 const FAR: u32 = 1 << 31;
-const LAMBDA: u64 = 1 << 63;
-const PI: u64 = 1 << 31;
-const VARIABLE: u32 = COPIED - 1;
+pub(super) const LAMBDA: u64 = 1 << 63;
+pub(super) const PI: u64 = 1 << 31;
+pub(super) const VARIABLE: u32 = COPIED - 1;
 const PROJECTIONS: u32 = 1 << 30;
 const COPIED: u32 = 1 << 31;
 const DEPTH: u32 = 1 << 6;
@@ -45,8 +47,8 @@ pub struct Copies {
 const fn skippable(term: &Term) -> bool {
     term.closed()
         || term.mask & FAR != 0
-        || matches!(term.node, Node::Let(..))
-        || matches!(term.node, Node::Proj { idx, .. } if idx >= PROJECTIONS)
+        || matches!(term.node(), Node::Let(..))
+        || matches!(term.node(), Node::Proj { idx, .. } if idx >= PROJECTIONS)
 }
 
 impl Copies {
@@ -165,7 +167,7 @@ impl Copies {
         if NEAR && let Some(entry) = self.close(at) {
             return entry & !COPIED;
         }
-        if matches!(term.node, Node::BVar(_)) {
+        if matches!(term.node(), Node::BVar(_)) {
             VARIABLE
         } else if skippable(term) {
             at.0
@@ -226,7 +228,7 @@ impl Copies {
         for term in own {
             let (id, mask) = (next, term.mask);
             next = next.wrapping_add(1);
-            let (lhs, rhs, binds, tag) = match term.node {
+            let (lhs, rhs, binds, tag) = match term.node() {
                 Node::BVar(idx) => {
                     if EXACT && mask & FAR != 0 {
                         let _ = self.keep_spread(id, lone(idx));
@@ -246,9 +248,9 @@ impl Copies {
                     near.push(Near { mask, first });
                     continue;
                 }
-                Node::App(f, x) => (f, x, 0, 0),
-                Node::Lam(ty, body) => (ty, body, 1, LAMBDA),
-                Node::Pi(ty, body) => (ty, body, 1, PI),
+                Node::App(f, x, _) => (f, x, 0, 0),
+                Node::Lam(ty, body, _) => (ty, body, 1, LAMBDA),
+                Node::Pi(ty, body, _) => (ty, body, 1, PI),
                 _ => {
                     let first = self.note_single::<EVERY>(terms, &mut near, start, id, term);
                     near.push(Near { mask, first });
@@ -361,7 +363,7 @@ impl Copies {
         }
         let mut visits = SPREAD_VISITS;
         let mask = self.distant_spread(terms, at, term, &mut visits);
-        let bound = matches!(term.node, Node::BVar(_));
+        let bound = matches!(term.node(), Node::BVar(_));
         Side {
             mask: Some(mask).filter(|&mask| mask != 0),
             first: if bound { VARIABLE } else { at.0 },
@@ -394,14 +396,14 @@ impl Copies {
         start: u32,
         term: &Term,
     ) -> (Option<u128>, Option<(u64, u64)>) {
-        if let Node::Let(ty, value, body) = term.node {
+        if let Node::Let(ty, value, body) = term.node() {
             let [ty, value, body] = [ty, value, body].map(|at| self.side(terms, near, start, at));
             let all = ty.mask.zip(value.mask).zip(body.mask);
             let all = all.map(|((ty, value), body)| ty | value | body.wrapping_shr(1));
             return (all, None);
         }
         let Some(parts) = Parts::of(term) else {
-            let Node::Proj { value, .. } = term.node else {
+            let Node::Proj { value, .. } = term.node() else {
                 return (None, None);
             };
             return (self.side(terms, near, start, value).mask, None);
@@ -434,7 +436,7 @@ impl Copies {
         term: &Term,
         visits: &mut u32,
     ) -> u128 {
-        if let Node::BVar(idx) = term.node {
+        if let Node::BVar(idx) = term.node() {
             return lone(idx);
         }
         let slot = index(hash1(u64::from(at.0))) & SPREAD_SLOTS.wrapping_sub(1);
@@ -448,9 +450,9 @@ impl Copies {
             return 0;
         };
         *visits = left;
-        let sides = match term.node {
-            Node::App(f, x) => [(f, 0), (x, 0), (x, 0)],
-            Node::Lam(ty, body) | Node::Pi(ty, body) => [(ty, 0), (body, 1), (body, 1)],
+        let sides = match term.node() {
+            Node::App(f, x, _) => [(f, 0), (x, 0), (x, 0)],
+            Node::Lam(ty, body, _) | Node::Pi(ty, body, _) => [(ty, 0), (body, 1), (body, 1)],
             Node::Let(ty, value, body) => [(ty, 0), (value, 0), (body, 1)],
             Node::Proj { value, .. } => [(value, 0); 3],
             _ => return 0,
@@ -508,6 +510,15 @@ fn reserve_spreads(spreads: &mut Vec<u128>) -> bool {
 
 #[inline]
 fn spread_ranks(all: u128, left: u128, right: u128) -> u64 {
+    if (left == 0 || left == all) && (right == 0 || right == all) {
+        let whole = u32::MAX
+            .checked_shr(u32::BITS.saturating_sub(all.count_ones()))
+            .unwrap_or(0);
+        return pair(
+            if left == 0 { 0 } else { whole },
+            if right == 0 { 0 } else { whole },
+        );
+    }
     let halves = |mask: u128| {
         let low = u64::try_from(mask & u128::from(u64::MAX)).unwrap_or(0);
         let high = u64::try_from(mask.wrapping_shr(u64::BITS)).unwrap_or(0);
@@ -548,10 +559,10 @@ struct Parts {
 impl Parts {
     #[inline]
     fn of(term: &Term) -> Option<Self> {
-        let (lhs, rhs, binds, tag) = match term.node {
-            Node::App(f, x) => (f, x, 0, 0),
-            Node::Lam(ty, body) => (ty, body, 1, LAMBDA),
-            Node::Pi(ty, body) => (ty, body, 1, PI),
+        let (lhs, rhs, binds, tag) = match term.node() {
+            Node::App(f, x, _) => (f, x, 0, 0),
+            Node::Lam(ty, body, _) => (ty, body, 1, LAMBDA),
+            Node::Pi(ty, body, _) => (ty, body, 1, PI),
             Node::Proj { name, idx, value } if idx < PROJECTIONS => {
                 return Some(Self {
                     lhs: value,

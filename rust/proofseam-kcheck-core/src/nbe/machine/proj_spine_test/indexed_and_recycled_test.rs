@@ -213,7 +213,7 @@ fn scratch_spine(
         xs.push(mk(core, &format!("x{at}"))?);
     }
     for y in ys {
-        term = core.make(Node::App(term, y))?;
+        term = core.make(Node::app(term, y))?;
     }
     let mut expected = Vec::with_capacity(width);
     for at in 0..width {
@@ -223,7 +223,7 @@ fn scratch_spine(
             .ok_or(Fail::Invalid)?;
         let &(arg, name) = xs.get(spot).ok_or(Fail::Invalid)?;
         expected.push((arg, name));
-        term = core.make(Node::App(term, arg))?;
+        term = core.make(Node::app(term, arg))?;
     }
     Ok((term, expected))
 }

@@ -140,7 +140,7 @@ impl Core<'_> {
             let mut frame = self.heap.frame(ty)?;
             let mut body = term;
             while self.args.len() > base
-                && let Node::Pi(_, inner) = self.node(body)
+                && let Node::Pi(_, inner, _) = self.node(body)
             {
                 hit(Event::TelescopeBinder);
                 let arg = self.args.pop().ok_or(Fail::Invalid)?;

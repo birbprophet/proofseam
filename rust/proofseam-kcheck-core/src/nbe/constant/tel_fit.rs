@@ -28,7 +28,7 @@ enum PeelStep {
 pub(in crate::nbe) const FIT_PRECHECK_VISITS: u32 = FIT_SIZE * 2;
 
 fn peel_proj_limited(terms: &Terms<'_>, mut term: TermId, visits: &mut u32) -> PeelStep {
-    while let Node::Proj { value, .. } = terms.get(term).node {
+    while let Node::Proj { value, .. } = terms.get(term).node() {
         #[cfg(test)]
         proj_probe::record();
         let Some(left) = visits.checked_sub(1) else {
@@ -69,8 +69,8 @@ fn precheck_non_proj(
             return FitCheck::Exceeds;
         };
         budget = left;
-        match terms.get(term).node {
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+        match terms.get(term).node() {
+            Node::App(a, b, _) | Node::Lam(a, b, _) | Node::Pi(a, b, _) => {
                 let Some(slot) = pending.get_mut(sp) else {
                     return FitCheck::Exceeds;
                 };
@@ -114,7 +114,7 @@ fn precheck_non_proj(
 }
 
 fn peel_proj(terms: &Terms<'_>, mut term: TermId) -> Option<TermId> {
-    while let Node::Proj { value, .. } = terms.get(term).node {
+    while let Node::Proj { value, .. } = terms.get(term).node() {
         #[cfg(test)]
         proj_probe::record();
         let forward = (!term.is_base() && value.is_base())
@@ -134,8 +134,8 @@ fn consume_non_proj(terms: &Terms<'_>, root: TermId, mut budget: u32) -> Option<
     loop {
         let term = peel_proj(terms, cur)?;
         budget = budget.checked_sub(1)?;
-        match terms.get(term).node {
-            Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+        match terms.get(term).node() {
+            Node::App(a, b, _) | Node::Lam(a, b, _) | Node::Pi(a, b, _) => {
                 let slot = pending.get_mut(sp)?;
                 *slot = a;
                 sp = sp.wrapping_add(1);
@@ -175,7 +175,7 @@ pub(super) fn fits_small_template(terms: &Terms<'_>, term: TermId, max_size: u32
         return true;
     }
     if !matches!(
-        info.node,
+        info.node(),
         Node::Proj { .. } | Node::App(..) | Node::Lam(..) | Node::Pi(..)
     ) {
         return false;
@@ -220,7 +220,7 @@ pub(super) fn fits_mixed_guarded<'a, H: TelHost<'a>>(
     actual: Val,
     fit_size: u32,
 ) -> Res<bool> {
-    let node = host.tel_heap().terms.get(wanted).node;
+    let node = host.tel_heap().terms.get(wanted).node();
     let matches_root = matches!(
         (node, host.tel_heap().cell(actual)),
         (Node::Proj { .. }, Cell::Proj { .. })
@@ -312,7 +312,7 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
     loop {
         let known = tel_leaf(host, term, scope);
         let matched = if known == Val::NONE {
-            let node = host.tel_heap().terms.get(term).node;
+            let node = host.tel_heap().terms.get(term).node();
             let step = match host.tel_heap().cell(actual) {
                 Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
                 Cell::App { .. } => host
@@ -324,7 +324,7 @@ fn fits_mixed_entry<'a, H: TelHost<'a>>(
                 _ => None,
             };
             if let Some((arg, next_actual, next_past)) = step {
-                let Node::App(f, x) = node else {
+                let Node::App(f, x, _) = node else {
                     return Ok(false);
                 };
                 let Some(left) = budget.checked_sub(1) else {
@@ -407,7 +407,7 @@ pub(in crate::nbe) fn fits_from<'a, H: TelHost<'a>>(
         if known != Val::NONE {
             return is_prefix_entry(host, known, actual, past);
         }
-        let node = host.tel_heap().terms.get(term).node;
+        let node = host.tel_heap().terms.get(term).node();
         let step = match host.tel_heap().cell(actual) {
             Cell::AppStep { prev, arg, .. } => Some((arg, prev, 0)),
             Cell::App { .. } => host
@@ -419,7 +419,7 @@ pub(in crate::nbe) fn fits_from<'a, H: TelHost<'a>>(
             _ => None,
         };
         if let Some((arg, next_actual, next_past)) = step {
-            let Node::App(f, x) = node else {
+            let Node::App(f, x, _) = node else {
                 return Ok(false);
             };
             let known = tel_leaf(host, x, scope);
@@ -584,7 +584,7 @@ pub(in crate::nbe) fn check_app_tail_entry<'a, H: TelHost<'a>>(
         let mut frame = host.tel_heap().frame(ty)?;
         let mut body = term;
         while host.tel_parts().2.len() > base
-            && let Node::Pi(domain, inner) = host.tel_heap().terms.node(body)
+            && let Node::Pi(domain, inner, _) = host.tel_heap().terms.node(body)
         {
             let arg = host.tel_parts().2.pop().ok_or(Fail::Invalid)?;
             let used = want || host.tel_heap().terms.get(inner).uses_bound();

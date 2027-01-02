@@ -60,7 +60,7 @@ fn inst_main_origin_at(
     }
     core.tick()?;
     core.enter()?;
-    let result = inst_main_origin_node(core, term, info.node, subst, depth, next);
+    let result = inst_main_origin_node(core, term, info.node(), subst, depth, next);
     core.leave();
     let result = result?;
     core.quote_map.note(term, next, result);
@@ -92,7 +92,7 @@ fn inst_main_origin_node(
             }
             Ok(value)
         }
-        Node::App(f, x) => {
+        Node::App(f, x, _) => {
             let f2 = inst_main_origin_at(core, f, subst, depth)?;
             let x2 = inst_main_origin_at(core, x, subst, depth)?;
             if keep && f2 == f && x2 == x {
@@ -118,23 +118,23 @@ fn inst_main_origin_node(
                 keep && inner2 == inner,
             )
         }
-        Node::Lam(ty, body) => {
+        Node::Lam(ty, body, _) => {
             let ty2 = inst_main_origin_at(core, ty, subst, depth)?;
             let body2 = inst_main_origin_at(core, body, subst, next)?;
             reuse_ref(
                 core,
                 term,
-                Node::Lam(ty2, body2),
+                Node::lam(ty2, body2),
                 keep && ty2 == ty && body2 == body,
             )
         }
-        Node::Pi(ty, body) => {
+        Node::Pi(ty, body, _) => {
             let ty2 = inst_main_origin_at(core, ty, subst, depth)?;
             let body2 = inst_main_origin_at(core, body, subst, next)?;
             reuse_ref(
                 core,
                 term,
-                Node::Pi(ty2, body2),
+                Node::pi(ty2, body2),
                 keep && ty2 == ty && body2 == body,
             )
         }

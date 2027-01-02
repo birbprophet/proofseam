@@ -19,12 +19,12 @@ fn build_shared_dag_domain_tail(
     let prop = core.make(Node::Sort(zero))?;
     let mut dag = core.make(Node::BVar(0))?;
     for _ in 0..dag_levels {
-        dag = core.make(Node::App(dag, dag))?;
+        dag = core.make(Node::app(dag, dag))?;
     }
     let dom = core.make(Node::Let(dag, prop, prop))?;
     let mut tail = core.make(Node::BVar(outer_capture.saturating_add(binders)))?;
     for _ in 0..binders {
-        tail = core.make(Node::Pi(dom, tail))?;
+        tail = core.make(Node::pi(dom, tail))?;
     }
     Ok((prop, tail))
 }
@@ -129,7 +129,7 @@ fn build_random_tail(
 ) -> Res<(TermId, Vec<bool>, usize)> {
     let zero = c.levels.zero();
     let one = c.levels.succ(zero).ok_or(Fail::Nodes)?;
-    let binder = if lam { Node::Lam } else { Node::Pi };
+    let binder = if lam { Node::lam } else { Node::pi };
     let env_len_usize = usize::try_from(env_len).unwrap_or(0);
     let mut captured = alloc::vec![false; env_len_usize];
     let known_pos_u32 = r.below(32.min(env_len));
@@ -190,7 +190,7 @@ fn build_random_open_dag_case(c: &mut Core<'_>, seed: u64) -> Res<RandomDagCase>
     let prop = c.make(Node::Sort(zero))?;
     let depth = 64_u32.saturating_add(r.below(320));
     let lam = r.below(2) == 0;
-    let binder = if lam { Node::Lam } else { Node::Pi };
+    let binder = if lam { Node::lam } else { Node::pi };
     let env_len = depth.saturating_add(40);
     let (tail, captured, known_pos) = build_random_tail(c, &mut r, prop, lam, env_len)?;
     let dom_val = c.sort(zero)?;

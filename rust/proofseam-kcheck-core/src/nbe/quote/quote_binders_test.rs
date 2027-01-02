@@ -191,9 +191,9 @@ fn build_mixed_telescope(
     };
     for (&is_lam, &domain) in kinds.iter().zip(domains.iter()).rev() {
         term = core.make(if is_lam {
-            Node::Lam(domain, term)
+            Node::lam(domain, term)
         } else {
-            Node::Pi(domain, term)
+            Node::pi(domain, term)
         })?;
     }
     Ok(term)
@@ -209,9 +209,9 @@ fn build_deep_pi_term(core: &mut Core<'_>, vec_name: NameId, depth: usize) -> Re
         let dist = u32::try_from(idx.saturating_sub(1)).unwrap_or(0);
         let bvar = core.make(Node::BVar(dist))?;
         let domain = core.app(vec_const, bvar)?;
-        term = core.make(Node::Pi(domain, term))?;
+        term = core.make(Node::pi(domain, term))?;
     }
-    core.make(Node::Pi(nat, term))
+    core.make(Node::pi(nat, term))
 }
 
 fn find_min_depth_for_quote(

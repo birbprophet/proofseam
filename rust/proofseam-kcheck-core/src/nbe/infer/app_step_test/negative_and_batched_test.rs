@@ -48,8 +48,8 @@ fn curried_app_step_negative_controls_reject_in_fresh_checkers() {
                     let count = 80_usize;
                     let tail_pi = build_pi_chain(core, a_ty, a_ty, 10)?;
                     let x_ref = core.make(Node::BVar(0))?;
-                    let p_x = core.make(Node::App(p_const, x_ref))?;
-                    let dep_pi = core.make(Node::Pi(p_x, tail_pi))?;
+                    let p_x = core.make(Node::app(p_const, x_ref))?;
+                    let dep_pi = core.make(Node::pi(p_x, tail_pi))?;
                     let full_pi = build_pi_chain(core, a_ty, dep_pi, 69)?;
                     let full_pi_val = core.eval(full_pi, &Scope::empty())?;
                     let f_val = core.heap.local(0, full_pi_val)?;
@@ -71,7 +71,7 @@ fn curried_app_step_negative_controls_reject_in_fresh_checkers() {
                     }
                     let mut term = f_term;
                     for &arg in &args {
-                        term = core.make(Node::App(term, arg))?;
+                        term = core.make(Node::app(term, arg))?;
                     }
                     let _ = core.check(term, &Scope::empty(), true)?;
                     Ok(())

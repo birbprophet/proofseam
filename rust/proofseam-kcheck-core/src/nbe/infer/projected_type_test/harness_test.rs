@@ -106,8 +106,10 @@ fn uses(core: &Core<'_>, term: TermId, idx: u32, seen: &mut BTreeSet<(TermId, u3
     let inner = idx.saturating_add(1);
     match core.node(term) {
         Node::BVar(own) => own == idx,
-        Node::App(a, b) => uses(core, a, idx, seen) || uses(core, b, idx, seen),
-        Node::Lam(a, b) | Node::Pi(a, b) => uses(core, a, idx, seen) || uses(core, b, inner, seen),
+        Node::App(a, b, _) => uses(core, a, idx, seen) || uses(core, b, idx, seen),
+        Node::Lam(a, b, _) | Node::Pi(a, b, _) => {
+            uses(core, a, idx, seen) || uses(core, b, inner, seen)
+        }
         Node::Let(a, b, c) => {
             uses(core, a, idx, seen) || uses(core, b, idx, seen) || uses(core, c, inner, seen)
         }

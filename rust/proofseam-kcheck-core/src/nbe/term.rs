@@ -1,4 +1,5 @@
 mod level_params;
+mod packed;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
@@ -6,6 +7,12 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use self::level_params::{LevelCache, Resolved};
+use self::packed::PARAMS_MAX;
+#[cfg(test)]
+pub(super) use self::packed::SIZE_MAX;
+pub(super) use self::packed::{ASIDE, FRESH, PENDING, QUEUED, SETTLED, USED};
+pub use self::packed::{Node, Term};
+use super::copies::origins::Origins;
 use super::copies::{Copies, Spread};
 use super::fail::{Code, Fail};
 use super::layer::Layer;
@@ -20,12 +27,6 @@ pub(super) const SCRATCH: u32 = 1 << 31;
 const FAR: u32 = 1 << 31;
 const UNSET: u32 = u32::MAX;
 const APP: u64 = 4;
-const SIZE_BITS: u32 = 8;
-pub(super) const SIZE_MAX: u32 = (1 << SIZE_BITS) - 1;
-const SHARED: u32 = 1 << 31;
-const SEEN: u32 = 1 << 30;
-const FLAGS: u32 = SHARED | SEEN;
-const PARAMS_MAX: u32 = (1 << 22) - 1;
 const FEW: usize = 64;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -48,43 +49,6 @@ impl TermId {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Node {
-    BVar(u32),
-    FVar {
-        id: u32,
-        level: Reach,
-    },
-    Sort(LevelId),
-    Const {
-        name: NameId,
-        levels: u32,
-    },
-    App(TermId, TermId),
-    Lam(TermId, TermId),
-    Pi(TermId, TermId),
-    Let(TermId, TermId, TermId),
-    Nat(u32),
-    Str(u32),
-    Bytes(u32),
-    Proj {
-        name: NameId,
-        idx: u32,
-        value: TermId,
-    },
-}
-
-const _: () = assert!(core::mem::size_of::<Node>() <= 16);
-
-#[derive(Clone, Copy, Debug)]
-pub struct Term {
-    pub node: Node,
-    pub mask: u32,
-    shape: u32,
-}
-
-const _: () = assert!(core::mem::size_of::<Term>() <= 24);
-
 #[derive(Clone, Copy, Debug)]
 pub struct Measured {
     term: Term,
@@ -92,11 +56,70 @@ pub struct Measured {
     level: Reach,
 }
 
-const INVALID: Term = Term {
-    node: Node::BVar(u32::MAX),
-    mask: FAR,
-    shape: 0,
-};
+#[derive(Clone, Copy)]
+struct Distance {
+    range: u32,
+    mask: u32,
+    far: Option<usize>,
+}
+
+const INVALID: Term = Term::new(Node::BVar(u32::MAX), FAR, 0, 0);
+
+#[cfg(test)]
+pub(super) mod refusal {
+    extern crate std;
+
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static LEFT: Cell<Option<u32>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::nbe) fn arm(after: u32) {
+        LEFT.with(|left| left.set(Some(after)));
+    }
+
+    pub(in crate::nbe) fn disarm() -> bool {
+        LEFT.with(|left| left.take().is_some())
+    }
+
+    pub(in crate::nbe) fn due() -> bool {
+        LEFT.with(|left| {
+            let now = left.get();
+            left.set(now.and_then(|count| count.checked_sub(1)));
+            now == Some(0)
+        })
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow<T>(buf: &mut Vec<T>, more: usize) -> Option<()> {
+    #[cfg(test)]
+    if refusal::due() {
+        return None;
+    }
+    buf.try_reserve(more).ok()
+}
+
+#[inline]
+pub(super) fn spare<T>(buf: &mut Vec<T>, more: usize) -> Option<()> {
+    if buf.capacity().wrapping_sub(buf.len()) < more {
+        grow(buf, more)
+    } else {
+        Some(())
+    }
+}
+
+#[inline]
+fn store<T>(buf: &mut Vec<T>, value: T) -> Option<()> {
+    if buf.len() < buf.capacity() {
+        buf.push(value);
+        Some(())
+    } else {
+        None
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Base {
@@ -145,23 +168,46 @@ impl Base {
 
     #[inline(never)]
     fn reach(&self, at: u32) -> u32 {
-        let block = index(at.wrapping_shr(6));
-        let mark = self.marks.get(block).zip(self.starts.get(block));
-        let far = mark.and_then(|(&marks, &start)| {
-            let own = 1_u64.wrapping_shl(at);
-            let before = (marks & own.wrapping_sub(1)).count_ones();
-            self.far.get(index(start.wrapping_add(before)))
-        });
+        let far = self.far_slot(at).and_then(|(_, own)| self.far.get(own));
         far.copied().unwrap_or(u32::MAX)
+    }
+
+    #[inline]
+    fn far_slot(&self, at: u32) -> Option<(bool, usize)> {
+        let block = index(at.wrapping_shr(6));
+        let (&marks, &start) = self.marks.get(block).zip(self.starts.get(block))?;
+        let own = 1_u64.wrapping_shl(at);
+        let before = (marks & own.wrapping_sub(1)).count_ones();
+        Some((marks & own != 0, index(start.wrapping_add(before))))
+    }
+
+    #[inline]
+    pub(super) fn far_index(&self, at: u32) -> Option<usize> {
+        self.far_slot(at)
+            .filter(|&(marked, _)| marked)
+            .map(|(_, own)| own)
+    }
+
+    fn spare_blocks(&mut self, last: usize) -> Option<()> {
+        let missing = last.saturating_add(1).saturating_sub(self.marks.len());
+        spare(&mut self.starts, missing)?;
+        spare(&mut self.marks, missing)
+    }
+
+    #[inline]
+    pub(super) fn open(&mut self, more: usize) -> Option<()> {
+        spare(&mut self.terms, more)?;
+        spare(&mut self.far, more)?;
+        self.spare_blocks(self.terms.len().saturating_add(more).wrapping_shr(6))
     }
 
     fn mark(&mut self, range: u32) -> Option<()> {
         let at = self.terms.len();
         let start = u32::try_from(self.far.len()).ok()?;
         let block = at.wrapping_shr(6);
+        spare(&mut self.far, 1)?;
         if self.marks.len() <= block {
-            let missing = block.saturating_add(1).saturating_sub(self.starts.len());
-            self.starts.try_reserve(missing).ok()?;
+            self.spare_blocks(block)?;
             self.starts.resize(block.saturating_add(1), start);
             self.marks.resize(block.saturating_add(1), 0);
         }
@@ -174,15 +220,16 @@ impl Base {
     pub(super) fn gather(&self, ahead: &[[u32; 2]]) {
         let mut seen = 0;
         for at in ahead.as_flattened() {
-            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.shape);
+            seen |= self.get(at & !SCRATCH).map_or(0, |term| term.mask);
         }
         core::hint::black_box(seen);
     }
 
     #[inline]
-    pub(super) fn refer(&mut self, at: u32) -> Option<()> {
-        self.terms.get_mut(index(at))?.refer();
-        Some(())
+    pub(super) fn refer(&mut self, at: u32) -> Option<&mut Term> {
+        let term = self.terms.get_mut(index(at))?;
+        term.refer();
+        Some(term)
     }
 
     fn clear(&mut self) {
@@ -193,6 +240,7 @@ impl Base {
     }
 
     pub(super) fn push(&mut self, made: &Measured) -> Option<()> {
+        spare(&mut self.terms, 1)?;
         if made.term.uses_far() {
             self.mark(made.range)?;
         }
@@ -201,80 +249,198 @@ impl Base {
     }
 
     #[inline]
-    pub(super) fn apply(&mut self, meta: &mut Meta<'_>, f: u32, x: u32) -> Option<()> {
-        let function = self.terms.get_mut(index(f))?;
-        function.refer();
-        let (mask, shape) = (function.mask, function.shape & !FLAGS);
-        let arg = self.terms.get_mut(index(x))?;
-        arg.refer();
-        let (mask, other) = (mask | arg.mask, arg.shape & !FLAGS);
-        let shape = if (shape ^ other) <= SIZE_MAX || other <= SIZE_MAX {
-            grown(shape, other & SIZE_MAX)
+    pub(super) fn apply<const OUTLINED: bool>(
+        &mut self,
+        meta: &mut Meta<'_>,
+        origins: &mut Origins,
+        (f, x): (u32, u32),
+    ) -> Option<()> {
+        let function = self.refer(f)?;
+        let (left, shape) = (function.mask, function.shape());
+        let rank = if OUTLINED {
+            origins.lead(f, function)
         } else {
-            let params = meta.union(shape.wrapping_shr(SIZE_BITS), other.wrapping_shr(SIZE_BITS));
-            grown(
-                params.ok()?.wrapping_shl(SIZE_BITS) | shape & SIZE_MAX,
-                other & SIZE_MAX,
-            )
+            0
         };
+        let arg = self.refer(x)?;
+        let (right, other) = (arg.mask, arg.shape());
+        let rank = if OUTLINED {
+            rank.max(origins.operand(x, arg).wrapping_add(1))
+        } else {
+            0
+        };
+        let node = Node::app(TermId(f), TermId(x));
+        let shape = Self::merged(meta, shape, other)?;
+        let mask = left | right;
         if mask & FAR != 0 {
-            let range = |at| Some(self.range(at, self.get(at)?));
-            let range = range(f)?.max(range(x)?);
-            self.mark(range)?;
+            return self.bridge::<OUTLINED>(origins, (node, mask, shape), rank, (f, x, false));
         }
-        self.terms.push(Term {
-            node: Node::App(TermId(f), TermId(x)),
-            mask,
-            shape,
-        });
-        Some(())
-    }
-}
-
-impl Term {
-    #[cfg(test)]
-    #[must_use]
-    pub(super) const fn for_test(node: Node, mask: u32) -> Self {
-        Self {
-            node,
-            mask,
-            shape: 0,
-        }
-    }
-
-    #[must_use]
-    pub const fn params(&self) -> u32 {
-        (self.shape & !FLAGS).wrapping_shr(SIZE_BITS)
-    }
-
-    #[must_use]
-    pub const fn size(&self) -> u32 {
-        self.shape & SIZE_MAX
-    }
-
-    #[must_use]
-    pub const fn closed(&self) -> bool {
-        self.mask == 0
-    }
-
-    #[must_use]
-    pub const fn shared(&self) -> bool {
-        self.shape & SHARED != 0
-    }
-
-    #[must_use]
-    pub const fn uses_far(&self) -> bool {
-        self.mask & FAR != 0
-    }
-
-    #[must_use]
-    pub const fn uses_bound(&self) -> bool {
-        self.mask & 1 != 0
+        self.keep::<OUTLINED>(node, mask, shape, rank)
     }
 
     #[inline]
-    const fn refer(&mut self) {
-        self.shape |= SEEN | (self.shape & SEEN).wrapping_shl(1);
+    pub(super) fn bind<const OUTLINED: bool>(
+        &mut self,
+        meta: &mut Meta<'_>,
+        origins: &mut Origins,
+        (ty, body, forall): (u32, u32, bool),
+    ) -> Option<()> {
+        let domain = self.refer(ty)?;
+        let (left, shape) = (domain.mask, domain.shape());
+        let rank = if OUTLINED {
+            origins.operand(ty, domain)
+        } else {
+            0
+        };
+        let inner = self.refer(body)?;
+        let (right, other) = (inner.mask, inner.shape());
+        let rank = if OUTLINED {
+            rank.max(origins.operand(body, inner)).wrapping_add(1)
+        } else {
+            0
+        };
+        let node = if forall {
+            Node::pi(TermId(ty), TermId(body))
+        } else {
+            Node::lam(TermId(ty), TermId(body))
+        };
+        let shape = Self::merged(meta, shape, other)?;
+        let (mask, far) = (left | right.wrapping_shr(1), (left | right) & FAR);
+        if far != 0 {
+            return self.bridge::<OUTLINED>(
+                origins,
+                (node, mask | far, shape),
+                rank,
+                (ty, body, true),
+            );
+        }
+        self.keep::<OUTLINED>(node, mask, shape, rank)
+    }
+
+    #[inline]
+    fn merged(meta: &mut Meta<'_>, left: u32, right: u32) -> Option<u32> {
+        if Term::alike_params(left, right) {
+            return Some(Term::grown(left, right));
+        }
+        let params = meta.union(Term::params_in(left), Term::params_in(right));
+        Some(Term::grown(Term::with_params(left, params.ok()?), right))
+    }
+
+    #[inline]
+    fn keep<const OUTLINED: bool>(
+        &mut self,
+        node: Node,
+        mask: u32,
+        shape: u32,
+        rank: u32,
+    ) -> Option<()> {
+        let mut term = Term::shaped(node, mask, shape);
+        if OUTLINED {
+            term.assign(if mask == 0 { USED } else { PENDING | rank });
+        }
+        store(&mut self.terms, term)
+    }
+
+    #[inline]
+    pub(super) fn assign(&mut self, id: u32, state: u32) -> bool {
+        self.terms.get_mut(index(id)).is_some_and(|term| {
+            term.assign(state);
+            term.projects()
+        })
+    }
+
+    #[inline]
+    pub(super) fn mark_copied(&mut self, id: u32) {
+        if let Some(term) = self.terms.get_mut(index(id)) {
+            term.mark();
+        }
+    }
+
+    #[inline]
+    fn distance(&self, at: u32) -> Option<Distance> {
+        let mask = self.get(at)?.mask;
+        if mask & FAR == 0 {
+            return Some(Distance {
+                range: u32::BITS.wrapping_sub(mask.leading_zeros()),
+                mask,
+                far: None,
+            });
+        }
+        let own = self.far_index(at);
+        Some(Distance {
+            range: own.and_then(|own| self.far.get(own)).copied()?,
+            mask,
+            far: own,
+        })
+    }
+
+    #[inline(never)]
+    fn bridge<const OUTLINED: bool>(
+        &mut self,
+        origins: &mut Origins,
+        (node, mask, shape): (Node, u32, u32),
+        rank: u32,
+        (left, right, binds): (u32, u32, bool),
+    ) -> Option<()> {
+        let (first, second) = (self.distance(left)?, self.distance(right)?);
+        let under = u32::from(binds);
+        let range = first.range.max(second.range.saturating_sub(under));
+        let near = range <= 31;
+        let mut term = Term::shaped(node, if near { mask & !FAR } else { mask }, shape);
+        if !near {
+            self.mark(range)?;
+            if OUTLINED {
+                let sides = ((first.far, first.mask), (second.far, second.mask));
+                origins.spread_over(sides.0, sides.1, under);
+            }
+        }
+        if OUTLINED && origins.live() {
+            term.assign(PENDING | rank);
+        }
+        store(&mut self.terms, term)
+    }
+
+    fn list(&mut self, origins: &mut Origins, id: u32, rank: u32) {
+        origins.list(self, id);
+        let Some(term) = self.terms.get_mut(index(id)) else {
+            return;
+        };
+        if term.closed() {
+            term.assign(USED);
+        } else if term.projects() {
+            origins.set_aside(id, rank);
+        } else {
+            term.assign(PENDING | rank);
+        }
+    }
+
+    pub(super) fn enlist(&mut self, origins: &mut Origins, id: u32) -> Option<()> {
+        let sides = match self.get(id)?.node() {
+            Node::App(f, x, _) => [Some(f), Some(x), None],
+            Node::Lam(a, b, _) | Node::Pi(a, b, _) => [Some(a), Some(b), None],
+            Node::Let(a, b, c) => [Some(a), Some(b), Some(c)],
+            Node::Proj { value, .. } => [Some(value), None, None],
+            _ => [None; 3],
+        };
+        let leads = matches!(self.get(id)?.node(), Node::App(..));
+        let mut rank = 1;
+        for (place, side) in sides.into_iter().enumerate() {
+            let Some(TermId(at)) = side else {
+                continue;
+            };
+            let term = self.refer(at)?;
+            if origins.live() {
+                rank = rank.max(if leads && place == 0 {
+                    origins.lead(at, term)
+                } else {
+                    origins.operand(at, term).wrapping_add(1)
+                });
+            }
+        }
+        if origins.live() {
+            self.list(origins, id, rank);
+        }
+        Some(())
     }
 }
 
@@ -284,9 +450,9 @@ fn hash_node(node: Node) -> u32 {
         Node::FVar { id, .. } => (1, id, 0, 0),
         Node::Sort(l) => (2, l.0, 0, 0),
         Node::Const { name, levels } => (3, name.0, levels, 0),
-        Node::App(f, x) => return hash2(pair(f.0, x.0), APP),
-        Node::Lam(t, b) => (5, t.0, b.0, 0),
-        Node::Pi(t, b) => (6, t.0, b.0, 0),
+        Node::App(f, x, _) => return hash2(pair(f.0, x.0), APP),
+        Node::Lam(t, b, _) => (5, t.0, b.0, 0),
+        Node::Pi(t, b, _) => (6, t.0, b.0, 0),
         Node::Let(t, v, b) => (7, t.0, v.0, b.0),
         Node::Nat(i) => (8, i, 0, 0),
         Node::Str(i) => (9, i, 0, 0),
@@ -391,9 +557,14 @@ impl<'a> Meta<'a> {
         if let Some(id) = self.lists.find(levels) {
             return Ok(id);
         }
+        let mut list = Vec::new();
+        list.try_reserve_exact(levels.len())
+            .map_err(|_| Fail::Nodes)?;
+        list.extend_from_slice(levels);
+        self.lists.ready().ok_or(Fail::Nodes)?;
         self.charge(levels.len().saturating_mul(4).saturating_add(24))?;
         let id = admit(self.lists.len(), self.max_nodes)?;
-        self.lists.add(id, levels.to_vec());
+        self.lists.add(id, list).ok_or(Fail::Nodes)?;
         Ok(id)
     }
 
@@ -418,6 +589,7 @@ impl<'a> Meta<'a> {
         if let Some(id) = self.sets.find(&set) {
             return Ok(id);
         }
+        self.sets.ready().ok_or(Fail::Nodes)?;
         let bytes = set.len().saturating_mul(4).saturating_add(24);
         if let Some(source) = self.source
             && !source.prefixes.is_empty()
@@ -434,7 +606,7 @@ impl<'a> Meta<'a> {
         if id > PARAMS_MAX {
             return Err(Fail::Nodes.into());
         }
-        self.sets.add(id, set);
+        self.sets.add(id, set).ok_or(Fail::Nodes)?;
         Ok(id)
     }
 
@@ -574,11 +746,7 @@ impl<'a> Meta<'a> {
 
     const fn leaf(node: Node, params: u32) -> Measured {
         Measured {
-            term: Term {
-                node,
-                mask: 0,
-                shape: params.wrapping_shl(SIZE_BITS) | 1,
-            },
+            term: Term::new(node, 0, params, 1),
             range: 0,
             level: Reach::EMPTY,
         }
@@ -593,17 +761,14 @@ impl<'a> Meta<'a> {
         let of = |at| look(at).ok_or(Fail::Invalid);
         Ok(match node {
             Node::BVar(idx) => Measured {
-                term: Term {
-                    mask: 1_u32.wrapping_shl(idx.min(31)),
-                    ..leaf.term
-                },
+                term: Term::new(node, 1_u32.wrapping_shl(idx.min(31)), 0, 1),
                 range: idx.checked_add(1).ok_or(Fail::Nodes)?,
                 ..leaf
             },
             Node::FVar { level, .. } => Measured { level, ..leaf },
             Node::Sort(_) | Node::Const { .. } => return Err(Fail::Invalid.into()),
-            Node::App(f, x) => self.join(node, &of(f)?, &of(x)?, false)?,
-            Node::Lam(ty, body) | Node::Pi(ty, body) => {
+            Node::App(f, x, _) => self.join(node, &of(f)?, &of(x)?, false)?,
+            Node::Lam(ty, body, _) | Node::Pi(ty, body, _) => {
                 self.join(node, &of(ty)?, &of(body)?, true)?
             }
             Node::Let(ty, value, body) => {
@@ -611,11 +776,12 @@ impl<'a> Meta<'a> {
                 let first = self.join(node, &ty, &of(value)?, false)?;
                 let second = self.join(node, &ty, &of(body)?, true)?;
                 Measured {
-                    term: Term {
+                    term: self.joined(
                         node,
-                        mask: first.term.mask | second.term.mask,
-                        shape: self.joined(&first.term, &second.term)?,
-                    },
+                        first.term.mask | second.term.mask,
+                        &first.term,
+                        &second.term,
+                    )?,
                     range: first.range.max(second.range),
                     level: first.level.max(second.level),
                 }
@@ -624,25 +790,22 @@ impl<'a> Meta<'a> {
             Node::Proj { value, .. } => {
                 let info = of(value)?;
                 Measured {
-                    term: Term {
+                    term: Term::new(
                         node,
-                        shape: grown(info.term.shape & !FLAGS, 0),
-                        ..info.term
-                    },
+                        info.term.mask,
+                        info.term.params(),
+                        info.term.size().wrapping_add(1),
+                    ),
                     ..info
                 }
             }
         })
     }
 
-    fn joined(&mut self, first: &Term, second: &Term) -> Result<u32, Code> {
+    fn joined(&mut self, node: Node, mask: u32, first: &Term, second: &Term) -> Result<Term, Code> {
         let params = self.union(first.params(), second.params())?;
-        let size = first
-            .size()
-            .wrapping_add(second.size())
-            .wrapping_add(1)
-            .min(SIZE_MAX);
-        Ok(params.wrapping_shl(SIZE_BITS) | size)
+        let size = first.size().wrapping_add(second.size()).wrapping_add(1);
+        Ok(Term::new(node, mask, params, size))
     }
 
     pub(super) fn join(
@@ -663,12 +826,9 @@ impl<'a> Meta<'a> {
         };
         let range = first.range.max(range);
         let mask = first.term.mask | mask;
+        let mask = if range <= 31 { mask & !FAR } else { mask };
         Ok(Measured {
-            term: Term {
-                node,
-                mask: if range <= 31 { mask & !FAR } else { mask },
-                shape: self.joined(&first.term, &second.term)?,
-            },
+            term: self.joined(node, mask, &first.term, &second.term)?,
             range,
             level: first.level.max(second.level),
         })
@@ -696,6 +856,7 @@ impl Spare {
 pub struct Terms<'a> {
     source: &'a Source,
     base: &'a [Term],
+    origins: Option<&'a Origins>,
     copies: Copies,
     meta: Meta<'a>,
     scratch: Base,
@@ -713,6 +874,7 @@ impl<'a> Terms<'a> {
         let mut made = Self {
             source,
             base: source.base().all(),
+            origins: None,
             copies: spare.copies,
             meta: Meta::over(source.meta(), caches),
             scratch: spare.scratch,
@@ -756,36 +918,58 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub fn first_copy(&mut self, term: TermId, info: &Term) -> TermId {
+        if let Some(origins) = self.origins {
+            return origins.first(term, info);
+        }
         self.copies.first_known(self.base, term, info)
     }
 
     #[inline]
     pub(super) fn shared(&self, term: TermId, info: &Term) -> bool {
-        info.shared() || self.copies.copied(term)
+        info.shared()
+            || if self.origins.is_some() {
+                info.copied()
+            } else {
+                self.copies.copied(term)
+            }
     }
 
     #[inline]
     pub(super) fn spread(&self, term: TermId, info: &Term) -> Option<Spread> {
         if info.uses_far() {
-            self.copies.spread(term)
+            self.spread_of(term)
         } else {
             None
         }
     }
 
     #[inline]
+    fn spread_of(&self, term: TermId) -> Option<Spread> {
+        self.origins.map_or_else(
+            || self.copies.spread(term),
+            |origins| origins.spread(self.source.base(), term),
+        )
+    }
+
+    #[inline]
     pub(super) fn spread_at(&self, at: u32) -> u128 {
-        self.copies.spread_at(at)
+        self.origins
+            .map_or_else(|| self.copies.spread_at(at), |own| own.spread_at(at))
     }
 
     #[inline(never)]
     pub(super) fn narrow(&self, term: TermId) -> bool {
-        let own = self.copies.spread(term);
+        let own = self.spread_of(term);
         own.is_some_and(|own| index(own.mask.count_ones()) <= WIDE.saturating_sub(2))
     }
 
-    pub fn note_copies(&mut self, range: Range<usize>, kept: Kept, exact: bool) {
-        self.copies.note(self.base, range, kept, exact);
+    pub fn note_copies(&mut self, range: Range<usize>, kept: Kept, exact: bool, outlined: bool) {
+        let origins = self.source.origins();
+        self.origins =
+            (outlined && exact && kept == Kept::Every && origins.whole()).then_some(origins);
+        if self.origins.is_none() {
+            self.copies.note(self.base, range, kept, exact);
+        }
     }
 
     pub fn clear_scratch(&mut self) {
@@ -844,7 +1028,7 @@ impl<'a> Terms<'a> {
 
     #[inline]
     pub(super) fn node(&self, id: TermId) -> Node {
-        self.get(id).node
+        self.get(id).node()
     }
 
     #[inline]
@@ -899,7 +1083,7 @@ impl<'a> Terms<'a> {
 
     #[inline]
     fn is_app(&self, id: TermId, f: TermId, x: TermId) -> bool {
-        matches!(self.node(id), Node::App(g, y) if g == f && y == x)
+        matches!(self.node(id), Node::App(g, y, _) if g == f && y == x)
     }
 
     #[inline(never)]
@@ -907,17 +1091,19 @@ impl<'a> Terms<'a> {
         let look =
             |id| find(self.source.base(), &self.scratch, &self.levels, id).ok_or(Fail::Invalid);
         let (first, second) = (look(f)?, look(x)?);
-        let term = self.meta.join(Node::App(f, x), &first, &second, false)?;
+        let term = self.meta.join(Node::app(f, x), &first, &second, false)?;
         self.insert(hash, term)
     }
 
     fn insert(&mut self, hash: u32, made: Measured) -> Result<TermId, Code> {
         let mut made = made;
-        made.term.shape |= SHARED;
+        made.term.share();
         let id = admit(self.scratch.len(), self.max_scratch)?;
+        spare(&mut self.levels, 1).ok_or(Fail::Nodes)?;
+        self.known_scratch.ready().ok_or(Fail::Nodes)?;
         self.scratch.push(&made).ok_or(Fail::Nodes)?;
         self.levels.push(made.level);
-        self.known_scratch.add(hash, id);
+        self.known_scratch.add(hash, id).ok_or(Fail::Nodes)?;
         Ok(TermId(id | SCRATCH))
     }
 
@@ -950,14 +1136,16 @@ impl<'a> Terms<'a> {
         {
             return Ok(id | SCRATCH);
         }
+        spare(&mut self.fresh_nats, 1).ok_or(Fail::Nodes)?;
+        self.known_fresh_nats.ready().ok_or(Fail::Nodes)?;
         let bytes = value.as_limbs().len().saturating_mul(8);
         self.fresh_payload = self.fresh_payload.saturating_add(bytes);
         if self.fresh_payload > self.meta.max_payload {
             return Err(Fail::Nodes.into());
         }
         let id = admit(self.fresh_nats.len(), self.max_scratch)?;
+        self.known_fresh_nats.add(hash, id).ok_or(Fail::Nodes)?;
         self.fresh_nats.push(value);
-        self.known_fresh_nats.add(hash, id);
         Ok(id | SCRATCH)
     }
 }
@@ -970,16 +1158,6 @@ fn find(base: &Base, scratch: &Base, levels: &[Reach], id: TermId) -> Option<Mea
             ..scratch.measured(id.0 ^ SCRATCH)?
         })
     })
-}
-
-#[inline]
-const fn grown(shape: u32, more: u32) -> u32 {
-    let next = shape.wrapping_add(more).wrapping_add(1);
-    if (next ^ shape) <= SIZE_MAX {
-        next
-    } else {
-        shape | SIZE_MAX
-    }
 }
 
 pub(super) fn admit(len: usize, cap: usize) -> Result<u32, Code> {

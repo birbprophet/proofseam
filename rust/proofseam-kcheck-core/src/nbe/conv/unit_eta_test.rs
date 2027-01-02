@@ -214,19 +214,19 @@ fn build_pi_term(
             let s0 = u32::try_from(idx.saturating_sub(1)).map_err(|_| Fail::Nodes)?;
             let bv0 = core.make(Node::BVar(s0))?;
             let bv1 = core.make(Node::BVar(0))?;
-            let ra = core.make(Node::App(r, bv0))?;
-            core.make(Node::App(ra, bv1))?
+            let ra = core.make(Node::app(r, bv0))?;
+            core.make(Node::app(ra, bv1))?
         } else if dep && idx >= 1 {
             let s0 = u32::try_from(idx.saturating_sub(1)).map_err(|_| Fail::Nodes)?;
             let bv0 = core.make(Node::BVar(s0))?;
-            core.make(Node::App(p, bv0))?
+            core.make(Node::app(p, bv0))?
         } else {
             a
         };
         if let_wrap && !dep && idx > 0 {
             body = core.make(Node::Let(sort1, a, body))?;
         }
-        body = core.make(Node::Pi(dom, body))?;
+        body = core.make(Node::pi(dom, body))?;
     }
     Ok(body)
 }
@@ -248,12 +248,12 @@ fn build_consecutive_let_pi(core: &mut Core<'_>, let_count: usize, cod_name: &st
     let sort1 = lookup_term(core, "Type")?;
     let cod = lookup_term(core, cod_name)?;
     let bvar0 = core.make(Node::BVar(0))?;
-    let mut body = core.make(Node::Pi(bvar0, cod))?;
+    let mut body = core.make(Node::pi(bvar0, cod))?;
     for idx in (0..let_count).rev() {
         let val = if idx == 0 { a } else { bvar0 };
         body = core.make(Node::Let(sort1, val, body))?;
     }
-    let root = core.make(Node::Pi(a, body))?;
+    let root = core.make(Node::pi(a, body))?;
     let scope = core.heap.scope(0)?;
     core.eval(root, &scope)
 }

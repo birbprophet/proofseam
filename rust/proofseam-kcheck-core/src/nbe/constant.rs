@@ -368,7 +368,7 @@ pub(super) fn expect_val_entry<'a, H: TelHost<'a>>(
     fit_size: u32,
 ) -> Res<()> {
     let info = host.tel_heap().terms.get(wanted);
-    if let Node::BVar(idx) = info.node {
+    if let Node::BVar(idx) = info.node() {
         if host.tel_heap().peek(scope, idx) == actual {
             return Ok(());
         }
@@ -443,7 +443,7 @@ pub(super) fn expect_tel<'a, H: TelHost<'a>>(
 #[inline]
 fn tel_leaf<'a, H: TelHost<'a>>(host: &H, term: TermId, scope: &Scope) -> Val {
     let info = host.tel_heap().terms.get(term);
-    if let Node::BVar(idx) = info.node {
+    if let Node::BVar(idx) = info.node() {
         return host.tel_heap().peek(scope, idx);
     }
     if info.closed() && (scope.root() == 0 || info.params() == 0) {
@@ -689,7 +689,7 @@ impl TelCache {
         }
         let mut count = start_len;
         let mut info = terms.get(body);
-        while count < limit && matches!(info.node, Node::Pi(..)) {
+        while count < limit && matches!(info.node(), Node::Pi(..)) {
             if self.pool.len() >= self.pool.capacity() {
                 self.pool.truncate(orig_pool_len);
                 return existing;
@@ -732,7 +732,7 @@ impl TelCache {
         pi: TermId,
         pi_info: &Term,
     ) -> Option<(TermId, &'t Term)> {
-        let Node::Pi(domain, inner) = pi_info.node else {
+        let Node::Pi(domain, inner, _) = pi_info.node() else {
             return None;
         };
         if self.pool.len() == self.pool.capacity() {
@@ -745,7 +745,7 @@ impl TelCache {
             flags |= TelParam::DEPENDS;
         }
         let mut bvar = 0_u32;
-        if let Node::BVar(idx) = dom_info.node {
+        if let Node::BVar(idx) = dom_info.node() {
             flags |= TelParam::BVAR;
             bvar = idx;
         } else if dom_info.closed() {
@@ -779,10 +779,10 @@ impl TelCache {
         len: u32,
         arity: u32,
     ) -> TelSpan {
-        let done = !matches!(body_info.node, Node::Pi(..));
+        let done = !matches!(body_info.node(), Node::Pi(..));
         let mut body_flags = 0_u8;
         let mut body_bvar = 0_u32;
-        if let Node::BVar(idx) = body_info.node {
+        if let Node::BVar(idx) = body_info.node() {
             body_flags |= TEL_BODY_BVAR;
             body_bvar = idx;
         } else if body_info.closed() && body_info.params() == 0 {
@@ -931,11 +931,11 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
     let (node, closed, shared_app, range) = {
         let terms = &host.heap_ref().terms;
         let info = terms.get(term);
-        let shared = matches!(info.node, Node::App(..))
+        let shared = matches!(info.node(), Node::App(..))
             && info.size() > SHARED_APP_SIZE
             && !info.closed()
             && terms.shared(term, info);
-        (info.node, info.closed(), shared, terms.range(term, info))
+        (info.node(), info.closed(), shared, terms.range(term, info))
     };
     if let Node::BVar(idx) = node {
         let at = vars
@@ -953,7 +953,7 @@ fn eval_in_vars<'a, H: ProjHost<'a>>(
         return eval_closed(host, term, root);
     }
     match node {
-        Node::App(f, x) if !shared_app => {
+        Node::App(f, x, _) if !shared_app => {
             host.tick_op(TickOp::Tick)?;
             eval_app_vars(host, f, x, root, vars, anchor)
         }
@@ -1053,10 +1053,10 @@ fn eval_app_vars<'a, H: ProjHost<'a>>(
             host.tick_op(TickOp::Stride(before.saturating_add(1).wrapping_sub(start)))?;
             let (next_node, closed) = {
                 let info = host.heap_ref().terms.get(head);
-                (info.node, info.closed())
+                (info.node(), info.closed())
             };
             match next_node {
-                Node::App(nf, nx) if !closed => (head, last) = (nf, nx),
+                Node::App(nf, nx, _) if !closed => (head, last) = (nf, nx),
                 _ => break,
             }
         }
@@ -1115,7 +1115,7 @@ fn walk_from<'a, H: ProjHost<'a>>(
         let vars = host.heap_ref().vars_len();
         let res = (|| {
             let (mut frame, mut body) = (host.heap_ref().frame(at)?, term);
-            while let Node::Pi(dom, inner) = host.heap_ref().terms.node(body) {
+            while let Node::Pi(dom, inner, _) = host.heap_ref().terms.node(body) {
                 let dep = host.heap_ref().terms.get(inner).uses_bound();
                 let scope = *frame.scope();
                 if strict && (field == idx || dep) {
@@ -1243,7 +1243,7 @@ fn step_cached<'a, H: ProjHost<'a>>(
     }
     while entry.next <= idx {
         let field = entry.next;
-        let Node::Pi(dom, inner) = host.heap_ref().terms.node(entry.body) else {
+        let Node::Pi(dom, inner, _) = host.heap_ref().terms.node(entry.body) else {
             let at = eval_in_vars(host, entry.body, entry.root, &entry.vars, &mut entry.anchor)?;
             return walk_from(host, query, at, field);
         };

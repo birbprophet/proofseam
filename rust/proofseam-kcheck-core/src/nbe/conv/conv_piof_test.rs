@@ -54,9 +54,9 @@ fn capture(c: &mut Core<'_>, term: TermId, value: Val) -> Res<Val> {
 fn alternating(c: &mut Core<'_>, n: u32, prop: TermId, ty: TermId, reduced: bool) -> Res<Pair> {
     let outer = c.make(Node::BVar(1))?;
     let inner = c.make(Node::BVar(0))?;
-    let lam = c.make(Node::Lam(prop, outer))?;
-    let pi = c.make(Node::Pi(prop, outer))?;
-    let identity = c.make(Node::Lam(ty, inner))?;
+    let lam = c.make(Node::lam(prop, outer))?;
+    let pi = c.make(Node::pi(prop, outer))?;
+    let identity = c.make(Node::lam(ty, inner))?;
     let identity = c.eval(identity, &Scope::empty())?;
     let mut a = c.eval(prop, &Scope::empty())?;
     let mut b = a;
@@ -104,11 +104,11 @@ fn build(c: &mut Core<'_>, n: u32, shape: Shape) -> Res<Pair> {
         } else {
             dom
         };
-        body = c.make(Node::Lam(dom, body))?;
-        goal = c.make(Node::Pi(expected, goal))?;
+        body = c.make(Node::lam(dom, body))?;
+        goal = c.make(Node::pi(expected, goal))?;
         if matches!(shape, Shape::Dependent) {
-            body = c.make(Node::Lam(prop, body))?;
-            goal = c.make(Node::Pi(prop, goal))?;
+            body = c.make(Node::lam(prop, body))?;
+            goal = c.make(Node::pi(prop, goal))?;
         }
     }
     let lambda = c.eval(body, &Scope::empty())?;
@@ -317,7 +317,7 @@ fn prefix(c: &mut Core<'_>, (a, b): Pair, level: u32) -> Res<Pair> {
     let prop = c.make(Node::Sort(c.levels.zero()))?;
     c.eval(prop, &Scope::empty())?;
     let outer = c.make(Node::BVar(1))?;
-    let term = c.make(Node::Lam(prop, outer))?;
+    let term = c.make(Node::lam(prop, outer))?;
     let mut wrap = |tail| {
         let witness = c.heap.local(level, tail)?;
         let lambda = capture(c, term, witness)?;

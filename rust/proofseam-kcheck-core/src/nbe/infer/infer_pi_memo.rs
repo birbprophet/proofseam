@@ -932,8 +932,8 @@ fn walk_inner<'a>(
     loop {
         let node = host.parts().0.terms.node(body);
         let (ty, inner) = match node {
-            Node::Pi(ty, inner) if is_pi => (ty, inner),
-            Node::Lam(ty, inner) if !is_pi => (ty, inner),
+            Node::Pi(ty, inner, _) if is_pi => (ty, inner),
+            Node::Lam(ty, inner, _) if !is_pi => (ty, inner),
             _ => break,
         };
         if is_pi && memo_on {

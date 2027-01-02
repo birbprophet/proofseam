@@ -114,7 +114,7 @@ fn build_dense_capture_tail(
     for i in (0..captures).rev() {
         let idx = i.saturating_mul(2).saturating_add(offset);
         let v = core.make(Node::BVar(idx))?;
-        tail = core.make(Node::Pi(v, tail))?;
+        tail = core.make(Node::pi(v, tail))?;
     }
     Ok((prop, tail))
 }
@@ -132,9 +132,9 @@ fn check_dense_fallback_tamper(
     let one_w = warm.levels.succ(zero_w).ok_or(Fail::Nodes)?;
     let dom_w = warm.sort(zero_w)?;
     let other_w = warm.sort(one_w)?;
-    let left_term = warm.make(Node::Pi(prop_w, tail_w))?;
+    let left_term = warm.make(Node::pi(prop_w, tail_w))?;
     let right_dom = distinct_outer_dom(warm, prop_w, 5)?;
-    let right_term = warm.make(Node::Pi(right_dom, tail_w))?;
+    let right_term = warm.make(Node::pi(right_dom, tail_w))?;
     let mut lscope = Scope::empty();
     let mut rscope = Scope::empty();
     let target = captures.saturating_sub(1).saturating_add(offset);
@@ -257,12 +257,12 @@ fn check_far_to_near_exit_seeding(
     let leaf_let = core.make(Node::Let(ty, pi2, b0_var))?;
     let mut exit_tail = leaf_let;
     for _ in 0..10_u32 {
-        exit_tail = core.make(Node::Pi(prop, exit_tail))?;
+        exit_tail = core.make(Node::pi(prop, exit_tail))?;
     }
-    let exit_far = core.make(Node::Pi(b70, exit_tail))?;
-    let lhs_term = core.make(Node::Pi(prop, exit_far))?;
+    let exit_far = core.make(Node::pi(b70, exit_tail))?;
+    let lhs_term = core.make(Node::pi(prop, exit_far))?;
     let rdom = distinct_outer_dom(core, prop, 4)?;
-    let rhs_term = core.make(Node::Pi(rdom, exit_far))?;
+    let rhs_term = core.make(Node::pi(rdom, exit_far))?;
     core.heap.warm_binders.words.clear();
     core.heap.warm_binders.slots.clear();
     core.heap.warm_binders.last_outer = None;
@@ -276,7 +276,7 @@ fn check_far_to_near_exit_seeding(
         Some([TAG_SPARSE, 2, 19, sort0.0, 70, sort1.0].as_slice())
     );
     let rdom2 = distinct_outer_dom(core, prop, 5)?;
-    let rhs_term2 = core.make(Node::Pi(rdom2, exit_far))?;
+    let rhs_term2 = core.make(Node::pi(rdom2, exit_far))?;
     let a1 = core.eval(lhs_term, &scope)?;
     let b1 = core.eval(rhs_term2, &scope)?;
     let (eq, steps, nodes) = measure_conv(core, a1, b1)?;
@@ -298,20 +298,20 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
     let sort2 = core.sort(two)?;
 
     let b32 = core.make(Node::BVar(32))?;
-    let pi1 = core.make(Node::Pi(prop, b32))?;
-    let pi2 = core.make(Node::Pi(prop, pi1))?;
+    let pi1 = core.make(Node::pi(prop, b32))?;
+    let pi2 = core.make(Node::pi(prop, pi1))?;
     let pi2_info = core.heap.terms.get(pi2);
     assert!(!pi2_info.uses_far());
     assert_ne!(pi2_info.mask & 1_u32.wrapping_shl(29), 0);
     let b70 = core.make(Node::BVar(70))?;
-    let app = core.make(Node::App(pi2, b70))?;
+    let app = core.make(Node::app(pi2, b70))?;
 
     let mut work = FvWork::new();
     assert!(work.collect(&core.heap.terms, app, 0));
     assert!(work.active.iter().copied().eq([30, 70]));
 
-    let pi3 = core.make(Node::Pi(prop, pi2))?;
-    let app3 = core.make(Node::App(pi3, b70))?;
+    let pi3 = core.make(Node::pi(prop, pi2))?;
+    let app3 = core.make(Node::app(pi3, b70))?;
     let mut work3 = FvWork::new();
     assert!(work3.collect(&core.heap.terms, app3, 0));
     assert!(work3.active.iter().copied().eq([29, 70]));
@@ -319,30 +319,30 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
     let b34 = core.make(Node::BVar(34))?;
     let mut pi5 = b34;
     for _ in 0..5_u32 {
-        pi5 = core.make(Node::Pi(prop, pi5))?;
+        pi5 = core.make(Node::pi(prop, pi5))?;
     }
-    let app5 = core.make(Node::App(pi5, b70))?;
+    let app5 = core.make(Node::app(pi5, b70))?;
     let mut work5 = FvWork::new();
     assert!(work5.collect(&core.heap.terms, app5, 0));
     assert!(work5.active.iter().copied().eq([29, 70]));
 
     let mut pi33 = b32;
     for _ in 0..33_u32 {
-        pi33 = core.make(Node::Pi(prop, pi33))?;
+        pi33 = core.make(Node::pi(prop, pi33))?;
     }
-    let app33 = core.make(Node::App(pi33, b70))?;
+    let app33 = core.make(Node::app(pi33, b70))?;
     let mut work33 = FvWork::new();
     assert!(work33.collect(&core.heap.terms, app33, 0));
     assert!(work33.active.iter().copied().eq([70]));
 
     let mut inner = prop;
     for _ in 0..10_u32 {
-        inner = core.make(Node::Pi(prop, inner))?;
+        inner = core.make(Node::pi(prop, inner))?;
     }
     let b71 = core.make(Node::BVar(71))?;
-    let body = core.make(Node::Pi(b71, inner))?;
-    let tail = core.make(Node::Pi(pi2, body))?;
-    let left_term = core.make(Node::Pi(prop, tail))?;
+    let body = core.make(Node::pi(b71, inner))?;
+    let tail = core.make(Node::pi(pi2, body))?;
+    let left_term = core.make(Node::pi(prop, tail))?;
 
     let s0 = build_three_slot_scope(
         &mut core,
@@ -351,7 +351,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
         sort0,
     )?;
     let rdom0 = distinct_outer_dom(&mut core, prop, 0)?;
-    let rterm0 = core.make(Node::Pi(rdom0, tail))?;
+    let rterm0 = core.make(Node::pi(rdom0, tail))?;
     let a0 = core.eval(left_term, &s0)?;
     let b0 = core.eval(rterm0, &s0)?;
     assert!(core.conv(a0, b0)?);
@@ -364,7 +364,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
         let scope =
             build_three_slot_scope(&mut core, 72, [(29, v29), (30, sort0), (70, sort1)], sort0)?;
         let rdom = distinct_outer_dom(&mut core, prop, tag)?;
-        let rterm = core.make(Node::Pi(rdom, tail))?;
+        let rterm = core.make(Node::pi(rdom, tail))?;
         let a = core.eval(left_term, &scope)?;
         let b = core.eval(rterm, &scope)?;
         let (eq, steps, nodes) = measure_conv(&mut core, a, b)?;
@@ -379,7 +379,7 @@ fn far_to_near_shift_collects_exact_sparse_indices_without_phantom_bits() -> Res
             sort0,
         )?;
         let rdom = distinct_outer_dom(&mut core, prop, tag)?;
-        let rterm = core.make(Node::Pi(rdom, tail))?;
+        let rterm = core.make(Node::pi(rdom, tail))?;
         let a = core.eval(left_term, &s0)?;
         let b = core.eval(rterm, &s_r)?;
         assert!(!core.conv(a, b)?);

@@ -26,7 +26,7 @@ fn ordinary_proj_walk_preserves_nested_attempt_logical_depth() -> Made<()> {
         let s_name = named(core, "S")?;
         let k_term = const_term(core, "k")?;
         let w_term = const_term(core, "w")?;
-        let applied = core.make(Node::App(k_term, w_term))?;
+        let applied = core.make(Node::app(k_term, w_term))?;
         proj_term_chain(core, s_name, applied, 6)
     };
     let measure = |on: Switches| -> Made<(u64, u32, usize, usize)> {

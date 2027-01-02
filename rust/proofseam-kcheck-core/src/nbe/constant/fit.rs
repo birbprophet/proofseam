@@ -43,7 +43,7 @@ pub(in crate::nbe) fn fits_ready<'a, H: TelHost<'a>>(
     };
     let own = heap.args(actual);
     if !own.is_empty() {
-        while let Node::App(f, x) = info.node
+        while let Node::App(f, x, _) = info.node()
             && !info.closed()
         {
             let Some(&arg) = own.get(at.past) else {
@@ -52,7 +52,7 @@ pub(in crate::nbe) fn fits_ready<'a, H: TelHost<'a>>(
             let (Some(operand), Some(next)) = (terms.get(index(x.0)), terms.get(index(f.0))) else {
                 return Fit::Rest(at);
             };
-            let Node::BVar(idx) = operand.node else {
+            let Node::BVar(idx) = operand.node() else {
                 return Fit::Rest(at);
             };
             let known = heap.read(scope, idx);
@@ -65,7 +65,7 @@ pub(in crate::nbe) fn fits_ready<'a, H: TelHost<'a>>(
             (at.actual, at.past) = (heap.head(actual), 0);
         }
     }
-    let known = match info.node {
+    let known = match info.node() {
         Node::BVar(idx) => heap.read(scope, idx),
         _ if info.closed() && (root == 0 || info.params() == 0) => host.tel_fixed_get(at.term),
         _ => Val::NONE,
@@ -77,7 +77,7 @@ pub(in crate::nbe) fn fits_ready<'a, H: TelHost<'a>>(
             Fit::Rest(at)
         };
     }
-    match (info.node, heap.cell(at.actual)) {
+    match (info.node(), heap.cell(at.actual)) {
         (Node::Const { name, .. }, Cell::Const { name: other, .. }) if name != other => Fit::No,
         (Node::Const { .. }, Cell::Const { .. }) | (Node::Sort(_), Cell::Sort(_)) => {
             let known = host.tel_rooted_get(at.term, root);

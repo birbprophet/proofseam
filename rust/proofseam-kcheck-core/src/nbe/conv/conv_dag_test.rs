@@ -107,7 +107,7 @@ fn build_pi_tower(core: &mut Core<'_>, leaf: TermId, depth: usize) -> Made<TermI
     let mut cur = leaf;
     for _ in 0..depth {
         cur = core
-            .make(Node::Pi(cur, cur))
+            .make(Node::pi(cur, cur))
             .map_err(|err| format!("{err:?}"))?;
     }
     Ok(cur)
@@ -124,7 +124,7 @@ fn build_pi_spine(
     out.push(cur);
     for _ in 0..depth {
         cur = core
-            .make(Node::Pi(dom, cur))
+            .make(Node::pi(dom, cur))
             .map_err(|err| format!("{err:?}"))?;
         out.push(cur);
     }
@@ -155,28 +155,28 @@ fn build_nested_dep_pair(
                 .make(Node::BVar(shift))
                 .map_err(|err| format!("{err:?}"))?;
             let ld = core
-                .make(Node::App(p, bv))
+                .make(Node::app(p, bv))
                 .map_err(|err| format!("{err:?}"))?;
             let rd = if mismatch_at == Some(idx) {
                 b
             } else {
-                core.make(Node::App(p2, bv))
+                core.make(Node::app(p2, bv))
                     .map_err(|err| format!("{err:?}"))?
             };
             (ld, rd)
         };
         left = core
             .make(if is_lam {
-                Node::Lam(ld, left)
+                Node::lam(ld, left)
             } else {
-                Node::Pi(ld, left)
+                Node::pi(ld, left)
             })
             .map_err(|err| format!("{err:?}"))?;
         right = core
             .make(if is_lam {
-                Node::Lam(rd, right)
+                Node::lam(rd, right)
             } else {
-                Node::Pi(rd, right)
+                Node::pi(rd, right)
             })
             .map_err(|err| format!("{err:?}"))?;
     }

@@ -72,6 +72,8 @@ sites! {
     ProjFn = "projection-bodied fusion",
     Body = "other binder fusion",
     Field = "constructor field fusion",
+    Outline = "load-time outline",
+    FarMask = "load-time far mask",
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,6 +94,12 @@ pub fn totals() -> impl Iterator<Item = Tally> {
             open: meter.open.load(Relaxed),
         }
     })
+}
+
+pub(in crate::nbe) fn credit(site: Site, held: u64) {
+    let meter = meter(site);
+    meter.hits.fetch_add(held, Relaxed);
+    meter.held.fetch_add(held, Relaxed);
 }
 
 pub fn every(stride: u64) {

@@ -22,7 +22,7 @@ fn spine(core: &mut Core<'_>, head: &str, params: usize, args: &[usize]) -> Res<
     for text in names.chain(args.iter().map(|at| format!("x{at}"))) {
         let arg = konst(core, &text)?;
         let arg = core.quote(arg)?;
-        term = core.make(Node::App(term, arg))?;
+        term = core.make(Node::app(term, arg))?;
     }
     Ok(term)
 }

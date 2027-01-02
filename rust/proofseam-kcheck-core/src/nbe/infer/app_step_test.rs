@@ -46,7 +46,7 @@ fn build_pi_chain(
 ) -> Result<super::super::term::TermId, Code> {
     let mut ty = ret;
     for _ in 0..count {
-        ty = core.make(Node::Pi(dom, ty))?;
+        ty = core.make(Node::pi(dom, ty))?;
     }
     Ok(ty)
 }
@@ -62,14 +62,14 @@ fn build_curried_lets(
     let mut ty = ret;
     tail_tys.push(ty);
     for _ in 0..args.len() {
-        ty = core.make(Node::Pi(dom, ty))?;
+        ty = core.make(Node::pi(dom, ty))?;
         tail_tys.push(ty);
     }
     let body = core.make(Node::BVar(0))?;
     let mut term = body;
     for (idx, &arg) in args.iter().enumerate().rev() {
         let var = core.make(Node::BVar(0))?;
-        let app = core.make(Node::App(var, arg))?;
+        let app = core.make(Node::app(var, arg))?;
         let res_ty = tail_tys
             .get(args.len().wrapping_sub(idx.wrapping_add(1)))
             .copied()

@@ -128,7 +128,7 @@ fn close_pi_chain(core: &mut Core<'_>, term: TermId, scope: &Scope, count: usize
         let v = core.heap.close(Shape::Pi, cur, scope)?;
         vals.push(v);
         match core.node(cur) {
-            Node::Pi(_, body) => cur = body,
+            Node::Pi(_, body, _) => cur = body,
             _ => break,
         }
     }
@@ -144,7 +144,7 @@ fn build_closed_telescope(core: &mut Core<'_>, len: usize, use_wrap: bool) -> Re
         core.make(Node::Sort(z))?
     };
     for _ in 0..len {
-        cur = core.make(Node::Pi(dom, cur))?;
+        cur = core.make(Node::pi(dom, cur))?;
     }
     let scope = core.heap.scope(0)?;
     Ok((cur, scope))
@@ -178,16 +178,16 @@ fn build_open_telescope(
             let free_idx = h.checked_rem(free_vars).unwrap_or(0);
             let shift = u32::try_from(depth_above.saturating_add(free_idx)).unwrap_or(0);
             let bv = core.make(Node::BVar(shift))?;
-            core.make(Node::App(p_term, bv))?
+            core.make(Node::app(p_term, bv))?
         };
-        tail = core.make(Node::Pi(dom, tail))?;
+        tail = core.make(Node::pi(dom, tail))?;
     }
     let mut vals = Vec::with_capacity(tail_len.min(64));
     let mut cur = tail;
     for _ in 0..tail_len.min(64) {
         vals.push(core.heap.close(Shape::Pi, cur, &scope)?);
         match core.node(cur) {
-            Node::Pi(_, body) => cur = body,
+            Node::Pi(_, body, _) => cur = body,
             _ => break,
         }
     }
