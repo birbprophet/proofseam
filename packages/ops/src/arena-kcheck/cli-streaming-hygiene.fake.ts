@@ -424,6 +424,9 @@ export const testPidAliveProbe = () =>
     assert.sameMembers([...completedLinuxChecked], expectedLinuxChecked);
     assert.sameMembers([...completedUnixExited], expectedUnixExited);
     assert.sameMembers([...completedUnixAlive], expectedUnixAlive);
+    assert.strictEqual(completedUnixAlive.size + completedUnixExited.size, 36);
+    assert.strictEqual(completedUnixExited.size, 16);
+    assert.strictEqual(completedUnixAlive.size, 20);
     for (const platform of ["darwin", "freebsd"] as const) {
       const thrownAlive = isPidAliveWith(
         42,
