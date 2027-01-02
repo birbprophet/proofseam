@@ -338,44 +338,44 @@ const readElanSettings = (
   return { defaultToolchain, overrides };
 };
 
-const findOverrideToolchain = (
-  cwd: string,
-  overrides: ReadonlyMap<string, string>
-): string | undefined => {
-  if (overrides.size === 0) return undefined;
-  const starts = A.dedupe(
-    A.filter([realOf(cwd), resolve(cwd)], (d): d is string => d !== undefined)
-  );
-  for (const start of starts) {
-    let cur = start;
-    for (;;) {
-      const hit = overrides.get(cur);
-      if (hit !== undefined) return hit;
-      const parent = dirname(cur);
-      if (parent === cur) break;
-      cur = parent;
-    }
-  }
-  return undefined;
-};
-
-const findLeanToolchainFile = (
-  cwd: string
+const readLeanToolchainFile = (
+  dir: string
 ):
   | { readonly found: true; readonly value: string | undefined }
   | { readonly found: false } => {
-  let cur = realOf(cwd) ?? resolve(cwd);
+  const file = join(dir, "lean-toolchain");
+  const st = fs.statSync(file, { throwIfNoEntry: false });
+  if (st?.isFile() !== true) return { found: false };
+  const realFile = realOf(file);
+  if (realFile === undefined) return { found: true, value: undefined };
+  const text = R.getOrUndefined(R.try(() => readUtf8Strict(realFile)));
+  if (text === undefined) return { found: true, value: undefined };
+  const trimmed = Str.trim(text);
+  return { found: true, value: trimmed === "" ? undefined : trimmed };
+};
+
+const findDirToolchain = (
+  cwd: string,
+  overrides: ReadonlyMap<string, string>
+):
+  | { readonly found: true; readonly value: string | undefined }
+  | { readonly found: false } => {
+  const realCwd = realOf(cwd);
+  let cur = realCwd ?? resolve(cwd);
   for (;;) {
-    const file = join(cur, "lean-toolchain");
-    const st = fs.statSync(file, { throwIfNoEntry: false });
-    if (st?.isFile() === true) {
-      const realFile = realOf(file);
-      if (realFile === undefined) return { found: true, value: undefined };
-      const text = R.getOrUndefined(R.try(() => readUtf8Strict(realFile)));
-      if (text === undefined) return { found: true, value: undefined };
-      const trimmed = Str.trim(text);
-      return { found: true, value: trimmed === "" ? undefined : trimmed };
+    if (overrides.size > 0) {
+      const direct = overrides.get(cur);
+      if (direct !== undefined) return { found: true, value: direct };
+      if (realCwd === undefined) {
+        const realDir = realOf(cur);
+        if (realDir !== undefined) {
+          const hit = overrides.get(realDir);
+          if (hit !== undefined) return { found: true, value: hit };
+        }
+      }
     }
+    const fileTc = readLeanToolchainFile(cur);
+    if (fileTc.found) return fileTc;
     const parent = dirname(cur);
     if (parent === cur) return { found: false };
     cur = parent;
@@ -487,13 +487,8 @@ const resolveElanProxy = (i: {
       toolchain = Str.trim(envTc);
     } else {
       const settings = readElanSettings(elanHome);
-      const override = findOverrideToolchain(i.cwd, settings.overrides);
-      if (override !== undefined) {
-        toolchain = override;
-      } else {
-        const fileTc = findLeanToolchainFile(i.cwd);
-        toolchain = fileTc.found ? fileTc.value : settings.defaultToolchain;
-      }
+      const dirTc = findDirToolchain(i.cwd, settings.overrides);
+      toolchain = dirTc.found ? dirTc.value : settings.defaultToolchain;
     }
   }
   if (toolchain === undefined || toolchain === "") return passthrough;

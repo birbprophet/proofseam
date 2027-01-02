@@ -57,6 +57,8 @@ it.live(
             "plus-arg",
             "env",
             "override",
+            "same-dir-override",
+            "child-file-over-override",
             "file-full",
             "file-short",
             "file-bare",
@@ -72,10 +74,13 @@ it.live(
               const proj = path.join(root, "proj");
               const defaultLine =
                 'default_toolchain = "leanprover/lean4:v4.36.0"\n';
-              const overrideSection =
-                source === "override"
-                  ? `[overrides]\n${JSON.stringify(proj)} = "leanprover/lean4:v4.35.0"\n`
-                  : "";
+              const hasParentOverride =
+                source === "override" ||
+                source === "same-dir-override" ||
+                source === "child-file-over-override";
+              const overrideSection = hasParentOverride
+                ? `[overrides]\n${JSON.stringify(proj)} = "leanprover/lean4:v4.35.0"\n`
+                : "";
               const settings = `${defaultLine}${overrideSection}`;
               const { elanHome, binDir, proxyLean } = installElanLayout({
                 root,
@@ -89,9 +94,14 @@ it.live(
                 ],
                 settingsToml: settings,
               });
-              if (source === "file-full")
+              if (source === "file-full" || source === "same-dir-override")
                 fs.writeFileSync(
                   path.join(proj, "lean-toolchain"),
+                  "leanprover/lean4:v4.34.0\n"
+                );
+              else if (source === "child-file-over-override")
+                fs.writeFileSync(
+                  path.join(work, "lean-toolchain"),
                   "leanprover/lean4:v4.34.0\n"
                 );
               else if (source === "file-short")
@@ -106,6 +116,8 @@ it.live(
                 "plus-arg": "leanprover--lean4---v4.32.0",
                 env: "leanprover--lean4---v4.33.0",
                 override: "leanprover--lean4---v4.35.0",
+                "same-dir-override": "leanprover--lean4---v4.35.0",
+                "child-file-over-override": "leanprover--lean4---v4.34.0",
                 "file-full": "leanprover--lean4---v4.34.0",
                 "file-short": "leanprover--lean4---v4.34.0",
                 "file-bare": "leanprover--lean4---v4.34.0",
@@ -162,7 +174,7 @@ it.live(
             })
           ),
       });
-      assert.strictEqual(verdict.runs, 42);
+      assert.strictEqual(verdict.runs, 54);
     }),
   60_000
 );
