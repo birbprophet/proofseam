@@ -19,7 +19,7 @@
         "packages/core/src/contract/receipt/signing.ts",
         "packages/core/src/contract/receipt/evidence.ts",
         "packages/core/src/contract/receipt/gate.ts",
-        "packages/core/src/verifier/statement-immutability/helpers.ts"
+        "packages/core/src/verifier/statement-immutability/evidence.ts"
       ],
       "breaks": [
         {
@@ -125,13 +125,13 @@
           "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "reused = `${seg}; ${next}`;",
           "replace": "reused = seg;",
           "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "if (META_DEPS_RE.test(next))",
           "replace": "if (Str.startsWith(\"meta-deps=\")(next))",
           "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
@@ -161,7 +161,7 @@
           "killedBy": "refuses every import path that leads from a plain root to a meta root or to Lean"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": ": [C.reusedOleansEvidence(receipt.reusedOleans)]),",
           "replace": ": []),",
           "killedBy": "compares the reused oleans of a receipt whatever it claims"

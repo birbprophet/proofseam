@@ -3,185 +3,191 @@
     "packages/core/src/verifier/statement-immutability.mbt.test.ts": {
       "covers": [
         "packages/core/src/verifier/statement-immutability.ts",
-        "packages/core/src/verifier/statement-immutability/helpers.ts"
+        "packages/core/src/verifier/statement-immutability/evidence.ts",
+        "packages/core/src/verifier/statement-immutability/compare.ts",
+        "packages/core/src/verifier/statement-immutability/normalize.ts",
+        "packages/core/src/verifier/statement-immutability/compare-module.ts",
+        "packages/core/src/verifier/statement-immutability/compare-claims.ts",
+        "packages/core/src/verifier/statement-immutability/reconcile.ts",
+        "packages/core/src/verifier/statement-immutability/compare-additive.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "if (FORBIDDEN_EVIDENCE_TOKEN_RE.test(raw))",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "if (isForbiddenKernelAxiom(ax)) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: \"<policy>\",",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (receipt.mode === \"diagnostic\")",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (!C.withinAuditBudget(receipt))",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (theoremClaimCount !== receipt.theoremCount)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "(c) => !isPublicExpectedAxiomClaim(c)",
           "replace": "() => true",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (BACKEND_RANK[head.backend] < BACKEND_RANK[base.backend])",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (head.rung === undefined || !C.satisfiesRung(head.rung, base.rung))",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (NON_VACUITY_RANK[hv.status] < NON_VACUITY_RANK[bv.status])",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (failReason !== undefined) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,",
-          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: base.moduleName,",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
+          "find": "if (failReason !== undefined) {\n        violations.push({\n          code: \"forbidden-gap\",\n          moduleName: base.moduleName,",
+          "replace": "if (false) {\n        violations.push({\n          code: \"forbidden-gap\",\n          moduleName: base.moduleName,",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (headClaim === undefined)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (\n          SURFACE_STATUS_RANK[headClaim.status] <\n          SURFACE_STATUS_RANK[baseClaim.status]\n        )",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
+          "find": "if (\n      SURFACE_STATUS_RANK[headClaim.status] <\n      SURFACE_STATUS_RANK[baseClaim.status]\n    )",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (!baseNonStd.has(ax)) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,",
-          "replace": "if (false) {\n              violations.push({\n                code: \"axiom-added\",\n                moduleName: base.moduleName,",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
+          "find": "if (!baseNonStd.has(ax)) {\n          violations.push({\n            code: \"axiom-added\",\n            moduleName: base.moduleName,",
+          "replace": "if (false) {\n          violations.push({\n            code: \"axiom-added\",\n            moduleName: base.moduleName,",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (bEv.statementSignature !== hEv.statementSignature)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (!sameStmt)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (bFp.success !== hFp.success)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (!statementVerified)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (headClaim.status !== \"proven\") {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,",
-          "replace": "if (false) {\n          violations.push({\n            code: \"forbidden-gap\",\n            moduleName: head.moduleName,\n            theoremName: name,",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
+          "find": "if (headClaim.status !== \"proven\") {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: head.moduleName,\n        theoremName: name,",
+          "replace": "if (false) {\n      violations.push({\n        code: \"forbidden-gap\",\n        moduleName: head.moduleName,\n        theoremName: name,",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "if (derivedClosure !== pin.closureDigest)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "if (actualPatch !== pin.patchDigest)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (report.reportDigest !== expectedReportDigest)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (thm.statementHash !== expectedStmtHash)",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "baseReceipts[0].moduleName !== headReceipts[0].moduleName",
           "replace": "false",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/reconcile.ts",
           "find": "if (C.canonicalJson(evAxioms) !== C.canonicalJson(repAxioms))",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/reconcile.ts",
           "find": "ev.statementSignature !== `hash:${input.thm.statementHash}`",
           "replace": "false",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/reconcile.ts",
           "find": "if (!sigAllowed.has(ax))",
           "replace": "if (false)",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/reconcile.ts",
           "find": "if (hThm === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,",
           "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head statement report`,",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/reconcile.ts",
           "find": "if (hSig === undefined) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,",
           "replace": "if (false) {\n      input.violations.push({\n        code: \"unmatched-receipt\",\n        moduleName: input.moduleName,\n        theoremName: name,\n        message: `Added theorem ${name} missing from head theorem signatures`,",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "if (headReport === undefined) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
-          "replace": "if (false) {\n          violations.push({\n            code: \"unmatched-receipt\",\n            moduleName: head.moduleName,\n            message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
+          "find": "if (headReport === undefined) {\n        violations.push({\n          code: \"unmatched-receipt\",\n          moduleName: head.moduleName,\n          message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
+          "replace": "if (false) {\n        violations.push({\n          code: \"unmatched-receipt\",\n          moduleName: head.moduleName,\n          message: `Missing StatementInspectReport for additive module ${head.moduleName}`,",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/reconcile.ts",
           "find": "ev.statementSignature !== textStatementSignature(input.thm.elaboratedType)",
           "replace": "false",
           "killedBy": "statement-immutability diff gate enforces theorem preservation, axiom monotonicity, and pinned digests fail-closed"

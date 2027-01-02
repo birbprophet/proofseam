@@ -16,161 +16,165 @@
         "packages/core/src/contract/receipt/signing.ts",
         "packages/core/src/contract/receipt/evidence.ts",
         "packages/core/src/contract/receipt/gate.ts",
-        "packages/core/src/verifier/statement-immutability/helpers.ts"
+        "packages/core/src/verifier/statement-immutability/compare-module.ts",
+        "packages/core/src/verifier/statement-immutability/compare-additive.ts",
+        "packages/core/src/verifier/statement-immutability/evidence.ts",
+        "packages/core/src/verifier/statement-immutability/normalize.ts",
+        "packages/core/src/verifier/statement-immutability/compare-claims.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (head.deBruijnBudgetLoc > base.deBruijnBudgetLoc) {",
           "replace": "if (false) {",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
           "find": "if (head.deBruijnBudgetLoc > largestBudget) {",
           "replace": "if (false) {",
           "killedBy": "holds an added module to the largest base budget and to recorded olean sets"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
           "find": "Math.max(n, r.deBruijnBudgetLoc)",
           "replace": "n + r.deBruijnBudgetLoc",
           "killedBy": "holds an added module to the largest base budget and to recorded olean sets"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (baseReuse !== headReuse || headRecords.length > 1) {",
           "replace": "if (headRecords.length > 1) {",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (baseReuse !== headReuse || headRecords.length > 1) {",
           "replace": "if (baseReuse !== headReuse) {",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
           "find": "!Arr.every(reused, (record) => baseReused.has(record))",
           "replace": "false",
           "killedBy": "holds an added module to the largest base budget and to recorded olean sets"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "reused.length > 1 ||\n        !Arr.every",
+          "file": "packages/core/src/verifier/statement-immutability/compare-additive.ts",
+          "find": "reused.length > 1 ||\n      !Arr.every",
           "replace": "!Arr.every",
           "killedBy": "holds an added module to the largest base budget and to recorded olean sets"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "e.reused ?? NO_REUSE",
           "replace": "NO_REUSE",
           "killedBy": "holds an added module to the largest base budget and to recorded olean sets"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "reused.length === 0 ? [NO_REUSE] : reused",
           "replace": "reused",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "      def.rawValue,\n",
           "replace": "",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (specChanged && unclaimed) {",
           "replace": "if (false) {",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (specChanged && unclaimed) {",
           "replace": "if (unclaimed) {",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (specChanged && unclaimed) {",
           "replace": "if (specChanged && unclaimed && (baseReport === undefined || headReport === undefined)) {",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "if (theorems.length === 0) {",
           "replace": "if (false) {",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "const unclaimed = Arr.every(base.claims, (claim) =>\n        isPublicExpectedAxiomClaim(claim)\n      );",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
+          "find": "const unclaimed = Arr.every(base.claims, (claim) =>\n      isPublicExpectedAxiomClaim(claim)\n    );",
           "replace": "const unclaimed = base.claims.length === 0;",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "if (!stillForbidden.has(name)) {",
           "replace": "if (false) {",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-module.ts",
           "find": "for (const name of base.forbiddenDecls ?? []) {",
           "replace": "for (const name of base.theoremCount === 0 ? [] : (base.forbiddenDecls ?? [])) {",
           "killedBy": "refuses every changed spec hash and every report without theorems when the base claims no theorem, and never lets it trust more"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (headClaim.premises === undefined) {",
           "replace": "if (false) {",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
           "find": "if (!known.has(premise.digest)) {",
           "replace": "if (false) {",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "if (reused !== undefined || segments[i] !== REUSED_LOC)",
           "replace": "if (reused !== undefined)",
           "killedBy": "refuses every malformed dependency record and forbidden names claimed as evidence on either side"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "if (reused !== undefined || segments[i] !== REUSED_LOC)",
           "replace": "if (segments[i] !== REUSED_LOC)",
           "killedBy": "refuses every malformed dependency record and forbidden names claimed as evidence on either side"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "(sha256:[0-9a-f]{64}\\)$/u;",
           "replace": "(sha256:[0-9a-f]{64}\\)/u;",
           "killedBy": "refuses every malformed dependency record and forbidden names claimed as evidence on either side"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/evidence.ts",
           "find": "reused-oleans=[1-9]\\d*",
           "replace": "reused-oleans=\\d*",
           "killedBy": "refuses every malformed dependency record and forbidden names claimed as evidence on either side"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "...(report.importedTheorems ?? [])",
           "replace": "",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "importedTheorems: report.importedTheorems,",
           "replace": "",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/normalize.ts",
           "find": "byModule.set(report.moduleName, { ...report, theorems });",
           "replace": "byModule.set(report.moduleName, report);",
           "killedBy": "reports exactly the raised budgets, altered dependencies, dropped forbids, gained premises, and uncovered imports"

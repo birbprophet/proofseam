@@ -7,133 +7,134 @@
         "packages/core/src/verifier/statement-inspect/scan.ts",
         "packages/core/src/verifier/statement-inspect/output.ts",
         "packages/core/src/verifier/statement-inspect/driver.ts",
-        "packages/core/src/verifier/statement-immutability/helpers.ts"
+        "packages/core/src/verifier/statement-immutability/verdict.ts",
+        "packages/core/src/verifier/statement-immutability/compare-claims.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "vouched(input.preservedTheorems)",
           "replace": "sortUniqueStrings(input.preservedTheorems)",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "vouched(input.strengthenedTheorems)",
           "replace": "sortUniqueStrings(input.strengthenedTheorems)",
           "killedBy": "keeps module findings apart and drops a theorem with an invalid statement record or a refused improvement"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "vouched(input.addedTheorems)",
           "replace": "sortUniqueStrings(input.addedTheorems)",
           "killedBy": "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "      unscoped ||\n",
           "replace": "",
           "killedBy": "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "      modules.has(moduleName) ||\n",
           "replace": "",
           "killedBy": "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "if (UNREADABLE_INPUT.has(code)) modules.add(moduleName);",
           "replace": "modules.add(moduleName);",
           "killedBy": "keeps module findings apart and drops a theorem with an invalid statement record or a refused improvement"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "[\"invalid-receipt\", \"missing-receipt\", \"unmatched-receipt\"]",
           "replace": "[\"missing-receipt\", \"unmatched-receipt\"]",
           "killedBy": "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "[\"invalid-receipt\", \"missing-receipt\", \"unmatched-receipt\"]",
           "replace": "[\"invalid-receipt\", \"missing-receipt\"]",
           "killedBy": "lists each theorem in at most one bucket and vouches for none whose module input is ambiguous"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "        (strengthened ? strengthenedTheorems : preservedTheorems).push(\n          qualName\n        );\n",
-          "replace": "        preservedTheorems.push(qualName);\n        if (strengthened) strengthenedTheorems.push(qualName);\n",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
+          "find": "    (strengthened ? strengthenedTheorems : preservedTheorems).push(qualName);\n",
+          "replace": "    preservedTheorems.push(qualName);\n    if (strengthened) strengthenedTheorems.push(qualName);\n",
           "killedBy": "keeps module findings apart and drops a theorem with an invalid statement record or a refused improvement"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "    subjects.add(theoremName);\n",
           "replace": "",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "subjects.has(axiom)",
           "replace": "named.has(`Main::${axiom}`) && qualifiedName.startsWith(\"Main::\")",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "      finding.theoremName === undefined ||\n      !sameSubject(last, finding)",
           "replace": "      true",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "      finding.theoremName === undefined ||\n",
           "replace": "      false ||\n",
           "killedBy": "keeps module findings apart and drops a theorem with an invalid statement record or a refused improvement"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "      !sameSubject(last, finding)\n",
           "replace": "      false\n",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "`${last.message}; ${finding.message}`",
           "replace": "last.message",
           "killedBy": "keeps every distinct cause in a merged finding and states the precise one"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "  a.code === b.code &&\n  a.moduleName === b.moduleName &&\n  a.theoremName === b.theoremName;",
           "replace": "  a.moduleName === b.moduleName && a.theoremName === b.theoremName;",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "sameSubject(a, b) && a.message === b.message",
           "replace": "sameSubject(a, b)",
           "killedBy": "keeps every distinct cause in a merged finding and states the precise one"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "sameSubject(a, b) && a.message === b.message",
           "replace": "a.code === b.code && a.message === b.message",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "if (moduleName === UNSCOPED_STATEMENTS) anywhere.add(theoremName);",
           "replace": "if (moduleName === UNSCOPED_STATEMENTS) continue;",
           "killedBy": "keeps module findings apart and drops a theorem with an invalid statement record or a refused improvement"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "file": "packages/core/src/verifier/statement-immutability/verdict.ts",
           "find": "else named.add(`${moduleName}::${theoremName}`);",
           "replace": "else anywhere.add(theoremName);",
           "killedBy": "reports each changed theorem once per violation class and never as preserved"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
-          "find": "          if (!reported)\n",
-          "replace": "          if (true)\n",
+          "file": "packages/core/src/verifier/statement-immutability/compare-claims.ts",
+          "find": "      if (!reported)\n",
+          "replace": "      if (true)\n",
           "killedBy": "keeps every distinct cause in a merged finding and states the precise one"
         }
       ]

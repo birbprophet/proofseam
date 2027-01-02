@@ -6,143 +6,147 @@
         "packages/core/src/contract/workflow-yaml.ts",
         ".github/contract-lock.json",
         ".github/workflows/ready.yml",
-        ".github/workflows/stitch-guard.yml"
+        ".github/workflows/stitch-guard.yml",
+        "packages/core/src/contract/contract-lock/manifest-schema.ts",
+        "packages/core/src/contract/contract-lock/workflow-eval.ts",
+        "packages/core/src/contract/contract-lock/evaluate.ts",
+        "packages/core/src/contract/contract-lock/manifest-diff.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (m.manifestDigest !== expected) return \"manifest digest mismatch\";",
           "replace": "if (false) return \"manifest digest mismatch\";",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (permRank(level) > permRank(maxLevel))",
           "replace": "if (false)",
           "killedBy": "contract-lock bounds effective inherited workflow permissions by the job cap and rejects indeterminate grants"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (input.requireExplicit) {",
           "replace": "if (false) {",
           "killedBy": "contract-lock bounds effective inherited workflow permissions by the job cap and rejects indeterminate grants"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (!matchGlob(pat, groupVal))",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (actualCancel !== rule.requireCancelInProgress)",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (!hasOwn(jobs, reqJob))",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (typeof uses !== \"string\" || !isPinnedUsesRef(uses, allowLocal))",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "typeof jobUses !== \"string\" ||\n          !isPinnedUsesRef(jobUses, allowLocal)",
           "replace": "false",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (!matched) {\n      violations.push({\n        code: \"missing-required-gate\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"missing-required-gate\",",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (obs === undefined) {\n      violations.push({\n        code: \"locked-invariant-missing\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"locked-invariant-missing\",",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (!obs.passed)",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (obs.oracleDigest !== locked.oracleDigest)",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (obs.assertions === undefined || obs.assertions < locked.minAssertions)",
           "replace": "if (false)",
           "killedBy": "contract-lock evaluates GitHub Actions workflow invariants and locked oracle entries fail-closed"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (hw === undefined) {\n      violations.push({\n        code: \"workflow-lock-deleted\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"workflow-lock-deleted\",",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (permRank(headLevel) > permRank(baseLevel))",
           "replace": "if (false)",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (bw.requirePinnedActionShas && !hw.requirePinnedActionShas)",
           "replace": "if (false)",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (!headPatterns.has(pat))",
           "replace": "if (false)",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (!headJobs.has(job))",
           "replace": "if (false)",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (hi === undefined) {\n      violations.push({\n        code: \"invariant-lock-deleted\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"invariant-lock-deleted\",",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (hi.oracleDigest !== bi.oracleDigest)",
           "replace": "if (false)",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (hi.minAssertions < bi.minAssertions)",
           "replace": "if (false)",
           "killedBy": "diffContractLockManifests enforces monotonic base-vs-head contract lock evolution"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "(jobVal[\"permissions\"] ?? doc[\"permissions\"])",
           "replace": "(jobVal[\"permissions\"] ?? {})",
           "killedBy": "contract-lock bounds effective inherited workflow permissions by the job cap and rejects indeterminate grants"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "requireExplicit: true,",
           "replace": "requireExplicit: rule.requireExplicitJobPermissions,",
           "killedBy": "contract-lock bounds effective inherited workflow permissions by the job cap and rejects indeterminate grants"
@@ -190,67 +194,67 @@
           "killedBy": "contract-lock never lets an alternate YAML spelling of a job key escape its permission cap"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (!confinedPath(p) || hasControlChar(p)) return false;",
           "replace": "if (false) return false;",
           "killedBy": "contract-lock preserves legacy manifests without governanceFiles and validates governance paths and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "const GOVERNANCE_SHA256_RE = /^[0-9a-f]{64}$/u;",
           "replace": "const GOVERNANCE_SHA256_RE = /^[0-9A-Fa-f]{40,65}$/u;",
           "killedBy": "contract-lock preserves legacy manifests without governanceFiles and validates governance paths and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (gov.length > MAX_GOVERNANCE_FILES)",
           "replace": "if (false)",
           "killedBy": "contract-lock preserves legacy manifests without governanceFiles and validates governance paths and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (FORBIDDEN_OBJECT_KEYS.has(key)) return true;",
           "replace": "if (false) return true;",
           "killedBy": "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (seen.has(filePath)) duplicates.add(filePath);",
           "replace": "if (false) duplicates.add(filePath);",
           "killedBy": "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (Buffer.byteLength(content, \"utf8\") > MAX_GOVERNANCE_FILE_BYTES) {",
           "replace": "if (false) {",
           "killedBy": "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (actual !== entry.sha256) {",
           "replace": "if (false) {",
           "killedBy": "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "else if (observedStatus.sha256 !== entry.sha256) {",
           "replace": "else if (false) {",
           "killedBy": "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "Buffer.byteLength(raw, \"utf8\") > MAX_CONTRACT_LOCK_MANIFEST_BYTES\n    ? Result.fail(",
           "replace": "false\n    ? Result.fail(",
           "killedBy": "contract-lock evaluates governanceFiles fail-closed with permutation-invariant diagnostics and digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (hg === undefined) {\n      violations.push({\n        code: \"governance-lock-deleted\",",
           "replace": "if (false) {\n      violations.push({\n        code: \"governance-lock-deleted\",",
           "killedBy": "diffContractLockManifests enforces monotonic preservation of governanceFiles"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (hg.sha256 !== bg.sha256) {",
           "replace": "if (false) {",
           "killedBy": "diffContractLockManifests enforces monotonic preservation of governanceFiles"
@@ -266,89 +270,92 @@
     "packages/core/src/contract/step-order.mbt.test.ts": {
       "covers": [
         "packages/core/src/contract/contract-lock.ts",
-        "packages/core/src/tape-replay.fake.ts"
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/contract/contract-lock/workflow-eval.ts",
+        "packages/core/src/contract/contract-lock/manifest-schema.ts",
+        "packages/core/src/contract/contract-lock/manifest-diff.ts"
       ],
       "breaks": [
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (index === undefined) {\n      violations.push({\n        code: \"missing-ordered-step\",",
           "replace": "if (index === undefined) {\n      continue;\n      violations.push({\n        code: \"missing-ordered-step\",",
           "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "if (hits.length > 1) {",
           "replace": "if (false) {",
           "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "index <= previous.index",
           "replace": "index < previous.index",
           "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "index <= previous.index",
           "replace": "false",
           "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
           "find": "for (const order of rule.requiredStepOrder ?? [])",
           "replace": "for (const order of [] as ReadonlyArray<WorkflowStepOrderRule>)",
           "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (r.sequence.length < 2)",
           "replace": "if (false)",
           "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "if (!uniqueBy(r.sequence, selectorKey))",
           "replace": "if (false)",
           "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "\"workflow step selector requires stepName, runIncludes, or usesPrefix\"",
           "replace": "true",
           "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (!kept) {",
           "replace": "if (false) {",
           "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (base.job !== head.job) return false;",
           "replace": "",
           "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "return matched === wanted.length;",
           "replace": "return matched > 0;",
           "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (selectorKey(selector) === wanted[matched]) matched += 1;",
           "replace": "if (Arr.contains(wanted, selectorKey(selector))) matched += 1;",
           "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "...(w.requiredStepOrder === undefined\n    ? []",
           "replace": "...(true\n    ? []",
           "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "[r.job, Arr.map(r.sequence, canonicalSelector)]",
           "replace": "[r.job, Arr.map(sortBy(r.sequence, selectorKey), canonicalSelector)]",
           "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"

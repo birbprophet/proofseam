@@ -223,7 +223,10 @@
         "packages/core/src/contract/workflow-pins.ts",
         "packages/core/src/contract/lock-author.ts",
         "packages/core/src/contract/contract-lock.ts",
-        "packages/core/src/contract/condition-expression.ts"
+        "packages/core/src/contract/condition-expression.ts",
+        "packages/core/src/contract/contract-lock/manifest-schema.ts",
+        "packages/core/src/contract/contract-lock/evaluate.ts",
+        "packages/core/src/contract/contract-lock/manifest-diff.ts"
       ],
       "breaks": [
         {
@@ -419,49 +422,49 @@
           "killedBy": "pins are sorted, unique, and select a step"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "...(w.pins === undefined ? [] : [canonicalPins(w.pins)]),",
           "replace": "",
           "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "sourcePath !== undefined && !present.has(sourcePath)",
           "replace": "false",
           "killedBy": "a locked or observed source file must be among the files found on disk"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "[...manifest.invariants, ...observed]",
           "replace": "[...observed]",
           "killedBy": "a locked or observed source file must be among the files found on disk"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "[...manifest.invariants, ...observed]",
           "replace": "[...manifest.invariants]",
           "killedBy": "a locked or observed source file must be among the files found on disk"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "if (rule.pins === undefined) unpinnedBase.set(rule.id, rule);",
           "replace": "continue;",
           "killedBy": "a base lock refuses dropped, changed, or widened pins, and first pins that admit what it refused"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
           "replace": "i.sourcePath === rule.path",
           "killedBy": "an invariant stands in for a condition pin only on its own job or step, and never for a dead one"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
           "find": "i.category === \"workflow\" && i.sourcePath === rule.path",
           "replace": "i.category === \"workflow\"",
           "killedBy": "an invariant stands in for a condition pin only on its own job or step, and never for a dead one"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
           "find": "if (delegatedBefore.has(id) || !Arr.contains(lockedBefore, job)) continue;",
           "replace": "continue;",
           "killedBy": "an invariant stands in for a condition pin only on its own job or step, and never for a dead one"

@@ -378,7 +378,9 @@
         "packages/core/src/contract/lock-author.ts",
         "packages/core/src/contract/contract-lock.ts",
         "packages/core/src/contract/fault-strength-diff.ts",
-        "packages/core/src/contract/two-phase-oracle.ts"
+        "packages/core/src/contract/two-phase-oracle.ts",
+        "packages/core/src/verifier/statement-immutability/compare.ts",
+        "packages/core/src/contract/contract-lock/evaluate.ts"
       ],
       "breaks": [
         {
@@ -574,31 +576,31 @@
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "const parsed = parseStrictJson(raw);",
           "replace": "const parsed = Result.succeed(JSON.parse(raw));",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "parseStrictJson(input.baseReceiptJson)",
           "replace": "Result.succeed(JSON.parse(input.baseReceiptJson))",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "parseStrictJson(input.headReceiptJson)",
           "replace": "Result.succeed(JSON.parse(input.headReceiptJson))",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "parseStrictJson(input.baseStatementsJson)",
           "replace": "Result.succeed(JSON.parse(input.baseStatementsJson))",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/verifier/statement-immutability.ts",
+          "file": "packages/core/src/verifier/statement-immutability/compare.ts",
           "find": "parseStrictJson(input.headStatementsJson)",
           "replace": "Result.succeed(JSON.parse(input.headStatementsJson))",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
@@ -610,13 +612,13 @@
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "): Result.Result<ContractLockManifest, string> => {\n  const parsed = parseStrictJson(raw);",
           "replace": "): Result.Result<ContractLockManifest, string> => {\n  const parsed = Result.succeed(JSON.parse(raw));",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
         },
         {
-          "file": "packages/core/src/contract/contract-lock.ts",
+          "file": "packages/core/src/contract/contract-lock/evaluate.ts",
           "find": "export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {\n  const parsed = parseStrictJson(raw);",
           "replace": "export const evaluateContractLockJson = (raw: string): ContractLockVerdict => {\n  const parsed = Result.succeed(JSON.parse(raw));",
           "killedBy": "every strict JSON boundary refuses a number lexeme its verdict could not reproduce"
