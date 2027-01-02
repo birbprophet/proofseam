@@ -1,8 +1,8 @@
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import { createRequire, Module } from "node:module";
+import { Module } from "node:module";
 import * as path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import * as A from "effect/Array";
 import * as R from "effect/Result";
@@ -98,45 +98,42 @@ const isMissingModule = (cause: unknown): boolean => {
   );
 };
 
-const resolveFromDir = (request: string, fromDir: string): string =>
-  createRequire(path.join(path.resolve(fromDir), "package.json")).resolve(
-    request
-  );
+type DynamicRuntimeRequest =
+  | "@effect/ui-opentui/OpenTuiHost"
+  | "@milkenjoyer/formal/cli"
+  | "z3-solver";
 
-const resolveRequest = (request: string, fromDir?: string): string => {
-  try {
-    return fileURLToPath(import.meta.resolve(request));
-  } catch (primary) {
-    if (fromDir === undefined || !isMissingModule(primary)) throw primary;
-    return resolveFromDir(request, fromDir);
+export const importRuntime = (
+  request: DynamicRuntimeRequest
+): Promise<unknown> => {
+  switch (request) {
+    case "@effect/ui-opentui/OpenTuiHost":
+      return import("@effect/ui-opentui/OpenTuiHost");
+    case "@milkenjoyer/formal/cli":
+      return import("@milkenjoyer/formal/cli");
+    case "z3-solver":
+      return import("z3-solver");
   }
 };
 
-export const importResolved = (input: {
-  readonly file: string;
-  readonly loadNative: () => Promise<unknown>;
-}): Promise<unknown> =>
-  native ? input.loadNative() : import(pathToFileURL(input.file).href);
-
-export const resolveRuntime =
-  (name: Package) => (request: string, fromDir?: string) => {
-    try {
-      if (native) {
-        if (request === "@effect/ui-opentui/OpenTuiHost")
-          throw failure(name)("OpenTuiHost is external", "missing");
-        const version = recordedVersion(name)(
-          typeof PROOFSEAM_NATIVE_VERSIONS === "undefined"
-            ? undefined
-            : PROOFSEAM_NATIVE_VERSIONS
-        );
-        return { file: process.execPath, root: undefined, version };
-      }
-      const file = resolveRequest(request, fromDir);
-      return { file, ...inspect(name, file) };
-    } catch (cause) {
-      throw failure(name)(cause, "missing or malformed");
+export const resolveRuntime = (name: Package) => (request: string) => {
+  try {
+    if (native) {
+      if (request === "@effect/ui-opentui/OpenTuiHost")
+        throw failure(name)("OpenTuiHost is external", "missing");
+      const version = recordedVersion(name)(
+        typeof PROOFSEAM_NATIVE_VERSIONS === "undefined"
+          ? undefined
+          : PROOFSEAM_NATIVE_VERSIONS
+      );
+      return { file: process.execPath, root: undefined, version };
     }
-  };
+    const file = fileURLToPath(import.meta.resolve(request));
+    return { file, ...inspect(name, file) };
+  } catch (cause) {
+    throw failure(name)(cause, "missing or malformed");
+  }
+};
 
 export const parseSpockVersion = (stdout: string): string | undefined => {
   const match =
@@ -223,42 +220,69 @@ const tryResolveOptional = (
   }
 };
 
+const findPackageFrom = (
+  pkg: Package,
+  bunRequest: string,
+  fromFile: string
+): string | undefined => {
+  try {
+    return typeof Bun === "undefined"
+      ? Module.findPackageJSON(pkg, fromFile)
+      : Bun.resolveSync(bunRequest, path.dirname(fromFile));
+  } catch (cause) {
+    if (isMissingModule(cause)) return undefined;
+    throw cause;
+  }
+};
+
 const resolveSpockManifest = (
   fromDir?: string,
   allowAmbientPeer = true
 ): string | undefined => {
+  const fromBase =
+    fromDir === undefined
+      ? undefined
+      : path.join(path.resolve(fromDir), "package.json");
   if (allowAmbientPeer) {
     const peer = tryResolveOptional(() =>
       fileURLToPath(import.meta.resolve("spock-cli/package.json"))
     );
     if (peer.found) return peer.file;
   }
-  if (fromDir !== undefined) {
-    const local = tryResolveOptional(() =>
-      resolveFromDir("spock-cli/package.json", fromDir)
+  if (fromBase !== undefined) {
+    const local = findPackageFrom(
+      "spock-cli",
+      "spock-cli/package.json",
+      fromBase
     );
-    if (local.found) return local.file;
+    if (local !== undefined) return local;
   }
   if (allowAmbientPeer) {
     const formalPeer = tryResolveOptional(() =>
       fileURLToPath(import.meta.resolve("@milkenjoyer/formal/spock"))
     );
     if (formalPeer.found) {
-      const shared = tryResolveOptional(() =>
-        createRequire(formalPeer.file).resolve("spock-cli/package.json")
+      const shared = findPackageFrom(
+        "spock-cli",
+        "spock-cli/package.json",
+        formalPeer.file
       );
-      if (shared.found) return shared.file;
+      if (shared !== undefined) return shared;
     }
   }
-  if (fromDir !== undefined) {
-    const formalLocal = tryResolveOptional(() =>
-      resolveFromDir("@milkenjoyer/formal/spock", fromDir)
+  if (fromBase !== undefined) {
+    const formalLocal = findPackageFrom(
+      "@milkenjoyer/formal",
+      "@milkenjoyer/formal/spock",
+      fromBase
     );
-    if (formalLocal.found) {
-      const shared = tryResolveOptional(() =>
-        createRequire(formalLocal.file).resolve("spock-cli/package.json")
+    if (formalLocal !== undefined) {
+      const shared = findPackageFrom(
+        "spock-cli",
+        "spock-cli/package.json",
+        formalLocal
       );
-      if (shared.found) return shared.file;
+      if (shared !== undefined) return shared;
     }
   }
   return undefined;
@@ -365,14 +389,11 @@ const checkWasm = (root: string | undefined) => {
     throw failure("z3-solver")("missing or empty build/z3-built.wasm");
 };
 
-export const loadSolver = async (fromDir?: string): Promise<typeof Solver> => {
+export const loadSolver = async (): Promise<typeof Solver> => {
   try {
-    const { file, root } = resolveRuntime("z3-solver")("z3-solver", fromDir);
+    const { root } = resolveRuntime("z3-solver")("z3-solver");
     checkWasm(root);
-    const runtime = await importResolved({
-      file,
-      loadNative: () => import("z3-solver"),
-    });
+    const runtime = await importRuntime("z3-solver");
     solverAbi(runtime);
     return decodeSolverRuntime(runtime);
   } catch (cause) {

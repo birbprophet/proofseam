@@ -68,32 +68,23 @@ const decodeFormalCli = S.decodeUnknownSync(
   )
 );
 
-const loadFormal = (fromDir?: string) =>
-  E.tryPromise({
-    try: async () => {
-      const { file } = Runtime.resolveRuntime("@milkenjoyer/formal")(
-        "@milkenjoyer/formal/cli",
-        fromDir
-      );
-      Runtime.checkFormalSolver(file);
-      Runtime.checkFormalSpock({ entry: file });
-      const runtime = await Runtime.importResolved({
-        file,
-        loadNative: () => import("@milkenjoyer/formal/cli"),
-      });
-      if (
-        !Runtime.functions(runtime)(["formal", "parseCliArgs", "runFormalCli"])
-      )
-        throw Runtime.failure("@milkenjoyer/formal")("invalid cli exports");
-      return decodeFormalCli(runtime);
-    },
-    catch: (cause) => Runtime.failure("@milkenjoyer/formal")(cause),
-  });
+const loadFormal = E.tryPromise({
+  try: async () => {
+    const { file } = Runtime.resolveRuntime("@milkenjoyer/formal")(
+      "@milkenjoyer/formal/cli"
+    );
+    Runtime.checkFormalSolver(file);
+    Runtime.checkFormalSpock({ entry: file });
+    const runtime = await Runtime.importRuntime("@milkenjoyer/formal/cli");
+    if (!Runtime.functions(runtime)(["formal", "parseCliArgs", "runFormalCli"]))
+      throw Runtime.failure("@milkenjoyer/formal")("invalid cli exports");
+    return decodeFormalCli(runtime);
+  },
+  catch: (cause) => Runtime.failure("@milkenjoyer/formal")(cause),
+});
 
 export const formalWithProver = (...args: Parameters<typeof formal>) =>
-  E.flatMap(loadFormal(args[0]), (runtime) =>
-    withProver(runtime.formal(...args))
-  );
+  E.flatMap(loadFormal, (runtime) => withProver(runtime.formal(...args)));
 
 const GPU_MODES = new Map<string, true | "auto" | undefined>([
   ["", undefined],
@@ -194,7 +185,7 @@ export const runFormalCommand = ({
       process.stdout.write(HELP);
       return 0;
     }
-    const runtime = yield* loadFormal(cwd);
+    const runtime = yield* loadFormal;
     const parsed = runtime.parseCliArgs(argv);
     if (parsed._tag === "Usage") {
       process.stderr.write(USAGE);

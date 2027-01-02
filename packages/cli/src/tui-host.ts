@@ -135,27 +135,19 @@ const decodeOpenTuiHost = S.decodeUnknownSync(
   )
 );
 
-export const loadHost = async (fromDir?: string) => {
-  const { file } = Runtime.resolveRuntime("@effect/ui-opentui")(
-    "@effect/ui-opentui/OpenTuiHost",
-    fromDir
+export const loadHost = async () => {
+  Runtime.resolveRuntime("@effect/ui-opentui")(
+    "@effect/ui-opentui/OpenTuiHost"
   );
-  if (fromDir === undefined) {
-    Tui.prepareTerminal();
-  } else {
-    Tui.prepareTerminal(fromDir);
-  }
-  const host = await Runtime.importResolved({
-    file,
-    loadNative: () => import("@effect/ui-opentui/OpenTuiHost"),
-  });
+  Tui.prepareTerminal();
+  const host = await Runtime.importRuntime("@effect/ui-opentui/OpenTuiHost");
   if (!Sh.isRec(host) || typeof host["run"] !== "function")
     throw Runtime.failure("@effect/ui-opentui")("invalid host exports");
   return decodeOpenTuiHost(host);
 };
 
 export const launchTui = async (input: LaunchTuiInput): Promise<number> => {
-  const OpenTuiHost = await loadHost(input.cwd).catch((cause: unknown) => {
+  const OpenTuiHost = await loadHost().catch((cause: unknown) => {
     process.stderr.write(
       `tui: ${Runtime.failure("@effect/ui-opentui")(cause).message}\n`
     );

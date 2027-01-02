@@ -118,23 +118,17 @@ export const buildCheckSnapshot = (i: {
   readonly durations?: ReadonlyMap<Sh.Tier, number> | undefined;
 }): WatchSnapshot => tuiModelOps.buildSnapshotFromReport(i, inspectMerkleCache);
 
-const terminalModule = (request: string, fromDir?: string) => {
-  const { file } = Runtime.resolveRuntime("@effect/ui-opentui")(
-    request,
-    fromDir
-  );
+const terminalModule = (request: string) => {
+  const { file } = Runtime.resolveRuntime("@effect/ui-opentui")(request);
   const loader = new Module(file);
   loader.filename = file;
   return loader;
 };
 
-const loadBindings = (fromDir?: string) => {
-  const view = terminalModule("@effect/ui-opentui/OpenTui", fromDir);
-  const command = terminalModule("@effect/ui-opentui/OpenTuiCommand", fromDir);
-  const subscription = terminalModule(
-    "@effect/ui-opentui/OpenTuiSubscription",
-    fromDir
-  );
+const loadBindings = () => {
+  const view = terminalModule("@effect/ui-opentui/OpenTui");
+  const command = terminalModule("@effect/ui-opentui/OpenTuiCommand");
+  const subscription = terminalModule("@effect/ui-opentui/OpenTuiSubscription");
   return {
     vocabulary: tuiModelOps.decodeVocabulary(
       typeof Bun === "undefined"
@@ -154,9 +148,9 @@ const loadBindings = (fromDir?: string) => {
   };
 };
 let terminal: ReturnType<typeof loadBindings> | undefined;
-export const prepareTerminal = (fromDir?: string) => {
+export const prepareTerminal = () => {
   try {
-    const bindings = loadBindings(fromDir);
+    const bindings = loadBindings();
     const quit = bindings.commands.quit();
     const shortcuts = bindings.subscriptions.shortcuts([
       { key: "q", message: WatchMsg.RequestedQuit() },
