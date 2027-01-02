@@ -9,12 +9,11 @@ import { exhaustive } from "../../../core/src/exhaustive.fake.ts";
 import * as M from "../kcheck-optimize-gate/realize.ts";
 import {
   CLAIMED,
-  corruptedAt,
+  corruptions,
   isObject,
   isRef,
   JUNK,
   kcheckCoreOps,
-  type Path,
   SOURCES,
 } from "./core.fake.ts";
 import {
@@ -57,7 +56,7 @@ const { accepts, failsWith, readOne, refuses } = llbcCrateOps;
 
 const { flatOf, structuredOf } = llbcBodyOps;
 
-const { edit, endsWithAny, nodesOf, replaceAt } = kcheckCoreOps;
+const { edit, makeSuffixMatcher, nodesOf, replaceAt } = kcheckCoreOps;
 
 const UNBOUNDED = [
   "id",
@@ -74,55 +73,19 @@ const UNBOUNDED = [
   "TraitItem",
   "comments.0.0",
 ] as const;
-const isLargeIndex = (path: Path, next: unknown): boolean =>
-  next === 1_000_000 &&
-  (endsWithAny(path, UNBOUNDED) || /^\d+$/u.test(path.at(-1) ?? ""));
-const MALFORMED = Arr.flatMap(RICH_BODIES, (body) =>
-  Arr.filter(
-    Arr.flatMap(nodesOf(body), corruptedAt(body)),
-    ({ next, path }) => !isLargeIndex(path, next)
-  )
-);
+const matchesUnbounded = makeSuffixMatcher(UNBOUNDED);
+const ALIAS_IDS = [...Rec.values(ONLY), 999] as const;
+const PAYLOAD_ENTRIES = Rec.toEntries(PAYLOADS);
+const INLINE_CATEGORIES = ["type", "constant", "trait", "span"] as const;
 const REFERENCES = Arr.flatMap(RICH_BODIES, (body) =>
   Arr.flatMap(nodesOf(body), ({ node, path }) =>
     isRef(node) ? [{ body, path, id: node.Deduplicated }] : []
-  )
-);
-const ALIASED = Arr.flatMap(REFERENCES, ({ body, id, path }) =>
-  Arr.map(
-    Arr.filter([...Rec.values(ONLY), 999], (other) => other !== id),
-    (other) => ({
-      path,
-      next: other,
-      body: replaceAt(body, path, ref(other)),
-    })
   )
 );
 const isInline = (
   node: unknown
 ): node is { readonly Value: readonly [number, unknown] } =>
   isObject(node) && Arr.isArray(node["Value"]);
-const MISFILED = Arr.flatMap(RICH_BODIES, (body) =>
-  Arr.flatMap(nodesOf(body), ({ node, path }) =>
-    isInline(node)
-      ? Arr.map(
-          Arr.filter(
-            Rec.toEntries(PAYLOADS),
-            ([category]) =>
-              category !==
-              (["type", "constant", "trait", "span"] as const)[
-                Math.floor(node.Value[0] / 100) - 1
-              ]
-          ),
-          ([category, payload]) => ({
-            path,
-            next: category,
-            body: replaceAt(body, path, { Value: [node.Value[0], payload] }),
-          })
-        )
-      : []
-  )
-);
 const assigned = (place: unknown, rvalue: unknown) =>
   structuredOf([{ Assign: [place, rvalue] }, "Return"]);
 const switched = (data: unknown) =>
@@ -241,27 +204,67 @@ export const testMalformedBodies = () =>
       assert.isTrue(isValid(body));
     }
     for (const body of BAD_BODIES) refuses(body, JSON.stringify(body));
-    assert.isAbove(MALFORMED.length, 5000);
-    const singleKeyed = Arr.filter(
-      MALFORMED,
-      ({ path }) => path.at(-1) === "Scalar" || path.at(-1) === "Local"
-    );
-    assert.isAbove(singleKeyed.length, 20);
-    const sweeps = {
-      malformed: MALFORMED,
-      aliased: ALIASED,
-      misfiled: MISFILED,
-    } as const;
     const verdict = yield* exhaustive({
       axes: { sweep: ["malformed", "aliased", "misfiled"] },
       prop: ({ sweep }) =>
         Effect.sync(() => {
-          assert.isNotEmpty(sweeps[sweep]);
-          for (const { body, next, path } of sweeps[sweep])
-            assert.isFalse(
-              isValid(body),
-              `${sweep} ${Arr.join(path, ".")} = ${JSON.stringify(next)}`
-            );
+          if (sweep === "malformed") {
+            let total = 0;
+            let singleKeyed = 0;
+            for (const body of RICH_BODIES)
+              for (const located of nodesOf(body)) {
+                const joined = `.${Arr.join(located.path, ".")}`;
+                const tail = located.path.at(-1) ?? "";
+                const isSingle = tail === "Scalar" || tail === "Local";
+                const allowsLarge =
+                  matchesUnbounded(joined) || /^\d+$/u.test(tail);
+                for (const next of corruptions({ ...located, joined })) {
+                  if (next === 1_000_000 && allowsLarge) continue;
+                  total += 1;
+                  if (isSingle) singleKeyed += 1;
+                  const mutated = replaceAt(body, located.path, next);
+                  if (isValid(mutated) !== false)
+                    assert.fail(
+                      `${sweep} ${Arr.join(located.path, ".")} = ${JSON.stringify(next)}`
+                    );
+                }
+              }
+            assert.isAbove(total, 5000);
+            assert.isAbove(singleKeyed, 20);
+          } else if (sweep === "aliased") {
+            let total = 0;
+            for (const { body, id, path } of REFERENCES)
+              for (const other of ALIAS_IDS) {
+                if (other === id) continue;
+                total += 1;
+                const mutated = replaceAt(body, path, ref(other));
+                if (isValid(mutated) !== false)
+                  assert.fail(
+                    `${sweep} ${Arr.join(path, ".")} = ${String(other)}`
+                  );
+              }
+            assert.isAbove(total, 0);
+          } else {
+            let total = 0;
+            for (const body of RICH_BODIES)
+              for (const { node, path } of nodesOf(body)) {
+                if (!isInline(node)) continue;
+                const ownCategory =
+                  INLINE_CATEGORIES[Math.floor(node.Value[0] / 100) - 1];
+                for (const [category, payload] of PAYLOAD_ENTRIES) {
+                  if (category === ownCategory) continue;
+                  total += 1;
+                  const mutated = replaceAt(body, path, {
+                    Value: [node.Value[0], payload],
+                  });
+                  if (isValid(mutated) !== false)
+                    assert.fail(
+                      `${sweep} ${Arr.join(path, ".")} = ${category}`
+                    );
+                }
+              }
+            assert.isAbove(total, 0);
+          }
         }),
     });
     assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
