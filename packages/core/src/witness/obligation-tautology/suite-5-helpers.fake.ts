@@ -113,11 +113,7 @@ it.effect(
   "analyzes its own source below 25 million steps and fails closed without a budget",
   () =>
     Effect.gen(function* () {
-      const filename = path.join(
-        import.meta.dirname,
-        "..",
-        "obligation-tautology.ts"
-      );
+      const filename = path.join(import.meta.dirname, "program.ts");
       const source = new TextDecoder("utf-8", { fatal: true }).decode(
         fs.readFileSync(filename)
       );

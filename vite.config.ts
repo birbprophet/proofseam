@@ -223,6 +223,9 @@ export default defineConfig({
     scriptFiles: [
       "packages/ops/src/select-shards.ts",
       "packages/ops/src/select-shards-lib/weights.ts",
+      "packages/ops/src/select-shards-lib/routing.ts",
+      "packages/ops/src/select-shards-lib/matrix.ts",
+      "packages/ops/src/select-shards-lib/cli.ts",
       "packages/ops/src/select-shards-lib/specs.ts",
       "packages/ops/src/select-shards-lib/imports.ts",
       "packages/ops/src/select-shards-lib/runtime-and-packing.ts",
