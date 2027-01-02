@@ -1,14 +1,11 @@
 import * as Str from "effect/String";
 
 const MAX_PARSE_NESTING_DEPTH = 1_024;
-const REGEX_KEYWORDS = new Set([
+const EXPR_BRACE_KEYWORDS = new Set([
   "await",
   "case",
   "default",
   "delete",
-  "do",
-  "else",
-  "export",
   "in",
   "instanceof",
   "new",
@@ -18,6 +15,12 @@ const REGEX_KEYWORDS = new Set([
   "typeof",
   "void",
   "yield",
+]);
+const REGEX_KEYWORDS = new Set([
+  ...EXPR_BRACE_KEYWORDS,
+  "do",
+  "else",
+  "export",
 ]);
 const REGEX_AFTER_PAREN = new Set(["for", "if", "while", "with"]);
 
@@ -162,10 +165,12 @@ export const assertParseDelimiterDepth = (source: string): void => {
   }
   let depth = 0;
   let canRegex = true;
+  let exprBrace = false;
   let afterDot = false;
   let prevWord = "";
   const templateDepths: Array<number> = [];
   const parenRegexAfter: Array<boolean> = [];
+  const braceIsExpr: Array<boolean> = [];
   let inTemplate = false;
   while (i < n) {
     if (inTemplate) {
@@ -177,6 +182,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
       if (ch === "`") {
         inTemplate = false;
         canRegex = false;
+        exprBrace = false;
         afterDot = false;
         prevWord = "";
         i += 1;
@@ -189,6 +195,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
           throw new Error("Maximum syntax nesting depth exceeded");
         inTemplate = false;
         canRegex = true;
+        exprBrace = true;
         afterDot = false;
         prevWord = "";
         i += 2;
@@ -221,12 +228,14 @@ export const assertParseDelimiterDepth = (source: string): void => {
         if (end !== -1) {
           i = end;
           canRegex = false;
+          exprBrace = false;
           afterDot = false;
           prevWord = "";
           continue;
         }
       }
       canRegex = true;
+      exprBrace = true;
       afterDot = false;
       prevWord = "";
       i += 1;
@@ -235,6 +244,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
     if (ch === '"' || ch === "'") {
       i = scanQuoted(source, i, ch);
       canRegex = false;
+      exprBrace = false;
       afterDot = false;
       prevWord = "";
       continue;
@@ -249,7 +259,9 @@ export const assertParseDelimiterDepth = (source: string): void => {
       if (depth > MAX_PARSE_NESTING_DEPTH)
         throw new Error("Maximum syntax nesting depth exceeded");
       if (ch === "(") parenRegexAfter.push(REGEX_AFTER_PAREN.has(prevWord));
+      else if (ch === "{") braceIsExpr.push(exprBrace);
       canRegex = true;
+      exprBrace = ch !== "{";
       afterDot = false;
       prevWord = "";
       i += 1;
@@ -264,7 +276,9 @@ export const assertParseDelimiterDepth = (source: string): void => {
         continue;
       }
       if (ch === ")") canRegex = parenRegexAfter.pop() ?? false;
-      else canRegex = ch === "}";
+      else if (ch === "}") canRegex = !(braceIsExpr.pop() ?? false);
+      else canRegex = false;
+      exprBrace = false;
       afterDot = false;
       prevWord = "";
       i += 1;
@@ -276,6 +290,7 @@ export const assertParseDelimiterDepth = (source: string): void => {
       while (i < n && isIdentPart(source[i] ?? "")) i += 1;
       const word = Str.slice(start, i)(source);
       canRegex = !afterDot && REGEX_KEYWORDS.has(word);
+      exprBrace = !afterDot && EXPR_BRACE_KEYWORDS.has(word);
       afterDot = false;
       prevWord = word;
       continue;
@@ -285,18 +300,29 @@ export const assertParseDelimiterDepth = (source: string): void => {
       while (i < n && (isIdentPart(source[i] ?? "") || source[i] === "."))
         i += 1;
       canRegex = false;
+      exprBrace = false;
       afterDot = false;
       prevWord = "";
       continue;
     }
     if ((ch === "+" || ch === "-") && source[i + 1] === ch) {
       i += 2;
+      exprBrace = false;
+      afterDot = false;
+      prevWord = "";
+      continue;
+    }
+    if (ch === "=" && source[i + 1] === ">") {
+      i += 2;
+      canRegex = true;
+      exprBrace = false;
       afterDot = false;
       prevWord = "";
       continue;
     }
     afterDot = ch === ".";
     canRegex = !afterDot;
+    exprBrace = !afterDot && ch !== ";";
     prevWord = "";
     i += 1;
   }
