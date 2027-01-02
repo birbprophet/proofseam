@@ -1,0 +1,239 @@
+{
+  "mbt": {
+    "packages/core/src/contract/step-order.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/contract-lock.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/contract/contract-lock/workflow-eval.ts",
+        "packages/core/src/contract/contract-lock/manifest-schema.ts",
+        "packages/core/src/contract/contract-lock/manifest-diff.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
+          "find": "if (index === undefined) {\n      violations.push({\n        code: \"missing-ordered-step\",",
+          "replace": "if (index === undefined) {\n      continue;\n      violations.push({\n        code: \"missing-ordered-step\",",
+          "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
+          "find": "if (hits.length > 1) {",
+          "replace": "if (false) {",
+          "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
+          "find": "index <= previous.index",
+          "replace": "index < previous.index",
+          "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
+          "find": "index <= previous.index",
+          "replace": "false",
+          "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/workflow-eval.ts",
+          "find": "for (const order of rule.requiredStepOrder ?? [])",
+          "replace": "for (const order of [] as ReadonlyArray<WorkflowStepOrderRule>)",
+          "killedBy": "step order accepts a job only when each selected step occurs once in the declared order"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "if (r.sequence.length < 2)",
+          "replace": "if (false)",
+          "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "if (!uniqueBy(r.sequence, selectorKey))",
+          "replace": "if (false)",
+          "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "\"workflow step selector requires stepName, runIncludes, or usesPrefix\"",
+          "replace": "true",
+          "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
+          "find": "if (!kept) {",
+          "replace": "if (false) {",
+          "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
+          "find": "if (base.job !== head.job) return false;",
+          "replace": "",
+          "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
+          "find": "return matched === wanted.length;",
+          "replace": "return matched > 0;",
+          "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-diff.ts",
+          "find": "if (selectorKey(selector) === wanted[matched]) matched += 1;",
+          "replace": "if (Arr.contains(wanted, selectorKey(selector))) matched += 1;",
+          "killedBy": "base manifests reject a dropped, shortened, reordered, or moved step order and keep accepted heads at least as strict"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "...(w.requiredStepOrder === undefined\n    ? []",
+          "replace": "...(true\n    ? []",
+          "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
+        },
+        {
+          "file": "packages/core/src/contract/contract-lock/manifest-schema.ts",
+          "find": "[r.job, Arr.map(r.sequence, canonicalSelector)]",
+          "replace": "[r.job, Arr.map(sortBy(r.sequence, selectorKey), canonicalSelector)]",
+          "killedBy": "step order manifests refuse vacuous sequences and bind declared order without changing earlier digests"
+        }
+      ]
+    },
+    "packages/core/src/contract/receipt-premises.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
+        "packages/core/src/contract/receipt-reference.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "if (premises === undefined) return tags.length === 0;",
+          "replace": "if (premises === undefined) return true;",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "uniqueBy(premises, (p) => p.digest) &&",
+          "replace": "true &&",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "tags.length === 1 &&\n    tags[0] === premisesEvidence(premises)",
+          "replace": "tags[0] === premisesEvidence(premises)",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "tags.length === 1 &&\n    tags[0] === premisesEvidence(premises)",
+          "replace": "tags.length === 1",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "if (!Arr.every(r.claims, premisesBound))",
+          "replace": "if (false)",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/digest.ts",
+          "find": "...premisesPart(r.claims),",
+          "replace": "",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/digest.ts",
+          "find": "[[\"forbiddenDecls\", r.forbiddenDecls]]",
+          "replace": "[]",
+          "killedBy": "accepts a forbidden-declaration list only when it is non-empty, sorted, and unique, and digests it without any claim"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "names.length > 0 && strictlySortedStrings(names)",
+          "replace": "names.length > 0",
+          "killedBy": "accepts a forbidden-declaration list only when it is non-empty, sorted, and unique, and digests it without any claim"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "names.length > 0 && strictlySortedStrings(names)",
+          "replace": "strictlySortedStrings(names)",
+          "killedBy": "accepts a forbidden-declaration list only when it is non-empty, sorted, and unique, and digests it without any claim"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "[p.binder, p.statement, p.digest] as const",
+          "replace": "[p.binder, \"\", p.digest] as const",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
+          "replace": "v !== undefined && (v.hypothesisCount === 0 || v.status === \"unconditioned\")",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
+          "replace": "!v || v.status === \"unconditioned\"",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "!v || v.hypothesisCount === 0 || v.status === \"unconditioned\"",
+          "replace": "!v || v.hypothesisCount === 0",
+          "killedBy": "accepts a premise list only when the claim evidence commits to exactly that list, and digests both"
+        }
+      ]
+    },
+    "packages/core/src/contract/receipt-reuse.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
+        "packages/core/src/contract/receipt-reference.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "strictlySortedStrings(Arr.map(r.metaRoots, (m) => m.root)) ||",
+          "replace": "true ||",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "root: NE.check(S.isPattern(/^[A-Za-z_][A-Za-z0-9_']*$/)),",
+          "replace": "root: NE,",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "modules: Pos,\n  sha256: H,",
+          "replace": "modules: Nat,\n  sha256: H,",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/digest.ts",
+          "find": "            r.reusedOleans.modules,\n",
+          "replace": "",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/digest.ts",
+          "find": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root, m.sha256]),",
+          "replace": "Arr.map(r.reusedOleans.metaRoots, (m) => [m.root]),",
+          "killedBy": "accepts only sorted, well-named meta roots and binds each one into the receipt digest"
+        }
+      ]
+    }
+  }
+}

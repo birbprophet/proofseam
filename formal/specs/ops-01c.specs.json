@@ -1,0 +1,187 @@
+{
+  "mbt": {
+    "packages/ops/src/select-shards-git.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/select-shards.ts",
+        "packages/ops/src/select-shards-lib/routing.ts",
+        "packages/ops/src/select-shards-lib/matrix.ts",
+        "packages/ops/src/select-shards-lib/cli.ts",
+        "packages/ops/src/select-shards-lib/imports.ts",
+        "packages/ops/src/select-shards-lib/imports-parse.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "triggers: closeTriggers({\n            triggers: loadSpecsTriggers(),\n            suites: closed,\n          }),",
+          "replace": "triggers: loadSpecsTriggers(),",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "        suites = closed;\n",
+          "replace": "",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "const partial = git([\"config\", \"--default\", \"\", \"--get\", PROMISOR_KEY]);",
+          "replace": "const partial = git([\"version\"]);",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "const code = TYPESCRIPT_FILE.test(file)\n    ? stripTypeScriptTypes(source)\n    : source;",
+          "replace": "const code = stripTypeScriptTypes(source);",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "    if (link !== undefined) symlinks.add(link);\n",
+          "replace": "",
+          "killedBy": "selects suites from committed helper edits in full and blobless sparse clones"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "if (event === \"push\") git([\"merge-base\", \"--is-ancestor\", base, \"HEAD\"]);",
+          "replace": "if (false) git([\"merge-base\", \"--is-ancestor\", base, \"HEAD\"]);",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "(event === \"pull_request\" || event === \"push\") &&",
+          "replace": "(event === \"pull_request\" || event === \"push\" || event === \"schedule\") &&",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "    !mainPush &&",
+          "replace": "",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/cli.ts",
+          "find": "field === \"D\"",
+          "replace": "false",
+          "killedBy": "scopes ancestor-verified push diffs and fails closed on every unsafe push or non-diff event"
+        }
+      ]
+    },
+    "packages/ops/src/rust-realize-kcheck.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "  ok: bad.length === 0,",
+          "replace": "  ok: bad.length !== 0,",
+          "killedBy": "realizes the pure kcheck-core modules and refuses an untranslatable claim"
+        }
+      ]
+    },
+    "packages/ops/src/kcheck-realize.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "packages/ops/src/kcheck-realize-2.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-3.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-4.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-5.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-6.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-7.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "ok: checks.length > 0 && Arr.every(checks, (c) => c.ok),",
+          "replace": "ok: checks.length > 0,",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "if (hasErrors || translated.crate_name !== CRATE) return undefined;",
+          "replace": "if (translated.crate_name !== CRATE) return undefined;",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!extraction.ok)",
+          "replace": "if (false)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "decl.name === name &&",
+          "replace": "true &&",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "scoped: scopes.length === 1 && scopes[0] === CRATE,",
+          "replace": "scoped: true,",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "return shape !== undefined && shape(value[tag], scope);",
+          "replace": "return shape === undefined || shape(value[tag], scope);",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Number.isSafeInteger(value) && Number(value) >= 0;",
+          "replace": "Number.isSafeInteger(value);",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "  Assign: tuple(place, rvalue),",
+          "replace": "  Assign: tuple(place, isObject),",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "for (const scope of Arr.drop(stack, kept.length))",
+          "replace": "for (const scope of Arr.filter(Arr.drop(stack, kept.length), (each) => each.kind !== \"section\"))",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Arr.every(value[\"locals\"], isNumbered) &&",
+          "replace": "true &&",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "if (!pure && body !== \"malformed\") continue;",
+          "replace": "if (!pure) continue;",
+          "killedBy": "registers shared identifiers only from checked crate positions"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (charonPath === null || aeneasPath === null || leanCount === 0)",
+          "replace": "if (false)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
+        }
+      ]
+    }
+  }
+}

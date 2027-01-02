@@ -1,0 +1,193 @@
+{
+  "mbt": {
+    "packages/cli/src/cli-modes.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/cache.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/contract/text.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "return conflict === undefined",
+          "replace": "return conflict !== \"never\"",
+          "killedBy": "runs one verify mode at a time and refuses every mixture before touching the module"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "[\"--sandbox\", O.isSome(cfg.sandbox)],",
+          "replace": "",
+          "killedBy": "never lets a caller change the policy or evidence that a mint fixes"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "[\"--max-tcb-loc\", O.isSome(deps.maxTcbLoc)],",
+          "replace": "",
+          "killedBy": "never lets a caller change the policy or evidence that a mint fixes"
+        },
+        {
+          "file": "packages/cli/src/cli-verify-mode.ts",
+          "find": "[\"--base-receipt\", O.isSome(cfg.baseReceipt)],",
+          "replace": "",
+          "killedBy": "runs one verify mode at a time and refuses every mixture before touching the module"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "if (inFlag !== undefined && inPos !== undefined)",
+          "replace": "if (false)",
+          "killedBy": "gates coverage drops on untouched code and fails closed on unreadable or ambiguous input"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "const v = C.evaluateCoverageDropJson(raw.success);",
+          "replace": "const v = C.evaluateCoverageDrop(JSON.parse(raw.success));",
+          "killedBy": "gates coverage drops on untouched code and fails closed on unreadable or ambiguous input"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "return yield* finishGate(gateRep(name, v.accepted, v));",
+          "replace": "return yield* finishGate(gateRep(name, true, v));",
+          "killedBy": "gates coverage drops on untouched code and fails closed on unreadable or ambiguous input"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (r.policy?.policyDigest !== k.policyDigest)",
+          "replace": "if (false)",
+          "killedBy": "never serves a receipt cached under one policy for another"
+        },
+        {
+          "file": "packages/cli/src/cache.ts",
+          "find": "if (r.policy?.policyDigest !== k.policyDigest)",
+          "replace": "if (k.policyDigest !== undefined && r.policy?.policyDigest !== k.policyDigest)",
+          "killedBy": "never serves a receipt cached under one policy for another"
+        },
+        {
+          "file": "packages/cli/src/anti-theater.ts",
+          "find": "decoded.success.moduleName === i.moduleName",
+          "replace": "decoded.success.moduleName !== \"\"",
+          "killedBy": "never lets a caller change the policy or evidence that a mint fixes"
+        },
+        {
+          "file": "packages/core/src/contract/text.ts",
+          "find": "  artifactPath: RepoPath,\n});",
+          "replace": "  artifactPath: NE,\n});",
+          "killedBy": "never lets a caller change the policy or evidence that a mint fixes"
+        }
+      ]
+    },
+    "packages/cli/src/policy-diff-integration.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "        sandboxMode: cfg.sandboxMode ?? \"strict\",\n        allowAxioms",
+          "replace": "        sandboxMode: \"strict\",\n        allowAxioms",
+          "killedBy": "diffs a module over pinned reused oleans and names every raised budget and weakened policy"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/policy-mint-integration.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-verify-mode.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/cli/src/anti-theater-harness.fake.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/anti-theater.ts",
+          "find": "        specHash: i.specHash,\n        sourcePath",
+          "replace": "        specHash: undefined,\n        sourcePath",
+          "killedBy": "mints a sealed anti-theater receipt from verify only against the pinned spec"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/policy-check-integration.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/cli/src/anti-theater-harness.fake.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/policy-check-integration-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-services.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "...verified,\n                ok: false,",
+          "replace": "...verified,",
+          "killedBy": "fails check when a configured anti-theater binding cannot be minted"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "const verifierEff = additional",
+          "replace": "const verifierEff = false",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "(cfg?.verifier?.checkEmitters === true || input.checkEmitters === true);",
+          "replace": "cfg?.verifier?.checkEmitters === true;",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        },
+        {
+          "file": "packages/cli/src/cli-check.ts",
+          "find": "additional ? { ...opts, checkEmitters: false } : opts",
+          "replace": "opts",
+          "killedBy": "keeps verifier and binding evidence when strict emitter checks are added"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/cli/src/policy-check-integration-2.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-check.ts",
+        "packages/cli/src/cli-check-paths.ts",
+        "packages/cli/src/anti-theater.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/cli/src/anti-theater-harness.fake.ts",
+        "packages/cli/src/consumer-harness.fake.ts",
+        "packages/cli/src/policy-check-integration.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/cli/src/anti-theater.ts",
+          "find": "if (!verdict.accepted)",
+          "replace": "if (false)",
+          "killedBy": "fails check when a configured anti-theater binding cannot be minted"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}

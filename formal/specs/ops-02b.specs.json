@@ -1,0 +1,271 @@
+{
+  "mbt": {
+    "packages/ops/src/kcheck-realize-6.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "packages/ops/src/kcheck-realize.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-2.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-3.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-4.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-5.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-7.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "emptyCheck(\"missing-functions\", without(claimed, functions)),",
+          "replace": "emptyCheck(\"missing-functions\", []),",
+          "killedBy": "rejects every structural escape from the pure module contract"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "...(documented.length === total ? [] : [\"unattributed axiom\"]),",
+          "replace": "",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "fn.text === decl.item_meta.source_text",
+          "replace": "true",
+          "killedBy": "binds every LLBC body to one declared source function"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "...Arr.map(lean.repeatedNames, (name) => `duplicate ${name}`),",
+          "replace": "",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "emptyCheck(\"lean-scopes\", lean.misplaced),",
+          "replace": "emptyCheck(\"lean-scopes\", []),",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "record({ span, id: index, statements: filled(statement) })",
+          "replace": "record({ span, id: index, statements: list(statement) })",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "(scope, i) => scope === opened[i]",
+          "replace": "(scope, i) => scope.opening === opened[i]?.opening",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "isIndex(value) && shared[category].has(value),",
+          "replace": "isIndex(value) && Arr.some(Object.values(shared), (ids) => ids.has(value)),",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "return absentBody(value, scope) ? \"absent\" : \"malformed\";",
+          "replace": "return isObject(value) || absentBody(value, scope) ? \"absent\" : \"malformed\";",
+          "killedBy": "registers shared identifiers only from checked crate positions"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "} else if (character !== undefined) {",
+          "replace": "} else if (character !== undefined && i < 0) {",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Arr.isArray(value) && value.length > 0 && list(shape)(value, scope);",
+          "replace": "list(shape)(value, scope);",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        }
+      ]
+    },
+    "packages/ops/src/kcheck-realize-7.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "packages/ops/src/kcheck-realize.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-2.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-3.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-4.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-5.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-6.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-8.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "Arr.map(scan.impure, (token) => `${module}: ${token}`)",
+          "replace": "Arr.map([], (token) => `${module}: ${token}`)",
+          "killedBy": "rejects every structural escape from the pure module contract"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (!structure.ok)",
+          "replace": "if (false)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "...(inventory?.unexpected ?? []),",
+          "replace": "",
+          "killedBy": "binds every LLBC body to one declared source function"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "without(contract.auxiliary, lean.auxiliary)",
+          "replace": "without([], lean.auxiliary)",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "if (tag === undefined || extra.length > 0) return false;",
+          "replace": "if (tag === undefined) return false;",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "typeof value === \"string\" && words.includes(value);",
+          "replace": "typeof value === \"string\";",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "Unstructured: bodyOf(filled(flatBlock)),",
+          "replace": "Unstructured: bodyOf(filled(isObject)),",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "if (kept.length < opened.length) faults.push(\"closed file-level section\");",
+          "replace": "",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "if (scope.shared[category].has(id)) return false;",
+          "replace": "",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "if (bodies === undefined) return undefined;",
+          "replace": "if (bodies === undefined) return { extracted: [], unexpected: [] };",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "`${inner}»` : inner;",
+          "replace": "`${inner}«` : inner;",
+          "killedBy": "tracks Lean scopes through every open and close"
+        }
+      ]
+    },
+    "packages/ops/src/kcheck-realize-8.mbt.test.ts": {
+      "covers": [
+        "packages/ops/src/kcheck-optimize-gate/realize.ts",
+        "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+        "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+        "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+        "packages/ops/src/kcheck-realize.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-2.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-3.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-4.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-5.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-6.mbt.test.ts",
+        "packages/ops/src/kcheck-realize-7.mbt.test.ts",
+        "rust/proofseam-kcheck-core/src/lib.rs",
+        "rust/proofseam-kcheck-core/src/level.rs",
+        "rust/proofseam-kcheck-core/src/policy.rs",
+        "rust/proofseam-kcheck-core/src/nat.rs",
+        "rust/proofseam-kcheck-core/src/limits.rs",
+        "rust/proofseam-kcheck-core/src/table.rs"
+      ],
+      "breaks": [
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "without(scan.refs, MODULES),",
+          "replace": "without([], MODULES),",
+          "killedBy": "rejects every structural escape from the pure module contract"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/boundaries.ts",
+          "find": "if (tools.status !== \"unverified\" || extraction === undefined)",
+          "replace": "if (extraction === undefined)",
+          "killedBy": "verifies only when tools, structure, and extraction all hold"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "...Arr.map(repeated(extracted), (key) => `duplicate ${key}`),",
+          "replace": "",
+          "killedBy": "binds every LLBC body to one declared source function"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "emptyCheck(\"stale-axioms\", without(contract.externalAxioms, lean.axioms)),",
+          "replace": "emptyCheck(\"stale-axioms\", []),",
+          "killedBy": "reconciles Lean declarations with the contract both ways"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "return shape !== undefined && shape(value[tag], scope);",
+          "replace": "return shape !== undefined;",
+          "killedBy": "keeps shared identifiers inside their own category"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "isIndex(value) && value < scope[limit];",
+          "replace": "isIndex(value);",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "  Copy: tuple(place, traitRef),\n  Move: place,",
+          "replace": "  Copy: tuple(place, traitRef),\n  Move: () => true,",
+          "killedBy": "refuses every malformed or unresolved LLBC body"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "for (const scope of Arr.drop(stack, kept.length))",
+          "replace": "for (const scope of Arr.filter(Arr.drop(stack, kept.length), (each) => each.kind === \"namespace\"))",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/llbc.ts",
+          "find": "if (!tuple(index, PAYLOADS[category])(value, scope)) return false;",
+          "replace": "if (!tuple(index, () => true)(value, scope)) return false;",
+          "killedBy": "tracks Lean scopes through every open and close"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",
+          "find": "      typeof body === \"string\" ||\n      body.arity !== arity\n",
+          "replace": "      typeof body === \"string\"\n",
+          "killedBy": "binds every LLBC body to one declared source function"
+        },
+        {
+          "file": "packages/ops/src/kcheck-optimize-gate/realize-lean-scopes.ts",
+          "find": "if (Str.includes(\"«\")(name)) faults.push(`escaped scope ${word}`);",
+          "replace": "",
+          "killedBy": "tracks Lean scopes through every open and close"
+        }
+      ]
+    }
+  }
+}
