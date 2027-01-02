@@ -323,6 +323,9 @@
       "covers": [
         "packages/core/src/contract/arch-seams.ts",
         "packages/core/src/contract/arch-seams/schema.ts",
+        "packages/core/src/contract/arch-seams/schema/primitives.ts",
+        "packages/core/src/contract/arch-seams/schema/declarations.ts",
+        "packages/core/src/contract/arch-seams/schema/verdict.ts",
         "packages/core/src/contract/arch-seams/toml.ts",
         "packages/core/src/contract/arch-seams/spec-code-twin.ts",
         "packages/core/src/contract/arch-seams/spec-code-twin/spock-parse.ts",
@@ -330,7 +333,14 @@
         "packages/core/src/contract/arch-seams/spec-code-twin/code-inspect.ts",
         "packages/core/src/contract/arch-seams/spec-code-twin/evaluate.ts",
         "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+        "packages/core/src/contract/arch-seams/cross-lang-schema/rust-wire.ts",
+        "packages/core/src/contract/arch-seams/cross-lang-schema/ts-wire.ts",
+        "packages/core/src/contract/arch-seams/cross-lang-schema/structured-wire.ts",
+        "packages/core/src/contract/arch-seams/cross-lang-schema/evaluate.ts",
         "packages/core/src/contract/arch-seams/capability-isolation.ts",
+        "packages/core/src/contract/arch-seams/capability-isolation/capabilities.ts",
+        "packages/core/src/contract/arch-seams/capability-isolation/ast.ts",
+        "packages/core/src/contract/arch-seams/capability-isolation/evaluate.ts",
         "packages/core/src/contract/arch-seams/resource-registry.ts",
         "packages/core/src/contract/arch-seams/resource-registry/ast.ts",
         "packages/core/src/contract/arch-seams/resource-registry/access.ts",
@@ -384,55 +394,55 @@
           "killedBy": "spec-code-twin seam enforces Spock 0.21.0 contracts, code sync, non-skipped twinTestRef, and trace refinement fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema/evaluate.ts",
           "find": "if (rf.optional !== pf.optional) {",
           "replace": "if (false) {",
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema/evaluate.ts",
           "find": "if (!compatibleWireTypes(rf.wireType, pf.wireType)) {",
           "replace": "if (false) {",
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema/rust-wire.ts",
           "find": "if (/#\\[\\s*cfg(?:_attr)?\\s*\\(/u.test(body))",
           "replace": "if (false)",
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema/ts-wire.ts",
           "find": "if (rawExtends !== undefined && rawExtends !== null) {",
           "replace": "if (false) {",
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema/ts-wire.ts",
           "find": "if (visiting.has(name)) {",
           "replace": "if (false) {",
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/cross-lang-schema.ts",
+          "file": "packages/core/src/contract/arch-seams/cross-lang-schema/ts-wire.ts",
           "find": "hasTypeArgs(ext) ||",
           "replace": "false ||",
           "killedBy": "cross-lang-schema seam verifies Rust, TypeScript, JSON, and YAML constants, enums, and wire schemas fail-closed"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/capability-isolation.ts",
+          "file": "packages/core/src/contract/arch-seams/capability-isolation/evaluate.ts",
           "find": "const cap = matchForbiddenImport(spec, forbidSet);\n      if (cap !== undefined) {",
           "replace": "const cap = matchForbiddenImport(spec, forbidSet);\n      if (false && cap !== undefined) {",
           "killedBy": "capability-isolation seam blocks forbidden DOM, WebGL, network, filesystem imports/globals, dynamic eval, and failed runtime probes"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/capability-isolation.ts",
+          "file": "packages/core/src/contract/arch-seams/capability-isolation/evaluate.ts",
           "find": "if (t === \"ImportExpression\") {\n        const lit = staticStringLiteral(node[\"source\"]);\n        if (lit === undefined) {",
           "replace": "if (t === \"ImportExpression\") {\n        const lit = staticStringLiteral(node[\"source\"]);\n        if (false && lit === undefined) {",
           "killedBy": "capability-isolation seam blocks forbidden DOM, WebGL, network, filesystem imports/globals, dynamic eval, and failed runtime probes"
         },
         {
-          "file": "packages/core/src/contract/arch-seams/capability-isolation.ts",
+          "file": "packages/core/src/contract/arch-seams/capability-isolation/evaluate.ts",
           "find": "if (!p.ok || p.blockedCapabilities.length > 0) {",
           "replace": "if (false) {",
           "killedBy": "capability-isolation seam blocks forbidden DOM, WebGL, network, filesystem imports/globals, dynamic eval, and failed runtime probes"
