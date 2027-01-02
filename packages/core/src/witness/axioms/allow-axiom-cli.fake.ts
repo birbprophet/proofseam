@@ -2,13 +2,12 @@ import { assert } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
 import { exhaustive } from "../../exhaustive.fake.ts";
-import { axiomsOps, report, workspace } from "./fixtures.fake.ts";
+import { axiomsOps, decodeReport, workspace } from "./fixtures.fake.ts";
 
-const { compare, invoke } = axiomsOps;
+const { assertOutcome, invoke } = axiomsOps;
 
 export const runListsApprovedDependencies = () =>
   Effect.scoped(
@@ -36,21 +35,38 @@ export const runListsApprovedDependencies = () =>
         ],
         "\n"
       );
+      const combos = [
+        { hashes: true, json: true },
+        { hashes: true, json: false },
+        { hashes: false, json: true },
+        { hashes: false, json: false },
+      ] as const;
+      const outcomes = new Map(
+        yield* Effect.forEach(
+          combos,
+          ({ hashes, json }) =>
+            Effect.result(
+              invoke(root, before, after, names, hashes, json)
+            ).pipe(
+              Effect.map(
+                (outcome) =>
+                  [`${String(hashes)}:${String(json)}`, outcome] as const
+              )
+            ),
+          { concurrency: 4 }
+        )
+      );
       const verdict = yield* exhaustive({
         axes: { hashes: [true, false], json: [true, false] },
         prop: ({ hashes, json }) =>
-          Effect.gen(function* () {
-            const result = yield* compare(
-              root,
-              before,
-              after,
-              names,
-              hashes,
-              json
-            );
+          Effect.sync(() => {
+            const outcome = outcomes.get(`${String(hashes)}:${String(json)}`);
+            assert.isDefined(outcome);
+            if (outcome === undefined) return;
+            const result = assertOutcome(outcome);
             assert.strictEqual(result.exitCode, 0, result.output);
             if (json) {
-              const decoded = Schema.decodeResult(report)(result.output);
+              const decoded = decodeReport(result.output);
               assert.isTrue(Result.isSuccess(decoded), result.output);
               if (Result.isSuccess(decoded)) {
                 assert.strictEqual(
@@ -137,13 +153,13 @@ export const runRejectsInvalidAndUnusedAllowAxioms = () =>
         ],
         "\n"
       );
-      const verdict = yield* exhaustive({
+      const dupBase = "axiom Own.good : True\n";
+      const dupHead =
+        "axiom Own.good : True\ntheorem accepted : True := Own.good\n";
+      const validationVerdict = yield* exhaustive({
         axes: { hashes: [true, false] },
         prop: ({ hashes }) =>
           Effect.gen(function* () {
-            const dupBase = "axiom Own.good : True\n";
-            const dupHead =
-              "axiom Own.good : True\ntheorem accepted : True := Own.good\n";
             const dup = yield* Effect.result(
               invoke(
                 root,
@@ -171,72 +187,101 @@ export const runRejectsInvalidAndUnusedAllowAxioms = () =>
                   `Invalid --allow-axiom: ${bad}`
                 );
             }
-            const litBase =
-              "axiom Own.«a b» : True\naxiom Own.«*» : True\naxiom Own.good : True\n";
-            const litHead =
-              `${litBase}theorem litSpace : True := Own.«a b»\n` +
-              "theorem litStar : True := Own.«*»\n";
-            const litOk = yield* compare(
-              root,
-              litBase,
-              litHead,
-              ["Own.«a b»", "Own.«*»"],
-              hashes,
-              true
-            );
+          }),
+      });
+      assert.strictEqual(
+        validationVerdict._tag,
+        "Passed",
+        JSON.stringify(validationVerdict)
+      );
+      assert.strictEqual(validationVerdict.runs, 2);
+      const litBase =
+        "axiom Own.«a b» : True\naxiom Own.«*» : True\naxiom Own.good : True\n";
+      const litHead =
+        `${litBase}theorem litSpace : True := Own.«a b»\n` +
+        "theorem litStar : True := Own.«*»\n";
+      const litOnlyHead =
+        `${litBase}theorem litStar : True := Own.«*»\n` +
+        "theorem other : True := Own.good\n";
+      const stable = "axiom Own.old : True\ntheorem kept : True := Own.old\n";
+      const tasks = Arr.flatMap([true, false] as const, (hashes) => [
+        {
+          key: `${String(hashes)}:result`,
+          base: before,
+          head: after,
+          names: ["Own.good", ...unused],
+          hashes,
+        },
+        {
+          key: `${String(hashes)}:litOk`,
+          base: litBase,
+          head: litHead,
+          names: ["Own.«a b»", "Own.«*»"],
+          hashes,
+        },
+        {
+          key: `${String(hashes)}:litOnly`,
+          base: litBase,
+          head: litOnlyHead,
+          names: ["Own.«*»"],
+          hashes,
+        },
+        {
+          key: `${String(hashes)}:stale`,
+          base: stable,
+          head: stable,
+          names: ["Own.old"],
+          hashes,
+        },
+      ]);
+      const outcomes = new Map(
+        yield* Effect.forEach(
+          tasks,
+          (task) =>
+            Effect.result(
+              invoke(root, task.base, task.head, task.names, task.hashes, true)
+            ).pipe(Effect.map((outcome) => [task.key, outcome] as const)),
+          { concurrency: 4 }
+        )
+      );
+      const verdict = yield* exhaustive({
+        axes: { hashes: [true, false] },
+        prop: ({ hashes }) =>
+          Effect.sync(() => {
+            const take = (tag: string) => {
+              const outcome = outcomes.get(`${String(hashes)}:${tag}`);
+              assert.isDefined(outcome);
+              if (outcome === undefined) throw new Error(`Missing ${tag}`);
+              return assertOutcome(outcome);
+            };
+            const litOk = take("litOk");
             assert.strictEqual(litOk.exitCode, 0, litOk.output);
-            const litDecoded = Schema.decodeResult(report)(litOk.output);
+            const litDecoded = decodeReport(litOk.output);
             assert.isTrue(Result.isSuccess(litDecoded), litOk.output);
             if (Result.isSuccess(litDecoded))
               assert.strictEqual(litDecoded.success.acceptedAxiomUseCount, 2);
-            const litOnlyHead =
-              `${litBase}theorem litStar : True := Own.«*»\n` +
-              "theorem other : True := Own.good\n";
-            const litOnly = yield* compare(
-              root,
-              litBase,
-              litOnlyHead,
-              ["Own.«*»"],
-              hashes,
-              true
-            );
+            const litOnly = take("litOnly");
             assert.strictEqual(
               litOnly.exitCode,
               hashes ? 1 : 2,
               litOnly.output
             );
             assert.include(litOnly.output, "axiom dependency: Own.good");
-            const litOnlyDecoded = Schema.decodeResult(report)(litOnly.output);
+            const litOnlyDecoded = decodeReport(litOnly.output);
             assert.isTrue(Result.isSuccess(litOnlyDecoded), litOnly.output);
             if (Result.isSuccess(litOnlyDecoded))
               assert.deepStrictEqual(litOnlyDecoded.success.acceptedAxiomUses, [
                 { declaration: "litStar", axiom: "Own.«*»" },
               ]);
-            const stable =
-              "axiom Own.old : True\ntheorem kept : True := Own.old\n";
-            const stale = yield* compare(
-              root,
-              stable,
-              stable,
-              ["Own.old"],
-              hashes,
-              true
-            );
+            const stale = take("stale");
             assert.strictEqual(stale.exitCode, 1, stale.output);
             assert.include(
               stale.output,
               "Invalid or unused --allow-axiom: Own.old"
             );
-            const result = yield* compare(
-              root,
-              before,
-              after,
-              ["Own.good", ...unused],
-              hashes,
-              true
-            );
+            const result = take("result");
             assert.strictEqual(result.exitCode, 1, result.output);
-            const decoded = Schema.decodeResult(report)(result.output);
+            const decoded = decodeReport(result.output);
             assert.isTrue(Result.isSuccess(decoded), result.output);
             if (Result.isSuccess(decoded)) {
               const r = decoded.success;

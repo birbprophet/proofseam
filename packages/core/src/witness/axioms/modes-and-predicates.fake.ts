@@ -17,14 +17,41 @@ export const runModuleDependenciesBothModes = () =>
   Effect.scoped(
     Effect.gen(function* () {
       const root = yield* workspace;
+      const cases = [true, false] as const;
+      const prepared = Arr.map(cases, (changes) => {
+        const basePath = path.join(root, `base-${changes}`);
+        const headPath = path.join(root, `head-${changes}`);
+        const base = project(basePath, false, changes);
+        const head = project(headPath, true, changes);
+        return { changes, base, head, input: { basePath, headPath } };
+      });
+      const byChanges = new Map(
+        yield* Effect.forEach(
+          prepared,
+          (item) =>
+            Effect.all(
+              [
+                Effect.result(diffLeanSpecs(item.input)),
+                Effect.result(verifyStatementImmutability(item.input)),
+              ],
+              { concurrency: 2 }
+            ).pipe(
+              Effect.map(
+                ([full, hashes]) =>
+                  [item.changes, { ...item, full, hashes }] as const
+              )
+            ),
+          { concurrency: 2 }
+        )
+      );
       const verdict = yield* exhaustive({
-        axes: { changes: [true, false] },
+        axes: { changes: cases },
         prop: ({ changes }) =>
-          Effect.gen(function* () {
-            const basePath = path.join(root, `base-${changes}`);
-            const headPath = path.join(root, `head-${changes}`);
-            const base = project(basePath, false, changes);
-            const head = project(headPath, true, changes);
+          Effect.sync(() => {
+            const entry = byChanges.get(changes);
+            assert.isDefined(entry);
+            if (entry === undefined) return;
+            const { base, head, full, hashes } = entry;
             const expected: Array<string> = [];
             for (const [name, ax] of head.uses)
               if (
@@ -41,14 +68,6 @@ export const runModuleDependenciesBothModes = () =>
                 expected.push(
                   `${name}: ${base.types.has(name) ? "axiom modified" : "new axiom"}`
                 );
-            const input = { basePath, headPath };
-            const [full, hashes] = yield* Effect.all(
-              [
-                Effect.result(diffLeanSpecs(input)),
-                Effect.result(verifyStatementImmutability(input)),
-              ],
-              { concurrency: 2 }
-            );
             assert.isTrue(
               Result.isSuccess(full),
               Result.isFailure(full) ? full.failure.message : ""
@@ -90,38 +109,56 @@ export const runScopedOutOfScopeAxioms = () =>
   Effect.scoped(
     Effect.gen(function* () {
       const root = yield* workspace;
-      const verdict = yield* exhaustive({
-        axes: { changes: [true, false] },
-        prop: ({ changes }) =>
-          Effect.gen(function* () {
-            const basePath = path.join(root, `scoped-base-${changes}`);
-            const headPath = path.join(root, `scoped-head-${changes}`);
-            fs.mkdirSync(basePath);
-            fs.mkdirSync(headPath);
-            fs.writeFileSync(
-              path.join(basePath, "Lib.lean"),
-              "axiom Lib.ax : True\n"
-            );
-            fs.writeFileSync(
-              path.join(basePath, "Spec.lean"),
-              "import Lib\ntheorem Spec.claim : True := Lib.ax\n"
-            );
-            fs.writeFileSync(
-              path.join(headPath, "Lib.lean"),
-              `axiom Lib.ax : ${changes ? "False" : "True"}\n`
-            );
-            fs.writeFileSync(
-              path.join(headPath, "Spec.lean"),
-              `import Lib\ntheorem Spec.claim : True := ${changes ? "Lib.ax.elim" : "Lib.ax"}\n`
-            );
-            const input = { basePath, headPath, specRoots: ["Spec"] };
-            const [full, hashes] = yield* Effect.all(
+      const cases = [true, false] as const;
+      const prepared = Arr.map(cases, (changes) => {
+        const basePath = path.join(root, `scoped-base-${changes}`);
+        const headPath = path.join(root, `scoped-head-${changes}`);
+        fs.mkdirSync(basePath);
+        fs.mkdirSync(headPath);
+        fs.writeFileSync(
+          path.join(basePath, "Lib.lean"),
+          "axiom Lib.ax : True\n"
+        );
+        fs.writeFileSync(
+          path.join(basePath, "Spec.lean"),
+          "import Lib\ntheorem Spec.claim : True := Lib.ax\n"
+        );
+        fs.writeFileSync(
+          path.join(headPath, "Lib.lean"),
+          `axiom Lib.ax : ${changes ? "False" : "True"}\n`
+        );
+        fs.writeFileSync(
+          path.join(headPath, "Spec.lean"),
+          `import Lib\ntheorem Spec.claim : True := ${changes ? "Lib.ax.elim" : "Lib.ax"}\n`
+        );
+        return { changes, input: { basePath, headPath, specRoots: ["Spec"] } };
+      });
+      const byChanges = new Map(
+        yield* Effect.forEach(
+          prepared,
+          (item) =>
+            Effect.all(
               [
-                Effect.result(diffLeanSpecs(input)),
-                Effect.result(verifyStatementImmutability(input)),
+                Effect.result(diffLeanSpecs(item.input)),
+                Effect.result(verifyStatementImmutability(item.input)),
               ],
               { concurrency: 2 }
-            );
+            ).pipe(
+              Effect.map(
+                ([full, hashes]) => [item.changes, { full, hashes }] as const
+              )
+            ),
+          { concurrency: 2 }
+        )
+      );
+      const verdict = yield* exhaustive({
+        axes: { changes: cases },
+        prop: ({ changes }) =>
+          Effect.sync(() => {
+            const entry = byChanges.get(changes);
+            assert.isDefined(entry);
+            if (entry === undefined) return;
+            const { full, hashes } = entry;
             assert.isTrue(
               Result.isSuccess(full),
               Result.isFailure(full) ? full.failure.message : ""
@@ -180,17 +217,31 @@ export const runPredicateWeakeningThroughTypes = () =>
           extraGap ? "\n\n" : "\n"
         );
       };
-      const verdict = yield* exhaustive({
-        axes: { weakened: [true, false] },
-        prop: ({ weakened }) =>
-          Effect.gen(function* () {
-            const basePath = path.join(root, `ctor-base-${weakened}.lean`);
-            const headPath = path.join(root, `ctor-head-${weakened}.lean`);
-            fs.writeFileSync(basePath, render(false, false));
-            fs.writeFileSync(headPath, render(weakened, true));
-            const outcome = yield* Effect.result(
+      const cases = [true, false] as const;
+      const prepared = Arr.map(cases, (weakened) => {
+        const basePath = path.join(root, `ctor-base-${weakened}.lean`);
+        const headPath = path.join(root, `ctor-head-${weakened}.lean`);
+        fs.writeFileSync(basePath, render(false, false));
+        fs.writeFileSync(headPath, render(weakened, true));
+        return { weakened, basePath, headPath };
+      });
+      const byWeakened = new Map(
+        yield* Effect.forEach(
+          prepared,
+          ({ weakened, basePath, headPath }) =>
+            Effect.result(
               verifyStatementImmutability({ basePath, headPath })
-            );
+            ).pipe(Effect.map((outcome) => [weakened, outcome] as const)),
+          { concurrency: 2 }
+        )
+      );
+      const verdict = yield* exhaustive({
+        axes: { weakened: cases },
+        prop: ({ weakened }) =>
+          Effect.sync(() => {
+            const outcome = byWeakened.get(weakened);
+            assert.isDefined(outcome);
+            if (outcome === undefined) return;
             assert.isTrue(
               Result.isSuccess(outcome),
               Result.isFailure(outcome) ? outcome.failure.message : ""

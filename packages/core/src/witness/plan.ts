@@ -177,6 +177,7 @@ const writeModArts = (
   );
 
 const encodeAxioms = S.encodeSync(S.fromJsonString(S.Array(S.String)));
+const decodeRaw = S.decodeEffect(S.fromJsonString(Raw));
 
 export const runLean = ({
   allowAxioms = [],
@@ -213,19 +214,6 @@ export const runLean = ({
     if (amb) return yield* err(amb);
     const lpOf = (hs: SArr) =>
       A.join(dedupeP([...hs, ...depRo, j(rt.sr, "lib/lean")]), p.delimiter);
-    const pureKey = (m: string, src: string): string | undefined => {
-      if (
-        c[3] !== undefined ||
-        depRo.length > 0 ||
-        pl.im(src).length > 0 ||
-        !PURE_MOD_NAME_RE.test(m) ||
-        IMPURE_SRC_RE.test(src)
-      )
-        return undefined;
-      return createHash("sha256")
-        .update(`${rt.sr}\0${A.join(opts, "\0")}\0${m}\0${src}`)
-        .digest("hex");
-    };
     const compDirect = (
       d: string,
       m: string,
@@ -288,16 +276,19 @@ export const runLean = ({
       src: string,
       ro: SArr,
       lp: SArr,
-      singleThread: boolean
+      singleThread: boolean,
+      key: string | undefined
     ): E.Effect<void, WitnessError | GateHit> => {
-      const key = pureKey(m, src);
       if (key === undefined) return compDirect(d, m, src, ro, lp, singleThread);
       const hit = pureModCache.get(key);
       if (hit !== undefined) return writeModArts(d, m, hit);
       const inflight = pureModInflight.get(key);
       if (inflight !== undefined)
         return Def.await(inflight).pipe(
-          E.flatMap((arts) => writeModArts(d, m, arts))
+          E.flatMap((arts) => writeModArts(d, m, arts)),
+          E.catchTag("GateHit", () =>
+            compDirect(d, m, src, ro, lp, singleThread)
+          )
         );
       const def = Def.makeUnsafe<
         ReadonlyArray<ModArtEntry>,
@@ -389,11 +380,73 @@ export const runLean = ({
     };
     pushSide("b", bD, pl.bR, pl.bD, bDSet, pl.bSrc);
     pushSide("h", hD, pl.hR, pl.hD, hDSet, pl.hSrc);
+    const taskById = new Map(A.map(tasks, (t) => [t.id, t] as const));
+    const keyOf = new Map<string, string | undefined>();
+    const visiting = new Set<string>();
+    const depTaskId = (dir: string, dep: string): string | undefined => {
+      if (dir === uD) return shSet.has(dep) ? `u:${dep}` : undefined;
+      if (dir === bD) {
+        if (bDSet.has(dep)) return `b:${dep}`;
+        return shSet.has(dep) ? `u:${dep}` : undefined;
+      }
+      if (hDSet.has(dep)) return `h:${dep}`;
+      return shSet.has(dep) ? `u:${dep}` : undefined;
+    };
+    const resolvePureKey = (id: string): string | undefined => {
+      if (keyOf.has(id)) return keyOf.get(id);
+      if (visiting.has(id)) return undefined;
+      const t = taskById.get(id);
+      if (
+        t === undefined ||
+        c[3] !== undefined ||
+        depRo.length > 0 ||
+        !PURE_MOD_NAME_RE.test(t.mod) ||
+        IMPURE_SRC_RE.test(t.src)
+      ) {
+        keyOf.set(id, undefined);
+        return undefined;
+      }
+      visiting.add(id);
+      const depParts: Array<string> = [];
+      let allPure = true;
+      for (const dep of pl.im(t.src)) {
+        const depId = depTaskId(t.dir, dep);
+        const depKey = depId === undefined ? undefined : resolvePureKey(depId);
+        if (depKey === undefined) {
+          allPure = false;
+          break;
+        }
+        depParts.push(`${dep}=${depKey}`);
+      }
+      visiting.delete(id);
+      if (!allPure) {
+        keyOf.set(id, undefined);
+        return undefined;
+      }
+      const h = createHash("sha256");
+      for (const part of [rt.sr, drv, ...opts, t.mod, t.src, ...depParts]) {
+        h.update(String(part.length));
+        h.update("\0");
+        h.update(part);
+        h.update("\0");
+      }
+      const key = h.digest("hex");
+      keyOf.set(id, key);
+      return key;
+    };
     const singleThread = rt.vitest || tasks.length > 1;
     yield* scheduleDag({
       nodes: tasks,
       run: (t) =>
-        comp(t.dir, t.mod, t.src, t.ro, t.lp, singleThread).pipe(
+        comp(
+          t.dir,
+          t.mod,
+          t.src,
+          t.ro,
+          t.lp,
+          singleThread,
+          resolvePureKey(t.id)
+        ).pipe(
           E.andThen(
             t.dir === uD
               ? E.gen(function* () {
@@ -425,8 +478,7 @@ export const runLean = ({
     });
     const lns = A.filter(Str.split("\n")(out), Str.startsWith(`PSW:${n}:`));
     if (lns.length !== 1) return yield* err("Invalid witness output");
-    const dec = S.decodeEffect(S.fromJsonString(Raw));
     const raw = Str.slice(5 + n.length)(lns[0] ?? "");
-    return yield* dec(raw).pipe(E.mapError((e) => err(String(e))));
+    return yield* decodeRaw(raw).pipe(E.mapError((e) => err(String(e))));
   }).pipe(E.ensuring(E.sync(() => (st ? rm(st) : undefined))));
 };

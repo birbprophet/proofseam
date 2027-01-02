@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { runCli } from "../index.ts";
+import { type CliResult, runCli, type WitnessError } from "../index.ts";
 
 const proofs = ["True.intro", "firstAx", "secondAx"] as const;
 
@@ -124,7 +124,7 @@ export const workspace = Effect.acquireRelease(
   (dir) => Effect.sync(() => fs.rmSync(dir, { recursive: true, force: true }))
 );
 
-export const report = Schema.fromJsonString(
+const report = Schema.fromJsonString(
   Schema.Struct({
     acceptedAxiomUseCount: Schema.Int,
     acceptedAxiomUses: Schema.Array(
@@ -135,6 +135,10 @@ export const report = Schema.fromJsonString(
   })
 );
 
+export const decodeReport = Schema.decodeResult(report);
+
+let sideSeq = 0;
+
 const invoke = (
   root: string,
   base: string,
@@ -143,8 +147,10 @@ const invoke = (
   hashes: boolean,
   json: boolean
 ) => {
+  sideSeq += 1;
+  const id = String(sideSeq);
   const paths = Arr.map([base, head], (source, i) => {
-    const file = path.join(root, `Side${String(i)}.lean`);
+    const file = path.join(root, `Side${id}_${String(i)}.lean`);
     fs.writeFileSync(file, source);
     return file;
   });
@@ -157,23 +163,15 @@ const invoke = (
   ]);
 };
 
-const compare = (
-  root: string,
-  base: string,
-  head: string,
-  names: ReadonlyArray<string>,
-  hashes: boolean,
-  json: boolean
-) =>
-  Effect.gen(function* () {
-    const outcome = yield* Effect.result(
-      invoke(root, base, head, names, hashes, json)
-    );
-    assert.isTrue(
-      Result.isSuccess(outcome),
-      Result.isFailure(outcome) ? outcome.failure.message : ""
-    );
-    return yield* Effect.fromResult(outcome);
-  });
+const assertOutcome = (
+  outcome: Result.Result<CliResult, WitnessError>
+): CliResult => {
+  assert.isTrue(
+    Result.isSuccess(outcome),
+    Result.isFailure(outcome) ? outcome.failure.message : ""
+  );
+  if (Result.isFailure(outcome)) throw new Error(outcome.failure.message);
+  return outcome.success;
+};
 
-export const axiomsOps = { compare, invoke, project };
+export const axiomsOps = { assertOutcome, invoke, project };
