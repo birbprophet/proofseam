@@ -1,0 +1,353 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/option-scanner.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/statement-inspect.ts",
+        "packages/core/src/verifier/lean-option-corpus.fake.ts",
+        "packages/core/src/verifier/lean-driver/input-policy.ts",
+        "packages/core/src/verifier/statement-inspect/scan.ts",
+        "packages/core/src/verifier/statement-inspect/output.ts",
+        "packages/core/src/verifier/statement-inspect/driver.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "(!value && Arr.some(SAFE_OPTIONS_OFF,",
+          "replace": "(Arr.some(SAFE_OPTIONS_OFF,",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "(p) => Str.startsWith(p)(name)",
+          "replace": "(p) => Str.includes(p)(name)",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
+          "find": "(?:true|false)(?![\\p{L}\\p{N}_'!?.«])",
+          "replace": "(?:true|false)",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
+          "find": "isSafeLeanOption({ name, value: value === \"true\" })",
+          "replace": "true",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "/^[1-9][0-9]*$/u.test(digits) &&",
+          "replace": "/^[0-9]+$/u.test(digits) &&",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "(o) => o.name === name && Number(digits) <= o.max",
+          "replace": "(o) => o.name === name",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/input-policy.ts",
+          "find": "(o) => o.name === name && Number(digits) <= o.max",
+          "replace": "(o) => Number(digits) <= o.max",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
+          "find": "/[0-9]+(?![\\p{L}\\p{N}_'!?.«])/uy",
+          "replace": "/[0-9]+/uy",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-inspect/scan.ts",
+          "find": "isBoundedLeanOption({ name, digits })",
+          "replace": "true",
+          "killedBy": "source scanner admits exactly the allowlisted options through comments and line breaks"
+        }
+      ]
+    },
+    "packages/core/src/verifier/choice-spec-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/choice-spec.mbt.test.ts",
+        "packages/core/src/verifier/driver-batch.fake.ts",
+        "packages/core/src/verifier/choice-spec-3.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-4.mbt.test.ts",
+        "packages/core/src/verifier/choice-spec-5.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/olean-entries.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "(targetType d.type).isSort ||",
+          "replace": "false ||",
+          "killedBy": "allows Classical.choice in uncompiled specifications and in no executable definition"
+        }
+      ]
+    },
+    "packages/core/src/verifier/simp-entry.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-driver/olean-checks.ts",
+        "packages/core/src/verifier/lean-driver/olean-entries.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "stored.keys == built.keys &&",
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "stored.perm == built.perm &&",
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "stored.post == built.post &&",
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "stored.rfl == built.rfl &&",
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "stored.backwardRfl == built.backwardRfl &&",
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "stored.levelParams == built.levelParams &&",
+          "replace": "true &&",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "| some a, some b => a == b",
+          "replace": "| some _, some _ => true",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/olean-entries.ts",
+          "find": "return built.any (sameSimpTheorem (← getEnv) stored)",
+          "replace": "return !built.isEmpty",
+          "killedBy": "accepts a simp entry only when it equals the entry Lean rebuilds from its theorem"
+        }
+      ]
+    },
+    "packages/core/src/verifier/staged-exec.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/exhaustive.fake.ts",
+        "packages/core/src/staged-exec.ts",
+        "packages/core/src/staged-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;",
+          "replace": "constants.O_RDONLY | constants.O_NONBLOCK;",
+          "killedBy": "admits only the bytes, file type, and path that were verified"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "exec.sha256 === identity.sha256",
+          "replace": "true",
+          "killedBy": "admits only the bytes, file type, and path that were verified"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "st.isFile() && (st.mode & 0o111) !== 0",
+          "replace": "st.isFile()",
+          "killedBy": "admits only the bytes, file type, and path that were verified"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "PINS.set(command, identity).set(exec.path, identity);",
+          "replace": "PINS.set(exec.path, identity);",
+          "killedBy": "admits only the bytes, file type, and path that were verified"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "known === undefined || known.path === path",
+          "replace": "true",
+          "killedBy": "admits only the bytes, file type, and path that were verified"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Result.fail(refuseExec({ code: \"unverified\", path: command }))",
+          "replace": "resolveStagedExec(command)",
+          "killedBy": "admits only the bytes, file type, and path that were verified"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "if (!isBelow({ root: i.root, path: i.command }))",
+          "replace": "if (true)",
+          "killedBy": "rebuilds every directory above the executable and preserves its neighbours"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "      if (name === next) continue;\n",
+          "replace": "",
+          "killedBy": "rebuilds every directory above the executable and preserves its neighbours"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "return [\"--symlink\", readlinkSync(i.from), i.to];",
+          "replace": "return [`${i.bind(i.from)}-try`, i.from, i.to];",
+          "killedBy": "rebuilds every directory above the executable and preserves its neighbours"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "!Str.includes(P.join(from, name))(crowd.mentions)",
+          "replace": "true",
+          "killedBy": "rebuilds every directory above the executable and preserves its neighbours"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "names.length > i.crowded.limit",
+          "replace": "true",
+          "killedBy": "rebuilds every directory above the executable and preserves its neighbours"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": ": `${i.root}${P.sep}`",
+          "replace": ": i.root",
+          "killedBy": "rebuilds every directory above the executable and preserves its neighbours"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "(n + 1) * CHUNK_BYTES",
+          "replace": "(n + 1) * CHUNK_BYTES - 1",
+          "killedBy": "feeds the sandbox exactly the verified buffer whatever happens to the host file"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.join(Arr.map(tokens, Str.concat(\"\\0\")), \"\")",
+          "replace": "Arr.join(tokens, \"\\0\")",
+          "killedBy": "frames staging arguments so that each one is read back unchanged"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.some([...inline, ...run], Str.includes(\"\\0\"))",
+          "replace": "false",
+          "killedBy": "frames staging arguments so that each one is read back unchanged"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "Arr.some([...inline, ...run], Str.includes(\"\\0\"))",
+          "replace": "Arr.some(inline, Str.includes(\"\\0\"))",
+          "killedBy": "frames staging arguments so that each one is read back unchanged"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "tokens.length <= ARG_LIMIT",
+          "replace": "tokens.length < ARG_LIMIT",
+          "killedBy": "keeps every packed stage within the bwrap argument cap and refuses the rest"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "1 + args.length + tokens.length",
+          "replace": "args.length + tokens.length",
+          "killedBy": "keeps every packed stage within the bwrap argument cap and refuses the rest"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    \"--chmod\",\n    \"0500\",\n    FILL_DONE,\n",
+          "replace": "",
+          "killedBy": "keeps every packed stage within the bwrap argument cap and refuses the rest"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "    ...Arr.flatMap(parents, (dir) => [\"--dir\", dir]),\n",
+          "replace": "",
+          "killedBy": "keeps every packed stage within the bwrap argument cap and refuses the rest"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "flag === \"--symlink\" && isBelow({ root: i.alias, path: source })",
+          "replace": "flag === \"--symlink\"",
+          "killedBy": "fills a held view with exactly the links into the crowded alias"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "mkdirSync(`${i.root}${FILL_DONE}`);",
+          "replace": "mkdirSync(`${i.root}${FILL_DONE}`, { recursive: true });",
+          "killedBy": "fills a held view with exactly the links into the crowded alias"
+        },
+        {
+          "file": "packages/core/src/staged-exec.ts",
+          "find": "  \"--remount-ro\",\n  \"/\",\n",
+          "replace": "",
+          "killedBy": "mounts the staged executable read-only and seals the private root"
+        },
+        {
+          "file": "packages/core/src/exhaustive.fake.ts",
+          "find": "failed\n            ? Effect.void",
+          "replace": "failed || combination[\"marker\"] === \"dir\"\n            ? Effect.void",
+          "killedBy": "fills a held view with exactly the links into the crowded alias"
+        }
+      ]
+    },
+    "packages/core/src/verifier/independent-kernel-receipt.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
+        "packages/core/src/contract/receipt-reference.fake.ts",
+        "packages/core/src/verifier/independent-kernel-receipt-2.mbt.test.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "                      ...(secret === undefined ? {} : { secret }),\n",
+          "replace": "",
+          "killedBy": "derives the quorum receipt from an authenticated parent and never copies its tag"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "if (c.receiptHmacKey !== undefined && !C.isUsableHmacKey(c.receiptHmacKey))",
+          "replace": "if (false)",
+          "killedBy": "derives the quorum receipt from an authenticated parent and never copies its tag"
+        },
+        {
+          "file": "packages/core/src/verifier/independent-kernel.ts",
+          "find": "return host.withReceipt(stage.report, derived.success);",
+          "replace": "return host.withReceipt(stage.report, { ...stage.report.receipt, ...derived.success });",
+          "killedBy": "derives the quorum receipt from an authenticated parent and never copies its tag"
+        }
+      ]
+    },
+    "packages/core/src/verifier/independent-kernel-signing.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/independent-kernel.ts",
+        "packages/core/src/staged-harness.fake.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "report: signAudit(stage.report, cfg.receiptHmacKey),",
+          "replace": "report: stage.report,",
+          "killedBy": "signs the audited parent with the configured key and emits an untagged receipt without one"
+        }
+      ]
+    }
+  }
+}

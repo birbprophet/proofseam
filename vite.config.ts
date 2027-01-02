@@ -217,7 +217,15 @@ export default defineConfig({
     "*.{json,jsonc,css,html,md,toml}": "vp fmt --no-error-on-unmatched-pattern",
     "*.rs": "rustfmt",
   },
-  fmt: fmt({ ignores }),
+  fmt: {
+    ...fmt({ ignores }),
+    overrides: [
+      {
+        files: ["packages/ops/src/tcb-manifest-guard/tcb.manifest.json"],
+        options: { objectWrap: "collapse", printWidth: 140 },
+      },
+    ],
+  },
   lint: lint({
     ignores,
     scriptFiles: [

@@ -9,6 +9,10 @@ import { scanLean } from "./scan.ts";
 export const DRIVER_PATH = "packages/core/src/verifier/lean-driver.ts";
 export const DRIVER_PATHS = [
   DRIVER_PATH,
+  "packages/core/src/verifier/lean-driver/input-policy.ts",
+  "packages/core/src/verifier/lean-driver/universality.ts",
+  "packages/core/src/verifier/lean-driver/olean-entries.ts",
+  "packages/core/src/verifier/lean-driver/premises.ts",
   "packages/core/src/verifier/lean-driver/driver-main.ts",
   "packages/core/src/verifier/lean-driver/olean-checks.ts",
   "packages/core/src/verifier/lean-driver/vacuity-checks.ts",

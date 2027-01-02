@@ -1,0 +1,390 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/kcheck-rules-5-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/env.rs",
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "rust/proofseam-kcheck-core/src/whnf.rs",
+        "rust/proofseam-kcheck-core/src/infer.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/signature.rs",
+        "packages/core/src/verifier/kcheck-rules-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-rules-2-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/conformance/rules.rs",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "rust/proofseam-kcheck/tests/support/xorshift.rs",
+        "packages/core/src/verifier/kcheck-rules-3-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-rules-4-mutants.mbt.test.ts",
+        "packages/core/src/verifier/kcheck-rules-6-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/conformance.rs",
+        "rust/proofseam-kcheck/vectors/conformance/part-01.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-02.ndjson",
+        "rust/proofseam-kcheck/vectors/conformance/part-03.ndjson"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "if term == constant {\n                    return Ok(true);",
+          "replace": "if true || term == constant {\n                    return Ok(true);",
+          "killedBy": "proofseam-kcheck-core kernel rule-law Rust suite passes every Rust multi-seed kernel rule-law property test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/whnf.rs",
+          "find": "*arg = instantiate_rev(self.exprs, *arg, &values)?;",
+          "replace": "let _ = (&arg, &values);",
+          "killedBy": "proofseam-kcheck-core kernel rule-law Rust suite passes every Rust multi-seed kernel rule-law property test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/defeq.rs",
+          "find": "Ok(self.env.primitives.contains(\"Nat\") && self.is_def_eq_const(left, right)?)",
+          "replace": "Ok(left == right || !self.env.primitives.contains(\"Nat\"))",
+          "killedBy": "proofseam-kcheck-core kernel rule-law Rust suite passes every Rust multi-seed kernel rule-law property test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/kcheck-session-mutants.mbt.test.ts": {
+      "covers": [
+        "rust/proofseam-kcheck-core/src/check.rs",
+        "rust/proofseam-kcheck-core/src/state.rs",
+        "rust/proofseam-kcheck-core/src/table.rs",
+        "rust/proofseam-kcheck-core/src/defeq.rs",
+        "packages/core/src/verifier/kcheck-mutant-harness.fake.ts",
+        "rust/proofseam-kcheck/tests/support/snapshot.rs",
+        "packages/core/src/verifier/kcheck-session-2-mutants.mbt.test.ts",
+        "rust/proofseam-kcheck/tests/session_boundary.rs",
+        "rust/proofseam-kcheck/tests/mirror/mod.rs",
+        "rust/proofseam-kcheck/vectors/session-boundary.ndjson"
+      ],
+      "breaks": [
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "self.evict_caches(CacheEvictionPolicy::All);",
+          "replace": "self.evict_caches(CacheEvictionPolicy::WhnfOnly);",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "            &mut self.unequal,\n            &mut self.unit_like,",
+          "replace": "            &mut self.unit_like,",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "&mut self.core_cache,\n                    &mut self.cheap_cache,\n                ] {",
+          "replace": "&mut self.cheap_cache,\n                ] {",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "for slot in [&mut self.checked_types, &mut self.inferred_types] {",
+          "replace": "for slot in [&mut self.inferred_types] {",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "for slot in [&mut self.checked_types, &mut self.inferred_types] {",
+          "replace": "for slot in [&mut self.checked_types] {",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "for slot in [&mut self.equal, &mut self.unequal] {",
+          "replace": "for slot in [&mut self.equal] {",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/state.rs",
+          "find": "slot.retain(|key| key & 1 == 0);",
+          "replace": "slot.retain(|key| key & 1 == 1);",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        },
+        {
+          "file": "rust/proofseam-kcheck-core/src/table.rs",
+          "find": "&& keep(entry.0) && self.store(entry) {",
+          "replace": "&& (true || keep(entry.0)) && self.store(entry) {",
+          "killedBy": "proofseam-kcheck-core cache, session, and rollback Rust suite passes every Rust session_boundary multi-seed cache and rollback test"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-abort.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "if strict then m else try m",
+          "replace": "if false then m else try m",
+          "killedBy": "splitting a refuted claim aborts the audit when instance search exhausts its budget"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "  if strict then check else",
+          "replace": "  if false then check else",
+          "killedBy": "splitting a refuted claim aborts the audit when instance search exhausts its budget"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-premise.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if needed.any (·.containsFVar x.fvarId!) then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "#[conclusion, fields]",
+          "replace": "#[fields]",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "let scope := if strict then lctx else",
+          "replace": "let scope := if false then lctx else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "  if isOpen then\n    if let",
+          "replace": "  if isClaim then\n    if let",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "isKnownInhabited env cSet q (strict := true)",
+          "replace": "isKnownInhabited env cSet q",
+          "killedBy": "separates refuted claims from contradictory premises"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-conjunction.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "for (part, branch, _) in ← conclusionTypes ci.type \".\" do",
+          "replace": "for (part, branch, _) in [(ci.type, \".\", (#[] : Array String))] do",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "if t.isAppOfArity \\`Exists 2 then",
+          "replace": "if false then",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "t.isAppOfArity \\`Or 2 || t.isAppOfArity \\`Iff 2 then",
+          "replace": "t.isAppOfArity \\`Iff 2 then",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "t.isAppOfArity \\`Or 2 || t.isAppOfArity \\`Iff 2 then",
+          "replace": "t.isAppOfArity \\`Or 2 then",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "return (outcome.1, \"vacuous\", (branch.drop 1).toString)",
+          "replace": "return (outcome.1, \"vacuous\", \"\")",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "premiseTelescope part (unfold := branch == \".\") fun conclusion",
+          "replace": "premiseTelescope part fun conclusion",
+          "killedBy": "classifies nested conclusions by the satisfiability of their local equalities"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/vacuity-premise.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims) do",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "  if n == \\`Iff then return none\n",
+          "replace": "",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if !(← Meta.isProp xt) || needed.any (·.containsFVar x.fvarId!) then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "if isIdle then (! ·) <$> isKnownInhabited env cSet q (strict := true) else",
+          "replace": "if isIdle then pure false else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/vacuity-premise.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "(! ·) <$> isKnownInhabited env cSet q (strict := true) else",
+          "replace": "pure true else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "return !(e.isAppOfArity \\`Not 1 || e.isAppOfArity \\`Ne 3)",
+          "replace": "return true",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "then refutedPremises [t.getArg! 0] xs #[] k else",
+          "replace": "then k xs #[] else",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "let isFalse ← literalFalse q",
+          "replace": "let isFalse := false",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/vacuity-premise.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "if i ≥ ambientCount || needed.any (·.containsFVar x.fvarId!) then",
+          "replace": "if i ≥ ambientCount then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "ctor.numFields == 0 || args.size",
+          "replace": "args.size",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": " || args.size != ind.numParams then",
+          "replace": " then",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "(if absurd then mkConst \\`False else q)",
+          "replace": "q",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "(← premiseSets all claims) ++ fieldSets do",
+          "replace": "(← premiseSets all claims).take (if fieldSets.isEmpty then all.size + 1 else 0) ++ fieldSets do",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        }
+      ]
+    },
+    "packages/core/src/verifier/vacuity-premise-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/vacuity-premise.mbt.test.ts",
+        "packages/core/src/tape-replay.fake.ts",
+        "packages/core/src/verifier/vacuity-premise-2.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-3.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-4.mbt.test.ts",
+        "packages/core/src/verifier/vacuity-premise-6.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+        "packages/core/src/verifier/lean-driver/premises.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "while let some next ← Meta.delta? cur do",
+          "replace": "while let some next := (none : Option Expr) do",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "refutedPremises (w.getArg! 0 :: w.getArg! 1 :: rest)",
+          "replace": "refutedPremises (w.getArg! 1 :: rest)",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "premiseTelescope (b.instantiate1 x) k (xs.push x)",
+          "replace": "premiseTelescope (b.instantiate1 x) k xs",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-driver/premises.ts",
+          "find": "let vac ← goals.anyM (isVacuous env cSet)",
+          "replace": "let vac := false",
+          "killedBy": "classifies every premise shape directly with the vacuity predicate"
+        }
+      ]
+    }
+  }
+}

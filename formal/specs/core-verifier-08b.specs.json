@@ -1,0 +1,330 @@
+{
+  "mbt": {
+    "packages/core/src/verifier/meta-policy.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/lean-audit.ts",
+        "packages/core/src/verifier/lean-audit/closure.ts",
+        "packages/core/src/verifier/lean-audit/receipt.ts",
+        "packages/core/src/verifier/lean-audit/inspect.ts",
+        "packages/core/src/verifier/lean-audit/olean.ts",
+        "packages/core/src/verifier/types.ts",
+        "packages/core/src/verifier/statement-immutability.ts",
+        "packages/core/src/contract/receipt.ts",
+        "packages/core/src/contract/receipt/verification.ts",
+        "packages/core/src/contract/receipt/realization.ts",
+        "packages/core/src/contract/receipt/ledgers.ts",
+        "packages/core/src/contract/receipt/manifest.ts",
+        "packages/core/src/contract/receipt/digest.ts",
+        "packages/core/src/contract/receipt/signing.ts",
+        "packages/core/src/contract/receipt/evidence.ts",
+        "packages/core/src/contract/receipt/gate.ts",
+        "packages/core/src/verifier/statement-immutability/helpers.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (meta === true) metaRoots.add(root);",
+          "replace": "",
+          "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "...sortStr(Arr.map([...metaRoots], (root) => `meta:${root}`)),",
+          "replace": "",
+          "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (found.length !== 0 && found.length !== files.length)",
+          "replace": "if (false)",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (file !== realpathSync(file))",
+          "replace": "if (false)",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))",
+          "replace": "if (isLibraryToolchain(imp))",
+          "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, importer) && isLibraryToolchain(imp))",
+          "replace": "if (underMeta(metaRoots, importer))",
+          "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "spf(`External companion changed during verification: ${moduleName}`);",
+          "replace": "void moduleName;",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "`companion:${moduleName}\\0${c.suffix}\\0${c.sha256}`",
+          "replace": "`companion:${moduleName}\\0${c.suffix}`",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "return own.length === 0 ? [] :",
+          "replace": "return false ? [] :",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "? readCompanions({ dir, moduleName })",
+          "replace": "? []",
+          "killedBy": "stages, pins, and rechecks every companion file and refuses any that is missing, linked, or changed"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "  metaRoots.size === 0\n    ? source",
+          "replace": "  true\n    ? source",
+          "killedBy": "gives every combination of plain and meta roots its own policy digest and arms the driver only for meta roots"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (!metaDeps.modules.includes(ms) || audited.has(ms))",
+          "replace": "if (false)",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (audited.size !== metaDeps.modules.length)",
+          "replace": "if (false)",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (badAx(ax)) axErr(`Library module",
+          "replace": "if (false) axErr(`Library module",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "if (metaDeps.record !== \"\" && !closureSet.has(m) && isLibraryToolchain(m))",
+          "replace": "if (!closureSet.has(m) && isLibraryToolchain(m))",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "reused-loc=unmeasured${metaDeps.record}",
+          "replace": "reused-loc=unmeasured",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/verifier/types.ts",
+          "find": "const LIBRARY_TOOLCHAIN = sp(\"Init Std Lean\");",
+          "replace": "const LIBRARY_TOOLCHAIN = sp(\"Init Std Lean Lake\");",
+          "killedBy": "lets only modules of a meta root import Lean and unaudited Std modules"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "find": "reused = `${seg}; ${next}`;",
+          "replace": "reused = seg;",
+          "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "find": "if (META_DEPS_RE.test(next))",
+          "replace": "if (Str.startsWith(\"meta-deps=\")(next))",
+          "killedBy": "reports every added, changed, renamed, or relabelled meta dependency as an altered dependency"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": ": refuseCompanions({ dir, moduleName }),",
+          "replace": ": [],",
+          "killedBy": "refuses a plain module beside any companion file before staging it"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (present(P.join(dir, companionRel(moduleName, suffix))))",
+          "replace": "if (suffix !== \".ir\" && present(P.join(dir, companionRel(moduleName, suffix))))",
+          "killedBy": "refuses a plain module beside any companion file before staging it"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (false)",
+          "killedBy": "refuses every import path that leads from a plain root to a meta root or to Lean"
+        },
+        {
+          "file": "packages/core/src/verifier/olean-deps.ts",
+          "find": "if (underMeta(metaRoots, imp) && !underMeta(metaRoots, importer))",
+          "replace": "if (underMeta(metaRoots, imp))",
+          "killedBy": "refuses every import path that leads from a plain root to a meta root or to Lean"
+        },
+        {
+          "file": "packages/core/src/verifier/statement-immutability/helpers.ts",
+          "find": ": [C.reusedOleansEvidence(receipt.reusedOleans)]),",
+          "replace": ": []),",
+          "killedBy": "compares the reused oleans of a receipt whatever it claims"
+        },
+        {
+          "file": "packages/core/src/verifier/lean-audit/receipt.ts",
+          "find": "metaRoots: metaDeps.roots,",
+          "replace": "metaRoots: [],",
+          "killedBy": "requires one axiom row per library module and records each meta root in every claim"
+        },
+        {
+          "file": "packages/core/src/contract/receipt/verification.ts",
+          "find": "r.metaRoots.length === 0 ? \"\" :",
+          "replace": "true ? \"\" :",
+          "killedBy": "compares the reused oleans of a receipt whatever it claims"
+        }
+      ]
+    },
+    "packages/core/src/verifier/module-workers.mbt.test.ts": {
+      "covers": ["packages/core/src/verifier/module-workers.ts"],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (stamps.get(rel) !== stampOf(P.join(stageDir, rel)))",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (found.length !== stamps.size)",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "        checkStamps({ stageDir, stamps });\n",
+          "replace": "",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (lstatSync(file, { throwIfNoEntry: false })?.isFile() !== true)",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (built.tcbLoc !== tcbLoc + row[0])",
+          "replace": "if (false)",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "      String(tcbLoc),\n",
+          "replace": "      \"0\",\n",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "i.stdRoot ? \"std\" : \"partial\"",
+          "replace": "\"partial\"",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "[`${relOf(moduleName)}.olean`, ...companions],",
+          "replace": "[`${relOf(moduleName)}.olean`],",
+          "killedBy": "builds each module in its own worker and refuses any output that a worker should not have left"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (!parents.has(moduleName)) return i.checker(moduleName);",
+          "replace": "if (true) return i.checker(moduleName);",
+          "killedBy": "replays a module with submodules alone and trusts only a completed replay"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "Arr.join(Arr.take(parts, n), \".\")",
+          "replace": "Arr.join(Arr.take(parts, n + 1), \".\")",
+          "killedBy": "replays a module with submodules alone and trusts only a completed replay"
+        },
+        {
+          "file": "packages/core/src/verifier/module-workers.ts",
+          "find": "if (out !== `${nonce}:REPLAYED:${moduleName}\\n`)",
+          "replace": "if (false)",
+          "killedBy": "replays a module with submodules alone and trusts only a completed replay"
+        }
+      ]
+    },
+    "packages/core/src/verifier/module-graph.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/module-graph-2.mbt.test.ts",
+        "packages/core/src/verifier/lean-driver/driver-main.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/driver-main.ts",
+          "find": "discard <| env.toKernelEnv.replay added",
+          "replace": "let _ := (env, added)",
+          "killedBy": "refuses a forged module whether or not it has submodules"
+        },
+        {
+          "file": "packages/core/src/verifier/index.ts",
+          "find": "driver: (nonce, m) => runD(\"kernel replay\", \"replay\", nonce, [m]),",
+          "replace": "driver: (nonce, m) => Effect.succeed(`${nonce}:REPLAYED:${m}\\n`),",
+          "killedBy": "verifies module graphs under a memory cap that one long-lived worker would exceed"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-5.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "(if isMetaModule name then inert else parts)",
+          "replace": "parts",
+          "killedBy": "strips executable entries only from modules under a declared meta root"
+        }
+      ],
+      "timeoutSeconds": 120
+    },
+    "packages/core/src/verifier/meta-deps-5.mbt.test.ts": {
+      "covers": [
+        "packages/core/src/verifier/index.ts",
+        "packages/core/src/verifier/lean-driver.ts",
+        "packages/core/src/verifier/olean-deps.ts",
+        "packages/core/src/verifier/olean-stage.ts",
+        "packages/core/src/verifier/module-workers.ts",
+        "packages/core/src/verifier/meta-deps-2.mbt.test.ts",
+        "packages/core/src/verifier/olean-harness.fake.ts",
+        "packages/core/src/verifier/meta-deps-3.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps-4.mbt.test.ts",
+        "packages/core/src/verifier/meta-deps.mbt.test.ts",
+        "packages/core/src/verifier/assay-harness.fake.ts",
+        "packages/core/src/verifier/lean-driver/vacuity-checks.ts"
+      ],
+      "breaks": [
+        {
+          "file": "packages/core/src/verifier/lean-driver/vacuity-checks.ts",
+          "find": "(if isMetaModule name then inert else parts) #[] (",
+          "replace": "(if isMetaModule name then inert else parts) ((import_state% Lean.ImportedModule.irParts) m) (",
+          "killedBy": "admits a pinned library that runs code only as a declared meta root, and never runs it in the audit"
+        }
+      ],
+      "timeoutSeconds": 120
+    }
+  }
+}
