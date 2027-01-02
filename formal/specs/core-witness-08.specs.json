@@ -9,7 +9,9 @@
         "packages/core/src/witness/dx.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-helpers.ts",
-        "packages/core/src/witness/obligation-tautology.ts"
+        "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-tautology/analysis.ts",
+        "packages/core/src/witness/obligation-tautology/program.ts"
       ],
       "breaks": [
         {
@@ -355,7 +357,7 @@
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (unhandled.length > 0)",
           "replace": "  const unhandled = X.findUnhandledObligationNodes(program);\n  if (false && unhandled.length > 0)",
           "killedBy": "@proofseam/core shared fail-closed AST walker MBT fails closed on unhandled AST nodes across obligation analyzers and helper traversals"

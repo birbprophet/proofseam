@@ -4,6 +4,8 @@
       "covers": [
         "packages/core/src/witness/zero-magic-constant.ts",
         "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-tautology/analysis.ts",
+        "packages/core/src/witness/obligation-tautology/program.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-values.ts",
         "packages/core/src/witness/dx.ts",
@@ -59,7 +61,7 @@
           "killedBy": "treats a proven comparison and a plain literal alike under every operator and allocation order"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "Str.startsWith(\"Reflect.\")(path) ? values.success() : first",
           "replace": "first",
           "killedBy": "checks representative falsifiable obligations at their replay seeds"
@@ -89,13 +91,13 @@
           "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "return index.hasAccessor(isComputed(key) ? null : key);",
           "replace": "return false;",
           "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "checkConjuncts(argument, true, true, false, true);",
           "replace": "live += 0;",
           "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
@@ -107,37 +109,37 @@
           "killedBy": "checks representative falsifiable obligations at their replay seeds"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "for (const o of v.options) runPredicate(st, o, args, predicate, call);",
           "replace": "",
           "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "const into = kind === \"unresolved\" ? unresolved : findings;",
           "replace": "const into = findings;",
           "killedBy": "checks representative circular and vacuous obligations at their replay seeds"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "budgetState.offset = site === null ? 0 : X.startOf(site);",
           "replace": "budgetState.offset = 0;",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "budgetState.hit = { steps, workLimit };",
           "replace": "budgetState.hit = undefined;",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
           "replace": "",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "budgetState.hit !== undefined",
           "replace": "false",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
@@ -167,19 +169,19 @@
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "[...preflight, ...failures, ...findings.values(), ...unresolved.values()]",
           "replace": "failures.length > 0 ? failures : [...preflight, ...findings.values(), ...unresolved.values()]",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "const failures = A.map(aborted, (failure): ObligationFinding =>",
           "replace": "const failures = A.map(budgetState.hit === undefined && findings.size === 0 ? [] : aborted, (failure): ObligationFinding =>",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "budgetState.hit = { steps, workLimit };",
           "replace": "budgetState.hit = { steps: workLimit + 1, workLimit };",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
@@ -191,7 +193,7 @@
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0, refusal: true }];",
           "replace": "if (Number.isNaN(workLimit))\n    return [{ kind: \"unresolved\", offset: 0 }];",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
@@ -209,13 +211,13 @@
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "budgetState.hit = { steps, workLimit };\n      budgetState.offset = site === null ? 0 : X.startOf(site);",
           "replace": "budgetState.offset = site === null ? 0 : X.startOf(site);\n      budgetState.hit = { steps, workLimit };",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/analysis.ts",
           "find": "if (Number.isNaN(workLimit))",
           "replace": "if (Number.isNaN(workLimit) || workLimit === Number.POSITIVE_INFINITY)",
           "killedBy": "distinguishes work-limit budget exhaustion with active site offsets from parse errors and analyzer crashes"
@@ -406,6 +408,8 @@
     "packages/core/src/witness/obligation-tautology-7.mbt.test.ts": {
       "covers": [
         "packages/core/src/witness/obligation-tautology.ts",
+        "packages/core/src/witness/obligation-tautology/analysis.ts",
+        "packages/core/src/witness/obligation-tautology/program.ts",
         "packages/core/src/witness/obligation-syntax.ts",
         "packages/core/src/witness/obligation-values.ts",
         "packages/core/src/witness/dx.ts",
@@ -432,19 +436,19 @@
       ],
       "breaks": [
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "flagged += 1;\n    const into = kind === \"unresolved\" ? unresolved : findings;\n    if (into.has(node)) return;",
           "replace": "const into = kind === \"unresolved\" ? unresolved : findings;\n    if (into.has(node)) return;\n    flagged += 1;",
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "if (steps > workLimit)",
           "replace": "if (false)",
           "killedBy": "honours the work limit, script flavours, and imported tape wrappers at every nesting depth"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "record(\"vacuous-property\", node);",
           "replace": "live += 0;",
           "killedBy": "honours the work limit, script flavours, and imported tape wrappers at every nesting depth"
@@ -462,7 +466,7 @@
           "killedBy": "claims a loose comparison of primitives exactly when the assertion library always accepts it"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "if (assertion === \"equal\" || assertion === \"unlike\")",
           "replace": "if (assertion === \"unlike\")",
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
@@ -474,7 +478,7 @@
           "killedBy": "flags every circular and vacuous obligation form at its exact line through random alias depths"
         },
         {
-          "file": "packages/core/src/witness/obligation-tautology.ts",
+          "file": "packages/core/src/witness/obligation-tautology/program.ts",
           "find": "if (assertion === \"deep\") for (const v of vals) observe(st, v, true);",
           "replace": "",
           "killedBy": "makes no claim about an object that a container may still reach after losing track of its fields"
