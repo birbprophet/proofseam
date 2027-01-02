@@ -239,7 +239,7 @@
     {
       "id": "job:shards",
       "category": "workflow",
-      "oracleDigest": "sha256:60e81dda98fca3b2956c7df54f2e22ea21b6e5f22dea96a0d08bccf7a65ae7cd",
+      "oracleDigest": "sha256:c1eed92da366b671db0421975690ccfe804271d5a91dbfed881ade4651249f0e",
       "sourcePath": ".github/workflows/ready.yml",
       "minAssertions": 1,
       "description": "Job shards keeps its conditions, matrix, outputs, runner, environment, and exact sequence of steps."
@@ -475,5 +475,5 @@
       "sha256": "81e9022122ceb230f09d73e01dbccad7214660a53e6ffd2818276ceb7684600b"
     }
   ],
-  "manifestDigest": "sha256:51679eda427c2467738690e8cf1f7a20b2dbeb7091187ac1149d4312c57d0527"
+  "manifestDigest": "sha256:539ec82cb31aaa1ebe581ac5d5a2718a567b2404d40acbfee775708cbf563b24"
 }
