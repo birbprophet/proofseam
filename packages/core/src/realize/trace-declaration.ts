@@ -5,7 +5,13 @@ import * as T from "effect/Schema";
 import * as Issue from "effect/SchemaIssue";
 import * as S from "effect/String";
 
-import { encodeTraceJson } from "../contract/index.ts";
+import {
+  decodeProofClaimEntriesUnknown,
+  decodeSeamMutationEntriesUnknown,
+  encodeTraceJson,
+  type OneSidedSeamMutationEntry,
+  type ProofClaimEntry,
+} from "../contract/index.ts";
 import { readDeclaredFile, refusal, type Section } from "./declared-file.ts";
 import { measure, withinNorm } from "./trace-distance.ts";
 
@@ -267,12 +273,94 @@ const readSection = ({ entries, positions, numbers }: Section) =>
     }
     return out;
   });
-const sections = new Map([["trace-diff", readSection]]);
+type DeclaredSection =
+  | {
+      readonly kind: "trace-diff";
+      readonly entries: ReadonlyArray<Declaration>;
+    }
+  | {
+      readonly kind: "seam-mutation";
+      readonly entries: ReadonlyArray<OneSidedSeamMutationEntry>;
+    }
+  | {
+      readonly kind: "proof-claim";
+      readonly entries: ReadonlyArray<ProofClaimEntry>;
+    };
+
+const readSeamMutationSection = ({ entries, positions, numbers }: Section) =>
+  R.gen(function* () {
+    for (const { path, position, literal } of numbers) {
+      const last = path.at(-1);
+      if (
+        (last === "occurrence" || last === "exit_code") &&
+        !/^-?\d+$/u.test(literal)
+      ) {
+        return yield* R.fail(
+          refusal({
+            code: "number",
+            field: String(last),
+            position,
+            reason: "expected an integer token",
+          })
+        );
+      }
+    }
+    const decoded = decodeSeamMutationEntriesUnknown(entries);
+    if (R.isFailure(decoded)) {
+      const pos = positions[0]?.get("") ?? { line: 1, column: 1 };
+      return yield* R.fail(
+        refusal({
+          code: "schema",
+          field: "seam-mutation",
+          position: pos,
+          reason: decoded.failure,
+        })
+      );
+    }
+    return {
+      kind: "seam-mutation" as const,
+      entries: decoded.success,
+    } satisfies DeclaredSection;
+  });
+
+const readProofClaimSection = ({ entries, positions }: Section) => {
+  const decoded = decodeProofClaimEntriesUnknown(entries);
+  if (R.isFailure(decoded)) {
+    const pos = positions[0]?.get("") ?? { line: 1, column: 1 };
+    return R.fail(
+      refusal({
+        code: "schema",
+        field: "proof-claim",
+        position: pos,
+        reason: decoded.failure,
+      })
+    );
+  }
+  return R.succeed({
+    kind: "proof-claim" as const,
+    entries: decoded.success,
+  } satisfies DeclaredSection);
+};
+
+const readTraceSection = (section: Section) =>
+  R.map(readSection(section), (entries): DeclaredSection => ({
+    kind: "trace-diff",
+    entries,
+  }));
+
+const sections = new Map<
+  string,
+  (section: Section) => R.Result<DeclaredSection, ReturnType<typeof refusal>>
+>([
+  ["trace-diff", readTraceSection],
+  ["seam-mutation", readSeamMutationSection],
+  ["proof-claim", readProofClaimSection],
+]);
 export const readTraceDeclarations = (source: string) =>
   R.gen(function* () {
     const file = yield* readDeclaredFile({ source, sections });
     const traces = file.get("trace-diff");
-    if (!traces)
+    if (!traces || traces.kind !== "trace-diff")
       return yield* R.fail(
         refusal({
           code: "section",
@@ -280,5 +368,21 @@ export const readTraceDeclarations = (source: string) =>
           reason: "missing [[trace-diff]]",
         })
       );
-    return traces;
+    const seamMutations = file.get("seam-mutation");
+    if (seamMutations && seamMutations.kind === "seam-mutation") {
+      const declaredSeams = new Set(A.map(traces.entries, (d) => d.name));
+      for (const sm of seamMutations.entries) {
+        if (!declaredSeams.has(sm.seam)) {
+          return yield* R.fail(
+            refusal({
+              code: "schema",
+              field: "seam-mutation",
+              position: { line: 1, column: 1 },
+              reason: `seam-mutation ${sm.id} references undeclared trace-diff seam ${sm.seam}`,
+            })
+          );
+        }
+      }
+    }
+    return traces.entries;
   });

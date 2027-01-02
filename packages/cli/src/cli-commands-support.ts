@@ -243,6 +243,11 @@ export type GateMode =
       readonly input: string | undefined;
       readonly cwd: string | undefined;
     }
+  | {
+      readonly gate: "mutation-uniqueness";
+      readonly input: string | undefined;
+      readonly cwd: string | undefined;
+    }
   | { readonly gate: "immutability"; readonly source: ImmutabilitySource }
   | {
       readonly gate: "contract-lock";
@@ -376,7 +381,8 @@ export const cliCommandsOps = {
         name === "test-receipt-integrity" ||
         name === "cache-scope-key" ||
         name === "config-parity" ||
-        name === "targeted-mutation"
+        name === "targeted-mutation" ||
+        name === "mutation-uniqueness"
       ) {
         const cwdRaw = g(cfg.cwd);
         return {

@@ -536,6 +536,68 @@
           "killedBy": "runAnalyzeReport preserves ordering, fixable flags, symlink skips, error precedence, and post-fix invalidation across modes"
         }
       ]
+    },
+    "packages/cli/src/mutation-uniqueness-gate.mbt.test.ts": {
+      "covers": [
+        "packages/cli/src/cli-commands.ts",
+        "packages/cli/src/cli-commands-support.ts",
+        "packages/cli/src/cli-shared.ts",
+        "packages/cli/src/contract-gates.ts",
+        "packages/cli/src/contract.ts",
+        "packages/cli/src/index.ts",
+        "packages/cli/src/consumer-harness.fake.ts"
+      ],
+      "timeoutSeconds": 120,
+      "breaks": [
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "    if (mode.gate === \"mutation-uniqueness\") {\n      let verdict: C.MutationUniquenessVerdict;\n      if (mode.cwd !== undefined) {\n        verdict = evaluateMutationUniquenessOnDisk({\n          cwd: mode.cwd,\n          raw: raw.success,\n          inputPath: mode.input,\n        });\n      } else if (C.isTomlPath(mode.input)) {\n        verdict = C.evaluateMutationUniquenessTomlWithSources({\n          toml: raw.success,\n          sources: [],\n        });\n      } else {\n        verdict = C.evaluateMutationUniquenessJson(raw.success);\n      }\n      return yield* finishGate(gateRep(name, verdict.accepted, verdict));\n    }",
+          "replace": "    if (mode.gate === \"mutation-uniqueness\") {\n      let verdict: C.MutationUniquenessVerdict;\n      if (mode.cwd !== undefined) {\n        verdict = evaluateMutationUniquenessOnDisk({\n          cwd: mode.cwd,\n          raw: raw.success,\n          inputPath: mode.input,\n        });\n      } else if (C.isTomlPath(mode.input)) {\n        verdict = C.evaluateMutationUniquenessTomlWithSources({\n          toml: raw.success,\n          sources: [],\n        });\n      } else {\n        verdict = C.evaluateMutationUniquenessJson(raw.success);\n      }\n      return yield* finishGate(gateRep(name, true, verdict));\n    }",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/cli-commands.ts",
+          "find": "\"mutation-uniqueness\": new Set([\"cwd\"]),",
+          "replace": "\"mutation-uniqueness\": new Set([\"cwd\", \"manifest\"]),",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "  \"mutation-uniqueness\",\n",
+          "replace": "",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/cli-shared.ts",
+          "find": "proofseam gate mutation-uniqueness [INPUT] [--input PATH] [--cwd DIR] [--json]\n",
+          "replace": "",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/index.ts",
+          "find": "|mutation-uniqueness",
+          "replace": "",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "  const decoded = C.isTomlPath(inputPath)\n    ? C.decodeMutationUniquenessToml(raw)\n    : C.decodeMutationUniquenessInputJson(raw);",
+          "replace": "  const decoded = C.decodeMutationUniquenessInputJson(raw);",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "    if (outcome._tag === \"oversized\")\n      return C.refuseMutationUniquenessWithCode({\n        code: \"oversized-input\",\n        target: file,\n        message: outcome.message,\n      });",
+          "replace": "    if (false)\n      return C.refuseMutationUniquenessWithCode({\n        code: \"oversized-input\",\n        target: file,\n        message: \"\",\n      });",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        },
+        {
+          "file": "packages/cli/src/contract-gates.ts",
+          "find": "      content: outcome._tag === \"ok\" ? outcome.content : null,\n    });\n  }\n  return C.evaluateMutationUniquenessWithSources({",
+          "replace": "      content: outcome._tag === \"ok\" ? outcome.content : \"\",\n    });\n  }\n  return C.evaluateMutationUniquenessWithSources({",
+          "killedBy": "gates mutation-uniqueness JSON and proofseam.toml requests with exact parity and fail-closed on-disk checks"
+        }
+      ]
     }
   }
 }

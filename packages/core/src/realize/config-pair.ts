@@ -13,7 +13,11 @@ import {
 } from "./trace-declaration.ts";
 
 export const PROOFSEAM_TOML_FILE = "proofseam.toml";
-const DECLARED_TOML_SECTIONS = new Set(["trace-diff"]);
+const DECLARED_TOML_SECTIONS = new Set([
+  "trace-diff",
+  "seam-mutation",
+  "proof-claim",
+]);
 
 export interface ConfigPairError {
   readonly code: "config" | "io" | "usage";

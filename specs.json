@@ -173,6 +173,7 @@
     "formal/specs/core-contract-12.specs.json",
     "formal/specs/core-contract-13.specs.json",
     "formal/specs/core-contract-14.specs.json",
+    "formal/specs/core-contract-15.specs.json",
     "formal/specs/core-harness.specs.json",
     "formal/specs/core-realize-01.specs.json",
     "formal/specs/core-realize-02.specs.json",

@@ -649,3 +649,48 @@ export const evaluateTargetedMutationOnDisk = ({
     sources,
   });
 };
+
+export const evaluateMutationUniquenessOnDisk = ({
+  cwd,
+  raw,
+  inputPath,
+}: OnDiskInput & {
+  readonly inputPath?: string | undefined;
+}): C.MutationUniquenessVerdict => {
+  const verifiedCwd = verifyCwd(cwd);
+  if (R.isFailure(verifiedCwd))
+    return C.refuseMutationUniqueness(verifiedCwd.failure);
+  const rootCwd = verifiedCwd.success;
+  const decoded = C.isTomlPath(inputPath)
+    ? C.decodeMutationUniquenessToml(raw)
+    : C.decodeMutationUniquenessInputJson(raw);
+  if (R.isFailure(decoded)) return C.refuseMutationUniqueness(decoded.failure);
+  const sourcePaths = C.mutationUniquenessSourcePaths(decoded.success);
+  if (sourcePaths.length > C.MAX_MUTATION_UNIQUENESS_SOURCES)
+    return C.refuseMutationUniquenessWithCode({
+      code: "oversized-input",
+      message: `Sources count ${String(sourcePaths.length)} exceeds limit ${String(C.MAX_MUTATION_UNIQUENESS_SOURCES)}`,
+    });
+  const sources: Array<C.MutationUniquenessSource> = [];
+  for (const file of sourcePaths) {
+    const outcome = readBoundedConfinedFile({
+      cwd: rootCwd,
+      file,
+      maxBytes: C.MAX_MUTATION_UNIQUENESS_SOURCE_CHARS * 4,
+    });
+    if (outcome._tag === "oversized")
+      return C.refuseMutationUniquenessWithCode({
+        code: "oversized-input",
+        target: file,
+        message: outcome.message,
+      });
+    sources.push({
+      path: file,
+      content: outcome._tag === "ok" ? outcome.content : null,
+    });
+  }
+  return C.evaluateMutationUniquenessWithSources({
+    input: decoded.success,
+    sources,
+  });
+};
