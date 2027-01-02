@@ -1,15 +1,15 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { registerHooks, syncBuiltinESMExports } from "node:module";
 import * as path from "node:path";
 import util from "node:util";
 
-import { assert, it } from "@effect/vitest";
+import { afterAll, assert, it } from "@effect/vitest";
 import { parseCliArgs } from "@milkenjoyer/formal/cli";
 import * as A from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Rec from "effect/Record";
 import * as R from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 import * as Z3 from "z3-solver";
 import { init, Z3_lbool } from "z3-solver";
 
@@ -23,23 +23,28 @@ import {
 } from "./formal-runner.ts";
 import {
   cli,
+  createPackedInstaller,
   FORMAL_HELP_PREFIXES,
   FORMAL_HELP_SUFFIXES,
   nativeCommands,
   omitted,
   OPENTUI_PARTS,
-  options,
   packedScenarios,
   probeLibrary,
   readInstalledPin,
-  runtimeLoadingOps,
+  runCheckedProcess,
+  runProcess,
+  SUBPROCESS_CONCURRENCY,
 } from "./runtime-loading/fixtures.fake.ts";
 import { checkVersion, recordedVersion, solverAbi } from "./runtime.ts";
 import { makeZ3Runner } from "./stateful-drift.ts";
 import { loadHost } from "./tui-host.ts";
 import { prepareTerminal, ProofseamWatchTui } from "./tui.ts";
 
-const { installPacked } = runtimeLoadingOps;
+const packedInstaller = createPackedInstaller();
+afterAll(() => {
+  packedInstaller.dispose();
+});
 
 it.live(
   "formal help selection agrees with the installed parser across flag combinations",
@@ -101,7 +106,10 @@ it.live(
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        const { consumer, name, version, bin } = installPacked(dir, new Set());
+        const limit = Semaphore.makeUnsafe(SUBPROCESS_CONCURRENCY);
+        const { consumer, name, version, bin } = yield* packedInstaller.install(
+          { dir, includePeers: new Set(), limit }
+        );
         for (const pkg of omitted)
           assert.isFalse(
             fs.existsSync(path.join(consumer, "node_modules", pkg))
@@ -127,20 +135,37 @@ it.live(
             steps: [{ targetKey: "a", event: {}, state: { a: 2, b: 2 } }],
           })
         );
+        const scenarios = packedScenarios({ version, help: HELP });
+        const packed = path.join("node_modules", name, bin.proofseam);
+        const [entries] = yield* Effect.all(
+          [
+            Effect.forEach(
+              scenarios,
+              (scenario) =>
+                Effect.map(
+                  runProcess({
+                    cmd: process.execPath,
+                    args: [packed, ...scenario.args],
+                    cwd: consumer,
+                    limit,
+                  }),
+                  (result) => [JSON.stringify(scenario.args), result] as const
+                ),
+              { concurrency: "unbounded" }
+            ),
+            probeLibrary({ consumer, name, includeTui: false, limit }),
+          ],
+          { concurrency: "unbounded" }
+        );
+        const results = new Map(entries);
         const verdict = yield* exhaustive({
           axes: {
-            scenario: packedScenarios({ version, help: HELP }),
+            scenario: scenarios,
           },
           prop: ({ scenario }) =>
             Effect.sync(() => {
-              const result = spawnSync(
-                process.execPath,
-                [
-                  path.join("node_modules", name, bin.proofseam),
-                  ...scenario.args,
-                ],
-                options(consumer)
-              );
+              const result = results.get(JSON.stringify(scenario.args));
+              assert.isDefined(result);
               assert.isUndefined(result.error);
               if (scenario.args[0] === "formal" && scenario.code === 0)
                 assert.strictEqual(result.stdout, HELP);
@@ -154,7 +179,6 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        yield* probeLibrary({ consumer, name, includeTui: false });
       })
     ),
   { timeout: 120_000 }
@@ -389,8 +413,7 @@ it.live(
   () =>
     withConsumer((dir) =>
       Effect.gen(function* () {
-        const { consumer, name, bin, version } = installPacked(dir, omitted);
-        const packed = path.join(consumer, "node_modules", name, bin.proofseam);
+        const limit = Semaphore.makeUnsafe(SUBPROCESS_CONCURRENCY);
         const native = path.join(dir, "bin", "proofseam");
         const fixture = path.join(dir, "project");
         const put = putFile(fixture);
@@ -405,25 +428,102 @@ it.live(
             head: shape,
           })
         );
-        execFileSync("git", ["init", "-q"], options(fixture));
-        execFileSync("git", ["add", "specs.json", "m.json"], options(fixture));
-        execFileSync(
-          "bun",
-          [path.join(cli, "../ops/src/compile-native.ts"), "--outfile", native],
-          options(cli)
+        yield* runCheckedProcess({
+          cmd: "git",
+          args: ["init", "-q"],
+          cwd: fixture,
+          limit,
+        });
+        yield* runCheckedProcess({
+          cmd: "git",
+          args: ["add", "specs.json", "m.json"],
+          cwd: fixture,
+          limit,
+        });
+        const [packedBranch, actualEntries] = yield* Effect.all(
+          [
+            Effect.gen(function* () {
+              const { consumer, name, bin, version } =
+                yield* packedInstaller.install({
+                  dir,
+                  includePeers: omitted,
+                  limit,
+                });
+              const packed = path.join(
+                consumer,
+                "node_modules",
+                name,
+                bin.proofseam
+              );
+              const commands = nativeCommands(version);
+              const [expectedEntries] = yield* Effect.all(
+                [
+                  Effect.forEach(
+                    commands,
+                    (command) =>
+                      Effect.map(
+                        runProcess({
+                          cmd: process.execPath,
+                          args: [packed, ...command.args],
+                          cwd: fixture,
+                          limit,
+                        }),
+                        (result) =>
+                          [JSON.stringify(command.args), result] as const
+                      ),
+                    { concurrency: "unbounded" }
+                  ),
+                  probeLibrary({ consumer, name, includeTui: true, limit }),
+                ],
+                { concurrency: "unbounded" }
+              );
+              return { commands, expectedEntries };
+            }),
+            Effect.gen(function* () {
+              yield* runCheckedProcess({
+                cmd: "bun",
+                args: [
+                  path.join(cli, "../ops/src/compile-native.ts"),
+                  "--outfile",
+                  native,
+                ],
+                cwd: cli,
+                limit,
+                permits: Math.min(2, SUBPROCESS_CONCURRENCY),
+              });
+              for (const folder of [fixture, path.dirname(native), dir])
+                assert.isFalse(
+                  fs.existsSync(path.join(folder, "node_modules"))
+                );
+              return yield* Effect.forEach(
+                nativeCommands(""),
+                (command) =>
+                  Effect.map(
+                    runProcess({
+                      cmd: native,
+                      args: command.args,
+                      cwd: fixture,
+                      limit,
+                    }),
+                    (result) => [JSON.stringify(command.args), result] as const
+                  ),
+                { concurrency: "unbounded" }
+              );
+            }),
+          ],
+          { concurrency: "unbounded" }
         );
-        for (const folder of [fixture, path.dirname(native), dir])
-          assert.isFalse(fs.existsSync(path.join(folder, "node_modules")));
+        const expectedByKey = new Map(packedBranch.expectedEntries);
+        const actualByKey = new Map(actualEntries);
         const verdict = yield* exhaustive({
-          axes: { command: nativeCommands(version) },
+          axes: { command: packedBranch.commands },
           prop: ({ command }) =>
             Effect.sync(() => {
-              const expected = spawnSync(
-                process.execPath,
-                [packed, ...command.args],
-                options(fixture)
-              );
-              const actual = spawnSync(native, command.args, options(fixture));
+              const key = JSON.stringify(command.args);
+              const expected = expectedByKey.get(key);
+              const actual = actualByKey.get(key);
+              assert.isDefined(expected);
+              assert.isDefined(actual);
               for (const result of [expected, actual]) {
                 assert.isUndefined(result.error);
                 assert.strictEqual(result.status, 0, result.stderr);
@@ -434,7 +534,6 @@ it.live(
             }),
         });
         assert.strictEqual(verdict._tag, "Passed", JSON.stringify(verdict));
-        yield* probeLibrary({ consumer, name, includeTui: true });
       })
     ),
   { timeout: 120_000 }
