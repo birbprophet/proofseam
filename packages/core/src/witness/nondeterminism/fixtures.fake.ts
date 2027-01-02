@@ -1,7 +1,8 @@
 import { assert } from "@effect/vitest";
-import { collectDiagnostics } from "@proofseam/core/witness";
 import * as Arr from "effect/Array";
 import * as Str from "effect/String";
+
+import { collectDiagnostics } from "../dx.ts";
 
 const linesOf = (source: string, filename = "src/app.ts") =>
   Arr.flatMap(collectDiagnostics({ source, filename }), (f) =>
