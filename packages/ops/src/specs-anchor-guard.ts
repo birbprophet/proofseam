@@ -10,6 +10,12 @@ import * as Result from "effect/Result";
 import * as S from "effect/Schema";
 import * as Str from "effect/String";
 
+import {
+  hasSinglePassingTwin,
+  TwinTestRef,
+  TwinVitestReport,
+  twinVitestArgs,
+} from "./specs-anchors-twin.ts";
 import { checkSpecs, loadMergedManifest } from "./specs-anchors.ts";
 
 const root = realpathSync(
@@ -25,20 +31,6 @@ process.stdout.write(
 );
 process.exitCode = Result.isSuccess(verdict) ? 0 : 1;
 
-const twinRef = S.Struct({
-  path: S.NonEmptyString,
-  test: S.NonEmptyString,
-});
-const report = S.Struct({
-  testResults: S.Array(
-    S.Struct({
-      name: S.String,
-      assertionResults: S.Array(
-        S.Struct({ title: S.String, status: S.String })
-      ),
-    })
-  ),
-});
 if (Result.isSuccess(verdict)) {
   const loaded = loadMergedManifest(root);
   if (Result.isFailure(loaded)) {
@@ -67,24 +59,34 @@ if (Result.isSuccess(verdict)) {
     for (const spec of Rec.values(manifest.specs)) {
       const rawTwin = spec["twinTestRef"];
       if (rawTwin === undefined) continue;
-      const twin = S.decodeUnknownSync(twinRef)(rawTwin);
+      const twin = S.decodeUnknownSync(TwinTestRef)(rawTwin);
       const dir = mkdtempSync(join(tmpdir(), "spock-twin-"));
       try {
         const file = join(dir, "report.json");
         execFileSync(
           "vp",
-          ["test", "run", twin.path, "--reporter=json", "--outputFile=" + file],
-          { cwd: root, timeout: 60000 }
+          twinVitestArgs({
+            path: twin.path,
+            test: twin.test,
+            outputFile: file,
+          }),
+          {
+            cwd: root,
+            timeout: 60000,
+            killSignal: "SIGKILL",
+            env: { ...process.env, FORMAL_MUTANT_PLAN: undefined },
+          }
         );
-        const results = S.decodeSync(S.fromJsonString(report))(
+        const results = S.decodeSync(S.fromJsonString(TwinVitestReport))(
           readFileSync(file, "utf8")
         );
-        const matches = Arr.flatMap(results.testResults, (suite) =>
-          suite.name === resolve(root, twin.path)
-            ? Arr.filter(suite.assertionResults, (a) => a.title === twin.test)
-            : []
-        );
-        if (matches.length !== 1 || matches[0]?.status !== "passed") {
+        if (
+          !hasSinglePassingTwin({
+            report: results,
+            suitePath: resolve(root, twin.path),
+            test: twin.test,
+          })
+        ) {
           process.stderr.write(
             `Expected one passing twin in ${twin.path} for ${twin.test}\n`
           );
