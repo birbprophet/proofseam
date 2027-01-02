@@ -421,6 +421,18 @@
         },
         {
           "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "localRequire || isPropertyKey(code, index, open)",
+          "replace": "localRequire || code[open] === \":\"",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
+          "find": "localRequire || isPropertyKey(code, index, open)",
+          "replace": "localRequire",
+          "killedBy": "selects a suite for exactly the files its generated import graph reaches"
+        },
+        {
+          "file": "packages/ops/src/select-shards-lib/imports-parse.ts",
           "find": "const masked = `${code.slice(0, index)}1 1${code.slice(end)}`;",
           "replace": "const masked = code;",
           "killedBy": "selects a suite for exactly the files its generated import graph reaches"

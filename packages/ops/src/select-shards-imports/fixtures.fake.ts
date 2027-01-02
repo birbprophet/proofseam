@@ -12,6 +12,7 @@ export const WITNESS = "packages/ops/src/fixtures/witness";
 export const PRODUCTION = "packages/core/src/witness";
 
 export const HIDDEN_IMPORTS: ReadonlyArray<(specifier: string) => string> = [
+  (s) => `const policyWithLoader = { require: require("${s}") };`,
   (s) => `const of = 12; const n = of / [await import("${s}")].length / 2;`,
   (s) =>
     `const async = 1; const n = async / [await import("${s}")].length / 2;`,
@@ -42,6 +43,8 @@ export const IMPORT_FORMS: ReadonlyArray<
 ];
 
 export const DECOYS = [
+  "const policy = { seamDependencies: { require: false } };",
+  "const options = { enabled: true, /* key */ require: false };",
   '// import "./missing.ts";',
   '/* export * from "./missing.ts"; */',
   'const t = `import "./missing.ts"; ${[`export * from "./missing.ts"`].length}`;',
@@ -134,6 +137,8 @@ export const BAD_SOURCES = [
   'declare module "x" { import a = require("./leaf.ts"); }',
   'declare module "x" { import { T } from "./miss\\u0069ng.ts"; }',
   "const later = import(name);",
+  "const policy = { seamDependencies: { require: require(name) } };",
+  "const loader = enabled ? require : fallback;",
   "const later = require(name);",
   "const later = require?.(name);",
   'const later = require?.("./leaf.ts" + name);',

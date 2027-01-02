@@ -91,11 +91,9 @@ const skipBackGaps = (source: string, index: number): number => {
   return at;
 };
 
-const isPropertyKey = (code: string, index: number, open: number): boolean => {
-  if (code[open] !== ":") return false;
-  const prev = code[skipBackGaps(code, index)] ?? "";
-  return prev === "{" || prev === ",";
-};
+const isPropertyKey = (code: string, index: number, open: number): boolean =>
+  code[open] === ":" &&
+  parsesAsModule(`${code.slice(0, index)}probe() {}, ${code.slice(index)}`);
 
 const hasLocalRequireBinding = (code: string): boolean =>
   /(?:^|[;{}])\s*(?:const|let|var)\s+require\s*=\s*(?!require\b|createRequire\b|module\b)/mu.test(
@@ -460,7 +458,6 @@ const findSpecifiers = (
     if (word === "export" || (word === "import" && code[open] !== "("))
       continue;
     if (
-      allowProdRequire &&
       word === "require" &&
       (localRequire || isPropertyKey(code, index, open))
     )
