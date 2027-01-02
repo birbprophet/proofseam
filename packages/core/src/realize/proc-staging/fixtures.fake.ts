@@ -329,6 +329,50 @@ export const LEXEMES = {
   null: undefined,
 } as const;
 
+const observeFd3 = (
+  options: ChildProcess.CommandOptions,
+  onBytes: (n: number) => void
+): ChildProcess.CommandOptions => {
+  const fd3 = options.additionalFds?.["fd3"];
+  if (
+    fd3 === undefined ||
+    typeof fd3 === "number" ||
+    fd3.type !== "input" ||
+    fd3.stream === undefined
+  )
+    return options;
+  return {
+    ...options,
+    additionalFds: {
+      ...options.additionalFds,
+      fd3: {
+        ...fd3,
+        stream: Stream.tap(fd3.stream, (part) =>
+          Effect.sync(() => {
+            onBytes(part.byteLength);
+          })
+        ),
+      },
+    },
+  };
+};
+
+const withObservedFd3 = (
+  cmd: ChildProcess.Command,
+  shim: string | undefined,
+  onBytes: (n: number) => void
+): ChildProcess.Command => {
+  if (cmd._tag !== "StandardCommand") return cmd;
+  const options = observeFd3(cmd.options, onBytes);
+  return shim === undefined
+    ? ChildProcess.make(cmd.command, [...cmd.args], options)
+    : ChildProcess.make(
+        "/bin/sh",
+        ["-c", shim, cmd.command, ...cmd.args],
+        options
+      );
+};
+
 const spawnedWith = <A, E>(
   use: Effect.Effect<A, E, ChildProcessSpawner.ChildProcessSpawner>,
   script: (launch: number) => string | undefined
@@ -336,6 +380,7 @@ const spawnedWith = <A, E>(
   Effect.gen(function* () {
     const real = yield* ChildProcessSpawner.ChildProcessSpawner;
     const printed: Array<string> = [];
+    const released: Array<number> = [];
     const launched = () =>
       Arr.filter(printed, (text) => lostSibling(text) === undefined).length;
     const out = yield* Effect.result(use).pipe(
@@ -343,35 +388,37 @@ const spawnedWith = <A, E>(
         ChildProcessSpawner.ChildProcessSpawner,
         ChildProcessSpawner.make((cmd) => {
           const at = printed.push("") - 1;
-          const shim = script(launched());
-          return real
-            .spawn(
-              shim === undefined || cmd._tag !== "StandardCommand"
-                ? cmd
-                : ChildProcess.make(
-                    "/bin/sh",
-                    ["-c", shim, cmd.command, ...cmd.args],
-                    cmd.options
-                  )
+          released.push(0);
+          const next = withObservedFd3(cmd, script(launched()), (n) => {
+            released[at] = (released[at] ?? 0) + n;
+          });
+          return real.spawn(next).pipe(
+            Effect.map((h) =>
+              ChildProcessSpawner.makeHandle({
+                ...h,
+                stderr: Stream.tap(h.stderr, (part) =>
+                  Effect.sync(() => {
+                    printed[at] += new TextDecoder("utf-8", {
+                      fatal: true,
+                    }).decode(part);
+                  })
+                ),
+              })
             )
-            .pipe(
-              Effect.map((h) =>
-                ChildProcessSpawner.makeHandle({
-                  ...h,
-                  stderr: Stream.tap(h.stderr, (part) =>
-                    Effect.sync(() => {
-                      printed[at] += new TextDecoder("utf-8", {
-                        fatal: true,
-                      }).decode(part);
-                    })
-                  ),
-                })
-              )
-            );
+          );
         })
       )
     );
-    return { out, launches: launched(), printed };
+    const kept = Arr.filter(
+      Arr.fromIterable(printed.entries()),
+      ([, text]) => lostSibling(text) === undefined
+    );
+    return {
+      out,
+      launches: kept.length,
+      printed,
+      released: Arr.map(kept, ([at]) => released[at] ?? 0),
+    };
   }).pipe(Effect.provide(NodeServices.layer));
 
 export const FORK_ONLY = `echo '{ "child-pid": '$$' }' >&6; exit 1`;
