@@ -9,7 +9,7 @@ Catch silent spec drift and weakened guarantees in Lean 4, `#![no_std]` Rust, an
 - **Runners:** public repo; run CI on GitHub-hosted `ubuntu-latest` (with `macos-15` reserved for `kcheck-release.yml`).
 - **Proof-first:** verify behavior exclusively with Lean proofs, formal models, deterministic simulation, property, model-based, and conformance checks, plus mutation breaks and bug replay (with external sealed-holdout support).
 - **Strict checks:** keep every lint and guard passing cleanly across all languages (`standard`, `vp check`, `knip`, `no-comments`, `rust:check`, `lean:check`) with zero waivers, zero debt ratchets, and zero `standard.exempt` entries.
-- **Executable checks over prose:** enforce repository rules through executable checks and reserve prose for guidance that executable checks cannot express.
+- **Executable checks over prose:** enforce repository rules through executable checks and reserve prose for guidance beyond what executable checks can express.
 - **CI budget:** keep `ready.yml` within 120s, cancel superseded runs (`concurrency.cancel-in-progress`), and key caches by content (`hashFiles`).
 - **Comment-free source:** keep authored source files pure code with zero comments.
 - **Layer isolation:** `@proofseam/cli` depends strictly on `@proofseam/core` (one-way dependency); `@proofseam/ops` is private repository tooling unimported by any other package; `lean/` and `rust/` stand alone. `.semguard/rules/core-domain-boundaries.dl` defines the domain boundaries within core.

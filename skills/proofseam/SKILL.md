@@ -22,7 +22,7 @@ Run the CLI as `proofseam`, or `npx -y @proofseam/cli` when it is not installed.
 | --- | --- | --- |
 | Differential | `trace-diff`, `trace-audit`, `realize verify` vectors | Covers only the inputs and traces checked. `trace-diff` alone establishes neither a mutation kill rate nor seam coverage. |
 | SMT-bounded | `formal`, `gate stateful-drift` | Holds only inside the declared bounds and modeled effects. |
-| Kernel-proven | `verify` | Covers the exact Lean module, not whether its specification captures the requirement. One kernel never satisfies a multi-kernel quorum. |
+| Kernel-proven | `verify` | Covers the exact Lean module; requirements capture remains a human review responsibility. A multi-kernel quorum requires distinct independent kernels. |
 
 `witness` classifies drift between Lean specifications; it does not prove an implementation satisfies either one.
 
@@ -77,7 +77,7 @@ A `realize verify` request uses the same three keys in `crateManifest`. Its sign
 
 `verify` exits `2` when it audits no authored theorem, unless `--allow-empty` is given. `check` exits `2` when no tier runs, or when `proofseam.json` declares a Lean project or crate list that is missing. `verify --json` prints a refusal with exit `2` as one JSON object on stdout: `ok: false` with `error.message`, alongside the full immutability verdict or Assay report when there is one.
 
-Exit `0` is not a pass for `analyze --preview`, `witness` without `--gate`, or `realize audit` and `realize verify` without `--gate` or gate configuration. These complete successfully even with findings, drift, or a failed verdict.
+Run `analyze` without `--preview`, pass `--gate` to `witness`, and pass `--gate` (or configure gate mode) for `realize audit` / `realize verify` whenever exit `0` must establish a pass; `analyze --preview`, ungated `witness`, and ungated `realize audit` / `realize verify` exit `0` even when reporting findings, drift, or a failed verdict.
 
 With `--known-violations`, `gate stateful-drift` exits `0` when every violation is pinned and `2` for a new, changed, or stale entry; `trace-diff` exits `2` for an unmatched, changed, or stale entry.
 
@@ -99,7 +99,7 @@ proofseam analyze --include 'src/**' --exclude 'src/ui/**'
 A contract lock stops a pull request from disabling CI gates. `proofseam lock` writes `.github/contract-lock.json` for every workflow, or for the ones named; `--script NAME` also locks a `package.json` script.
 
 - `lock --check` verifies the lock and observes script entries itself. In CI, add `--base-manifest PATH` with the lock from the merge base; without it, a pull request can rewrite its own lock.
-- `lock --update` adds workflows, scripts, and missing pins. It changes an existing workflow or script entry only with `--replace ID`, never another invariant with the same id, and needs `--observed` when the lock has invariants other than scripts. Treat a needed `--replace` as a boundary change: stop and ask.
+- `lock --update` adds workflows, scripts, and missing pins. It updates an existing workflow or script entry strictly when named with `--replace ID` (leaving other invariants with the same id untouched), and requires `--observed` when the lock has invariants beyond scripts. Treat a needed `--replace` as a boundary change: stop and ask.
 - Locks from `1.1.0` and earlier have no pins. The gate now refuses their `if:`, `continue-on-error`, local actions, manual-only triggers, and neutralized commands. Run `lock --update` to pin what is intended; `continue-on-error` also needs `--allow-continue-on-error`. If that workflow has conditions, the pull request that adds its first pins cannot pass `--base-manifest` with the old lock, so a repository owner has to admit it.
 - Without pins, the gate reads each locked `run:` command conservatively instead of running it. `runIncludes` must start an executed command and end at a word end, such as `vp exec toolchain guard`. Only a leading path, control keywords, assignments, and the plain wrappers listed in `SECURITY.md` (such as `sudo` or `timeout 5`) may come before it, so text after `npx`, `echo`, or `set --` does not count. The exception is text that starts with `-`: it must be whole argument words of some external command, not a redirection target, and the gate does not check which command that is. It can refuse a working script, and it misses a redefined command, a called function or sourced file that exits, a changed `PATH`, and a runtime condition that never holds. Only a pin fixes the exact command.
 - `gate contract-lock` needs `--observed` for every invariant, including script entries, and requires each `sourcePath` to exist under `--cwd`.
@@ -266,11 +266,11 @@ proofseam verify MODULE --base-receipt receipt.json --base-statements statements
 ```
 
 - Without `--base-statements`, any source change is refused. If the base receipt claims no theorem, any changed spec hash is refused even with `--base-statements`, and a person must approve a new base receipt. `--show` refuses a module when neither it nor its imports have a public theorem. The statements must come from the same module, because they also cover the theorems it imports.
-- `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was never recorded. If the base statements omit `expectedAxioms`, regenerate them strictly from the base revision.
+- `statement-altered` or `closure-altered` on an axiom means its type, or a definition behind it, changed or was absent from the base record. If the base statements omit `expectedAxioms`, regenerate them strictly from the base revision.
 - `budget-raised`, `policy-weakened`, `dependency-altered`, `premise-altered`, and `forbid-dropped` mean the head trusts or assumes more than the base. Report them directly while keeping the base files intact.
 - `--show` accepts `--lean-dep` and `--lean-meta-dep` roots only with a digest.
-- `--lean-dep` refuses a prebuilt library that defines tactics or notation, ships `.ir` or other companion files, or imports `Lean` or a `--lean-meta-dep` root, even through another library. `--lean-meta-dep ROOT=sha256:HEX` admits one, but it raises trust: the library's code runs while the project is elaborated, although never in the audit, and the kernel still checks every proof. Obtain owner approval before opting in with `--lean-meta-dep`. Report the `meta-deps=` entry in the claim evidence, or `reusedOleans.metaRoots` when the receipt claims no theorem, and read statements from `--show`, because library notation can change what the source means.
-- `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also forbids the structure. A name that is not in the closure is refused, so fix the name instead of dropping the flag.
+- `--lean-dep` refuses a prebuilt library that defines tactics or notation, ships `.ir` or other companion files, or imports `Lean` or a `--lean-meta-dep` root, even through another library. `--lean-meta-dep ROOT=sha256:HEX` admits one, raising trust: the library's code runs strictly during elaboration (outside the audit), while the kernel checks every proof. Obtain owner approval before opting in with `--lean-meta-dep`. Report the `meta-deps=` entry in the claim evidence, or `reusedOleans.metaRoots` when the receipt claims no theorem, and read statements from `--show`, because library notation can change what the source means.
+- `--forbid-decl NAME` refuses the run if any audited theorem depends on `NAME`. Use it for unproved helpers, axioms, and lowering seams. Naming a structure field also covers its structure. An unreferenced name is refused; correct the name while keeping `--forbid-decl` intact.
 - Each claim's `premises` lists what the theorem still assumes. A `proven` theorem holds only under those premises, so report them with it.
 
 ## `gate boundary` input
