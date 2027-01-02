@@ -19,6 +19,7 @@
         "rust/proofseam-kcheck-core/src/limits.rs",
         "rust/proofseam-kcheck-core/src/table.rs"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/ops/src/kcheck-optimize-gate/realize.ts",

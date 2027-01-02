@@ -568,6 +568,7 @@
         "packages/cli/src/cli-shared.ts",
         "packages/cli/src/index.ts"
       ],
+      "timeoutSeconds": 120,
       "breaks": [
         {
           "file": "packages/cli/src/lock-command.ts",
