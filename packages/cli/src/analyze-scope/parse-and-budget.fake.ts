@@ -192,7 +192,11 @@ export const registerParseAndBudgetTests = () => {
           const call =
             "checkTape({ gen: () => 1, prop: (x) => assert(x === x) });";
           const suffix =
-            Str.repeat(6500)("void {};") + Str.repeat(6500)("false && 0;");
+            "const a = () => {" +
+            Str.repeat(500)("void {};") +
+            "};" +
+            Str.repeat(80)("a();") +
+            Str.repeat(1001)("false && 0;");
           const cases = yield* exhaustive({
             axes: {
               tool: ["cli", "witness"] as const,
