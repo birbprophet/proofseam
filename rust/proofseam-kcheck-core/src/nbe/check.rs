@@ -93,7 +93,7 @@ impl Core<'_> {
         if value == Val::NONE {
             value = self.eval(term, scope)?;
         }
-        Held::new(self.infer(value)?, value)
+        Held::new(self.checked_leaf_type(value)?, value)
     }
 
     #[inline(never)]
@@ -475,8 +475,14 @@ impl<'a> TelHost<'a> for Core<'a> {
         self.ready(node, term, scope)
     }
     fn tel_peel_steps(&mut self, cur: Val) -> Res<(Val, Val, usize)> {
-        self.heap
-            .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.get(Side::Type, v))
+        let peeled = self
+            .heap
+            .peel_app_steps_chunk(cur, &mut self.args, |v| self.caches.inferred(v))?;
+        #[cfg(feature = "verify-caches")]
+        if peeled.1 != Val::NONE && self.caches.get(Side::Type, peeled.0) == Val::NONE {
+            self.audit(Site::Inferred, &Claim::Inferred(peeled.0, peeled.1));
+        }
+        Ok(peeled)
     }
     #[inline]
     fn tel_eval(&mut self, term: TermId, scope: &Scope) -> Res<Val> {

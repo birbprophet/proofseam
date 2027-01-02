@@ -297,3 +297,52 @@ const ERASURE_PRELUDE: &str = "\
 (axiom R () (-> A Prop))
 (axiom hop () (R (op p1)))
 (axiom hql () (R ((@ Quot.lift 1 1) A r A idA h1 ((@ Quot.mk 1) A r a))))";
+
+#[test]
+fn repeated_definitions_never_certify_theorems_or_survive_replay() -> Result<()> {
+    use crate::env::ReducibilityHint;
+    use crate::nbe::table::Kept;
+    use crate::nbe::{Checker, Entry};
+    use crate::policy::AxiomPolicy;
+
+    for switches in [Switches(1), Switches::NONE] {
+        let mut tables = Tables::new(LIMITS, LIMITS.max_nodes);
+        let mut checker = Checker::new(&mut tables, AxiomPolicy::strict(), LIMITS, switches, true)
+            .map_err(|err| format!("{err:?}"))?;
+        let zero = tables.push_level(Level::Zero).ok_or("zero")?;
+        let one = tables.push_level(Level::Succ(zero)).ok_or("one")?;
+        let value = push(&mut tables, ExportNode::Sort(zero))?;
+        let ty = push(&mut tables, ExportNode::Sort(one))?;
+        for label in ["first", "second", "theorem"] {
+            let name = tables.intern_name(label).ok_or("name")?;
+            let entry = Entry {
+                name,
+                params: &[],
+                ty,
+                value,
+                hints: (label != "theorem").then_some(ReducibilityHint::Abbrev),
+            };
+            checker
+                .enlist_entry(&mut tables, &entry)
+                .map_err(|err| format!("{err:?}"))?;
+            if label == "second" {
+                let mut worker = checker.worker(&tables).map_err(|err| format!("{err:?}"))?;
+                let (steps, result) = worker.attempt(Kept::Every);
+                result.map_err(|err| format!("{err:?}"))?;
+                assert_eq!(
+                    steps == 0,
+                    switches.has(0) && !cfg!(feature = "verify-caches")
+                );
+            }
+        }
+        let mut worker = checker.worker(&tables).map_err(|err| format!("{err:?}"))?;
+        for start in [0, 1, 0] {
+            assert!(matches!(
+                worker.verify(start..3),
+                Err((2, KernelError::TheoremNotProp { .. }))
+            ));
+            worker.verify(0..2).map_err(|err| format!("{err:?}"))?;
+        }
+    }
+    Ok(())
+}

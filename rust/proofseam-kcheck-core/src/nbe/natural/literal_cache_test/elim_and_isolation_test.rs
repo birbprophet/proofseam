@@ -7,8 +7,9 @@ use super::super::super::words::Word;
 use super::{TOP, base_script, inside_ok, intern_lit, rec_app, session_with, without};
 use crate::limits::Limits;
 
-const ALL_SIDES: [Side; 10] = [
+const ALL_SIDES: [Side; 11] = [
     Side::Type,
+    Side::Inferred,
     Side::Cheap,
     Side::Core,
     Side::Full,

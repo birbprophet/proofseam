@@ -26,7 +26,8 @@ fn an_evaluated_ill_typed_binder_is_refused() -> Made<()> {
                     let value = core.eval(term, &TOP)?;
                     let kind = core.infer(value)?;
                     assert_eq!(core.fixed.get(term), value);
-                    assert_eq!(core.caches.get(Side::Type, value), kind);
+                    assert_eq!(core.caches.get(Side::Inferred, value), kind);
+                    assert_eq!(core.caches.get(Side::Type, value), Val::NONE);
                     assert!(matches!(core.heap.cell(kind), Cell::Sort(_)));
                 }
                 core.eval(pi, &TOP)

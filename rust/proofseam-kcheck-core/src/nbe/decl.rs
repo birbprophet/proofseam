@@ -18,7 +18,7 @@ pub(super) struct Header {
     pub(super) ty: TermId,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Body {
     Axiom,
     Definition(TermId, ReducibilityHint),
@@ -79,12 +79,16 @@ pub(super) fn begin(core: &mut Core<'_>, slots: bool) {
 }
 
 pub(super) fn check_header(core: &mut Core<'_>, header: &Header) -> Res<LevelId> {
+    check_signature(core, header)?;
+    core.sort_term(header.ty)
+}
+
+fn check_signature(core: &mut Core<'_>, header: &Header) -> Res<()> {
     if core.constant(header.name).is_some() {
         return Err(Fail::Duplicate(header.name).into());
     }
     check_params(core, header)?;
-    check_scope(core, header, header.ty)?;
-    core.sort_term(header.ty)
+    check_scope(core, header, header.ty)
 }
 
 pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) -> Res<()> {
@@ -97,6 +101,12 @@ pub(super) fn check_scope(core: &mut Core<'_>, header: &Header, term: TermId) ->
         return Err(Fail::Undeclared(header.name).into());
     }
     Ok(())
+}
+
+pub(super) fn repeat(core: &mut Core<'_>, header: &Header, value: TermId) -> Res<()> {
+    begin(core, true);
+    check_signature(core, header)?;
+    check_scope(core, header, value)
 }
 
 pub(super) fn admit(core: &mut Core<'_>, header: &Header, body: Body) -> Res<()> {

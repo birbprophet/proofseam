@@ -282,7 +282,8 @@ fn infer_step_reuses_intermediate_type_cache_without_full_replay() -> Made<()> {
                     if seed_mid {
                         assert!(matches!(core.heap.cell(mid), Cell::AppStep { .. }));
                         let mid_ty = core.infer(mid)?;
-                        assert_eq!(core.caches.get(Side::Type, mid), mid_ty);
+                        assert_eq!(core.caches.get(Side::Inferred, mid), mid_ty);
+                        assert_eq!(core.caches.get(Side::Type, mid), Val::NONE);
                     }
                     core.steps = 0;
                     let ty = core.infer(cur)?;
@@ -302,4 +303,42 @@ fn infer_step_reuses_intermediate_type_cache_without_full_replay() -> Made<()> {
         "expected cached prev step reuse: cached={cached_steps} uncached={uncached_steps}"
     );
     Ok(())
+}
+
+#[test]
+fn inferred_bad_argument_cannot_answer_a_check() -> Made<()> {
+    let mut session = open_session(
+        "(axiom A () Type) (axiom f () (-> A A))",
+        Switches::ALL,
+        1 << 18,
+        LIMITS.max_steps,
+    )?;
+    let mut result = Err(Fail::Invalid.into());
+    session
+        .checker
+        .inside(&mut session.own.store, |core| {
+            result = (|| {
+                let f = core.make(Node::Const {
+                    name: lookup_name(core, "f")?,
+                    levels: 0,
+                })?;
+                let a = core.make(Node::Const {
+                    name: lookup_name(core, "A")?,
+                    levels: 0,
+                })?;
+                let bad = core.make(Node::App(f, a))?;
+                let scope = Scope::empty();
+                let value = core.eval(bad, &scope)?;
+                let ty = core.infer(value)?;
+                assert_eq!(core.caches.get(Side::Inferred, value), ty);
+                assert_eq!(core.caches.get(Side::Type, value), Val::NONE);
+                assert!(matches!(
+                    core.check(bad, &scope, true).map_err(|code| code.fail(0)),
+                    Err(Fail::Mismatch(_))
+                ));
+                Ok::<(), Code>(())
+            })();
+        })
+        .map_err(|err| format!("{err:?}"))?;
+    result.map_err(|err| format!("{err:?}"))
 }

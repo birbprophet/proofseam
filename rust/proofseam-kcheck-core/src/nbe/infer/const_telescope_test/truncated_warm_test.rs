@@ -95,6 +95,7 @@ fn run_warmed_4097(
     script: &Script,
     n: usize,
     use_let: bool,
+    checked: bool,
     max_steps: u64,
 ) -> Made<(Result<(), Code>, u64)> {
     let setup = Setup {
@@ -144,7 +145,9 @@ fn run_warmed_4097(
             };
             let scope = Scope::empty();
             for t in [a_ty, a_c, f] {
-                if let Ok(v) = core.eval(t, &scope) {
+                if checked {
+                    let _ = core.check(t, &scope, true);
+                } else if let Ok(v) = core.eval(t, &scope) {
                     let _ = core.infer(v);
                 }
             }
@@ -157,17 +160,24 @@ fn run_warmed_4097(
 }
 
 fn check_warmed_4097_step_budget(script: &Script, n: usize) -> Made<()> {
-    let (ok_app, app_steps) = run_warmed_4097(script, n, false, LIMITS.max_steps)?;
+    let (ok_app, app_steps) = run_warmed_4097(script, n, false, true, LIMITS.max_steps)?;
     assert!(ok_app.is_ok(), "4097 warmed app failed: {ok_app:?}");
-    let (under_app, _) = run_warmed_4097(script, n, false, app_steps.saturating_sub(1))?;
+    let (under_app, _) = run_warmed_4097(script, n, false, true, app_steps.saturating_sub(1))?;
     assert_eq!(under_app, Err(Code::STEPS));
     assert_eq!(
         app_steps, 4_610,
         "4097 warmed app regressed past exact 4610 steps: {app_steps}"
     );
-    let (ok_let, let_steps) = run_warmed_4097(script, n, true, LIMITS.max_steps)?;
+    let (inferred, steps) = run_warmed_4097(script, n, false, false, LIMITS.max_steps)?;
+    assert_eq!(inferred, Ok(()));
+    assert!(steps > app_steps);
+    let (under, _) = run_warmed_4097(script, n, false, false, steps.saturating_sub(1))?;
+    assert_eq!(under, Err(Code::STEPS));
+    let (exact, _) = run_warmed_4097(script, n, false, false, steps)?;
+    assert_eq!(exact, Ok(()));
+    let (ok_let, let_steps) = run_warmed_4097(script, n, true, true, LIMITS.max_steps)?;
     assert!(ok_let.is_ok(), "4097 warmed let failed: {ok_let:?}");
-    let (under_let, _) = run_warmed_4097(script, n, true, let_steps.saturating_sub(1))?;
+    let (under_let, _) = run_warmed_4097(script, n, true, true, let_steps.saturating_sub(1))?;
     assert_eq!(under_let, Err(Code::STEPS));
     Ok(())
 }

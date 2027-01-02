@@ -64,6 +64,7 @@ sites! {
     InnerBody = "inner memo body",
     InnerFit = "inner memo fit",
     Goal = "goal memo",
+    Inferred = "inferred value type",
     InferPi = "infer pi memo",
     Binder = "binder cache",
     Projection = "proj cache",
@@ -116,6 +117,7 @@ impl Weight {
 }
 
 pub(in crate::nbe) enum Claim<'s> {
+    Inferred(Val, Val),
     Value(TermId, &'s Scope, Val),
     Typed(TermId, &'s Scope, Val, Val),
     Body(TermId, &'s Scope),
@@ -152,6 +154,7 @@ pub(in crate::nbe) enum Claim<'s> {
 impl fmt::Debug for Claim<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Inferred(at, ty) => write!(f, "{at:?} inferred as {ty:?}"),
             Self::Value(term, _, value) => write!(f, "{term:?} has value {value:?}"),
             Self::Typed(term, _, ty, value) => write!(f, "{term:?} has {value:?} of {ty:?}"),
             Self::Body(term, _) => write!(f, "{term:?} checks"),
@@ -319,6 +322,10 @@ impl Core<'_> {
 
     fn verify(&mut self, claim: &Claim<'_>) -> Res<bool> {
         match *claim {
+            Claim::Inferred(at, ty) => {
+                let found = self.infer(at)?;
+                self.agree(found, ty)
+            }
             Claim::Value(term, scope, value) => {
                 let found = self.eval(term, scope)?;
                 self.agree(found, value)

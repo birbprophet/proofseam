@@ -192,7 +192,8 @@ fn warmed_domain(max_depth: u32, application: bool) -> Res<Val> {
     }
     let second = core.heap.deepen(&empty, l1)?;
     let x1 = core.eval(x, &second)?;
-    let warmed = core.caches.get(Side::Type, x1);
+    let warmed = core.caches.get(Side::Inferred, x1);
+    assert_eq!(core.caches.get(Side::Type, x1), Val::NONE);
     let final_scope = if application {
         core.heap.deepen(&empty, x1)?
     } else {

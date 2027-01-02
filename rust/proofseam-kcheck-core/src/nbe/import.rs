@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::Range;
 
-use super::decl::{Body, Header, admit, begin, kind_of};
+use super::decl::{Body, Header, admit, begin, kind_of, repeat};
 use super::fail::{Code, Fail, Res};
 use super::identity::Identity;
 use super::inductive::{Block, CtorDecl, RecDecl, RuleDecl, TypeDecl, admit_family, foretell};
@@ -11,7 +11,7 @@ use super::library::{Draft, Library, Meter, Own};
 use super::primitive::{native_word, satisfies};
 use super::source::Source;
 use super::state::{Core, Spare, Switches};
-use super::table::{Kept, index, try_box};
+use super::table::{Kept, hash_triple, index, try_box, try_vec};
 use super::tables::Tables;
 use super::term::TermId;
 use super::words::WORDS;
@@ -65,6 +65,8 @@ pub struct Checker {
     #[cfg(test)]
     pub(super) steps: u64,
 }
+
+type RepeatedDeclarations = [Option<(TermId, Body, u32)>];
 
 pub struct Inspector<'a> {
     core: Core<'a>,
@@ -172,7 +174,7 @@ impl Worker<'_> {
     ) -> Vec<(u64, Result<(), KernelError>)> {
         let _ = self.verify(0..0);
         let checked = items.map(|at| {
-            let found = self.inspector.check(at);
+            let found = self.inspector.check(at, &mut []);
             (self.inspector.core.steps, found)
         });
         checked.collect()
@@ -219,16 +221,34 @@ impl Inspector<'_> {
         };
         self.core
             .renew(before(batch.start)..before(batch.end), kept);
-        batch.try_for_each(|at| self.check(at).map_err(|err| (at, err)))
+        let size =
+            if cfg!(feature = "verify-caches") || !self.core.caches.enabled(0) || batch.len() < 2 {
+                0
+            } else {
+                batch.len().min(1 << 14).next_power_of_two()
+            };
+        let mut repeated = try_vec(size, None).ok_or((batch.start, KernelError::ArenaExhausted))?;
+        batch.try_for_each(|at| self.check(at, &mut repeated).map_err(|err| (at, err)))
     }
 
-    fn check(&mut self, at: usize) -> Result<(), KernelError> {
+    fn check(&mut self, at: usize, repeated: &mut RepeatedDeclarations) -> Result<(), KernelError> {
         let item = self.items.get(at).ok_or(KernelError::InvalidExpr)?;
-        self.judge(item).map_err(|code| report(&self.core, code))
+        self.judge(item, repeated)
+            .map_err(|code| report(&self.core, code))
     }
 
-    fn judge(&mut self, item: &Item) -> Res<()> {
+    fn judge(&mut self, item: &Item, repeated: &mut RepeatedDeclarations) -> Res<()> {
         let core = &mut self.core;
+        if matches!(item.task, Task::Done) {
+            return Ok(());
+        }
+        let visible = index(item.visible);
+        let previous = core.visible;
+        let words = core.certified.words;
+        core.look_back(visible);
+        if visible < previous || words != core.certified.words {
+            repeated.fill(None);
+        }
         match &item.task {
             Task::Done => Ok(()),
             &Task::Single {
@@ -237,12 +257,37 @@ impl Inspector<'_> {
                 ty,
                 body,
             } => {
-                core.look_back(index(item.visible));
-                let params = core.library.params(params)?.to_vec();
-                admit(core, &Header { name, params, ty }, body)
+                let names = core.library.params(params)?;
+                let mut owned = Vec::new();
+                owned
+                    .try_reserve_exact(names.len())
+                    .map_err(|_| Fail::Nodes)?;
+                owned.extend_from_slice(names);
+                let header = Header {
+                    name,
+                    params: owned,
+                    ty,
+                };
+                let value = match body {
+                    Body::Definition(value, _) | Body::Opaque(value) | Body::Theorem(value) => {
+                        value
+                    }
+                    Body::Axiom | Body::Quot(_) => return admit(core, &header, body),
+                };
+                let slot =
+                    index(hash_triple(ty.0, value.0, params)) & repeated.len().wrapping_sub(1);
+                let Some(entry) = repeated.get_mut(slot) else {
+                    return admit(core, &header, body);
+                };
+                let key = (ty, body, params);
+                if *entry == Some(key) {
+                    return repeat(core, &header, value);
+                }
+                admit(core, &header, body)?;
+                *entry = Some(key);
+                Ok(())
             }
             Task::Family(block) => {
-                core.look_back(index(item.visible));
                 let [block] = block.as_ref();
                 let certified = admit_family(core, block)?;
                 let foretold = core.library.holds(&core.own, core.visible);

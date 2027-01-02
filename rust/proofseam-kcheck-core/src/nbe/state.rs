@@ -482,6 +482,7 @@ impl Switches {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Side {
+    Inferred,
     Type,
     Cheap,
     Core,
@@ -495,9 +496,16 @@ pub(super) enum Side {
 }
 
 impl Side {
+    fn slot(self, at: Val) -> Option<usize> {
+        match self {
+            Self::Type | Self::Inferred => Paged::partition(index(at.0), self == Self::Inferred),
+            _ => Some(index(at.0)),
+        }
+    }
+
     const fn meta(self) -> (usize, u32) {
         match self {
-            Self::Type => (0, 0),
+            Self::Type | Self::Inferred => (0, 0),
             Self::Quote => (1, 7),
             Self::Unit => (2, 6),
             Self::Cheap => (3, 1),
@@ -598,8 +606,15 @@ impl Caches {
         Val(self
             .sides
             .get(side.meta().0)
-            .and_then(|l| l.get(index(at.0)))
+            .and_then(|l| l.get(side.slot(at)?))
             .unwrap_or(0))
+    }
+
+    #[inline]
+    pub(super) fn inferred(&self, at: Val) -> Val {
+        self.get(Side::Type, at)
+            .some()
+            .unwrap_or_else(|| self.get(Side::Inferred, at))
     }
 
     #[inline]
@@ -614,8 +629,10 @@ impl Caches {
     }
 
     fn write(&mut self, side: Side, at: Val, value: Val) {
-        if let Some(list) = self.sides.get_mut(side.meta().0) {
-            list.set_growing(index(at.0), value.0);
+        if let Some(list) = self.sides.get_mut(side.meta().0)
+            && let Some(slot) = side.slot(at)
+        {
+            list.set_growing(slot, value.0);
         }
     }
 

@@ -3,6 +3,10 @@
 mod json;
 mod ndjson;
 
+#[cfg(feature = "mimalloc")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use std::fs::File;
 use std::io::{self, Write};
 use std::process::ExitCode;

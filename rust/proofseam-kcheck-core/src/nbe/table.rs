@@ -1235,6 +1235,12 @@ pub struct Paged {
 }
 
 impl Paged {
+    pub(super) fn partition(at: usize, second: bool) -> Option<usize> {
+        let mask = PAGE - 1;
+        let base = (at & !mask).checked_mul(2)?;
+        Some(base | (usize::from(second) << PAGE_BITS) | (at & mask))
+    }
+
     #[must_use]
     pub const fn new() -> Self {
         Self {

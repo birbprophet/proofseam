@@ -26,16 +26,40 @@ struct InferProjFrame {
 }
 
 impl Core<'_> {
+    pub(super) fn checked_leaf_type(&mut self, at: Val) -> Res<Val> {
+        self.memo_type(at, Side::Type)
+    }
+
     pub(super) fn infer(&mut self, at: Val) -> Res<Val> {
+        self.memo_type(at, Side::Inferred)
+    }
+
+    #[inline]
+    fn memo_type(&mut self, at: Val, side: Side) -> Res<Val> {
         if let Cell::Local { ty, .. } = self.heap.cell(at) {
             return Ok(ty);
         }
-        if let Some(known) = self.caches.get(Side::Type, at).some() {
+        let cached = if side == Side::Type {
+            self.caches.get(Side::Type, at)
+        } else {
+            self.inferred(at)
+        };
+        if let Some(known) = cached.some() {
             return Ok(known);
         }
         let ty = self.nested(|core, base| core.infer_step(at, base))?;
-        self.caches.set(Side::Type, at, ty);
+        self.caches.set(side, at, ty);
         Ok(ty)
+    }
+
+    #[inline]
+    fn inferred(&self, at: Val) -> Val {
+        let known = self.caches.inferred(at);
+        #[cfg(feature = "verify-caches")]
+        if known != Val::NONE && self.caches.get(Side::Type, at) == Val::NONE {
+            self.audit(Site::Inferred, &Claim::Inferred(at, known));
+        }
+        known
     }
 
     fn infer_step(&mut self, at: Val, base: usize) -> Res<Val> {
@@ -88,7 +112,7 @@ impl Core<'_> {
                 if let Cell::Local { ty, .. } = self.heap.cell(cur) {
                     break ty;
                 }
-                if let Some(known) = self.caches.get(Side::Type, cur).some() {
+                if let Some(known) = self.inferred(cur).some() {
                     break known;
                 }
                 let Cell::Proj {
@@ -117,7 +141,7 @@ impl Core<'_> {
                 ty = self.projected_type(frame.name, frame.idx, frame.subject, ty)?;
                 let _ = self.pop_child_frame(&mut frames, metered);
                 if frame.at != Val::NONE {
-                    self.caches.set(Side::Type, frame.at, ty);
+                    self.caches.set(Side::Inferred, frame.at, ty);
                 }
             }
             Ok(ty)
@@ -293,7 +317,7 @@ impl<'a> infer_pi_memo::Host<'a> for Core<'a> {
         Self::open_with(self, near, ty)
     }
     fn side_type(&self, at: Val) -> Val {
-        self.caches.get(Side::Type, at)
+        self.inferred(at)
     }
     fn side_body(&self, lam: Val) -> Val {
         self.caches.get(Side::Body, lam)
