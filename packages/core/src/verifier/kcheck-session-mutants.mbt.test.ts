@@ -5,7 +5,7 @@ describeRustSuite({
   behavior:
     "passes every Rust session_boundary multi-seed cache and rollback test",
   suite: "session_boundary",
-  optLevel: "0",
+  optLevel: "1",
   tests: [
     "multi_seed_declaration_stream_differential",
     "multi_seed_step_and_depth_exhaustion_rollback",
